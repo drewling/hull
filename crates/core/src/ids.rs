@@ -35,11 +35,62 @@ macro_rules! opaque_id {
     )+ };
 }
 
+macro_rules! revision {
+    ($name:ident) => {
+        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+        #[serde(transparent)]
+        pub struct $name(std::num::NonZeroU64);
+
+        impl $name {
+            pub const FIRST: Self = Self(std::num::NonZeroU64::MIN);
+
+            /// Creates a revision from a positive integer.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`$crate::InvalidRevision`] when `value` is zero.
+            pub fn new(value: u64) -> Result<Self, $crate::InvalidRevision> {
+                std::num::NonZeroU64::new(value)
+                    .map(Self)
+                    .ok_or($crate::InvalidRevision)
+            }
+
+            #[must_use]
+            pub const fn get(self) -> u64 {
+                self.0.get()
+            }
+
+            #[must_use]
+            pub fn next(self) -> Option<Self> {
+                self.get()
+                    .checked_add(1)
+                    .and_then(std::num::NonZeroU64::new)
+                    .map(Self)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                let value = u64::deserialize(deserializer)?;
+                Self::new(value).map_err(serde::de::Error::custom)
+            }
+        }
+    };
+}
+
+pub(crate) use revision;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("revision must be greater than zero")]
+pub struct InvalidRevision;
+
 opaque_id!(
     ProjectId,
     MissionId,
     SliceId,
-    RigId,
     SeatId,
     PodId,
     TaskId,
@@ -52,7 +103,6 @@ opaque_id!(
     ToolCallId,
     MessageId,
     WakeId,
-    ControlHolderId,
     DecisionId,
     DecisionOptionId,
     RoutineId,
@@ -152,6 +202,14 @@ impl Timestamp {
     #[must_use]
     pub fn now() -> Self {
         Self(chrono::Utc::now())
+    }
+
+    /// Creation time embedded in a UUIDv7, or `None` for other versions.
+    #[must_use]
+    pub fn from_uuid_v7(value: Uuid) -> Option<Self> {
+        let (seconds, nanos) = value.get_timestamp()?.to_unix();
+        let seconds = i64::try_from(seconds).ok()?;
+        chrono::DateTime::from_timestamp(seconds, nanos).map(Self)
     }
 
     #[must_use]

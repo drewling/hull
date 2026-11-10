@@ -9,10 +9,7 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use crate::runtime_data::RuntimeProjectData;
-    use hull_core::{
-        ArtifactRef, CommandId, ContentHash, DecisionQuestionKind, PinnedAction, ProjectId,
-        ProjectRelativePath, SourceRevision,
-    };
+    use hull_core::{CommandId, DecisionQuestionKind, ProjectId};
     use hull_runtime::{Runtime, RuntimeCommand, Store};
 
     test_cx.executor().allow_parking();
@@ -70,17 +67,6 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
             snapshot.request.question_kind = DecisionQuestionKind::ApproveAction;
             snapshot.request.response_options[0].response = DecisionResponseKind::Approve;
             snapshot.request.response_options[0].label = "Approve".into();
-            let path = ProjectRelativePath::new("artifacts/change.patch")
-                .expect("project-relative action path");
-            let hash = ContentHash::sha256(b"approve fixture action");
-            snapshot.request.response_options[0].action = Some(PinnedAction {
-                artifact: ArtifactRef {
-                    path: path.clone(),
-                    content_hash: hash.clone(),
-                    media_type: Some("text/plain".into()),
-                },
-                source_revision: SourceRevision::new(path, hash),
-            });
             let decision = snapshot.request.id;
             view.state.rows = vec![snapshot, other];
             view.state.authorized_projects = vec![project];

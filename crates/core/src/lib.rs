@@ -20,8 +20,7 @@ pub mod workflows;
 
 pub use away::{
     AwayBriefing, AwayBriefingInput, AwayInterval, AwayIntervalEnd, AwayPolicy, AwayPolicyEvent,
-    AwayPolicyRevision, BriefingItem, BriefingKind, InvalidAwayPolicyRevision, PresenceMode,
-    SetPresenceInput,
+    AwayPolicyRevision, BriefingItem, BriefingKind, PresenceMode, SetPresenceInput,
 };
 pub use context::{AttemptRouteSnapshot, HostRunContext, RunContext};
 pub use events::{
@@ -29,11 +28,11 @@ pub use events::{
     EventEnvelope, JournalScope, QueueItemCloseReason, RunState, RunStopReason,
 };
 pub use ids::{
-    AttemptId, AwayIntervalId, CommandId, ControlHolderId, DecisionId, DecisionOptionId, EffectId,
-    EventCursor, EventId, EvidenceEpisodeId, InvalidProviderCallId, MessageId, MissionId,
-    ModelSourceId, OccurrenceId, PodId, ProjectId, ProviderCallId, QueueItemId, RigId, RoutineId,
-    RunId, SeatId, SliceId, TaskId, Timestamp, TodoItemId, ToolCallId, UserModelId,
-    UserModelRevisionId, WakeId,
+    AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EffectId, EventCursor,
+    EventId, EvidenceEpisodeId, InvalidProviderCallId, InvalidRevision, MessageId, MissionId,
+    ModelSourceId, OccurrenceId, PodId, ProjectId, ProviderCallId, QueueItemId, RoutineId, RunId,
+    SeatId, SliceId, TaskId, Timestamp, TodoItemId, ToolCallId, UserModelId, UserModelRevisionId,
+    WakeId,
 };
 pub use mcp::McpCall;
 pub use messages::{
@@ -49,10 +48,9 @@ pub use seat_model::{
     SeatModelSelectionOutcome, SeatModelTarget,
 };
 pub use seat_view::{
-    AttentionReason, DeliveryGuardState, ExecutionState, LastActivity, QuiescenceState,
-    SeatAttention, SeatControlOutcome, SeatControlReason, SeatDeliveryControl, SeatLifecycleState,
-    SeatTaskSummary, SeatUsage, SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptPage,
-    TranscriptRecord, UsageCoverage, ViewAvailability,
+    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatUsage,
+    SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, UsageCoverage,
+    ViewAvailability,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{
@@ -82,11 +80,11 @@ pub use workflows::{
     DecisionError, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
     DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, HoldReason,
-    IANA_TZDATA_REVISION, InvalidWorkflowRevision, MAX_HANDOFF_CONTEXT_BYTES,
-    MAX_HANDOFF_EVIDENCE_REFS, MAX_HANDOFF_FIELD_BYTES, MissedRunPolicy, NextDue, NominalRange,
-    NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceError,
-    OccurrenceFailureReason, OccurrenceKey, OccurrenceResolution, OccurrenceResolutionError,
-    OccurrenceTiming, PausedRange, PinnedAction, PinnedProposal, PinnedRoutineWork, Recurrence,
-    ReviewLink, RoutineDefinition, RoutineError, RoutineRevision, SkipReason, ValidatedZone,
-    WorkExecutionInputPin, WorkExecutionInputV1, WorkHandoffContext, WorkHandoffContextError,
+    MAX_HANDOFF_CONTEXT_BYTES, MAX_HANDOFF_EVIDENCE_REFS, MAX_HANDOFF_FIELD_BYTES, MissedRunPolicy,
+    NextDue, NominalRange, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
+    OccurrenceError, OccurrenceFailureReason, OccurrenceKey, OccurrenceResolution,
+    OccurrenceResolutionError, OccurrenceTiming, PausedRange, PinnedProposal, PinnedRoutineWork,
+    Recurrence, ReviewLink, RoutineDefinition, RoutineError, RoutineRevision, SkipReason,
+    ValidatedZone, WorkExecutionInputPin, WorkExecutionInputV1, WorkHandoffContext,
+    WorkHandoffContextError,
 };

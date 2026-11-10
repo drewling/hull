@@ -212,7 +212,6 @@ fn decision_request(
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {
-            count: 0,
             items: Vec::new(),
             summary: String::new(),
         },
@@ -223,7 +222,6 @@ fn decision_request(
             response: DecisionResponseKind::Choose,
             label: "Ship it".to_owned(),
             constraints: Vec::new(),
-            action: None,
         }],
         evidence: Vec::new(),
         proposal: None,

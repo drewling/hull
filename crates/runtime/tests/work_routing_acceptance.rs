@@ -26,7 +26,6 @@ use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WakeDispatchInput,
     WakeDispatchOutcome, WorkExecutionInputV1,
     cli::{self, CliCommand, parse_args},
-    lifecycle::IdlePolicy,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
@@ -75,26 +74,6 @@ async fn work_commands_report_queued_creation_and_status_from_binary() {
             name: "CLI acceptance seat".into(),
             role: "implementer".into(),
         })
-        .await
-        .unwrap();
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    runtime
-        .reconcile_seat_idle(
-            CommandId::new(),
-            project,
-            seat,
-            SourceRevision::new(
-                ProjectRelativePath::new("seats/acceptance.toml").unwrap(),
-                ContentHash::sha256(b"CLI acceptance seat configuration"),
-            ),
-            now,
-            Some(now),
-            IdlePolicy {
-                enabled: true,
-                idle_after: chrono::Duration::minutes(5),
-            },
-            100,
-        )
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -334,26 +313,6 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         })
         .await
         .unwrap();
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    runtime
-        .reconcile_seat_idle(
-            CommandId::new(),
-            project,
-            seat,
-            SourceRevision::new(
-                ProjectRelativePath::new("seats/acceptance.toml").unwrap(),
-                ContentHash::sha256(b"acceptance seat configuration"),
-            ),
-            now,
-            Some(now),
-            IdlePolicy {
-                enabled: true,
-                idle_after: chrono::Duration::minutes(5),
-            },
-            100,
-        )
-        .await
-        .unwrap();
 
     // The current CLI's seat-send path creates and completes an ad-hoc task.
     // Host route defaults are loaded by the CLI and passed through Runtime to the fake provider.
@@ -561,7 +520,6 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {
-            count: 0,
             items: Vec::new(),
             summary: String::new(),
         },
@@ -572,14 +530,12 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
             response: DecisionResponseKind::ResolveBlock,
             label: "Continue with the reviewed answer".into(),
             constraints: Vec::new(),
-            action: None,
         }],
         evidence: Vec::new(),
         proposal: None,
         review_links: Vec::new(),
     };
     request.blocked = BlockedWorkContext {
-        count: 1,
         items: vec![BlockedWorkItem {
             task: Some(requester_task),
             obligation: Some(requester_obligation),

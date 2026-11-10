@@ -113,15 +113,11 @@ fn completed_new_work_closes_only_its_project_obligation() {
         let plan = fixture.plan("Create todo.txt");
         let task = plan.create.task;
         let item = plan.create.first_obligation;
-        let started = match fixture
+        let started = fixture
             .data
-            .start_work_with_outcome(plan, None)
+            .start_work_with_progress(plan, None)
             .await
-            .unwrap()
-        {
-            super::super::super::WorkStartOutcome::Started(started) => started,
-            super::super::super::WorkStartOutcome::Queued { .. } => panic!("work should start"),
-        };
+            .unwrap();
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
             .await
             .expect("the provider run starts");
@@ -179,12 +175,9 @@ fn cancel_run_is_not_blocked_by_full_foreground_read_admission() {
     fixture.executor.block_on(async {
         let started = fixture
             .data
-            .start_work_with_outcome(fixture.plan("Say only: Started reply"), None)
+            .start_work_with_progress(fixture.plan("Say only: Started reply"), None)
             .await
             .expect("work starts before reads are saturated");
-        let super::super::super::WorkStartOutcome::Started(started) = started else {
-            panic!("the fixture should start the provider run");
-        };
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
             .await
             .expect("the provider run is active before Stop");

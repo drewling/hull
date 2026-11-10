@@ -34,7 +34,6 @@ pub(super) fn max_turns(
         state: DecisionState::Open,
         urgency: DecisionUrgency::Urgent,
         blocked: hull_core::BlockedWorkContext {
-            count: 0,
             items: Vec::new(),
             summary: String::new(),
         },
@@ -45,7 +44,6 @@ pub(super) fn max_turns(
             response: DecisionResponseKind::Choose,
             label: "I reviewed this stop".to_owned(),
             constraints: Vec::new(),
-            action: None,
         }],
         evidence: Vec::new(),
         proposal: None,

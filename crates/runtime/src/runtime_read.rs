@@ -103,21 +103,6 @@ impl Runtime {
         .await
     }
 
-    /// Reads the complete bounded set of current seat lifecycle rows without materializing the
-    /// project's historical startup snapshot.
-    ///
-    /// # Errors
-    /// Returns a Store error when the roster exceeds the supplied bound or cannot be decoded.
-    pub async fn seat_lifecycle_records(
-        &self,
-        project: ProjectId,
-        max_records: usize,
-    ) -> Result<Vec<hull_store::SeatLifecycleRecord>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.seat_lifecycle_records(project, max_records))
-            .await
-    }
-
     /// Returns the most recently inserted run for a seat in a project.
     ///
     /// This is a targeted lookup for consumers that need one run, not a replacement for the

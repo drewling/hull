@@ -58,7 +58,6 @@ pub struct Theme {
     pub status_running: Rgba,
     pub status_waiting: Rgba,
     pub status_error: Rgba,
-    pub status_human: Rgba,
     pub overlay_scrim_strong: Rgba,
     pub overlay_scrim: Rgba,
 }
@@ -125,7 +124,6 @@ impl Theme {
                 status_running: rgb(0x004a_de80),
                 status_waiting: rgb(0x00fb_bf24),
                 status_error: rgb(0x00f8_7171),
-                status_human: rgb(0x00c4_a5ff),
                 overlay_scrim_strong: rgba(0x0000_00d9),
                 overlay_scrim: rgba(0x0000_00a6),
             }
@@ -160,7 +158,6 @@ impl Theme {
                 status_running: rgb(0x0011_6932),
                 status_waiting: rgb(0x008a_4d00),
                 status_error: rgb(0x00b4_2318),
-                status_human: rgb(0x007a_3fd1),
                 overlay_scrim_strong: rgba(0x0000_00d9),
                 overlay_scrim: rgba(0x0000_008c),
             }
@@ -240,7 +237,6 @@ impl Theme {
             AppSeatStatus::Waiting | AppSeatStatus::Stale => self.status_waiting,
             AppSeatStatus::Idle | AppSeatStatus::Unknown => self.text_faint,
             AppSeatStatus::Failed => self.status_error,
-            AppSeatStatus::Human => self.status_human,
         }
     }
 
@@ -521,7 +517,6 @@ mod tests {
                     AppSeatStatus::Unknown,
                     AppSeatStatus::Failed,
                     AppSeatStatus::Stale,
-                    AppSeatStatus::Human,
                 ] {
                     let color = theme.status_mark_color(status, increase_contrast);
                     for background in [theme.surface, theme.hover, theme.selected] {

@@ -57,27 +57,9 @@ pub(in crate::shell) fn sidebar(
             .and_then(|project| project_home.filter(|home| home.project == project));
         let status_unconfirmed = project_home
             .is_some_and(|home| home.folder_issue.is_some() || home.recovery_issue.is_some());
-        let unconfirmed_seat_ids = project_home
-            .and_then(|home| match &home.seats {
-                crate::project_home::ProjectHomeSection::Ready(seats) => Some(
-                    seats
-                        .iter()
-                        .filter(|seat| {
-                            matches!(
-                                seat.view.current_run,
-                                hull_core::ViewAvailability::Available(Some(_))
-                            ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
-                        })
-                        .map(|seat| seat.view.seat.to_string())
-                        .collect::<Vec<_>>(),
-                ),
-                _ => None,
-            })
-            .unwrap_or_default();
         return narrow_sidebar(
             snapshot,
             status_unconfirmed,
-            &unconfirmed_seat_ids,
             selected_project.is_some(),
             theme,
             selection,
@@ -477,7 +459,6 @@ pub(in crate::shell) fn inbox_count_is_unknown(count: crate::decisions::InboxCou
 pub(in crate::shell) fn narrow_sidebar(
     snapshot: &AppSnapshot,
     status_unconfirmed: bool,
-    unconfirmed_seat_ids: &[String],
     learned_available: bool,
     theme: &Theme,
     selection: &SidebarSelection,
@@ -497,7 +478,7 @@ pub(in crate::shell) fn narrow_sidebar(
         .iter()
         .map(|seat| {
             (
-                if status_unconfirmed || unconfirmed_seat_ids.iter().any(|id| id == &seat.id) {
+                if status_unconfirmed {
                     AppSeatStatus::Unknown
                 } else {
                     seat.status

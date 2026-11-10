@@ -121,7 +121,7 @@ Do these first. Most are small, and several stop real damage now.
 **P0-03 Anthropic subscription requests impersonate Claude Agent SDK and Claude Code**, blocker, fix, S
 - Merges: PRV-01, DOC-01.
 - Evidence: `providers/src/adapters/anthropic.rs:45-47` defines the beta header `claude-code-20250219,oauth-2025-04-20` and the system string "You are a Claude agent, built on Anthropic's Claude Agent SDK.", injected at `:248`, `:355`, `:454` and asserted in `anthropic_oauth_tests.rs:389-395`. The client ID and scope `user:sessions:claude_code` are at `anthropic_oauth.rs:16,20`. This contradicts DECISIONS.md:16 ("never sends their identity") and PROVENANCE.md:25 and :39. PROVENANCE.md:43 says the identity was added as a 429 probe whose live outcome is still pending.
-- How: this is an owner decision (see Q1). Recommended: remove the identity and the beta header, and support Claude through an API key or Console credits. Drop the unused scopes. Record the outcome as one true DECISIONS line and inject anything that remains in a single helper (P2-28).
+- How: this is an owner decision (see Q1). Recommended: remove the identity and the beta header, and support Claude through an API key or Console credits. Drop the unused scopes. Record the outcome as one true DECISIONS line and inject anything that remains in a single helper.
 - Depends on: owner decision.
 
 
@@ -163,12 +163,6 @@ Do these first. Most are small, and several stop real damage now.
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
-**P1-01 Remove take-control residue**, high, delete, M
-- Merges: RT-07, STORE-10, ARCH-05.
-- Evidence: DECISIONS.md:8 rules out take-control. Still present: the tables `seat_control_sessions` and `seat_delivery_controls` (`current_schema.sql:193-213`), read in 8 store modules (`occurrence_admission.rs:312`, `lifecycle.rs:101`, `seat_view.rs:175`, and others); `request/acquire/handback_seat_control` (`runtime seat_view.rs:187-323`, reached only from tests); `seat_control_observations`; ControlHolderId, QuiescenceState, DeliveryGuardState and `control_revision` (80 hits); the ControlBlocked error, raised at 15 sites and matched in `app bootstrap.rs:875`; and app `fixtures.rs:188-237`.
-- How: delete all of it, including the EXISTS subqueries, the types, the error variant and its app handling, and `store/seat_view/control.rs`. Seat state becomes running, idle or interrupted, derived from runs. About -1.5K LOC.
-- Depends on: none.
-
 **P1-02 Delete public APIs and enum variants nothing uses**, medium, delete, S
 - Merges: ARCH-16, STORE-27, RT-14, PRV-09.
 - Evidence: `set_seat_working_directory` has zero references. `close_queue_item`, `handoff`, `recovery_snapshot`, `load_host_run_context`, `complete_project_mutation_snapshot`, `open_with_lock_wait` and `seat_usage_page` have no production caller. `call_events_mut` is test-only. Thirteen RuntimeCommand variants have no producer: AcceptWork, AttachWorkEvidence, CancelDecision, CreateMission, CreatePod, CreateSlice, GenerateRoutes, HandoffWork, RenamePod, RenameSeat, RetryInterrupted, SetObligationBlocked and SetSeatPod, behind a `#[allow(too_many_lines)]` match at `lib.rs:640`. Eleven providers items have no external use: the Keychain stores, `parse_retry_after`, SseDecoder/SseError, ProviderProtocolDiagnostic, SafeProviderHttpErrorMessage and the four Anthropic*Shape enums.
@@ -179,18 +173,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: ARCH-15, STORE-24, APP-18, APP-M01.
 - Evidence: `runtime_host.rs:210-212` returns `std::env::current_dir()` as the root of a rootless project, which is `/` when launched from Finder. `projects.root` is nullable (`current_schema.sql:116`) and `create_project` takes no root (`project_work.rs:235`). Also: `LEGACY_SEAT_SYSTEM_PROMPT` (`lib.rs:234`, matched at `generation_activation.rs:184`); `legacy_rootless_*` and `start_at_with_legacy_fallback` (`runtime_host.rs:24-58`, `project_home.rs:295,379`, `project_contexts.rs:74`); `manifest_hash` as an Option "for old imports" (`project_definition.rs:80`); the legacy bare scope JSON and its test (`core events.rs:29,493-498`); the v57 detection; 27 `serde(default)` on persisted-only types; "markerless legacy" provider defaults (`provider_connection.rs:294`); and the test `legacy_rootless_project_recovers_when_fallback_folder_returns`.
 - How: make `projects.root` and `manifest_hash` NOT NULL, require a root in create_project, delete every legacy path and its tests, and show only the missing-folder notice. Add a CI ban list for removed identifiers. About -600 LOC.
-- Depends on: none.
-
-**P1-04 Delete the idle and dormancy state machine**, high, delete, S
-- Merges: RT-08.
-- Evidence: `lifecycle.rs:1` ("policy for F5b"), IdleBlockers, IdlePolicy, IdleDecision and `reconcile_seat_idle` (8 arguments). Its only caller is `cli/pipe.rs:392`, which discards the result and feeds it a synthetic revision (`:421`). The app never calls it, and the app has no idle setting, which is a GOAL 11 gap.
-- How: delete it and the SeatLifecycleState revision CAS. Derive "dormant" when a seat has no active run and `last_activity` is older than a configurable `idle_after`. Waking is just delivering a message. Keep the CLI idle exit as a tokio timer. Add the idle setting in P3-15.
-- Depends on: none.
-
-**P1-05 Speculative domain variants, tzdata pinning, duplicate counters and dead branches**, medium, delete, S
-- Merges: CORE-01, CORE-02, CORE-04, STORE-M5.
-- Evidence: `decision.rs:113-118` has three constraints never constructed. PinnedAction is test-only. `BlockedWorkContext.count` duplicates `len()`. `DecisionValue::Count` and `Scope` are only matched (`briefing/projection.rs:263-268`, `presentation.rs:10-11`). `IANA_TZDATA_REVISION` has 18 references even though jiff bundles tzdb. Five hand-rolled revision types and macros exist (Generation, AwayPolicyRevision, DraftRevision, `checked_counter!`, `positive_revision!`, `voice_id!`), and RigId is unused. `tool_activity.rs:53-56` compares a value to itself. `execution.rs:378,590` discards a result. Two StoreError variants are never constructed.
-- How: delete them, keeping zone validation and DST gap and fold handling. Add one `revision!` macro next to `opaque_id!`. Add a fixture test that no stored Count or Scope payloads exist. About -400 LOC.
 - Depends on: none.
 
 **P1-06 Delete dead capability negotiation**, medium, delete, M
@@ -344,7 +326,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: STORE-17, STORE-M3.
 - Evidence: `usage_records` uses report_key and revision with cursor paging (`usage.rs`, `usage_read.rs`, `mission_usage.rs`, 315 LOC). `mission_usage.rs:30,47` filters by `json_extract(context_json)` and sums JSON in Rust. `seat_usage_page` is the only per-seat read and nothing calls it in production. The app has no cache hit rate or seat cost (GOAL 3 and 14).
 - How: `usage(run_id, attempt, seat_id, mission_id, model, input, output, cache_read, cache_write, cost_usd, at)`, written once per provider response. Add `usage_totals(project, Seat|Mission)` as SQL `SUM ... GROUP BY`, wire it through the Runtime into the seat view and roster, and show "tokens only" when the price is unknown.
-- Depends on: P2-07, P2-28.
+- Depends on: P2-07.
 
 #### 2b. Harness engine
 
@@ -378,12 +360,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: keep `MAX_PROJECT_FILE_BYTES`, one count cap per discovered directory, and the context budgets the spec defines (skill index, web_fetch). Delete the rest. Skills plus commands come to about 1.1K LOC.
 - Depends on: none.
 
-**P2-28 One model catalog with prices for every offered model**, high, fix, M
-- Merges: PRV-04, PRV-05.
-- Evidence: both default routes, `gpt-6-luna` and `claude-haiku-5-5` (`provider_routes.rs:60,72`), and opus have no rates. `pricing.rs:40-77` knows 3 models and `model_capabilities.rs` knows 6. Model IDs are also hardcoded at `anthropic.rs:172,200`, `openai.rs:173,202,281`, `model_chip.rs`, `model_picker.rs` and `choices.rs`.
-- How: `providers/src/catalog.rs` holds `const MODELS: &[ModelInfo]` (context window, max output, rates, native_search, exact_token_count). Delete `model_capabilities.rs` and fold pricing into the catalog. Add a test that every default-route and picker model has rates, and a CI grep that model literals appear only in the catalog and tests.
-- Depends on: none.
-
 **P2-29 Provider adapters: shared request helper, real error messages, file split**, medium, simplify, M
 - Merges: PRV-03, PRV-06, PRV-08, PRV-12.
 - Evidence: three Anthropic methods repeat credential, header, identity and error handling (`anthropic.rs:209-276`, `318-392`, `424-490`). `safe_message.rs` and the OpenAI `safe_*` allowlists (`openai.rs:901-978`) drop `error.message`, so a low credit balance never reaches the user. There are diagnostic Shape enums. `openai.rs` is 982 lines with stream state at `:563-980`. Providers code is about 63% tests.
@@ -412,7 +388,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: CORE-05, CORE-06, ARCH-17.
 - Evidence: HostRunContext has a hand-written Serialize and Deserialize (`context.rs:62,79`). `ViewAvailability<T>` has 4 states with 121 uses. chrono is a dependency of all 7 crates, and jiff of core, runtime and app.
 - How: one RunContext with a tagged `RunTarget`. Replace ViewAvailability with Option or Result once P2-06 removes "Unknown". Change Timestamp to `jiff::Timestamp` and remove chrono one crate at a time, checking with cargo-tree.
-- Depends on: P2-06, P1-05.
+- Depends on: P2-06.
 
 **P2-34 MCP: concurrent calls, a small session key, simpler checks, catalog freshness, one connect helper**, high, fix, S
 - Merges: MCP-02, MCP-03, MCP-04, MCP-05, RT-19.
@@ -424,7 +400,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: PRV-10, ARCH-11.
 - Evidence: only Anthropic Messages and OpenAI Responses adapters exist, and nothing in the repo calls `chat/completions`. OpenRouter is accepted only through Responses (`route_config.rs:207-224`). GOAL.md:28 asks for a provider set like jcode's.
 - How: add one `adapters/chat_completions.rs` (about 450-600 LOC) that reuses `shared.rs`, with a configurable base_url and key reference. Ship Ollama, LM Studio, OpenRouter, Groq, DeepSeek, Together and Gemini-OpenAI as config presets.
-- Depends on: P2-29, P2-28.
+- Depends on: P2-29.
 
 #### 2c. Tests
 
@@ -603,8 +579,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-14 Configurable idle setting (GOAL 11 gap)**, medium, fix, S
 - Merges: none (gap recorded in the RT-08 review).
 - Evidence: GOAL.md:40 asks for configurable idle shutdown, and the app has no setting.
-- How: an `idle_after` value in Settings, read by the derived dormancy rule from P1-04.
-- Depends on: P1-04.
+- How: an `idle_after` value in Settings. A seat is dormant when it has no running run and its `last_activity` is older than `idle_after`; `SeatView` already carries `execution` and `last_activity`.
+- Depends on: none.
 
 ### Phase 4: release hardening
 
@@ -709,7 +685,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] Hull chat delegates, shows delegation rows and answers questions inline (P2-05, P3-03).
 - [ ] Inbox answer routes back. Away mode answers, logs its reasoning and shows the briefing.
 - [ ] A routine wakes a dormant seat, and the result lands in the inbox or briefing (P2-11).
-- [ ] Per-seat and per-mission cost and cache hit rate are visible for the default models (P2-21, P2-28).
+- [ ] Per-seat and per-mission cost and cache hit rate are visible for the default models (P2-21).
 - [ ] Fallback works across at least two vendors plus one OpenAI-compatible route (P2-35).
 - [ ] `hull -p` pipe mode works headless (P2-31). Voice dictation works with the `voice` feature on (P2-32).
 - [ ] The manual pre-release `smoke.sh` passes against a real model (P4-03).
