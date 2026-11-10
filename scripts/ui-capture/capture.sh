@@ -64,19 +64,21 @@ APP_ENV_ARGS+=("$BIN")
 if [[ $HAS_APP_ARGS == 1 ]]; then
   APP_ENV_ARGS+=("${APP_ARGS[@]}")
 fi
-env "${APP_ENV_ARGS[@]}" </dev/null 2>"$OUT/app.log" &
-PID=$!
-trap 'kill "$PID" 2>/dev/null || true' EXIT
+# Run the app as a launchd job. Started from an agent's terminal tree it is sent SIGTERM at launch
+# (exit 143, empty app.log); a launchd job is outside that tree. Removing the job kills it.
+LABEL="hull.capture.$$"
+trap 'launchctl remove "$LABEL" 2>/dev/null || true' EXIT
+launchctl submit -l "$LABEL" -o "$OUT/app.out" -e "$OUT/app.log" -- /usr/bin/env "${APP_ENV_ARGS[@]}"
+job_state() { launchctl list | awk -v label="$LABEL" '$3 == label { print $1, $2 }'; }
 for _ in $(seq $((${HULL_CAPTURE_TIMEOUT:-300} * 5))); do
-  kill -0 "$PID" 2>/dev/null || break
+  [[ $(job_state) == "- "* ]] && break
   sleep 0.2
 done
-if kill -0 "$PID" 2>/dev/null; then
+read -r PID STATUS <<<"$(job_state)"
+if [[ $PID != - ]]; then
   echo "app still running: is hull-app built with --features offscreen-capture?" >&2
   exit 6
 fi
-STATUS=0
-wait "$PID" || STATUS=$?
 if [[ $STATUS -ne 0 ]]; then
   tail -n 5 "$OUT/app.log" >&2
 fi
