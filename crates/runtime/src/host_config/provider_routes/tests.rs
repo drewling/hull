@@ -658,3 +658,40 @@ fn oauth_auth_kind_cannot_be_used_with_the_other_provider() {
         Err(HostProviderConfigError::Invalid)
     ));
 }
+
+#[test]
+fn chat_completions_route_takes_endpoint_and_key_variable_from_a_preset() {
+    let directory = tempfile::tempdir().unwrap();
+    let write = |routes: &str| {
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            format!(r#"{{"default_route":"local","routes":[{routes}]}}"#),
+        )
+        .unwrap();
+    };
+    write(
+        r#"{"id":"local","provider_id":"ollama","provider":"chat_completions","preset":"ollama","model":"llama3.2:latest"},
+           {"id":"fast","provider_id":"groq","provider":"chat_completions","preset":"groq","model":"llama-3.3-70b-versatile"},
+           {"id":"mine","provider_id":"vllm","provider":"chat_completions","endpoint":"https://llm.example.com/v1","api_key_env":"MY_LLM_KEY","model":"org/model"}"#,
+    );
+
+    let routes = load_host_provider_routes(directory.path()).unwrap();
+    assert_eq!(routes.routes.len(), 3);
+    assert_eq!(routes.routes[0].endpoint(), "http://localhost:11434/v1");
+    assert!(routes.routes[0].credential.is_none());
+    assert_eq!(
+        routes.routes[1].endpoint(),
+        "https://api.groq.com/openai/v1"
+    );
+    assert!(routes.routes[1].credential.is_some());
+    assert_eq!(routes.route_summaries[0].provider_name, "OpenAI-compatible");
+
+    write(
+        r#"{"id":"local","provider_id":"x","provider":"chat_completions","preset":"nonesuch","model":"m"}"#,
+    );
+    assert!(load_host_provider_routes(directory.path()).is_err());
+    write(
+        r#"{"id":"local","provider_id":"x","provider":"openai","endpoint":"https://api.openai.com/v1","api_key_env":"OPENAI_API_KEY","model":"m"}"#,
+    );
+    assert!(load_host_provider_routes(directory.path()).is_err());
+}
