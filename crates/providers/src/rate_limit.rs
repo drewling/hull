@@ -1,4 +1,4 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use chrono::DateTime;
 use reqwest::header::HeaderMap;
@@ -164,18 +164,15 @@ fn parse_openai_reset(value: &str, now: SystemTime) -> Option<u64> {
     }
     let seconds = millis.div_ceil(1_000);
     let duration = Duration::from_secs(u64::try_from(seconds).ok()?);
-    unix_seconds(now.checked_add(duration)?)
+    now.checked_add(duration)?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_secs())
 }
 
 fn parse_anthropic_reset(value: &str, _now: SystemTime) -> Option<u64> {
     let timestamp = DateTime::parse_from_rfc3339(value).ok()?.timestamp();
     u64::try_from(timestamp).ok()
-}
-
-fn unix_seconds(time: SystemTime) -> Option<u64> {
-    time.duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|duration| duration.as_secs())
 }
 
 #[cfg(test)]
