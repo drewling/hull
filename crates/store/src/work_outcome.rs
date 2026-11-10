@@ -202,7 +202,7 @@ fn persist_declaration(
     if changed != 1 {
         return Err(StoreError::QueueItemNotActive);
     }
-    let outcome_cursor = append_event(
+    append_event(
         transaction,
         scope,
         AggregateId::Task(declaration.task),
@@ -232,10 +232,7 @@ fn persist_declaration(
         },
     )?;
     let receipt = CommitReceipt {
-        first_cursor: Some(outcome_cursor),
         last_cursor: Some(close_cursor),
-        task: Some(declaration.task),
-        queue_item: Some(declaration.item),
     };
     Ok(receipt)
 }

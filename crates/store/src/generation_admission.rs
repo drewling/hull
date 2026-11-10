@@ -211,10 +211,7 @@ impl Store {
             )?;
         }
         let receipt = CommitReceipt {
-            first_cursor: Some(cursor),
             last_cursor: Some(last_cursor),
-            task: Some(task),
-            queue_item: None,
         };
         transaction.commit()?;
         Ok(GenerateAdmission {

@@ -222,7 +222,7 @@ fn provision_lead(
             params![project.to_string(), new_seat.to_string()],
         )?;
         let scope = project_scope(project)?;
-        let seat_cursor = append_event(
+        append_event(
             &transaction,
             &scope,
             AggregateId::Seat(new_seat),
@@ -249,10 +249,7 @@ fn provision_lead(
             DomainEvent::ProjectLeadDesignated { seat: new_seat },
         )?;
         let receipt = CommitReceipt {
-            first_cursor: Some(seat_cursor),
             last_cursor: Some(project_cursor),
-            task: None,
-            queue_item: None,
         };
         transaction.commit()?;
         Ok(ProjectLeadProvision {
