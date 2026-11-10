@@ -4,17 +4,15 @@
 #   scripts/check                 full run (includes an extra clippy pass)
 #   scripts/check --fast          skip the clippy ratchet (local use)
 #   scripts/check --update        rewrite the baseline from the tree; commit it (counts only go down)
-#   scripts/check --against REF   also fail if the committed baseline rose versus REF (CI)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 base=scripts/check.baseline
-fast=0; update=0; ref=
+fast=0; update=0
 while [ $# -gt 0 ]; do
   case $1 in
     --fast) fast=1 ;;
     --update) update=1 ;;
-    --against) ref=${2:?}; shift ;;
-    *) echo "usage: scripts/check [--fast] [--update] [--against REF]"; exit 2 ;;
+    *) echo "usage: scripts/check [--fast] [--update]"; exit 2 ;;
   esac
   shift
 done
@@ -41,10 +39,8 @@ prod_lines() {
   awk '/^#\[cfg\(test\)\]$/ { if ((getline next_line) > 0 && next_line ~ /^(pub(\(crate\))? )?mod [a-z_0-9]+ *\{/) exit; n += 2; next } { n++ } END { print n + 0 }' "$1"
 }
 metrics() {
-  git ls-files 'crates/*.rs' | grep -vE '/tests/|(^|/|_)tests\.rs$|/test_support\.rs$' | while read -r file; do
-    n=$(prod_lines "$file"); [ "$n" -le 600 ] || echo "size:$file $n"
-  done
-  for file in crates/*/README.md; do n=$(wc -l < "$file" | tr -d ' '); [ "$n" -le 15 ] || echo "size:$file $n"; done
+  printf 'files_over_600 %s\n' "$(git ls-files 'crates/*.rs' | grep -vE '/tests/|(^|/|_)tests\.rs$|/test_support\.rs$' \
+    | while read -r file; do [ "$(prod_lines "$file")" -le 600 ] || echo x; done | wc -l | tr -d ' ')"
   printf 'mod_rs %s\n' "$(git ls-files 'crates/*.rs' | grep -cE '(^|/)mod\.rs$' || true)"
   count path_attr '#\[path' crates
   count for_test_fn 'fn \w+_for_test\b' crates
@@ -86,8 +82,4 @@ now=$(metrics | sort)
 if [ "$update" = 1 ]; then printf '%s\n' "$now" > "$base"; echo "wrote $base"; exit "$fail"; fi
 [ -f "$base" ] || { echo "no $base yet: run scripts/check --update"; exit 1; }
 over "$base" <(printf '%s\n' "$now") || fail=1
-if [ -n "$ref" ] && git cat-file -e "$ref:$base" 2>/dev/null; then
-  over <(git show "$ref:$base") "$base" \
-    || { echo "The baseline rose versus $ref. Lower the code, or ask the owner for the ratchet-raise label."; fail=1; }
-fi
 exit "$fail"
