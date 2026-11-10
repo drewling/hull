@@ -168,7 +168,6 @@ fn rewrite_decision(
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {
-            count: 0,
             items: Vec::new(),
             summary: String::new(),
         },
@@ -180,14 +179,12 @@ fn rewrite_decision(
                 response: DecisionResponseKind::Choose,
                 label: "reversible option".into(),
                 constraints: Vec::new(),
-                action: None,
             },
             DecisionOption {
                 id: DecisionOptionId::new(),
                 response: DecisionResponseKind::Choose,
                 label: "irreversible option".into(),
                 constraints: Vec::new(),
-                action: None,
             },
         ],
         evidence: Vec::new(),

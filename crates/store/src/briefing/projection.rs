@@ -260,12 +260,6 @@ fn answer_detail(
         hull_core::DecisionResponsePayload::Choose {
             value: hull_core::DecisionValue::Text(value),
         } => Some(value.clone()),
-        hull_core::DecisionResponsePayload::Choose {
-            value: hull_core::DecisionValue::Count(value),
-        } => Some(value.to_string()),
-        hull_core::DecisionResponsePayload::Choose {
-            value: hull_core::DecisionValue::Scope(value),
-        } => Some(format!("{value:?}")),
         hull_core::DecisionResponsePayload::ResolveBlock { answer } => Some(answer.clone()),
         hull_core::DecisionResponsePayload::Reject { reason } => reason.clone(),
         hull_core::DecisionResponsePayload::Approve => Some("Approved".to_owned()),
