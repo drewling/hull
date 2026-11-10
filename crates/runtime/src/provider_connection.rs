@@ -253,7 +253,7 @@ impl Runtime {
     ) -> Result<ProviderConnectOutcome, ProviderConnectionError> {
         let profile = find_profile(data_dir, &route_id)?;
         auth::login(data_dir, profile.provider, &profile.route_id, false).await?;
-        let selected = select_route(data_dir, &route_id, profile.provider);
+        let selected = select_route(data_dir, &route_id);
         let refreshed = self.refresh_host_provider_routes(data_dir);
         Ok(match (selected, refreshed) {
             (Err(ProviderConnectionError::ProfileUnavailable), Ok(settings)) => {
@@ -297,8 +297,7 @@ impl Runtime {
             import_claude_code,
         )
         .await?;
-        let selected =
-            !first_sign_in || select_route(data_dir, &route_id, profile.provider).is_ok();
+        let selected = !first_sign_in || select_route(data_dir, &route_id).is_ok();
         if !selected || self.refresh_host_provider_routes(data_dir).is_err() {
             return Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
                 route_id,
@@ -437,14 +436,7 @@ fn provider_name(provider: AuthProvider) -> &'static str {
     }
 }
 
-fn select_route(
-    data_dir: &Path,
-    route_id: &RouteId,
-    expected_provider: AuthProvider,
-) -> Result<(), ProviderConnectionError> {
-    if find_profile(data_dir, route_id)?.provider != expected_provider {
-        return Err(ProviderConnectionError::ProfileUnavailable);
-    }
+fn select_route(data_dir: &Path, route_id: &RouteId) -> Result<(), ProviderConnectionError> {
     set_default_route(data_dir, route_id).map_err(ProviderConnectionError::Configuration)
 }
 
@@ -456,7 +448,7 @@ fn select_connected_route(
     if auth::route_credential_reference(data_dir, profile.provider, &profile.route_id)?.is_none() {
         return Err(ProviderConnectionError::ProfileUnavailable);
     }
-    select_route(data_dir, route_id, profile.provider)
+    select_route(data_dir, route_id)
 }
 
 #[cfg(test)]
@@ -470,7 +462,7 @@ mod tests {
         assert!(!host_provider_routes_path(directory.path()).exists());
 
         let anthropic = RouteId::from("anthropic_subscription_oauth");
-        select_route(directory.path(), &anthropic, AuthProvider::Anthropic).unwrap();
+        select_route(directory.path(), &anthropic).unwrap();
 
         let routes = load_host_provider_routes(directory.path()).unwrap();
         assert_eq!(routes.default_route, Some(anthropic));
@@ -487,7 +479,7 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
 
         let anthropic = RouteId::from("anthropic_subscription_oauth");
-        select_route(directory.path(), &anthropic, AuthProvider::Anthropic).unwrap();
+        select_route(directory.path(), &anthropic).unwrap();
 
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["default_route"], "anthropic_subscription_oauth");

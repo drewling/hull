@@ -285,6 +285,23 @@ fn auth_metadata_keeps_opaque_refs_per_route_profile() {
 }
 
 #[test]
+fn metadata_written_with_a_revision_still_keeps_its_sign_in() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("provider-auth.json"),
+        r#"{"version":1,"revision":7,"profiles":{"route-a":{"provider":"openai","credential_ref":"kept"}}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        route_credential_reference(directory.path(), AuthProvider::OpenAi, "route-a")
+            .unwrap()
+            .unwrap()
+            .as_str(),
+        "kept"
+    );
+}
+
+#[test]
 fn missing_metadata_is_empty_and_unknown_versions_are_rejected() {
     let directory = tempfile::tempdir().unwrap();
     assert!(read_metadata(directory.path()).unwrap().profiles.is_empty());

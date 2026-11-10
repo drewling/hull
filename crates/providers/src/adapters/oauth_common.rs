@@ -11,9 +11,6 @@ use thiserror::Error;
 /// A redacted sign-in failure. Diagnostics stay in the source chain, never in the message.
 #[derive(Clone, Error)]
 pub enum OAuthError {
-    /// The Keychain reported that its secure storage could not be accessed.
-    #[error("sign-in failed")]
-    KeychainDenied,
     /// A keychain access failure with its original diagnostic retained as a source.
     #[error("sign-in failed")]
     KeychainDeniedCause(#[source] Arc<dyn StdError + Send + Sync>),
@@ -41,7 +38,7 @@ impl OAuthError {
     /// Whether the failure came from the Keychain's explicit no-storage-access category.
     #[must_use]
     pub const fn is_keychain_denied(&self) -> bool {
-        matches!(self, Self::KeychainDenied | Self::KeychainDeniedCause(_))
+        matches!(self, Self::KeychainDeniedCause(_))
     }
 
     /// Whether the user explicitly declined OAuth consent.
