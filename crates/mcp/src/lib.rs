@@ -184,11 +184,6 @@ fn os_bytes(value: &OsStr) -> Vec<u8> {
     value.encode_wide().flat_map(u16::to_le_bytes).collect()
 }
 
-#[cfg(not(any(unix, windows)))]
-fn os_bytes(value: &OsStr) -> Vec<u8> {
-    value.to_string_lossy().as_bytes().to_vec()
-}
-
 /// A child MCP server process configuration. Its environment values are not
 /// included in diagnostics and should contain only explicitly scoped values.
 pub struct StdioServer {
@@ -523,7 +518,25 @@ impl McpSession {
         if tokio::time::Instant::now() >= deadline {
             return Err(McpError::DeadlineBeforeDispatch.into());
         }
-        let arguments = self.validate_call(call).await?;
+        {
+            let catalog = self.catalog.read().await;
+            if catalog.revision.as_ref() != Some(&call.catalog_revision) {
+                return Err(McpError::StaleCatalog.into());
+            }
+            let schema_hash = catalog
+                .tools
+                .get(call.call.name())
+                .ok_or_else(|| McpError::UnknownTool(call.call.name().to_owned()))?;
+            if schema_hash != &call.schema_hash {
+                return Err(McpError::StaleCatalog.into());
+            }
+        }
+        let arguments = call
+            .call
+            .arguments()
+            .as_object()
+            .cloned()
+            .ok_or(McpError::InvalidArguments)?;
         if cancellation.is_cancelled() {
             return Err(McpError::CancelledBeforeDispatch.into());
         }
@@ -538,7 +551,6 @@ impl McpSession {
         let effect_id = call.effect_id;
         self.check_after_broker(effect_id, cancellation, deadline)?;
         let _dispatch_guard = on_dispatch();
-        let call_id = call.call.id();
         let request =
             CallToolRequestParams::new(call.call.name().to_owned()).with_arguments(arguments);
         let response = tokio::select! {
@@ -583,7 +595,7 @@ impl McpSession {
                     .collect(),
             }
         };
-        Ok(ToolResult::new(call_id, Some(effect_id), outcome))
+        Ok(ToolResult::new(call.call.id(), Some(effect_id), outcome))
     }
 
     fn check_after_broker(
@@ -609,28 +621,6 @@ impl McpSession {
             });
         }
         Ok(())
-    }
-
-    async fn validate_call(
-        &self,
-        call: &McpCall,
-    ) -> Result<serde_json::Map<String, serde_json::Value>, McpError> {
-        {
-            let catalog = self.catalog.read().await;
-            if catalog.revision.as_ref() != Some(&call.catalog_revision) {
-                return Err(McpError::StaleCatalog);
-            }
-            match catalog.tools.get(call.call.name()) {
-                Some(hash) if hash == &call.schema_hash => {}
-                Some(_) => return Err(McpError::StaleCatalog),
-                None => return Err(McpError::UnknownTool(call.call.name().to_owned())),
-            }
-        }
-        call.call
-            .arguments()
-            .as_object()
-            .cloned()
-            .ok_or(McpError::InvalidArguments)
     }
 
     /// Close the transport and owned child process. The session cannot be reused.

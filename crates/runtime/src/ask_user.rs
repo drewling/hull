@@ -411,33 +411,33 @@ fn build_decision_request(
 }
 
 fn store_error(error: &StoreError) -> ToolOutcome {
-    if error.is_kind(&StoreError::StaleFence)
-        || error.is_kind(&StoreError::WrongOwner)
-        || error.is_kind(&StoreError::InvalidTransition)
-        || error.is_kind(&StoreError::DecisionNotAuthorized)
+    use StoreError::{
+        CommandPayloadConflict, DecisionAlreadyExists, DecisionNotAuthorized, InvalidDecision,
+        InvalidDecisionState, InvalidTransition, StaleFence, WrongOwner,
+    };
+    let (code, message) = if error.is_kind(&StaleFence)
+        || error.is_kind(&WrongOwner)
+        || error.is_kind(&InvalidTransition)
+        || error.is_kind(&DecisionNotAuthorized)
     {
-        return tool_error(
+        (
             "not_authorized",
             "This seat is no longer authorized to ask the user for this run.",
-        );
-    }
-    if error.is_kind(&StoreError::CommandPayloadConflict)
-        || error.is_kind(&StoreError::DecisionAlreadyExists)
-    {
-        return tool_error(
+        )
+    } else if error.is_kind(&CommandPayloadConflict) || error.is_kind(&DecisionAlreadyExists) {
+        (
             "request_conflict",
             "This tool call conflicts with an existing Inbox request.",
-        );
-    }
-    if error.is_kind(&StoreError::InvalidDecision)
-        || error.is_kind(&StoreError::InvalidDecisionState)
-    {
-        return tool_error(
+        )
+    } else if error.is_kind(&InvalidDecision) || error.is_kind(&InvalidDecisionState) {
+        (
             "invalid_question",
             "The Inbox question is not valid for this project.",
-        );
-    }
-    unknown_outcome()
+        )
+    } else {
+        return unknown_outcome();
+    };
+    tool_error(code, message)
 }
 
 fn unknown_outcome() -> ToolOutcome {

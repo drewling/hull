@@ -14,8 +14,6 @@ use hull_mcp::{
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-static PROTOCOL_FIXTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/server.py")
 }
@@ -100,7 +98,6 @@ async fn wait_for_file(path: &Path) {
 #[cfg_attr(not(has_python3), ignore = "requires python3 on PATH")]
 #[tokio::test]
 async fn stdio_connects_and_invokes_one_tool() {
-    let _fixture_lock = PROTOCOL_FIXTURE_LOCK.lock().await;
     let root = temp_root();
     let project = ProjectId::new();
     let call_log = root.join("calls.jsonl");
