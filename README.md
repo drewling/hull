@@ -141,7 +141,7 @@ Other folders include [`missions`](missions/), with mission and slice specs and 
 
 ### Workflow
 
-Take the next step from a slice's `PROGRESS.md` and use `cargo check -p <crate>` while working. For the reviewed, staging-first PR and promotion workflow, see [AGENTS.md](AGENTS.md#how-work-flows).
+Take the next step from a slice's `PROGRESS.md` and use `cargo check -p <crate>` while working. For the PR workflow, see [AGENTS.md](AGENTS.md#pull-requests).
 
 ## Docs
 
