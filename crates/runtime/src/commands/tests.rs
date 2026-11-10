@@ -36,8 +36,7 @@ fn builtins_then_custom_commands_then_skills_resolve_name_collisions() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     let user = temp.path().join("user");
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../missions/hull-v2/slices/01-skills-and-commands/fixtures");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/skills");
     let project_fixture = fixture.join("project");
     let user_fixture = fixture.join("user");
     write(
@@ -376,8 +375,7 @@ fn placeholder_expansion_is_single_pass_and_handles_multi_digit_positions() {
 
 #[test]
 fn skill_shortcut_loads_its_body_from_the_shared_skill_registry() {
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../missions/hull-v2/slices/01-skills-and-commands/fixtures");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/skills");
     let project = fixtures.join("project");
     let user = fixtures.join("user");
     let skills = SkillRegistry::discover(Some(&project), Some(&user));
