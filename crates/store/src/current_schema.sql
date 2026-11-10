@@ -259,7 +259,6 @@ CREATE TABLE transcripts(
     run_id TEXT NOT NULL REFERENCES runs(id),
     sequence INTEGER NOT NULL CHECK(sequence >= 0),
     attempt_id TEXT NOT NULL,
-    seat_id TEXT NOT NULL REFERENCES seats(id),
     created_at TEXT NOT NULL,
     message_json TEXT NOT NULL,
     UNIQUE(run_id,sequence)
@@ -399,7 +398,6 @@ CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_
 CREATE INDEX effects_by_run_state ON effects(run_id,state);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
 CREATE INDEX events_by_aggregate ON events(aggregate_kind,aggregate_id,cursor);
-CREATE INDEX transcripts_by_seat ON transcripts(seat_id,id);
 CREATE UNIQUE INDEX one_pending_queue_item_per_task ON queue_items(task_id) WHERE state='pending';
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
 CREATE INDEX project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);

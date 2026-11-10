@@ -49,13 +49,12 @@ impl Store {
             let sequence_u64 = u64::try_from(sequence)
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
             transaction.execute(
-                "INSERT INTO transcripts(run_id,sequence,attempt_id,seat_id,created_at,message_json)
-                 VALUES(?1,?2,?3,?4,?5,?6)",
+                "INSERT INTO transcripts(run_id,sequence,attempt_id,created_at,message_json)
+                 VALUES(?1,?2,?3,?4,?5)",
                 params![
                     run.to_string(),
                     sequence,
                     attempt.to_string(),
-                    context.owner.to_string(),
                     crate::seat_view::timestamp_text(Timestamp::now()),
                     serde_json::to_string(&message)?,
                 ],
