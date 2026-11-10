@@ -4,7 +4,7 @@ Primary action: Send in the composer (Enter; Shift-Enter adds a line). No take-c
 ## Layout
 ```text
 Task title (seat name if no task)      [status chip] [...]
-Role · project · model · cost  (unknown values left out)
+Role · project · model · cost · cache hit  (unknown values left out; cost reads "Tokens only" when the model has no price)
 ---------------------------------------------------------
 Plan  2 of 4  current step           (collapsed, hidden if no plan)
    chat column, 720 max, centred

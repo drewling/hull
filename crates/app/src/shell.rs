@@ -45,8 +45,8 @@ use crate::{
 use crate::hull_conversation::HullConversationView;
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{
-    NEEDS_YOU_PREVIEW_COUNT, ProjectCostCoverage, ProjectCostSummary, ProjectHomeModel,
-    ProjectHomeRow, ProjectHomeSection,
+    NEEDS_YOU_PREVIEW_COUNT, ProjectCostSummary, ProjectHomeModel, ProjectHomeRow,
+    ProjectHomeSection,
 };
 
 pub(super) const PROJECT_PAGE_SIZE: usize = if cfg!(test) { 2 } else { 500 };

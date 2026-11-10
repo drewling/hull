@@ -4,6 +4,7 @@ use super::{
     CliError, CommandId, Path, ProjectId, ROSTER_LIMIT, RunId, Runtime, SeatId, ShutdownMode,
     json_error, parse_id, send, transcript,
 };
+use hull_core::UsageTotals;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -133,7 +134,7 @@ pub async fn run_pipe_prompt(
         "type": "turn.completed",
         "run": run,
         "usage": usage["tokens"],
-        "cost": usage["costs"],
+        "cost_microusd": usage["cost_microusd"],
         "provider_usage": provider_usage,
     }));
     Ok(json!({"run": run, "answer": answer, "usage": usage, "events": events}))
@@ -183,70 +184,32 @@ async fn pipe_seat_usage(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
-) -> Result<Value, CliError> {
+) -> Result<UsageTotals, CliError> {
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-    let row = snapshot
+    snapshot
         .seats
         .iter()
         .find(|row| row.seat == seat)
-        .ok_or_else(|| CliError("pipe seat is missing from the project roster".into()))?;
-    serde_json::to_value(&row.usage).map_err(json_error)
+        .map(|row| row.usage)
+        .ok_or_else(|| CliError("pipe seat is missing from the project roster".into()))
 }
 
-pub(super) fn usage_delta(before: &Value, after: &Value) -> Value {
-    let before_usage = &before["value"];
-    let after_usage = &after["value"];
-    if before["availability"] != "available" || after["availability"] != "available" {
-        return json!({
-            "status": null,
-            "token_coverage": null,
-            "tokens": null,
-            "cost_coverage": null,
-            "costs": [],
-        });
-    }
-    let before_tokens = &before_usage["tokens"];
-    let after_tokens = &after_usage["tokens"];
-    let token_fields = ["input", "output", "cache_read", "cache_write"];
-    let tokens = if after_tokens.is_object() {
-        let mut delta = serde_json::Map::new();
-        for field in token_fields {
-            if let (Some(value), Some(previous)) =
-                (after_tokens[field].as_u64(), before_tokens[field].as_u64())
-            {
-                delta.insert(field.into(), json!(value.saturating_sub(previous)));
-            }
-        }
-        Value::Object(delta)
-    } else {
-        Value::Null
-    };
-    let before_costs = before_usage["costs"].as_array();
-    let costs = after_usage["costs"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .map(|item| {
-                    let currency = item["currency"].clone();
-                    let previous = before_costs
-                        .and_then(|items| items.iter().find(|old| old["currency"] == currency))
-                        .and_then(|old| old["micros"].as_u64())
-                        .unwrap_or_default();
-                    json!({
-                        "currency": currency,
-                        "micros": item["micros"].as_u64().unwrap_or_default().saturating_sub(previous),
-                    })
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+/// What one pipe run added to the seat's totals. The cost is null unless every response in the
+/// run had a catalog price.
+pub(super) fn usage_delta(before: &UsageTotals, after: &UsageTotals) -> Value {
+    let responses = after.responses.saturating_sub(before.responses);
+    let priced = after
+        .priced_responses
+        .saturating_sub(before.priced_responses);
     json!({
-        "status": after_usage["status"],
-        "token_coverage": after_usage["token_coverage"],
-        "tokens": tokens,
-        "cost_coverage": after_usage["cost_coverage"],
-        "costs": costs,
+        "tokens": {
+            "input": after.input_tokens.saturating_sub(before.input_tokens),
+            "output": after.output_tokens.saturating_sub(before.output_tokens),
+            "cache_read": after.cache_read_tokens.saturating_sub(before.cache_read_tokens),
+            "cache_write": after.cache_write_tokens.saturating_sub(before.cache_write_tokens),
+        },
+        "cost_microusd": (responses > 0 && priced == responses)
+            .then(|| after.cost_microusd.saturating_sub(before.cost_microusd)),
     })
 }
 

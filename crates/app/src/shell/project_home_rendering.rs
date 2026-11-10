@@ -193,10 +193,10 @@ fn mission_usage_header(
         })
         .map(|model| &model.mission_usage);
     let (usage_content, show_retry) = match usage {
-        Some(ProjectHomeSection::Ready(usage)) => {
-            let summary = crate::project_home::mission_usage_summary(usage);
-            (summary.compact_line().into_any_element(), false)
-        }
+        Some(ProjectHomeSection::Ready(usage)) => (
+            crate::project_home::mission_usage_line(usage).into_any_element(),
+            false,
+        ),
         Some(ProjectHomeSection::Failed(_)) => ("Usage unavailable".into_any_element(), true),
         Some(ProjectHomeSection::Loading) | None => ("Loading usage…".into_any_element(), false),
     };
@@ -310,7 +310,7 @@ fn project_home_metadata(
             h_flex()
                 .gap(px(spacing::XXXS))
                 .child(Icon::new(IconName::ChartPie).size(px(ICON_SIZE)))
-                .child(project_cost_label_for(&model.cost, no_active_work)),
+                .child(project_cost_label_for(model.cost, no_active_work)),
         );
     }
     let notice = if root_recovery_visible {
@@ -906,35 +906,16 @@ pub(super) fn project_home_error_section(
     )
 }
 
-fn project_cost_label_for(cost: &ProjectCostSummary, no_active_work: bool) -> String {
-    if cost.coverage == ProjectCostCoverage::Unknown {
+fn project_cost_label_for(cost: Option<ProjectCostSummary>, no_active_work: bool) -> String {
+    let Some(cost) = cost else {
         return "Cost unknown".to_owned();
-    }
-    let totals = cost
-        .amounts
-        .iter()
-        .map(|amount| {
-            format!(
-                "{} {}.{:02}",
-                amount.currency.as_str(),
-                amount.micros / 1_000_000,
-                (amount.micros % 1_000_000) / 10_000
-            )
-        })
-        .collect::<Vec<_>>();
-    if totals.is_empty() {
-        return if cost.coverage == ProjectCostCoverage::Partial {
-            "Cost unknown".to_owned()
-        } else if no_active_work {
-            "No cost yet".to_owned()
-        } else {
-            "Cost $0.00".to_owned()
-        };
-    }
-    let prefix = if cost.coverage == ProjectCostCoverage::Partial {
-        "At least "
-    } else {
-        ""
     };
-    format!("{prefix}{}", totals.join(" · "))
+    crate::format::cost_label(cost.cost_microusd, cost.responses, cost.priced_responses)
+        .unwrap_or_else(|| {
+            if no_active_work {
+                "No cost yet".to_owned()
+            } else {
+                "Cost $0.00".to_owned()
+            }
+        })
 }

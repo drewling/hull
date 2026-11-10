@@ -5,11 +5,9 @@ use crate::{
     context_compaction::{
         CompactionLimits, CountRequest, SplitRequest, SummaryRequest, split_for_compaction,
     },
+    provider_usage::ResponseSource,
 };
-use hull_core::{
-    AttemptId, CommandId, Message, ProjectId, RunId, Scope, SeatId, TerminalReason, TokenUsage,
-    UsageRecord, UsageRoute, UsageStatus,
-};
+use hull_core::{AttemptId, CommandId, Message, ProjectId, RunId, Scope, SeatId};
 use hull_providers::{Provider, ProviderEffort, RouteId};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -81,13 +79,6 @@ impl Runtime {
             .map_err(|failure| failure.error)?;
         ensure_not_cancelled(&input.cancellation)?;
 
-        let usage = prepare_manual_compaction_usage(
-            input.project,
-            input.seat,
-            &prepared.target,
-            &prepared.route,
-            summary_usage,
-        );
         let covered_message_count = prepared.older.len();
         let covered_through = prepared
             .older
@@ -98,9 +89,18 @@ impl Runtime {
         self.persist_transcript(prepared.target.run, prepared.target.attempt, summary)
             .await?;
 
-        let usage_seat = input.seat;
-        self.store_call(move |store| store.record_usage(CommandId::new(), usage, usage_seat))
-            .await?;
+        self.record_response_usage(
+            ResponseSource {
+                run: prepared.target.run,
+                attempt: prepared.target.attempt,
+                seat: input.seat,
+                scope: Scope::of_project(input.project),
+                provider: prepared.route.provider.as_str(),
+                model: &prepared.target.model,
+            },
+            summary_usage,
+        )
+        .await;
         Ok(covered_message_count)
     }
 
@@ -191,37 +191,6 @@ impl Runtime {
         let (route, provider) = self.route_provider_snapshot(route_id)?;
         let adapter = provider.adapter.clone();
         Ok((route, adapter))
-    }
-}
-
-fn prepare_manual_compaction_usage(
-    project: ProjectId,
-    seat: SeatId,
-    target: &CompactionTarget,
-    route: &crate::Route,
-    tokens: Option<TokenUsage>,
-) -> UsageRecord {
-    UsageRecord {
-        report_key: format!("manual-compaction-{}", CommandId::new()),
-        run: target.run,
-        attempt: target.attempt,
-        scope: Scope::of_project(project),
-        seat,
-        route: UsageRoute {
-            provider: route.provider.as_str().to_owned(),
-            model: target.model.clone(),
-            price_catalog_revision: Some(crate::PRICE_CATALOG_REVISION.to_owned()),
-        },
-        tokens,
-        cost: tokens.and_then(|usage| {
-            crate::calculate_usage_cost(route.provider.as_str(), &route.model, usage)
-        }),
-        status: if tokens.is_some() {
-            UsageStatus::ProviderReported
-        } else {
-            UsageStatus::Unknown
-        },
-        terminal_reason: TerminalReason::Completed,
     }
 }
 

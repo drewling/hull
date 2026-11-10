@@ -86,11 +86,51 @@ where
     )
 }
 
+/// Dollars with at least cents and no trailing zeros below them: `$1.50`, `$0.0123`.
+pub(crate) fn usd(micros: u64) -> String {
+    let mut fraction = format!("{:06}", micros % 1_000_000);
+    while fraction.ends_with('0') && fraction.len() > 2 {
+        fraction.pop();
+    }
+    format!("${}.{fraction}", micros / 1_000_000)
+}
+
+/// `Cost $X`, `At least $X` when some responses had no catalog price, or `Tokens only` when
+/// none did. `None` before any response is recorded, so an unknown cost never reads as zero.
+pub(crate) fn cost_label(micros: u64, responses: u64, priced_responses: u64) -> Option<String> {
+    Some(match (responses, priced_responses) {
+        (0, _) => return None,
+        (_, 0) => "Tokens only".to_owned(),
+        (all, priced) if priced < all => format!("At least {}", usd(micros)),
+        _ => format!("Cost {}", usd(micros)),
+    })
+}
+
+/// Cost plus cache hit rate for one seat or mission.
+pub(crate) fn usage_label(usage: &hull_core::UsageTotals) -> Option<String> {
+    let cost = cost_label(usage.cost_microusd, usage.responses, usage.priced_responses)?;
+    Some(match usage.cache_hit_percent() {
+        Some(percent) => format!("{cost} · {percent}% cached"),
+        None => cost,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ellipsize, format_local_timestamp, relative_age};
+    use super::{cost_label, ellipsize, format_local_timestamp, relative_age};
     use chrono::{DateTime, FixedOffset};
     use hull_core::Timestamp;
+
+    #[test]
+    fn cost_label_never_reads_an_unknown_price_as_zero() {
+        assert_eq!(cost_label(0, 0, 0), None);
+        assert_eq!(cost_label(0, 2, 0).as_deref(), Some("Tokens only"));
+        assert_eq!(
+            cost_label(12_300, 2, 1).as_deref(),
+            Some("At least $0.0123")
+        );
+        assert_eq!(cost_label(1_500_000, 2, 2).as_deref(), Some("Cost $1.50"));
+    }
 
     #[test]
     fn ellipsize_keeps_short_text_and_caps_long_text_at_the_limit() {

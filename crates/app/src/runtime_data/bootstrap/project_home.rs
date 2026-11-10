@@ -80,7 +80,7 @@ impl RuntimeProjectData {
     pub async fn load_mission_usage(
         &self,
         mission: hull_core::MissionId,
-    ) -> Result<hull_core::SeatUsage, ProjectLoadError> {
+    ) -> Result<hull_core::UsageTotals, ProjectLoadError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
             ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
@@ -91,10 +91,15 @@ impl RuntimeProjectData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                runtime
-                    .mission_usage(project, mission)
+                let totals = runtime
+                    .usage_totals(project, hull_core::UsageBy::Mission)
                     .await
-                    .map_err(ProjectLoadError::from)
+                    .map_err(ProjectLoadError::from)?;
+                let subject = hull_core::UsageSubject::Mission(mission);
+                Ok(totals
+                    .into_iter()
+                    .find(|totals| totals.subject == subject)
+                    .unwrap_or(hull_core::UsageTotals::empty(subject)))
             })
             .await
             .map_err(super::map_join_error)?

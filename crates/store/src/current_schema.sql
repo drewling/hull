@@ -218,15 +218,23 @@ CREATE TABLE transcripts(
     message_json TEXT NOT NULL,
     UNIQUE(run_id,sequence)
 );
-CREATE TABLE usage_records(
-    run_id TEXT NOT NULL,
+-- GOAL 3, 14: one row per provider response, summed per seat and per mission.
+CREATE TABLE usage(
+    id INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(id),
     attempt INTEGER NOT NULL CHECK(attempt > 0),
-    report_key TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
-    PRIMARY KEY(run_id,attempt,report_key),
-    FOREIGN KEY(run_id) REFERENCES runs(id)
+    seat_id TEXT NOT NULL,
+    project_id TEXT REFERENCES projects(id),
+    mission_id TEXT,
+    model TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL CHECK(input_tokens >= 0),
+    output_tokens INTEGER NOT NULL CHECK(output_tokens >= 0),
+    cache_read_tokens INTEGER NOT NULL CHECK(cache_read_tokens >= 0),
+    cache_write_tokens INTEGER NOT NULL CHECK(cache_write_tokens >= 0),
+    cost_microusd INTEGER CHECK(cost_microusd IS NULL OR cost_microusd >= 0),
+    at TEXT NOT NULL
 );
+CREATE INDEX usage_by_project ON usage(project_id);
 CREATE TABLE user_behavior_cursors(
     project_id TEXT NOT NULL REFERENCES projects(id),
     model_id TEXT NOT NULL,

@@ -1,11 +1,10 @@
 use super::{
-    CommandId, CommitReceipt, ContentBlock, Message, MessageId, NativeSearchContext,
-    PRICE_CATALOG_REVISION, ProviderError, Role, RunState, Runtime, RuntimeError, SeatTurnLimit,
-    TerminalReason, ToolDispatchMode, ToolOutcome, ToolResult, UsageRecord, UsageRoute,
-    UsageStatus, calculate_usage_cost, context_compaction, generation_activation,
-    generation_finalization, generation_payload, hook_runtime, hooks, is_route_fallback_error,
-    loop_stop, merge_usage, prompt_context, turn_loop, usage_counts_overflow,
+    CommitReceipt, ContentBlock, Message, MessageId, NativeSearchContext, ProviderError, Role,
+    RunState, Runtime, RuntimeError, SeatTurnLimit, ToolDispatchMode, ToolOutcome, ToolResult,
+    context_compaction, generation_activation, generation_finalization, generation_payload,
+    hook_runtime, hooks, is_route_fallback_error, loop_stop, prompt_context, turn_loop,
 };
+use crate::provider_usage::ResponseSource;
 use std::sync::atomic::Ordering;
 
 mod context;
@@ -76,6 +75,14 @@ impl Runtime {
             let provider = provider.clone();
             let provider_name = provider.name.clone();
             let model_name = route.model.clone();
+            let usage_source = ResponseSource {
+                run,
+                attempt,
+                seat: owner,
+                scope,
+                provider: &provider_name,
+                model: &model_name,
+            };
 
             let project = scope.project();
             let mut pre_dispatch_error = pre_dispatch_error.take();
@@ -113,9 +120,6 @@ impl Runtime {
             };
             let mut turn_loop = turn_loop::TurnLoop::new(turn_limit);
             let mut final_text = String::new();
-            let mut tokens = None;
-            let mut usage_aggregation_overflowed = false;
-            let mut every_provider_turn_reported_usage = true;
             let mut provider_error = None;
             let mut context_window_retry_used = false;
             let mut context_window_retry_pending = false;
@@ -315,10 +319,9 @@ impl Runtime {
                                 Err(failure) => {
                                     let context_compaction::SummaryFailure { error, usage } =
                                         *failure;
-                                    every_provider_turn_reported_usage &= usage.is_some();
-                                    usage_aggregation_overflowed |=
-                                        usage_counts_overflow(tokens.as_ref(), usage.as_ref());
-                                    tokens = merge_usage(tokens, usage);
+                                    if usage.is_some() {
+                                        self.record_response_usage(usage_source, usage).await;
+                                    }
                                     let retry_original = matches!(
                                         &error,
                                         RuntimeError::ContextCompactionUnavailable
@@ -336,10 +339,7 @@ impl Runtime {
                                     break 'generation_turns;
                                 }
                             };
-                            every_provider_turn_reported_usage &= summary_usage.is_some();
-                            usage_aggregation_overflowed |=
-                                usage_counts_overflow(tokens.as_ref(), summary_usage.as_ref());
-                            tokens = merge_usage(tokens, summary_usage);
+                            self.record_response_usage(usage_source, summary_usage).await;
 
                             let covered_through = source_prefix
                                 .last()
@@ -431,13 +431,10 @@ impl Runtime {
                             owner,
                             call_kind,
                             completed_landing: completed_work_landing_turn,
+                            usage_source,
                         },
                         model_call::ProviderCallState {
                             final_text: &mut final_text,
-                            tokens: &mut tokens,
-                            usage_aggregation_overflowed: &mut usage_aggregation_overflowed,
-                            every_provider_turn_reported_usage:
-                                &mut every_provider_turn_reported_usage,
                             generation_activity_started: &mut generation_activity_started,
                             generation_tool_activity_started: &mut generation_tool_activity_started,
                             context_window_retry_used: &mut context_window_retry_used,
@@ -561,41 +558,7 @@ impl Runtime {
                 && !committed_turn
                 && (!generation_activity_started || max_tokens_text_fallback)
                 && provider_error.as_ref().is_some_and(is_route_fallback_error);
-            let mut fallback_usage_recorded = false;
             if may_fallback {
-                let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
-                    .then_some(tokens)
-                    .flatten()
-                    .and_then(|usage| calculate_usage_cost(&provider.name, &route.model, usage));
-                let usage = UsageRecord {
-                    report_key: format!("provider-attempt-{route_index}"),
-                    run,
-                    attempt,
-                    scope,
-                    seat: owner,
-                    route: UsageRoute {
-                        provider: provider.name.clone(),
-                        model: route.model.clone(),
-                        price_catalog_revision: Some(PRICE_CATALOG_REVISION.to_owned()),
-                    },
-                    tokens,
-                    cost,
-                    status: if tokens.is_some() {
-                        UsageStatus::ProviderReported
-                    } else {
-                        UsageStatus::Unknown
-                    },
-                    terminal_reason: TerminalReason::Failed,
-                };
-                match self
-                    .store_call(move |store| store.record_usage(CommandId::new(), usage, owner))
-                    .await
-                {
-                    Ok(_) => fallback_usage_recorded = true,
-                    Err(error) => {
-                        finalization_error.get_or_insert(error);
-                    }
-                }
                 if finalization_error.is_none() && !cancellation.is_cancelled() {
                     let (next_route, _) = &candidate_routes[route_index + 1];
                     let (route_id, model) =
@@ -645,49 +608,6 @@ impl Runtime {
             {
                 completed = false;
                 finalization_error = Some(error);
-            }
-
-            let terminal_reason = if was_cancelled {
-                TerminalReason::Cancelled
-            } else if predispatch_failure {
-                TerminalReason::Interrupted
-            } else if completed {
-                TerminalReason::Completed
-            } else {
-                TerminalReason::Failed
-            };
-            if !fallback_usage_recorded {
-                let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
-                    .then_some(tokens)
-                    .flatten()
-                    .and_then(|usage| calculate_usage_cost(&provider_name, &model_name, usage));
-                let usage = UsageRecord {
-                    report_key: "provider-final".to_owned(),
-                    run,
-                    attempt,
-                    scope,
-                    seat: owner,
-                    route: UsageRoute {
-                        provider: provider_name,
-                        model: model_name,
-                        price_catalog_revision: Some(PRICE_CATALOG_REVISION.to_owned()),
-                    },
-                    tokens,
-                    cost,
-                    status: if tokens.is_some() {
-                        UsageStatus::ProviderReported
-                    } else {
-                        UsageStatus::Unknown
-                    },
-                    terminal_reason,
-                };
-                if let Err(error) = self
-                    .store_call(move |store| store.record_usage(CommandId::new(), usage, owner))
-                    .await
-                {
-                    completed = false;
-                    finalization_error.get_or_insert(error);
-                }
             }
 
             if completed

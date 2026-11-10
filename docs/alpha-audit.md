@@ -155,7 +155,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P1-02 Delete public APIs and enum variants nothing uses (remainder)**, medium, delete, S
 - Evidence: four Store fns lost their only runtime producer and are exercised by tests only: `accept_work`, `attach_work_evidence`, `set_obligation_blocked`, `cancel_decision` (`scripts/dead-pub` lists them). `generate` still takes a `route_plan` and `generation_setup` still validates and walks it, but nothing builds a multi-route plan since `RuntimeCommand::GenerateRoutes` was deleted, so provider route fallback has no caller and no test.
-- How: delete the four Store fns with their tests in the units that own work tasks (P2-08) and decisions (P2-09), and delete the `route_plan` path or give it a producer when P2-21 decides seat model selection. Replace the remaining `RuntimeCommand` enum with direct typed methods.
+- How: delete the four Store fns with their tests in the units that own work tasks (P2-08) and decisions (P2-09), and delete the `route_plan` path or give it a producer when seat model selection is decided. Replace the remaining `RuntimeCommand` enum with direct typed methods.
 - Depends on: none.
 
 **P1-03 Remove the remaining legacy shims**, medium, delete, S
@@ -280,12 +280,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: `lib.rs:163-410` has 106 variants with slice jargon ("W2a work intent", "owner fence is stale"). The runtime matches individual variants (`ask_user.rs:414`, `team_composition/reads.rs:185,304`).
 - How: shrink the enum alongside each table-group deletion, update the runtime matchers in the same PR, and finish at NotFound, Conflict, Invalid, Busy, AlreadyRunning, SchemaMismatch, SqliteTooOld, Sqlite, Io, Serde, Poisoned and Caused. Add a CI count of 15 or fewer.
 - Depends on: P2-04.
-
-**P2-21 Usage: one row per response, and wire per-seat cost**, high, fix, M
-- Merges: STORE-17, STORE-M3.
-- Evidence: `usage_records` uses report_key and revision with cursor paging (`usage.rs`, `usage_read.rs`, `mission_usage.rs`, 315 LOC). `mission_usage.rs` filters by `json_extract(payload_json)` and sums JSON in Rust. `seat_usage_page` is the only per-seat read and nothing calls it in production. The app has no cache hit rate or seat cost (GOAL 3 and 14).
-- How: `usage(run_id, attempt, seat_id, mission_id, model, input, output, cache_read, cache_write, cost_usd, at)`, written once per provider response. Add `usage_totals(project, Seat|Mission)` as SQL `SUM ... GROUP BY`, wire it through the Runtime into the seat view and roster, and show "tokens only" when the price is unknown.
-- Depends on: none.
 
 #### 2b. Harness engine
 
@@ -580,7 +574,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] Hull chat delegates, shows delegation rows and answers questions inline (P2-05, P3-03).
 - [ ] Inbox answer routes back. Away mode answers, logs its reasoning and shows the briefing.
 - [ ] A routine wakes a dormant seat, and the result lands in the inbox or briefing (P2-11).
-- [ ] Per-seat and per-mission cost and cache hit rate are visible for the default models (P2-21).
+- [x] Per-seat and per-mission cost and cache hit rate are visible for the default models.
 - [ ] `hull -p` pipe mode works headless. Voice dictation works with the `voice` feature on.
 - [ ] The manual pre-release `smoke.sh` passes against a real model (P4-03).
 

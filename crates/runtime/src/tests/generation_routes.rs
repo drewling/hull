@@ -60,11 +60,6 @@ async fn provider_failure_is_persisted_without_a_transcript() {
             ..
         } if event_run == run
     )));
-    assert!(events.events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::UsageRecorded { ref usage, .. }
-            if usage.run == run && usage.status == UsageStatus::Unknown
-    )));
     let record = runtime.run_record(project, run).await.unwrap().unwrap();
     assert_eq!(
         record.error.as_deref(),
@@ -125,15 +120,27 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
             ..
         } if event_run == run
     )));
-    assert!(events.events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::UsageRecorded { ref usage, .. }
-            if usage.run == run
-                && usage.status == UsageStatus::ProviderReported
-                && usage.tokens.is_some_and(|tokens| {
-                    tokens.input == 7 && tokens.output == 3
-                })
-    )));
+    let usage = runtime
+        .usage_totals(project, hull_core::UsageBy::Seat)
+        .await
+        .unwrap();
+    assert!(
+        usage
+            .iter()
+            .any(|totals| totals.input_tokens == 7 && totals.output_tokens == 3)
+    );
+    let view = runtime.seat_view_snapshot(project, 10).await.unwrap();
+    let seat_usage = view
+        .seats
+        .iter()
+        .find(|view| view.seat == seat)
+        .unwrap()
+        .usage;
+    assert_eq!(
+        (seat_usage.responses, seat_usage.priced_responses),
+        (1, 0),
+        "an unpriced route reaches the seat view as tokens only"
+    );
     assert!(!events.events.iter().any(|event| matches!(
         event.event,
         hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run

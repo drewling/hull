@@ -46,17 +46,16 @@ pub use seat_model::{
     SeatModelSelectionOutcome, SeatModelTarget,
 };
 pub use seat_view::{
-    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatUsage,
-    SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, UsageCoverage,
-    ViewAvailability,
+    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatView,
+    SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, ViewAvailability,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{
     MAX_TODO_PLAN_SERIALIZED_BYTES, TodoItem, TodoPlan, TodoPlanContent, TodoPlanError, TodoStatus,
 };
 pub use usage::{
-    CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, TerminalReason, TokenUsage,
-    UsageRecord, UsageRoute, UsageStatus,
+    CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, ResponseUsage, TokenUsage,
+    UsageBy, UsageSubject, UsageTotals,
 };
 pub use user_model::{
     BeliefUncertainty, ConditionalBelief, ConditionalBeliefInput, EvidenceCursor, EvidenceEpisode,

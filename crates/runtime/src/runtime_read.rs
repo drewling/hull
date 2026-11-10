@@ -27,17 +27,17 @@ pub enum ReviewLinkUnavailableReason {
 }
 
 impl Runtime {
-    /// Reads recorded mission usage, including work in its slices.
+    /// Sums the project's recorded usage per seat or per mission.
     ///
     /// # Errors
-    /// Returns an error if the mission is absent or the Store cannot read its usage.
-    pub async fn mission_usage(
+    /// Returns an error if the Store cannot read usage.
+    pub async fn usage_totals(
         &self,
         project: ProjectId,
-        mission: hull_core::MissionId,
-    ) -> Result<hull_core::SeatUsage, RuntimeError> {
+        by: hull_core::UsageBy,
+    ) -> Result<Vec<hull_core::UsageTotals>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.mission_usage(project, mission))
+        self.store_call(move |store| store.usage_totals(project, by))
             .await
     }
     /// Reads one run by its exact ID without loading project history.

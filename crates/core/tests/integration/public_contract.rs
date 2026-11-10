@@ -1,8 +1,6 @@
 use hull_core::{
-    ContentBlock, ContentHash, CostAmount, CurrencyCode, DomainEvent, EventCursor, Message,
-    MessageId, ProjectId, ProjectRelativePath, ProviderCallId, Role, RunId, Scope, SeatId,
-    TerminalReason, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord,
-    UsageRecord, UsageRoute, UsageStatus,
+    ContentBlock, ContentHash, DomainEvent, EventCursor, Message, MessageId, ProjectRelativePath,
+    ProviderCallId, Role, RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord,
 };
 use serde_json::json;
 
@@ -145,40 +143,4 @@ fn content_hash_computes_canonical_sha256_for_schema_bytes() {
 #[test]
 fn event_cursor_checks_overflow() {
     assert!(EventCursor::new(u64::MAX).next().is_none());
-}
-
-#[test]
-fn usage_record_keeps_unknowns_explicit_and_costs_exact() {
-    let project = ProjectId::new();
-    let usage = UsageRecord {
-        report_key: "provider-response-1".into(),
-        run: RunId::new(),
-        attempt: hull_core::AttemptId::FIRST,
-        scope: Scope::new(project, None, None).unwrap(),
-        seat: SeatId::new(),
-        route: UsageRoute {
-            provider: "provider-x".into(),
-            model: "model-y".into(),
-            price_catalog_revision: None,
-        },
-        tokens: Some(TokenUsage {
-            input: 10,
-            output: 3,
-            cache_read: Some(2),
-            cache_write: Some(0),
-            cache_write_details: None,
-        }),
-        cost: Some(CostAmount {
-            micros: 125_001,
-            currency: CurrencyCode::new("USD").unwrap(),
-        }),
-        status: UsageStatus::ProviderReported,
-        terminal_reason: TerminalReason::Completed,
-    };
-    let encoded = serde_json::to_value(&usage).unwrap();
-    assert!(encoded["tokens"].get("cache_write_details").is_none());
-    let decoded: UsageRecord = serde_json::from_value(encoded).unwrap();
-
-    assert_eq!(decoded, usage);
-    assert_eq!(decoded.cost.unwrap().micros, 125_001);
 }

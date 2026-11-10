@@ -488,51 +488,25 @@ fn pipe_input_combines_piped_context_and_prompt_without_accepting_empty_input() 
 }
 
 #[test]
-fn pipe_usage_delta_reads_tagged_available_seat_usage() {
-    let before = json!({
-        "availability": "available",
-        "value": {
-            "status": "known",
-            "token_coverage": "complete",
-            "tokens": {"input": 2, "output": 3, "cache_read": 0, "cache_write": 0},
-            "cost_coverage": "complete",
-            "costs": [{"currency": "USD", "micros": 10}]
-        }
-    });
-    let after = json!({
-        "availability": "available",
-        "value": {
-            "status": "known",
-            "token_coverage": "complete",
-            "tokens": {"input": 5, "output": 8, "cache_read": 1, "cache_write": 0},
-            "cost_coverage": "complete",
-            "costs": [{"currency": "USD", "micros": 25}]
-        }
-    });
-    let delta = usage_delta(&before, &after);
-    assert_eq!(delta["tokens"]["input"], 3);
-    assert_eq!(delta["tokens"]["output"], 5);
-    assert_eq!(delta["costs"][0]["micros"], 15);
-}
-
-#[test]
-fn pipe_usage_delta_omits_counters_when_the_previous_value_is_unknown() {
-    let before = json!({
-        "availability": "available",
-        "value": {
-            "tokens": {"input": 4, "output": 2, "cache_read": null}
-        }
-    });
-    let after = json!({
-        "availability": "available",
-        "value": {
-            "tokens": {"input": 7, "output": 3, "cache_read": 5}
-        }
-    });
+fn pipe_usage_delta_reports_cost_only_when_every_response_was_priced() {
+    let seat = hull_core::UsageSubject::Seat(hull_core::SeatId::new());
+    let mut before = hull_core::UsageTotals::empty(seat);
+    before.input_tokens = 2;
+    before.responses = 1;
+    before.priced_responses = 1;
+    before.cost_microusd = 10;
+    let mut after = before;
+    after.input_tokens = 5;
+    after.output_tokens = 8;
+    after.responses = 2;
+    after.priced_responses = 2;
+    after.cost_microusd = 25;
 
     let delta = usage_delta(&before, &after);
-
     assert_eq!(delta["tokens"]["input"], 3);
-    assert_eq!(delta["tokens"]["output"], 1);
-    assert!(delta["tokens"].get("cache_read").is_none());
+    assert_eq!(delta["tokens"]["output"], 8);
+    assert_eq!(delta["cost_microusd"], 15);
+
+    after.priced_responses = 1;
+    assert!(usage_delta(&before, &after)["cost_microusd"].is_null());
 }
