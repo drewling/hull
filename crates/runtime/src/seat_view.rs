@@ -98,6 +98,45 @@ pub struct SeatTranscriptRun {
     pub user_messages: Vec<Message>,
 }
 
+/// An unforgeable capability for a single acquired seat-control session.
+///
+/// The token is neither serializable nor exposed by accessors. Store persists only its digest.
+#[derive(Clone)]
+pub struct ControlLease {
+    project: ProjectId,
+    seat: SeatId,
+    control_revision: u64,
+    holder: ControlHolderId,
+    request: CommandId,
+    token: CommandId,
+}
+
+impl ControlLease {
+    #[must_use]
+    pub const fn project(&self) -> ProjectId {
+        self.project
+    }
+    #[must_use]
+    pub const fn seat(&self) -> SeatId {
+        self.seat
+    }
+    #[must_use]
+    pub const fn control_revision(&self) -> u64 {
+        self.control_revision
+    }
+    #[must_use]
+    pub const fn holder(&self) -> ControlHolderId {
+        self.holder
+    }
+}
+
+/// Result of the explicit second takeover action. A blocked result has no lease and leaves the
+/// durable delivery guard paused.
+pub struct SeatControlAcquisition {
+    pub status: SeatControlStatus,
+    pub lease: Option<ControlLease>,
+}
+
 impl Runtime {
     /// Persists a seat's current transcript position as the beginning of fresh provider context.
     ///
@@ -243,6 +282,14 @@ impl Runtime {
             self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
                 .await?;
         }
+        // Replaying a successful acquisition in this Runtime instance returns the same capability.
+        let cached_lease = self
+            .inner
+            .issued_control_leases
+            .lock()
+            .map_err(|_| hull_store::StoreError::Poisoned)?
+            .get(&command_id)
+            .cloned();
         // Requesting control commits the paused Store guard first, so no new Generate can enter.
         // Keep acquisition blocked while any locally admitted generation still owns its
         // finalizer. Store independently checks durable runs, attempts and unsettled effects in
@@ -254,12 +301,27 @@ impl Runtime {
             expected_control_revision,
             actor,
             holder,
+            lease_hash,
             runtime_quiescent,
         };
         let status = self
             .acquire_seat_control_in_store(command_id, input)
             .await?;
-        if status.outcome == SeatControlOutcome::Acquired {
+        let status = acquired.status;
+        let lease = if status.outcome == SeatControlOutcome::Acquired && acquired.lease_valid {
+            let lease = cached_lease.unwrap_or_else(|| ControlLease {
+                project,
+                seat,
+                control_revision: status.control_revision,
+                holder,
+                request,
+                token,
+            });
+            self.inner
+                .issued_control_leases
+                .lock()
+                .map_err(|_| hull_store::StoreError::Poisoned)?
+                .insert(command_id, lease.clone());
             self.observe_control(
                 project,
                 seat,
@@ -297,8 +359,7 @@ impl Runtime {
     /// holder and revision identify the acquired session; Store verifies the original actor.
     ///
     /// # Errors
-    /// Returns an error if Store rejects the request, actor, holder or control revision.
-    #[allow(clippy::too_many_arguments)]
+    /// Returns an error if Store rejects the lease or control revision.
     pub async fn handback_seat_control(
         &self,
         command_id: CommandId,
@@ -316,7 +377,8 @@ impl Runtime {
             request,
             expected_control_revision,
             actor,
-            holder,
+            holder: lease.holder,
+            lease_hash: ContentHash::sha256(lease.token.to_string().as_bytes()),
         };
         let status = self
             .store_call(move |store| store.release_seat_control(command_id, input))
