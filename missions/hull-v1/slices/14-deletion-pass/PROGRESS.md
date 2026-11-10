@@ -3,6 +3,7 @@
 - [x] Runtime paged file-read response (core-impl, 2026-11-09): removed the constant `edit_receipt` response field, which had no consumer. Server-side read-receipt authorization and the model-facing tool description still govern paged edits; Runtime read-then-edit and one-shot receipt tests continue to cover that behavior. [SPEC](SPEC.md).
 - [x] Runtime task-result error projection (core-impl, 2026-11-09): inlined the one-use Store error mapping into the task-result reader and removed the helper; lead authorization failures and unavailable-result copy are unchanged. [SPEC](SPEC.md).
 - [x] Runtime skill fallback wrapper (core-qa, 2026-11-09): inlined the generic unavailable outcome at its two call sites and removed the forwarding helper; cancellation and specific skill error messages are unchanged. [SPEC](SPEC.md).
+- [x] Runtime latest-activity timestamp (core-qa, 2026-11-10): inlined the single-caller projection of persisted and observed activity timestamps; the UTC comparison and `None` behavior are unchanged. [SPEC](SPEC.md).
 
 - [x] Store seat-start test name (ui-impl-2, 2026-11-09): renamed the retained explicit-seat selection test after standalone DeliveryPolicy removal; its assertion still protects the selected-seat return contract. [SPEC](SPEC.md).
 - [x] Provider request-error test (design-designer, 2026-11-09): removed internal HTTP error-type and secret-path echoes already excluded by the exact user-visible message assertion; the allowlisted type, status mapping, source/retry classification, and secret-safe diagnostic checks remain. [SPEC](SPEC.md).
@@ -28,6 +29,8 @@
 - [x] Runtime pre-dispatch error classifier (design-researcher, 2026-11-09): inlined the one-use `SavedPlanRefreshFailed` match into generation finalization and removed the one-line helper. Pre-dispatch uncertainty and retry behavior are unchanged. [SPEC](SPEC.md).
 - [x] Voice dictate toggle (review-reviewer-temp, 2026-11-09): inlined the sole-use state-to-action dispatch at its capture caller and removed the wrapper's matrix test. Ready/failed still start, starting cancels, recording stops, and all other states ignore; mounted shortcut behavior coverage remains. [SPEC](SPEC.md).
 - [x] Provider redaction test helper (design-designer, 2026-11-09): inlined the one-use redaction/source-chain checks into their sole status-error test caller. Every secret-safety assertion remains at the same exercised path. [SPEC](SPEC.md).
+- [x] Transcript denial copy (product-partner, 2026-11-10): inlined the one-use denial formatter into tool-result projection and removed its adapter; the retained projection test verifies user-visible denial text and URL redaction. [SPEC](SPEC.md).
+- [x] Working-directory success projection (product-partner, 2026-11-10): inlined the sole-use success outcome builder into the Store-result match; the confirmation text and revision are unchanged. [SPEC](SPEC.md).
 
 Status: active.
 
