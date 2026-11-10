@@ -24,10 +24,10 @@ mod hook_runtime;
 mod hooks;
 pub mod host_config;
 mod host_conversation;
-pub mod lifecycle;
 mod loop_stop;
 mod loop_stop_retry;
 mod provider_dispatch;
+mod wake_backoff;
 pub use loop_stop_retry::{InterruptedRunDecisionLink, RetryStoppedDecision};
 mod manual_compaction;
 mod message_helpers;
@@ -59,7 +59,6 @@ mod routine_scheduler_task;
 mod routines;
 mod runtime_builder;
 mod runtime_command;
-mod runtime_control;
 mod runtime_error;
 mod runtime_lifecycle;
 use message_helpers::{
@@ -188,13 +187,13 @@ pub use hull_store::{
     RunRoutineNowOutcome, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store,
     StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
 };
-pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, NativeSearchContext,
     ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
     ToolRegistrationError,
 };
+pub use wake_backoff::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
 
 #[cfg(test)]
@@ -400,14 +399,7 @@ impl Drop for ActiveRunGuard {
     }
 }
 
-type SeatControlKey = (ProjectId, SeatId);
-type SeatControlObservation = (
-    u64,
-    hull_core::DeliveryGuardState,
-    hull_core::ExecutionState,
-    hull_core::QuiescenceState,
-    Option<hull_core::SeatControlReason>,
-);
+type SeatKey = (ProjectId, SeatId);
 
 struct RuntimeInner {
     store: Arc<Mutex<Option<Store>>>,
@@ -426,8 +418,7 @@ struct RuntimeInner {
     mcp_sessions: Vec<Arc<McpSession>>,
     store_workers: Arc<store_workers::StoreWorkerPool>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
-    queued_seat_messages: Mutex<HashMap<SeatControlKey, QueuedSeatMessages>>,
-    seat_control_observations: Mutex<HashMap<SeatControlKey, SeatControlObservation>>,
+    queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
     reservations: Mutex<HashSet<RunId>>,
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
@@ -452,7 +443,7 @@ struct RuntimeInner {
 }
 
 impl RuntimeInner {
-    fn notify_queued_seat_messages(&self, key: SeatControlKey) {
+    fn notify_queued_seat_messages(&self, key: SeatKey) {
         if let Ok(queues) = self.queued_seat_messages.lock()
             && let Some(queue) = queues.get(&key)
         {

@@ -52,7 +52,6 @@ opaque_id!(
     ToolCallId,
     MessageId,
     WakeId,
-    ControlHolderId,
     DecisionId,
     DecisionOptionId,
     RoutineId,

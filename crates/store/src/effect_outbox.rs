@@ -165,11 +165,6 @@ impl Store {
             if context.scope.project() != project {
                 return Err(StoreError::MalformedRecord);
             }
-            super::seat_view::ensure_automatic_admission(
-                &transaction,
-                project,
-                owner,
-            )?;
             let _source_queue_item = execution_source_queue_item_id(&transaction, task, owner)?;
             let attempt_text = attempt.to_string();
             let attempt_state: Option<(String, Option<String>, String)> = transaction
@@ -247,11 +242,6 @@ impl Store {
             let context = load_run_context(&transaction, run)?;
             let project = context.scope.project();
             validate_run_owner(&transaction, run, project, owner)?;
-            super::seat_view::ensure_automatic_admission(
-                &transaction,
-                project,
-                owner,
-            )?;
             let task = context.task;
             let _source_queue_item = execution_source_queue_item_id(&transaction, task, owner)?;
             let attempt_state: (String, Option<String>, String) = transaction.query_row(

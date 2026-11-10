@@ -424,7 +424,7 @@ fn project_seat_state_counts(
         if matches!(
             seat.view.current_run,
             hull_core::ViewAvailability::Available(Some(_))
-        ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
+        ) && seat.view.execution != hull_core::ExecutionState::Running
         {
             AppSeatStatus::Unknown
         } else {
@@ -446,7 +446,6 @@ fn seat_state_counts(
             AppSeatStatus::Waiting
             | AppSeatStatus::Failed
             | AppSeatStatus::Stale
-            | AppSeatStatus::Human
             | AppSeatStatus::Unknown => unknown += 1,
         }
     }

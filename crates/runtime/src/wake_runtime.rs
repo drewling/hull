@@ -2,7 +2,7 @@ use super::{
     AttemptId, Capability, CommandId, DueWakePage, HostProviderRouteSettings, ProjectId,
     ProviderEffort, RouteId, RunId, Runtime, RuntimeError, SourceRevision, StoreError, Timestamp,
     ToolDispatchMode, WakeBackoffPolicy, WakeFailure, WakeId, WakeIntent, WakeRetryDecision,
-    WakeState, WakeStopReason, lifecycle, workflows,
+    WakeState, WakeStopReason, wake_backoff, workflows,
 };
 use hull_core::{ContentBlock, Message, MessageId, Role};
 use hull_store::QueueItemState;
@@ -605,8 +605,12 @@ impl Runtime {
         policy: WakeBackoffPolicy,
     ) -> Result<WakeRetryDecision, RuntimeError> {
         let retryable = !matches!(failure, WakeFailure::Cancelled);
-        let decision =
-            lifecycle::decide_wake_retry(now, wake.attempts.saturating_add(1), retryable, policy);
+        let decision = wake_backoff::decide_wake_retry(
+            now,
+            wake.attempts.saturating_add(1),
+            retryable,
+            policy,
+        );
         let _operation = self.begin_public_operation()?;
         let persistence = match decision {
             WakeRetryDecision::RetryAt(next_attempt_at) => {

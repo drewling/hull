@@ -247,7 +247,6 @@ impl Runtime {
                 store_workers,
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
-                seat_control_observations: Mutex::new(HashMap::new()),
                 reservations: Mutex::new(HashSet::new()),
                 user_model_rewrites: Mutex::new(HashSet::new()),
                 provisional,

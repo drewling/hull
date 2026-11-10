@@ -8,7 +8,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | CLI execution and binary | [cli.rs](src/cli.rs), [cli/work.rs](src/cli/work.rs), [cli/pipe.rs](src/cli/pipe.rs), [cli/seat_send.rs](src/cli/seat_send.rs), [cli/transcript.rs](src/cli/transcript.rs), [bin/hull.rs](src/bin/hull.rs) |
 | CLI argument grammar and usage | [cli/args.rs](src/cli/args.rs), re-exported by `cli` |
 | Tool registration and schemas | [tools.rs](src/tools.rs), [tool_schema.rs](src/tool_schema.rs) |
-| Seat control | [seat_view.rs](src/seat_view.rs) |
+| Seat view and transcript reads | [seat_view.rs](src/seat_view.rs) |
 | Bounded project file reads | [project_file_read.rs](src/project_file_read.rs), [project_edit.rs](src/project_edit.rs) |
 | Project directory listing, display-page continuation and traversal-limit disclosure | [project_list_dir.rs](src/project_list_dir.rs) |
 | Project search and skipped-file disclosures | [project_search.rs](src/project_search.rs) |
@@ -21,7 +21,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Provider usage aggregation and observed rate-limit snapshots | [provider_usage.rs](src/provider_usage.rs), snapshot types remain re-exported at the crate root |
 | Provider stream event assembly and tool-call reconstruction | [provider_stream.rs](src/provider_stream.rs), called by Runtime generation |
 | Runtime admission, cancellation, and shutdown | [runtime_lifecycle.rs](src/runtime_lifecycle.rs), public methods remain on `Runtime` |
-| Idle reconciliation | [runtime_control.rs](src/runtime_control.rs) |
+| Wake retry backoff | [wake_backoff.rs](src/wake_backoff.rs) |
 | Startup snapshots and interrupted-run reconciliation | [startup_reconciliation.rs](src/startup_reconciliation.rs) |
 | Generation payload construction and replay-compatible encoding | [generation_payload.rs](src/generation_payload.rs) |
 | Generation route validation and candidate preparation | [generation_setup.rs](src/generation_setup.rs) |

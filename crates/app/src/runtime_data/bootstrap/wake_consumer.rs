@@ -169,8 +169,7 @@ async fn handle_dispatch_error(
     if matches!(
         error,
         RuntimeError::Store(
-            StoreError::ControlBlocked
-                | StoreError::OwnerBusy
+            StoreError::OwnerBusy
                 | StoreError::WakeNotEligible
                 | StoreError::WorkBlocked
                 | StoreError::ProjectArchived

@@ -11,7 +11,7 @@ use super::{
     validate_run_recovery_owner, validate_run_terminal_owner,
 };
 use hull_core::{HostRunContext, JournalScope, SeatId};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 impl Store {
     /// Returns the current attempt's persisted source obligation, if the run has one.
@@ -70,11 +70,6 @@ impl Store {
             if parse_id::<ProjectId>(&project_text)? != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            super::seat_view::ensure_automatic_admission(
-                &transaction,
-                project,
-                context.owner,
-            )?;
             let source_queue_item = execution_source_queue_item_id(
                 &transaction,
                 task,
@@ -146,7 +141,7 @@ impl Store {
             if context.owner != SeatId::HULL_LEAD {
                 return Err(StoreError::WrongOwner);
             }
-            super::lifecycle::validate_hull_lead_seat(&transaction)?;
+            validate_hull_lead_seat(&transaction)?;
             let existing: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1)",
                 [context.run.to_string()],
@@ -800,4 +795,18 @@ pub(crate) fn validate_run_project(
         return Err(StoreError::ProjectNotFound);
     }
     Ok(())
+}
+
+fn validate_hull_lead_seat(transaction: &Transaction<'_>) -> Result<(), StoreError> {
+    let seat: Option<(Option<String>, String)> = transaction
+        .query_row(
+            "SELECT project_id,role FROM seats WHERE id=?1",
+            [SeatId::HULL_LEAD.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match seat {
+        Some((None, role)) if role == "lead" => Ok(()),
+        _ => Err(StoreError::WrongOwner),
+    }
 }

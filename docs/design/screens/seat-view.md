@@ -21,7 +21,7 @@ The header chip label is one word. Its tooltip and accessible name say the same 
 | Failed | "This seat's latest run failed." | `status_error` |
 | Stale | "This seat hasn't checked in recently." | waiting |
 
-Target: no "Human" or "You have control" state, because Tayo decided on 2026-11-06 that take-control goes away. The removal is in progress: the take-control controls and the Human chip stay in the app until the Store and Runtime deletion work lands, then the App removal follows. When it lands, if the runtime still reports Human, show the seat as Idle or Running by its run state and never claim the user has control.
+There is no "Human" or "You have control" state, because Tayo decided on 2026-11-06 that take-control goes away. A seat is Running, Idle or Interrupted, derived from its runs.
 
 There is no footer and no tab bar.
 

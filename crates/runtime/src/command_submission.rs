@@ -147,7 +147,7 @@ impl Runtime {
             Ok(cursor) => cursor,
             Err(RuntimeError::Store(
                 hull_store::StoreError::UserBehaviorCursorMissing
-                | hull_store::StoreError::ControlBlocked,
+                | hull_store::StoreError::UserModelNotAuthorized,
             )) => return Ok(None),
             Err(error) => return Err(error),
         };

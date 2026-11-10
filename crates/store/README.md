@@ -10,7 +10,7 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 | Coherent startup recovery snapshots | [startup_snapshot.rs](src/startup_snapshot.rs) |
 | Coherent work snapshots | [work_snapshot.rs](src/work_snapshot.rs) |
 | Transcript artifact commits and sequence queries | [transcript.rs](src/transcript.rs) |
-| Lifecycle and roster | [lifecycle.rs](src/lifecycle.rs), [seat_view.rs](src/seat_view.rs) |
+| Roster and seat view | [seat_view.rs](src/seat_view.rs) |
 | Atomic project-file writes, mutation snapshots and undo | [project_paths.rs](src/project_paths.rs), [project_mutation.rs](src/project_mutation.rs) |
 | Fresh Store schema and version guard | [current_schema.sql](src/current_schema.sql), initialized by [persistence.rs](src/persistence.rs). A mismatched, identifiable Hull database in its data directory is reset; an unrecognized database is rejected. There are no alpha migrations. |
 | Decisions, routines and todos | [decision.rs](src/decision.rs), [routine.rs](src/routine.rs), [todo.rs](src/todo.rs) |
@@ -19,7 +19,7 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 
 ## Mutation and recovery
 
-The target send contract persists accepted seat messages without per-message artifact files and serves user and agent sends through one Runtime path. A busy seat receives its message on the next turn. Seat-control custody and delivery-policy pause controls remain, with their persisted send-admission and Store/local quiescence guards.
+The target send contract persists accepted seat messages without per-message artifact files and serves user and agent sends through one Runtime path. A busy seat receives its message on the next turn.
 
 Commands commit state, matching events and any required wake intent together. Queue handoff closes the source as handed off, creates its linked successor and wake intent in the same transaction. A failed transaction leaves neither half accepted. Queue closure does not accept the task, and a later notification failure does not undo a committed handoff.
 

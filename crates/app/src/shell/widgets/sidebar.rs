@@ -66,7 +66,7 @@ pub(in crate::shell) fn sidebar(
                             matches!(
                                 seat.view.current_run,
                                 hull_core::ViewAvailability::Available(Some(_))
-                            ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
+                            ) && seat.view.execution != hull_core::ExecutionState::Running
                         })
                         .map(|seat| seat.view.seat.to_string())
                         .collect::<Vec<_>>(),
