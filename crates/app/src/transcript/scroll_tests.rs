@@ -27,7 +27,7 @@ fn seed_loaded_transcript(
     view.run_descriptors = vec![
         SeatTranscriptRun {
             run: older_run,
-            task,
+            task: Some(task),
             user_messages: vec![Message::new(
                 MessageId::new(),
                 Role::User,
@@ -38,7 +38,7 @@ fn seed_loaded_transcript(
         },
         SeatTranscriptRun {
             run: current_run,
-            task: TaskId::new(),
+            task: Some(TaskId::new()),
             user_messages: vec![],
         },
     ];

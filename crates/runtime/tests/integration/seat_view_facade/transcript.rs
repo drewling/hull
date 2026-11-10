@@ -60,7 +60,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         .await
         .unwrap();
     let first = runtime
-        .transcript_page(project, run, None, 1, 4096)
+        .transcript_page(Some(project), run, None, 1, 4096)
         .await
         .unwrap();
     assert_eq!(first.high_water_sequence, Some(1));
@@ -82,7 +82,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         .next_cursor
         .expect("second committed record has a next page");
     let content_first = runtime
-        .transcript_content_page(project, run, None, 1, 4096)
+        .transcript_content_page(Some(project), run, None, 1, 4096)
         .await
         .unwrap();
     assert_eq!(content_first.blocks.len(), 1);
@@ -98,7 +98,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     store.append_transcript(run, attempt, message(2)).unwrap();
 
     let second = runtime
-        .transcript_page(project, run, Some(continuation), 1, 4096)
+        .transcript_page(Some(project), run, Some(continuation), 1, 4096)
         .await
         .unwrap();
     assert_eq!(second.snapshot_cursor, first.snapshot_cursor);
@@ -113,7 +113,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     );
     assert!(second.next_cursor.is_none());
     let content_second = runtime
-        .transcript_content_page(project, run, content_first.next_cursor, 1, 4096)
+        .transcript_content_page(Some(project), run, content_first.next_cursor, 1, 4096)
         .await
         .unwrap();
     assert_eq!(content_second.high_water_sequence, Some(1));
@@ -129,7 +129,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     );
     assert!(matches!(
         runtime
-            .transcript_page(ProjectId::new(), run, None, 1, 4096)
+            .transcript_page(Some(ProjectId::new()), run, None, 1, 4096)
             .await,
         Err(hull_runtime::RuntimeError::Store(
             hull_store::StoreError::ProjectNotFound
@@ -150,7 +150,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
 
     let reopened = make_runtime(&directory, &database);
     let after_reopen = reopened
-        .transcript_page(project, run, Some(continuation), 1, 4096)
+        .transcript_page(Some(project), run, Some(continuation), 1, 4096)
         .await
         .unwrap();
     assert_eq!(after_reopen, second);

@@ -1,4 +1,4 @@
-use super::validate_project_seat;
+use super::validate_seat_scope;
 use crate::{
     RUN_COLUMNS, RunRecord, SeatTranscriptRunSource, Store, StoreError, parse_id, parse_run,
     raw_run,
@@ -17,35 +17,40 @@ impl Store {
     /// Returns an error if the project/seat is absent or stored run/input data is malformed.
     pub fn seat_transcript_run_sources(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<Vec<SeatTranscriptRunSource>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_project_seat(&transaction, project, seat)?;
+            validate_seat_scope(&transaction, project, seat)?;
             let mut statement = transaction.prepare(
                 "SELECT r.id,r.task_id,wi.artifact_json
                    FROM runs r
                    LEFT JOIN work_execution_inputs wi
                      ON wi.task_id=r.task_id AND wi.project_id=r.project_id
-                  WHERE r.project_id=?1 AND r.seat_id=?2
+                  WHERE r.project_id IS ?1 AND r.seat_id=?2
                   ORDER BY r.rowid",
             )?;
-            let rows =
-                statement.query_map(params![project.to_string(), seat.to_string()], |row| {
+            let rows = statement.query_map(
+                params![project.map(|project| project.to_string()), seat.to_string()],
+                |row| {
                     Ok((
                         row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(1)?,
                         row.get::<_, Option<String>>(2)?,
                     ))
-                })?;
+                },
+            )?;
             let mut sources = Vec::new();
             for row in rows {
                 let (run, task, input) = row?;
+                if project.is_some() != task.is_some() {
+                    return Err(StoreError::MalformedRecord);
+                }
                 sources.push(SeatTranscriptRunSource {
                     run: parse_id::<RunId>(&run)?,
-                    task: parse_id::<TaskId>(&task)?,
+                    task: task.as_deref().map(parse_id::<TaskId>).transpose()?,
                     input: input
                         .map(|input| serde_json::from_str(&input).map_err(StoreError::from))
                         .transpose()?,
@@ -63,19 +68,25 @@ impl Store {
     /// Returns an error if the query fails or the stored context or state is malformed.
     pub fn run_record(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         run: RunId,
     ) -> Result<Option<RunRecord>, StoreError> {
         self.with_connection(|connection| {
-            connection
+            let transaction = connection.unchecked_transaction()?;
+            let record = transaction
                 .query_row(
-                    &format!("SELECT {RUN_COLUMNS} FROM runs WHERE project_id=?1 AND id=?2"),
-                    params![project.to_string(), run.to_string()],
+                    &format!("SELECT {RUN_COLUMNS} FROM runs WHERE project_id IS ?1 AND id=?2"),
+                    params![project.map(|project| project.to_string()), run.to_string()],
                     raw_run,
                 )
                 .optional()?
                 .map(parse_run)
-                .transpose()
+                .transpose()?;
+            if let Some(record) = &record {
+                validate_seat_scope(&transaction, project, record.context.owner)?;
+            }
+            transaction.commit()?;
+            Ok(record)
         })
     }
 
@@ -194,18 +205,22 @@ impl Store {
     /// Returns a Store error if the query fails or the persisted run ID is malformed.
     pub fn latest_run_for_seat(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<Option<RunId>, StoreError> {
         self.with_connection(|connection| {
-            let run: Option<String> = connection
+            let transaction = connection.unchecked_transaction()?;
+            validate_seat_scope(&transaction, project, seat)?;
+            let run: Option<String> = transaction
                 .query_row(
-                    "SELECT id FROM runs WHERE project_id=?1 AND seat_id=?2 ORDER BY rowid DESC LIMIT 1",
-                    params![project.to_string(), seat.to_string()],
+                    "SELECT id FROM runs WHERE project_id IS ?1 AND seat_id=?2 ORDER BY rowid DESC LIMIT 1",
+                    params![project.map(|project| project.to_string()), seat.to_string()],
                     |row| row.get(0),
                 )
                 .optional()?;
-            run.map(|run| parse_id::<RunId>(&run)).transpose()
+            let run = run.map(|run| parse_id::<RunId>(&run)).transpose()?;
+            transaction.commit()?;
+            Ok(run)
         })
     }
 }

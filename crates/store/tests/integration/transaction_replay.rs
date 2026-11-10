@@ -294,7 +294,7 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
             .is_none()
     );
 
-    let record = store.run_record(project, run).unwrap().unwrap();
+    let record = store.run_record(Some(project), run).unwrap().unwrap();
     assert_eq!(record.state, RunState::Interrupted);
     assert_eq!(record.attempt, attempt);
     let inbox = store

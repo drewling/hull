@@ -245,6 +245,9 @@ impl TranscriptView {
         else {
             return Vec::new();
         };
+        let Some(task) = loaded.metadata.task else {
+            return Vec::new();
+        };
         loaded
             .metadata
             .user_messages
@@ -253,7 +256,7 @@ impl TranscriptView {
             .map(|(index, message)| TranscriptRow {
                 run,
                 kind: TranscriptRowKind::Prompt {
-                    task: loaded.metadata.task,
+                    task,
                     index,
                     message: message.clone(),
                 },
@@ -299,7 +302,9 @@ impl TranscriptView {
         else {
             return;
         };
-        let task = loaded.metadata.task;
+        let Some(task) = loaded.metadata.task else {
+            return;
+        };
         let messages = loaded.metadata.user_messages.clone();
         for (index, message) in messages.iter().enumerate() {
             self.prepare_message_code_controls(
@@ -379,7 +384,9 @@ impl TranscriptView {
         let data = self.data.clone();
         self.error = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_transcript_content_page(run, cursor).await;
+            let result = data
+                .load_transcript_content_page(target.seat, run, cursor)
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.target != target || this.request_generation != request_generation {
                     return;
@@ -544,7 +551,7 @@ impl TranscriptView {
         page: TranscriptContentPage,
         cx: &mut Context<Self>,
     ) -> bool {
-        if page.project != self.target.project
+        if page.project != Some(self.target.project)
             || page.run != requested_run
             || !self
                 .loaded_runs

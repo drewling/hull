@@ -169,7 +169,7 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
 
         let transcript = fixture
             .runtime
-            .transcript_content_page(fixture.project, started.run, None, 10, 16_384)
+            .transcript_content_page(Some(fixture.project), started.run, None, 10, 16_384)
             .await
             .unwrap();
         assert!(transcript.blocks.iter().any(|block| matches!(

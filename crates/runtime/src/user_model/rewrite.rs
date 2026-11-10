@@ -301,7 +301,7 @@ impl Runtime {
         let mut last_assistant = None;
         loop {
             let page = self
-                .transcript_content_page(project, run, cursor, 100, 1024 * 1024)
+                .transcript_content_page(Some(project), run, cursor, 100, 1024 * 1024)
                 .await?;
             for block in &page.blocks {
                 if block.message.role() != Role::Assistant {
