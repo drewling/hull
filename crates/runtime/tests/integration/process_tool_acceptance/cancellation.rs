@@ -78,13 +78,6 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
         .events;
     assert!(events.iter().any(|event| matches!(
         &event.event,
-        hull_core::DomainEvent::EffectSettled {
-            outcome: ToolOutcome::Unknown { .. },
-            ..
-        }
-    )));
-    assert!(events.iter().any(|event| matches!(
-        &event.event,
         hull_core::DomainEvent::RunTransitioned {
             state: hull_core::RunState::Cancelled,
             ..
@@ -94,7 +87,7 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
 }
 
 #[tokio::test]
-async fn public_cancel_before_provider_tool_proposal_prevents_effect_intent_and_process_launch() {
+async fn public_cancel_before_provider_tool_proposal_prevents_process_launch() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let project_root = root.path().join("project");
@@ -147,17 +140,6 @@ async fn public_cancel_before_provider_tool_proposal_prevents_effect_intent_and_
     assert!(
         !side_effect.exists(),
         "cancelled proposal must not launch the process"
-    );
-    let events = h
-        .runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(&event.event, hull_core::DomainEvent::EffectIntent { .. }))
     );
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
 }

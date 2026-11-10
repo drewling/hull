@@ -7,8 +7,8 @@ use super::{AnthropicAdapter, AuthError, CredentialSource, OpenAiAdapter, Secret
 use crate::{Provider, ProviderError, ProviderEvent, ProviderId, ProviderRequest, Route, RouteId};
 use futures_util::StreamExt;
 use hull_core::{
-    ContentBlock, ContentHash, EffectId, Message, MessageId, ProviderCallId, Role, ToolCall,
-    ToolCallId, ToolOutcome, ToolResult, ToolSchema,
+    ContentBlock, ContentHash, Message, MessageId, ProviderCallId, Role, ToolCall, ToolCallId,
+    ToolOutcome, ToolResult, ToolSchema,
 };
 use serde_json::{Value, json};
 use std::{
@@ -163,7 +163,6 @@ async fn tool_results_reuse_the_native_anthropic_tool_use_id() {
         .with_provider_call_id(ProviderCallId::new("toolu_kept").expect("nonempty provider ID"));
     let result = ToolResult::new(
         call_id,
-        Some(EffectId::new()),
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "found".to_owned(),

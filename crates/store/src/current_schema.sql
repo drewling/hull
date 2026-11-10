@@ -17,18 +17,6 @@ CREATE TABLE decision_snapshots(
     snapshot_json TEXT NOT NULL,
     PRIMARY KEY(decision_id,cursor)
 );
-CREATE TABLE effects(
-    effect_id TEXT PRIMARY KEY,
-    run_id TEXT NOT NULL REFERENCES runs(id),
-    attempt_id TEXT NOT NULL,
-    call_id TEXT NOT NULL,
-    tool_name TEXT NOT NULL,
-    arguments_hash TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('intent','dispatched','settled','unknown')),
-    outcome_json TEXT,
-    dispatch_seat TEXT,
-    FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
-);
 CREATE TABLE events(
     cursor INTEGER PRIMARY KEY AUTOINCREMENT,
     event_id TEXT NOT NULL UNIQUE,
@@ -174,7 +162,7 @@ CREATE TABLE runs(
     project_id TEXT REFERENCES projects(id),
     task_id TEXT REFERENCES tasks(id),
     context_json TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('running','interrupted','completed','failed','cancelled','uncertain')),
+    state TEXT NOT NULL CHECK(state IN ('running','interrupted','completed','failed','cancelled')),
     owner_seat TEXT NOT NULL,
     source_queue_item_id TEXT REFERENCES queue_items(id),
     current_attempt_id TEXT,
@@ -239,17 +227,6 @@ CREATE TABLE tasks(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
     title TEXT NOT NULL
-);
-CREATE TABLE tool_call_no_dispatch(
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    run_id TEXT NOT NULL,
-    attempt_id TEXT NOT NULL,
-    call_id TEXT NOT NULL,
-    category_json TEXT NOT NULL,
-    outcome_json TEXT NOT NULL,
-    event_cursor INTEGER NOT NULL UNIQUE REFERENCES events(cursor),
-    PRIMARY KEY(project_id,run_id,attempt_id,call_id),
-    FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
 );
 CREATE TABLE transcripts(
     id INTEGER PRIMARY KEY,
@@ -392,7 +369,6 @@ CREATE TABLE work_outcomes(
 );
 CREATE INDEX decision_snapshots_by_inbox ON decision_snapshots(project_id,state,urgency,created_at,decision_id,cursor);
 CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_id,cursor,decision_id);
-CREATE INDEX effects_by_run_state ON effects(run_id,state);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
 CREATE INDEX events_by_aggregate ON events(aggregate_kind,aggregate_id,cursor);
 CREATE UNIQUE INDEX one_pending_queue_item_per_task ON queue_items(task_id) WHERE state='pending';

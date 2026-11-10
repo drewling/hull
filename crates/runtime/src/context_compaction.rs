@@ -312,7 +312,6 @@ pub(super) fn prune_old_tool_outputs(messages: &mut [Message]) {
             if trimmed {
                 *block = ContentBlock::ToolResult(ToolResult::new(
                     result.call_id(),
-                    result.effect_id(),
                     ToolOutcome::Success { content: output },
                 ));
             }

@@ -203,17 +203,11 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: run Hull chat as `SeatId::HULL_LEAD` through `agent_loop` using `begin_host_run` and the normal transcripts. Give it host tools: `list_projects`, `delegate_to_lead`, `ask_lead`, `read_task_result`, plus the inbox and operator tools. Carry over the "never claim a task was recorded unless the action succeeds" rule into the lead prompt. Render it with TranscriptView in a no-chrome mode. Delegation is the delegate tool's row in `tool_calls.rs`, with a seat link and live status. Move `find.rs` into `transcript/` so both chats get Cmd-F. Keep per-command retry as a row adapter until `send_tests.rs` passes. Replace the draft table with `drafts(seat_id PK, text, revision)`. Delete `host_conversation*`, its tables, HostConversationStreamEvent and `render_turn`. About -3.5K LOC, with hull_conversation at about 900.
 - Depends on: P2-07, P2-10.
 
-**P2-06 Effect ledger becomes synthetic results (restart half is done)**, high, delete, L
-- Merges: RT-02, RT-03, STORE-05, STORE-M4, ARCH-03, RT-M04.
-- Evidence: three SQLite transactions run per tool call, including read-only ones (`tool_dispatch.rs:394/409`, `455`, `855`). MCP goes through the same path via `hull_mcp::EffectBroker` (`mcp.rs:78,99,130`). The effects table has intent/dispatched/settled/unknown states. There is a `tool_call_no_dispatch` table, `effect_outbox.rs` (378), `completed_outcome_landing.rs` (444), and 'Uncertain' in 39 files. `hook_runtime.rs:32-60` keeps PreToolUseRetryState keyed by content hash. Store::open already marks running runs and attempts interrupted and appends the synthetic tool results; it settles open effects as unknown only so they stop blocking the next attempt.
-- How: move the per-project write lock into `project_mutation.rs` as a plain `HashMap<ProjectId, Arc<Mutex<()>>>` (invariant 1; the lock fn now sits there but still has its gate-map shape). Keep a per-attempt in-memory "tool dispatched" flag, so fallback retries only clean attempts (`attempt_start.rs:170`, `execution.rs:615`). Delete the ledger fns in both dispatch paths, EffectBroker, InvocationError::Uncertain, EffectOutcomeUncertain, ToolOutcome::Unknown, the AdmissionUncertain and DispatchAdmitted stages, the effects and `tool_call_no_dispatch` tables, the open-effect UPDATE in `restart_interrupt.rs`, and PreToolUseRetryState with the non-replayable timeout logic (hook_runtime at most 350 LOC). About -3K production and -2K test LOC.
-- Depends on: none.
-
 **P2-07 Runs: one table with real columns, no attempts aggregate**, high, simplify, L
 - Merges: STORE-06.
-- Evidence: `runs.context_json` has an 18-line json CHECK with the lead UUID (`current_schema.sql:174-191`). Runs have an `uncertain` state and no timestamps. `execution.rs` (803), `run_state.rs` (639), `attempt_start.rs`, `generation_admission.rs` and `completed_outcome_landing.rs` add up to about 2.3K LOC.
+- Evidence: `runs.context_json` has an 18-line json CHECK with the lead UUID (`current_schema.sql:174-191`). Runs have no timestamps. `execution.rs` (803), `run_state.rs` (639), `attempt_start.rs`, `generation_admission.rs` and `completed_outcome_landing.rs` add up to about 2.3K LOC.
 - How: use the runs columns from section 2, with fallback incrementing `attempt` and updating `model`. Add a partial unique index for one running run per seat. Repoint usage and transcripts to `run_id` plus an attempt integer. Target about 500 LOC.
-- Depends on: P2-06.
+- Depends on: none.
 
 **P2-08 Work: one tasks table**, high, rewrite, L
 - Merges: STORE-07, ARCH-04.
@@ -273,13 +267,13 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-06, RT-16, ARCH-13.
 - Evidence: ActiveRun (`lib.rs:320-333`) has 6 atomics, a Notify and a Mutex plus an AsyncMutex. `cancel()` is about 70 lines of lock juggling (`runtime_lifecycle.rs:191-330`). There are RunReservation, CancelWaiterGuard, an admission_gate, `begin_public_operation` at 92 sites, and Weak-map gates for project context registration and writes. StoreWorkerPool puts a semaphore of 4 in front of one `Mutex<Connection>` (`store_workers.rs:9-60`, `call`/`call_inner` pass-through).
 - How: `ActiveRun { token, owner, project, done }`. `cancel` calls `token.cancel()` and awaits `done`, and the loop persists the terminal state once. Wrap only generate, the seat-message worker and the scheduler in a `tokio_util` TaskTracker, then on shutdown close it, wait, and drop the last `Arc<Store>`. Store calls become `spawn_blocking`. Keep a per-seat busy set. Delete StoreWorkerPool, reservations, gates, `fallback_shutdown_regression.rs` and the cfg(test) hooks. About -800 LOC.
-- Depends on: P2-06.
+- Depends on: none.
 
 **P2-18 Undo: single-phase, out of the Store, or git**, high, rewrite, M
 - Merges: RT-11, STORE-15.
 - Evidence: `tool_dispatch.rs:120-130` checks pending mutation snapshots before every dispatch. `project_mutation_rounds` and `project_mutation_snapshots` store BLOBs with pending and installed states and retention pruning. The store does project file IO with tempfile (`project_mutation.rs:32-75`). A pending snapshot blocks startup (`startup_reconciliation.rs:115`). The store side is 1,010 LOC. `hull undo` (`cli.rs:285-297`) runs in a separate process.
 - How: move file writes into the runtime tools and keep atomic temp-plus-rename (invariant 2). Then either drop undo and the CLI subcommand (git is the undo, Q6), or keep one `undo_files(seat_id, path, before, turn_id)` overwritten every turn, with no pending state, pruning or gate. Remove `tempfile` from hull-store.
-- Depends on: P2-06, owner (Q6).
+- Depends on: owner (Q6).
 
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
@@ -305,13 +299,13 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-04, RT-10, RT-M01.
 - Evidence: ToolBackend (`tools.rs:213`) has 34 variants, and `dispatch_tool` (`tool_dispatch.rs:110-870`) is a 760-line else-if chain with two allows, so adding one tool touches 7 files. Authorization (MCP project scope `:302-316`, lead-only team tools `:422-444`) lives in that chain. Read receipts are one-shot and only valid for the next round (`project_edit.rs:21-60`, page-scoped `:29,188-206`). The edit tool streams page-scoped replacements through its own line-ending engine (`:382-705`, 864 LOC).
 - How: `RuntimeTool { name, schema, scope: Host|Project|ProjectLead, execute(ctx, args) }`, with one file per tool family under `tools/`. Dispatch checks scope once, runs pre-hooks, executes, runs post-hooks and appends the result, in at most 150 LOC. MCP is an impl that carries its project. Read-before-edit becomes `HashMap<(SeatId, PathBuf), ContentHash>` set on read (a paged read records the whole-file hash) and on write. An edit fails with "file changed since you read it" when the hash differs. Edit reads the whole file under the cap, does an exact unique match with one normalized fallback, applies the dominant line ending, and writes atomically (about 250 LOC). All tools together come to about 5K LOC. Add an AGENTS rule: "a tool is one file plus one registration line".
-- Depends on: P2-06.
+- Depends on: none.
 
 **P2-24 One agent loop; lib.rs back to a facade**, high, rewrite, L
 - Merges: RT-05, ARCH-14, RT-M02.
 - Evidence: `generation_inner.rs:35-902` has 31 `let mut` flags. `generate()` takes 21 positional arguments with runs of None and false, and passes a placeholder route (`generation_commands.rs:34-56`). Admission and activation are spread over about 16 files totalling about 5.2K LOC. `lib.rs` (957) holds ActiveRun, QueuedSeatMessages, RuntimeInner, the fallback predicate (`:237-245`), the submit match and constants.
 - How: `TurnRequest { seat, project, messages, route_plan, tools_enabled }`, `agent_loop.rs` (about 1.2K LOC) and `fallback.rs` (about 150). Keep `turn_loop.rs` and QueuedSeatMessages (GOAL 5). `lib.rs` keeps the facade only (about 150 LOC), with `runs.rs` and `seat_messages.rs` split out. The engine core is about 2.5K LOC.
-- Depends on: P2-06, P2-17, P2-25, P2-16.
+- Depends on: P2-17, P2-25, P2-16.
 
 **P2-25 No source-hash pins on runs**, high, simplify, M
 - Merges: RT-13.
@@ -331,10 +325,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: keep `MAX_PROJECT_FILE_BYTES`, one count cap per discovered directory, and the context budgets the spec defines (skill index, web_fetch). Delete the rest. Skills plus commands come to about 1.1K LOC.
 - Depends on: none.
 
-**P2-30 Provider config and auth: shared helpers, one config file, providers owns resolution**, medium, simplify, M
-- Merges: PRV-02, RT-20, ARCH-23.
-- Evidence: two OAuth stacks, `anthropic_oauth.rs` (664) and `openai_siwc.rs` (902), duplicate the error enum, Keychain store, refresh, sign-in and sign-out, with 1.66K test LOC. Runtime holds about 2.9K LOC of config and auth: `provider_connection.rs` (998, a lock file, CAS replace, a TEMP_SEQUENCE counter, "markerless legacy"), `provider_routes.rs` (549), `route_config.rs`, `auth.rs` (838), `seat_credentials.rs` and `startup_env.rs`. Keychain logic sits in both crates. The CLI and the app can both write routes.
-- How: `adapters/oauth/common.rs` (about 300 LOC) holds PKCE and state, a generic JSON-in-Keychain store, `locked_refresh` and one OAuthError. Keep two thin managers, with SIWC keeping registration, id_token and revocation. Do not build a hook framework. Use one providers config written with tempfile and rename, re-read and merged per key before each write. hull-providers exposes `resolve(route) -> Arc<dyn Provider>`, and the runtime keeps seat-to-route selection. About -1.5K LOC net.
+**P2-30 Provider route resolution lives in hull-providers**, low, simplify, S
+- Evidence: `load_host_provider_routes_with_sources` in runtime `host_config/provider_routes.rs` builds each adapter with a 140-line match over provider kind and auth mode, and `route_config.rs` (316) holds the route file schema and presets. The credential reference map (`provider-auth.json`) is a second file next to `provider-routes.json`.
+- How: move the route file schema and the adapter match into hull-providers as `resolve(route) -> Arc<dyn Provider>`. Runtime keeps the file path, credential references, summaries and seat-to-route selection. Fold the credential references into `provider-routes.json` if that deletes `auth.rs` metadata code. Skip it if the move is only churn.
 - Depends on: none.
 
 **P2-32 Voice: a plain transcribe function behind a feature, and a trimmed fork**, medium, simplify, M
@@ -346,14 +339,14 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-33 Core types and one time library**, low, simplify, L
 - Merges: CORE-05, CORE-06, ARCH-17.
 - Evidence: HostRunContext has a hand-written Serialize and Deserialize (`context.rs:62,79`). `ViewAvailability<T>` has 4 states with 121 uses. chrono is a dependency of all 7 crates, and jiff of core, runtime and app.
-- How: one RunContext with a tagged `RunTarget`. Replace ViewAvailability with Option or Result once P2-06 removes "Unknown". Change Timestamp to `jiff::Timestamp` and remove chrono one crate at a time, checking with cargo-tree.
-- Depends on: P2-06.
+- How: one RunContext with a tagged `RunTarget`. Replace ViewAvailability with Option or Result (ToolOutcome::Unknown is gone). Change Timestamp to `jiff::Timestamp` and remove chrono one crate at a time, checking with cargo-tree.
+- Depends on: none.
 
 **P2-34 MCP: concurrent calls, a small session key, simpler checks, catalog freshness, one connect helper**, high, fix, S
 - Merges: MCP-02, MCP-03, MCP-04, MCP-05, RT-19.
 - Evidence: one `Mutex<Service>` is held across `call_tool_once` (`lib.rs:209`, `516-548`) together with `max_concurrent_requests=1` (`:365`), so one slow tool blocks every seat. SessionKey has 6 fields, including a constant authorization hash (`project_mcp_config.rs:80-81`), plus TransportIdentity and EndpointMismatch. Cancel, closed and deadline are checked four times (`lib.rs:504-547`). Images are inlined as base64 text, and `list_changed` is ignored (`:385`, `:560-570`). The connect loop is duplicated (`runtime_builder.rs:103-165`, `host_config/project_context.rs:240-310`) with 11 `let _ = close`.
 - How: store `peer: Peer<RoleClient>` for calls and keep the Mutex only for close. Snapshot the catalog revision under the RwLock so StaleCatalog still holds. Key on `{ project, server, config_revision }`. Use one `interrupted()` check before and after the broker. Add a small ClientHandler that sets a dirty flag on list_changed, and map images to a placeholder. Write one `connect_mcp_servers` that returns `McpSetupError{server, cause}` and logs close errors. Net about -150 LOC.
-- Depends on: P2-06.
+- Depends on: none.
 
 #### 2c. Tests
 
@@ -449,7 +442,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: UX-03, UX-M3.
 - Evidence: there is no onboarding. Sign-in is a ghost link on No project. `hull.md:12` defers project-free startup. `seat.webp` stacks 3-4 provider errors. Two recovery implementations disagree on copy (`hull_conversation.rs:387-402` and `seat_view/provider_recovery.rs:145-160`), plus "Saved model unavailable" and "No model" chips.
 - How: one `provider_notice(status) -> (message, action)` rendered as a single composer banner (about -150 LOC). First run: connect a provider, then open a folder, then land in Hull chat with the project lead staffed. About 200 LOC new.
-- Depends on: P2-30 for the profile flows.
+- Depends on: none.
 
 **P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
 - Merges: UX-04.
@@ -566,7 +559,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **Providers, MCP, core, voice**
 - The object-safe Provider trait with its cancellation contract, the SSE decoder, retry-after and rate-limit parsing, bounded body reads, and integer pricing stamped with the catalog revision.
 - The cross-process OAuth refresh lock, SIWC JWKS validation, Hull-owned Keychain, and redacted Debug output.
-- rmcp with `reinit_on_expired_session=false`, the BeforeDispatch/Uncertain split in MCP, catalog-revision guards, and shared MCP sessions (GOAL 13).
+- rmcp with `reinit_on_expired_session=false`, catalog-revision guards, and shared MCP sessions (GOAL 13).
 - `opaque_id!` UUIDv7 ids, Scope parse-don't-validate, every DomainEvent having a producer, and core with no IO.
 - Local Parakeet transcription with SHA-pinned archives, and cpal plus ringbuf capture.
 - The jiff bundled tz and the DST rules in DECISIONS.
@@ -605,7 +598,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] A bad `.mcp.json` entry is shown in the UI while the rest load (P4-01).
 
 **Data safety and restart**
-- [x] Killing the app mid-tool and relaunching marks the run interrupted. The next provider request is well-formed, and the tool is not re-run (P2-06).
+- [x] Killing the app mid-tool and relaunching marks the run interrupted. The next provider request is well-formed, and the tool is not re-run.
 - [ ] No secrets appear in transcripts, logs, error text or headers (grep test over a smoke run's data dir).
 
 **Crash and error handling**
@@ -617,7 +610,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] Cold launch to first usable frame within the ADR-0007 target, measured by a tracing span.
 - [ ] Per-seat RSS is no worse than the baseline of about 267 KiB per added seat plus 20%. Idle CPU is near zero, with no 250ms polling (P2-13).
 - [ ] `transcript_page`, away state and chat history load in under 20ms at 50k events. No store call holds the mutex over 100ms in debug (P2-03, P2-04).
-- [ ] Per-tool-call overhead has no extra DB round trips (P2-06, P2-18).
+- [ ] Per-tool-call overhead has no extra DB round trips (P2-18).
 
 **Capabilities (GOAL acceptance)**
 - [ ] Hull chat delegates, shows delegation rows and answers questions inline (P2-05, P3-03).

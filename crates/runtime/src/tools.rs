@@ -1,6 +1,4 @@
-use hull_core::{
-    AttemptId, ContentHash, EffectId, ProjectId, RunContext, ToolCall, ToolOutcome, ToolSchema,
-};
+use hull_core::{AttemptId, ContentHash, ProjectId, RunContext, ToolCall, ToolOutcome, ToolSchema};
 use hull_mcp::McpSession;
 use hull_providers::{Provider, ProviderError, ProviderSearchResult, Route};
 use std::{
@@ -117,7 +115,6 @@ pub struct ToolRegistrationError;
 pub struct ToolExecutionContext {
     pub run: RunContext,
     pub attempt: AttemptId,
-    pub effect: EffectId,
 }
 
 /// Route-scoped, one-shot search capability. It exposes no provider credentials or general API.
@@ -517,7 +514,7 @@ impl ToolRegistration {
     /// the selected stdin limit and fixed arguments, and enforces the registration's timeout and
     /// output bound. On Unix, Runtime kills the owned process group and bounds the final output
     /// drain. A descendant that calls `setsid` and escapes that group may outlive the timeout.
-    /// Runtime reports an uncertain effect rather than treating that execution as successful.
+    /// Runtime reports a timeout as an error rather than as success.
     ///
     /// # Errors
     ///

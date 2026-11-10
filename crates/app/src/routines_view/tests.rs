@@ -752,7 +752,7 @@ fn declared_result_requires_matching_project_task_and_source_item() {
         task,
         obligation,
         run,
-        state: hull_runtime::RoutineLastRunState::Uncertain,
+        state: hull_runtime::RoutineLastRunState::Failed,
         at: Timestamp::now(),
     };
     let value = |snapshot_project, snapshot_task, completion| {

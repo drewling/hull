@@ -3,6 +3,7 @@ mod session;
 
 use super::*;
 use crate::CredentialRef;
+use base64::Engine as _;
 use jsonwebtoken::{EncodingKey, Header, encode, jwk::Jwk};
 use keyring_core::{api::CredentialStore, mock};
 use serde_json::json;
@@ -663,7 +664,7 @@ async fn explicit_consent_denial_is_reported_as_user_cancellation() {
 
     assert!(matches!(
         complete.await.expect("complete-sign-in task"),
-        Err(OpenAiSiwcError::UserCancelled)
+        Err(OAuthError::UserCancelled)
     ));
 }
 
@@ -724,7 +725,9 @@ async fn complete_sign_in_does_not_store_a_session_without_direct_use_scope() {
 async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details() {
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let entry = store.entry(HOST_ID_ACCOUNT).expect("build host-id entry");
+    let entry = backend
+        .build(KEYCHAIN_SERVICE, HOST_ID_ACCOUNT, None)
+        .expect("build host-id entry");
     entry
         .as_any()
         .downcast_ref::<mock::Cred>()
@@ -738,6 +741,6 @@ async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details
         panic!("Keychain denial must block sign-in");
     };
     assert!(error.is_keychain_denied());
-    assert_eq!(error.to_string(), "OpenAI sign-in failed");
+    assert_eq!(error.to_string(), "sign-in failed");
     assert!(!format!("{error:?}").contains("private platform detail"));
 }

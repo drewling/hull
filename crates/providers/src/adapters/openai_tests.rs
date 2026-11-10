@@ -4,8 +4,8 @@ use crate::{
 };
 use futures_util::StreamExt;
 use hull_core::{
-    ContentBlock, ContentHash, EffectId, Message, MessageId, ProviderCallId, Role, ToolCall,
-    ToolCallId, ToolOutcome, ToolResult, ToolSchema,
+    ContentBlock, ContentHash, Message, MessageId, ProviderCallId, Role, ToolCall, ToolCallId,
+    ToolOutcome, ToolResult, ToolSchema,
 };
 use serde_json::{Value, json};
 use std::{
@@ -249,7 +249,6 @@ fn tool_result_reuses_the_native_provider_call_id() {
         .with_provider_call_id(native_id);
     let result = ToolResult::new(
         internal_id,
-        Some(EffectId::new()),
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "found".to_owned(),

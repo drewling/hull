@@ -27,7 +27,6 @@ fn image_artifact_evidence_ignores_assistant_authored_refs() {
         Role::Tool,
         vec![ContentBlock::ToolResult(ToolResult::new(
             ToolCallId::new(),
-            None,
             ToolOutcome::Success {
                 content: vec![ContentBlock::Image {
                     artifact: artifact.clone(),

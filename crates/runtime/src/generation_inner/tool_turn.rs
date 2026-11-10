@@ -3,19 +3,15 @@ use super::{
 };
 use crate::provider_stream::ProviderTurn;
 use crate::{Provider, Route, turn_loop};
-use hull_core::{
-    AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId, SeatId,
-};
+use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext, RunId};
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ToolTurnInput<'a> {
     pub(super) turn: ProviderTurn,
     pub(super) tool_dispatch: ToolDispatchMode,
-    pub(super) project: ProjectId,
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
-    pub(super) owner: SeatId,
     pub(super) provider_adapter: &'a std::sync::Arc<dyn Provider>,
     pub(super) route: &'a Route,
     pub(super) request_tool_names: &'a [String],
@@ -27,13 +23,13 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) committed_turn: &'a mut bool,
     pub(super) compaction_history: &'a mut Vec<Message>,
     pub(super) conversation: &'a mut Vec<Message>,
-    pub(super) completed_work_landing: &'a mut Option<u64>,
+    pub(super) completed_work_landing: &'a mut bool,
     pub(super) provider_error: &'a mut Option<RuntimeError>,
     pub(super) awaiting_user_answer: &'a mut bool,
     pub(super) final_text: &'a mut String,
     pub(super) protected_context: &'a mut Vec<Message>,
     pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
-    pub(super) pre_tool_use_retries: &'a mut super::hook_runtime::PreToolUseRetryState,
+    pub(super) tool_dispatched: &'a mut bool,
 }
 
 #[allow(
@@ -48,11 +44,9 @@ pub(super) async fn run(
     let ToolTurnInput {
         turn,
         tool_dispatch,
-        project,
         run,
         attempt,
         context,
-        owner,
         provider_adapter,
         route,
         request_tool_names,
@@ -69,7 +63,7 @@ pub(super) async fn run(
         final_text,
         protected_context,
         turn_loop,
-        pre_tool_use_retries,
+        tool_dispatched,
     } = state;
 
     if tool_dispatch == ToolDispatchMode::Disabled {
@@ -93,22 +87,11 @@ pub(super) async fn run(
     let unrequested_tool_calls = turn.unrequested_tool_calls;
     let tool_round = turn_loop.current_tool_round();
     for call in turn.tool_calls {
-        let completion_landing_already_pending = completed_work_landing.is_some();
-        let (effective_call, tool_result) = if let Some(outcome_revision) = *completed_work_landing
-        {
-            runtime
-                .record_completed_work_tool_call_not_dispatched(
-                    context,
-                    attempt,
-                    &call,
-                    outcome_revision,
-                )
-                .await?;
+        let completion_landing_already_pending = *completed_work_landing;
+        let (effective_call, tool_result) = if completion_landing_already_pending {
             (
                 call.clone(),
-                ToolResult::new(
-                    call.id(),
-                    None,
+                ToolResult::new(call.id(),
                     ToolOutcome::Error {
                         code: "run_completed".to_owned(),
                         message: "This tool call was not dispatched because the work was already completed in this provider turn.".to_owned(),
@@ -116,19 +99,9 @@ pub(super) async fn run(
                 ),
             )
         } else if *awaiting_user_answer {
-            runtime
-                .record_tool_call_not_dispatched(
-                    context,
-                    attempt,
-                    &call,
-                    hull_core::ToolCallNoDispatchOutcome::NotDispatched,
-                )
-                .await?;
             (
                 call.clone(),
-                ToolResult::new(
-                    call.id(),
-                    None,
+                ToolResult::new(call.id(),
                     ToolOutcome::Error {
                         code: "awaiting_user".to_owned(),
                         message: "This tool call was not dispatched because the run is waiting for the user's answer."
@@ -137,14 +110,6 @@ pub(super) async fn run(
                 ),
             )
         } else if unrequested_tool_calls.contains(&call.id()) {
-            runtime
-                .record_tool_call_not_dispatched(
-                    context,
-                    attempt,
-                    &call,
-                    hull_core::ToolCallNoDispatchOutcome::Error,
-                )
-                .await?;
             let message = if request_tool_names.is_empty() {
                 "This tool name is unavailable for the current request. No tools were available."
                     .to_owned()
@@ -158,7 +123,6 @@ pub(super) async fn run(
                 call.clone(),
                 ToolResult::new(
                     call.id(),
-                    None,
                     ToolOutcome::Error {
                         code: "tool_unavailable".to_owned(),
                         message,
@@ -171,6 +135,7 @@ pub(super) async fn run(
             } else {
                 None
             };
+            *tool_dispatched = true;
             match runtime
                 .dispatch_tool(
                     context,
@@ -179,7 +144,6 @@ pub(super) async fn run(
                     tool_round,
                     cancellation.clone(),
                     native_search,
-                    pre_tool_use_retries,
                 )
                 .await
             {
@@ -193,10 +157,7 @@ pub(super) async fn run(
         let outcome = tool_result.outcome().clone();
         let completed_work_tool_succeeded = effective_call.name() == "project.complete_work"
             && matches!(&outcome, ToolOutcome::Success { .. });
-        let uncertain = matches!(
-            tool_result.outcome(),
-            ToolOutcome::Unknown { .. } | ToolOutcome::Cancelled
-        );
+        let cancelled = matches!(tool_result.outcome(), ToolOutcome::Cancelled);
         let result_message = Message::new(
             MessageId::new(),
             Role::Tool,
@@ -212,21 +173,14 @@ pub(super) async fn run(
         if completion_landing_already_pending {
             continue;
         }
-        if uncertain {
-            *provider_error = Some(RuntimeError::EffectOutcomeUncertain);
+        if cancelled {
+            *provider_error = Some(RuntimeError::Provider(
+                hull_providers::ProviderError::Cancelled,
+            ));
             break;
         }
         if completed_work_tool_succeeded {
-            let task = context.task;
-            let Some(outcome_revision) = crate::provider_dispatch::completed_work_outcome_revision(
-                runtime, project, task, owner,
-            )
-            .await?
-            else {
-                *provider_error = Some(RuntimeError::Store(hull_store::StoreError::WrongOwner));
-                break;
-            };
-            *completed_work_landing = Some(outcome_revision);
+            *completed_work_landing = true;
         }
         let feedback = runtime
             .run_post_tool_use_hooks(

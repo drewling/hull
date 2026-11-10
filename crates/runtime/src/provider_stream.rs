@@ -63,8 +63,6 @@ impl Runtime {
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         let messages = match crate::provider_dispatch::prepare_dispatch(
             self,
-            run,
-            attempt,
             messages,
             &dispatch_context,
             include_saved_plan,

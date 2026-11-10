@@ -4,10 +4,10 @@ pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
-    ContentHash, DomainEvent, EffectId, EventCursor, EventEnvelope, Message, MissionId, ProjectId,
+    ContentHash, DomainEvent, EventCursor, EventEnvelope, Message, MissionId, ProjectId,
     ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope,
     SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision,
-    TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
+    TaskId, Timestamp, UsageRecord, UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 pub use seat_context::ChatHistory;
@@ -20,9 +20,7 @@ use thiserror::Error;
 mod attempt_start;
 mod away;
 mod briefing;
-mod completed_outcome_landing;
 mod decision;
-mod effect_outbox;
 mod events;
 mod execution;
 mod generation_admission;
@@ -51,7 +49,6 @@ mod seat_view;
 mod seat_working_directory;
 mod team_composition;
 mod todo;
-mod tool_activity;
 mod transcript;
 mod usage;
 mod user_model;
@@ -62,7 +59,6 @@ mod work_lifecycle;
 mod work_outcome;
 mod work_snapshot;
 mod work_validation;
-pub use completed_outcome_landing::CompletedOutcomeLandingInput;
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionForRunInput,
     CreateDecisionInput, DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter,
@@ -129,7 +125,6 @@ use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
 pub use team_composition::{CreatePodInput, RenamePodInput, RenameSeatInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
-pub use tool_activity::RecordToolCallNotDispatchedInput;
 pub use user_model::{
     AdvanceUserBehaviorCursorInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
     EvidencePageCursor, ModelSourcePage, ModelSourcePageCursor, RecordEvidenceInput,
@@ -145,7 +140,7 @@ pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 71;
+pub const CURRENT_SCHEMA_VERSION: i64 = 72;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -294,16 +289,8 @@ pub enum StoreError {
     RunNotFound,
     #[error("attempt does not exist")]
     AttemptNotFound,
-    #[error("effect does not exist")]
-    EffectNotFound,
     #[error("run or attempt is not in a state that permits this operation")]
     InvalidTransition,
-    #[error("effect has not been admitted for dispatch")]
-    EffectNotDispatched,
-    #[error("effect already has a different terminal outcome")]
-    EffectOutcomeConflict,
-    #[error("tool-call activity already has a conflicting outcome")]
-    ToolActivityConflict,
     #[error("route configuration revision is not pinned by the run")]
     UnpinnedRouteRevision,
     #[error("usage report key already contains a conflicting revision")]
@@ -474,28 +461,6 @@ pub struct AttemptRecord {
     pub state: AttemptState,
     pub route: AttemptRouteSnapshot,
     pub owner: SeatId,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct EffectRecord {
-    pub run: RunId,
-    pub attempt: AttemptId,
-    pub effect: EffectId,
-    pub call: ToolCallId,
-    pub tool_name: String,
-    pub arguments_hash: ContentHash,
-    pub state: EffectState,
-    pub outcome: Option<ToolOutcome>,
-    pub dispatch_seat: Option<SeatId>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EffectState {
-    Intent,
-    Dispatched,
-    Settled,
-    Unknown,
 }
 
 /// Retry-only state needed to distinguish a new generation from a replay or interrupted run.

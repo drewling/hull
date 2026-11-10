@@ -1,8 +1,8 @@
 use hull_core::{
     AttemptRouteSnapshot, ContentBlock, ContentHash, CostAmount, CurrencyCode, DomainEvent,
-    EffectId, EventCursor, Message, MessageId, ProjectId, ProjectRelativePath, ProviderCallId,
-    Role, RunId, Scope, SeatId, SourceRevision, TerminalReason, TokenUsage, ToolCall, ToolCallId,
-    ToolOutcome, ToolResult, TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
+    EventCursor, Message, MessageId, ProjectId, ProjectRelativePath, ProviderCallId, Role, RunId,
+    Scope, SeatId, SourceRevision, TerminalReason, TokenUsage, ToolCall, ToolCallId, ToolOutcome,
+    ToolResult, TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
 };
 use serde_json::json;
 
@@ -50,13 +50,11 @@ fn transcript_records_serialize_the_message_directly() {
 }
 
 #[test]
-fn messages_and_tool_results_preserve_call_and_effect_correlation() {
+fn messages_and_tool_results_preserve_call_correlation() {
     let call_id = ToolCallId::new();
-    let effect_id = EffectId::new();
     let call = ToolCall::new(call_id, "write_file", json!({"path":"notes.txt"})).unwrap();
     let result = ToolResult::new(
         call_id,
-        Some(effect_id),
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "written".into(),
@@ -81,7 +79,6 @@ fn messages_and_tool_results_preserve_call_and_effect_correlation() {
         panic!("second block should be a tool result");
     };
     assert_eq!(call.id(), result.call_id());
-    assert_eq!(result.effect_id(), Some(effect_id));
 }
 
 #[test]

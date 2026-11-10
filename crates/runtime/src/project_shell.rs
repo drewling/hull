@@ -90,7 +90,6 @@ impl Runtime {
                 let worker_id = id.clone();
                 let command = command.to_owned();
                 let task_cancellation = handle.cancellation.clone();
-                let cancellation_observer = task_cancellation.clone();
                 let join = tokio::spawn(async move {
                     let outcome = match worker_manager.acquire_active_slot(&task_cancellation).await
                     {
@@ -148,18 +147,6 @@ impl Runtime {
                             detail: Some(format!("{code}: {message}")),
                             cleanup_complete,
                         },
-                        ToolOutcome::Unknown { reason } => shell::ShellTaskCompletion {
-                            status: if cancellation_observer.is_cancelled()
-                                && cleanup_complete == Some(true)
-                            {
-                                "cancelled"
-                            } else {
-                                "uncertain"
-                            },
-                            exit_code: worker_output.exit_code(),
-                            detail: Some(reason),
-                            cleanup_complete,
-                        },
                         ToolOutcome::Cancelled => shell::ShellTaskCompletion {
                             status: "cancelled",
                             exit_code: worker_output.exit_code(),
@@ -177,9 +164,11 @@ impl Runtime {
                 });
                 if manager.attach(&id, join).await.is_err() {
                     handle.cancellation.cancel();
-                    return ToolOutcome::Unknown {
-                        reason: "background task was admitted but its worker could not be attached"
-                            .into(),
+                    return ToolOutcome::Error {
+                        code: "outcome_unknown".into(),
+                        message:
+                            "background task was admitted but its worker could not be attached; outcome unknown; it may have partly run. Inspect state before retrying."
+                                .into(),
                     };
                 }
                 shell_task_outcome(manager.read(
@@ -357,14 +346,16 @@ fn shell_task_outcome(
                 .to_string(),
             }],
         },
-        Err(shell::ShellTaskAccessError::Missing) => ToolOutcome::Unknown {
-            reason: "background task handle is unavailable; execution state is uncertain and it was not restarted".into(),
+        Err(shell::ShellTaskAccessError::Missing) => ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+                message: "background task handle is unavailable; execution state is uncertain and it was not restarted".into(),
         },
         Err(shell::ShellTaskAccessError::Denied) => ToolOutcome::Denied {
             reason: "background task belongs to a different project or seat generation".into(),
         },
-        Err(shell::ShellTaskAccessError::Unavailable) => ToolOutcome::Unknown {
-            reason: "background task state could not be read".into(),
+        Err(shell::ShellTaskAccessError::Unavailable) => ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+                message: "background task state could not be read".into(),
         },
     }
 }

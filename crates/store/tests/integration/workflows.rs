@@ -181,9 +181,9 @@ fn foreign_scope_and_owner_rejections_leave_no_work_events() {
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One workflow test covers blocker changes, run admission, and effect dispatch against the same durable state."
+    reason = "One workflow test covers blocker changes and run admission against the same durable state."
 )]
-fn blocker_gates_run_admission_and_effect_dispatch() {
+fn blocker_gates_run_admission() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(database(&directory)).unwrap();
     let (project, owner) = create_project_and_owner(&store);
@@ -302,33 +302,6 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
             None,
         )
         .unwrap();
-    let effect = hull_core::EffectId::new();
-    store
-        .record_effect_intent(
-            CommandId::new(),
-            run,
-            attempt,
-            effect,
-            hull_core::ToolCallId::new(),
-            "fixture-tool",
-            ContentHash::sha256(b"arguments"),
-            owner,
-        )
-        .unwrap();
-    store
-        .set_obligation_blocked(
-            CommandId::new(),
-            task,
-            item,
-            5,
-            owner,
-            Some("Pause before effect dispatch".to_owned()),
-        )
-        .unwrap();
-    assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, owner),
-        Err(StoreError::WorkBlocked)
-    ));
 }
 
 mod completion;

@@ -8,7 +8,6 @@ use tempfile::TempDir;
 
 mod host_run;
 mod run_cancellation;
-mod run_effects;
 mod run_records;
 
 fn create_project(store: &Store) -> ProjectId {

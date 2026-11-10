@@ -311,9 +311,6 @@ fn seat_has_active_work(
                  UNION ALL
                  SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id
                    WHERE r.project_id=?1 AND r.owner_seat=?2 AND a.state='running'
-                 UNION ALL
-                 SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id
-                   WHERE r.project_id=?1 AND r.owner_seat=?2 AND e.state IN ('intent','dispatched','unknown')
              )",
             params![project.to_string(), seat.to_string()],
             |row| row.get(0),

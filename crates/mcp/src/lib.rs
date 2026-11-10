@@ -17,7 +17,7 @@ use std::{
 
 use http::{HeaderName, HeaderValue};
 use hull_core::{
-    ContentBlock, ContentHash, EffectId, McpCall, ProjectId, ToolOutcome, ToolResult, ToolSchema,
+    ContentBlock, ContentHash, McpCall, ProjectId, ToolOutcome, ToolResult, ToolSchema,
 };
 use rmcp::{
     ClientLifecycleMode, ClientServiceExt, RoleClient,
@@ -236,15 +236,15 @@ struct Catalog {
     tools: HashMap<String, ContentHash>,
 }
 
-/// Errors before a request is sent. These are safe to report as not dispatched.
+/// MCP failures. A call that fails after dispatch may have been acted on by the server; never retry it.
 #[derive(Debug, Error)]
 pub enum McpError {
     #[error("MCP connection failed: {0}")]
     Connection(String),
     #[error("MCP discovery failed: {0}")]
     Discovery(String),
-    #[error("MCP call was rejected before dispatch: {0}")]
-    Broker(String),
+    #[error("MCP call failed after dispatch: {0}")]
+    CallFailed(String),
     #[error("tool catalog changed; rediscover tools before dispatch")]
     StaleCatalog,
     #[error("MCP call project does not match the session project")]
@@ -307,29 +307,6 @@ impl McpError {
         }
     }
 }
-
-/// A response may have been acted on by the server. Callers must not replay it.
-#[derive(Debug, Error)]
-pub enum InvocationError {
-    #[error(transparent)]
-    BeforeDispatch(#[from] McpError),
-    #[error("MCP call outcome is uncertain after dispatch: {reason}")]
-    Uncertain {
-        effect_id: EffectId,
-        reason: String,
-        #[source]
-        source: Option<McpErrorSource>,
-    },
-}
-
-/// A mandatory policy callback, owned by the runtime, that persists and
-/// authorizes one effect immediately before the MCP transport request.
-pub type EffectBroker = dyn Fn(
-        &McpCall,
-    )
-        -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), McpError>> + Send + '_>>
-    + Send
-    + Sync;
 
 impl McpSession {
     /// Launch and initialize a real MCP child process over stdio. The child
@@ -504,27 +481,26 @@ impl McpSession {
         })
     }
 
-    /// Invokes a validated tool after the broker authorizes it, creating `dispatch_guard`
+    /// Invokes a validated tool, creating `on_dispatch`
     /// immediately before transport dispatch and retaining it through the transport await.
     ///
     /// This hook is for local lifecycle observation only. It receives no call or argument data.
     ///
     /// # Errors
-    /// Returns a pre-dispatch error when validation or broker approval fails, and an uncertain
-    /// error if the transport outcome is unknown after dispatch.
+    /// Returns an error when validation fails before dispatch, or [`McpError::CallFailed`] when the
+    /// transport outcome is unknown after dispatch.
     pub async fn invoke_with_dispatch_hook<F, G>(
         &self,
         call: &McpCall,
-        broker: &EffectBroker,
         cancellation: &CancellationToken,
         on_dispatch: F,
-    ) -> Result<ToolResult, InvocationError>
+    ) -> Result<ToolResult, McpError>
     where
         F: FnOnce() -> G + Send,
         G: Send,
     {
         if cancellation.is_cancelled() || self.cancellation.is_cancelled() {
-            return Err(McpError::CancelledBeforeDispatch.into());
+            return Err(McpError::CancelledBeforeDispatch);
         }
         let remaining = call.deadline.as_utc() - chrono::Utc::now();
         let timeout = remaining
@@ -532,29 +508,29 @@ impl McpSession {
             .map_err(|source| McpError::caused(McpError::DeadlineBeforeDispatch, source))?;
         let deadline = tokio::time::Instant::now() + timeout;
         if call.context.scope.project() != self.key.project {
-            return Err(McpError::ScopeMismatch.into());
+            return Err(McpError::ScopeMismatch);
         }
         let service = tokio::select! {
             biased;
-            () = cancellation.cancelled() => return Err(McpError::CancelledBeforeDispatch.into()),
-            () = self.cancellation.cancelled() => return Err(McpError::Closed.into()),
-            () = tokio::time::sleep_until(deadline) => return Err(McpError::DeadlineBeforeDispatch.into()),
+            () = cancellation.cancelled() => return Err(McpError::CancelledBeforeDispatch),
+            () = self.cancellation.cancelled() => return Err(McpError::Closed),
+            () = tokio::time::sleep_until(deadline) => return Err(McpError::DeadlineBeforeDispatch),
             service = self.service.lock() => service,
         };
         if tokio::time::Instant::now() >= deadline {
-            return Err(McpError::DeadlineBeforeDispatch.into());
+            return Err(McpError::DeadlineBeforeDispatch);
         }
         {
             let catalog = self.catalog.read().await;
             if catalog.revision.as_ref() != Some(&call.catalog_revision) {
-                return Err(McpError::StaleCatalog.into());
+                return Err(McpError::StaleCatalog);
             }
             let schema_hash = catalog
                 .tools
                 .get(call.call.name())
                 .ok_or_else(|| McpError::UnknownTool(call.call.name().to_owned()))?;
             if schema_hash != &call.schema_hash {
-                return Err(McpError::StaleCatalog.into());
+                return Err(McpError::StaleCatalog);
             }
         }
         let arguments = call
@@ -564,38 +540,33 @@ impl McpSession {
             .cloned()
             .ok_or(McpError::InvalidArguments)?;
         if cancellation.is_cancelled() {
-            return Err(McpError::CancelledBeforeDispatch.into());
+            return Err(McpError::CancelledBeforeDispatch);
         }
         if self.cancellation.is_cancelled() {
-            return Err(McpError::Closed.into());
+            return Err(McpError::Closed);
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err(McpError::DeadlineBeforeDispatch.into());
+            return Err(McpError::DeadlineBeforeDispatch);
         }
-        broker(call).await?;
-
-        let effect_id = call.effect_id;
-        self.check_after_broker(effect_id, cancellation, deadline)?;
         let _dispatch_guard = on_dispatch();
         let request =
             CallToolRequestParams::new(call.call.name().to_owned()).with_arguments(arguments);
         let response = tokio::select! {
             biased;
-            () = cancellation.cancelled() => return Err(InvocationError::Uncertain { effect_id, reason: "cancelled after dispatch".into(), source: None }),
-            () = self.cancellation.cancelled() => return Err(InvocationError::Uncertain { effect_id, reason: "session closed after dispatch".into(), source: None }),
-            () = tokio::time::sleep_until(deadline) => return Err(InvocationError::Uncertain { effect_id, reason: "deadline elapsed after dispatch".into(), source: None }),
-            result = service.call_tool_once(request) => result.map_err(|source| InvocationError::Uncertain {
-                effect_id,
-                reason: format!("{} tool call failed", self.key.endpoint.kind.label()),
-                source: Some(McpErrorSource::new(source)),
+            () = cancellation.cancelled() => return Err(McpError::CallFailed("cancelled after dispatch".into())),
+            () = self.cancellation.cancelled() => return Err(McpError::CallFailed("session closed after dispatch".into())),
+            () = tokio::time::sleep_until(deadline) => return Err(McpError::CallFailed("deadline elapsed after dispatch".into())),
+            result = service.call_tool_once(request) => result.map_err(|source| {
+                McpError::caused(
+                    McpError::CallFailed(format!("{} tool call failed", self.key.endpoint.kind.label())),
+                    source,
+                )
             })?,
         };
         let rmcp::model::CallToolResponse::Complete(response) = response else {
-            return Err(InvocationError::Uncertain {
-                effect_id,
-                reason: "server returned a non-final tool response".into(),
-                source: None,
-            });
+            return Err(McpError::CallFailed(
+                "server returned a non-final tool response".into(),
+            ));
         };
         let content = response
             .content
@@ -621,32 +592,7 @@ impl McpSession {
                     .collect(),
             }
         };
-        Ok(ToolResult::new(call.call.id(), Some(effect_id), outcome))
-    }
-
-    fn check_after_broker(
-        &self,
-        effect_id: EffectId,
-        cancellation: &CancellationToken,
-        deadline: tokio::time::Instant,
-    ) -> Result<(), InvocationError> {
-        let reason = if cancellation.is_cancelled() {
-            Some("cancelled after broker commit before transport dispatch")
-        } else if self.cancellation.is_cancelled() {
-            Some("session closed after broker commit before transport dispatch")
-        } else if tokio::time::Instant::now() >= deadline {
-            Some("deadline elapsed after broker commit before transport dispatch")
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
-            return Err(InvocationError::Uncertain {
-                effect_id,
-                reason: reason.into(),
-                source: None,
-            });
-        }
-        Ok(())
+        Ok(ToolResult::new(call.call.id(), outcome))
     }
 
     /// Close the transport and owned child process. The session cannot be reused.
