@@ -9,6 +9,9 @@ license.workspace = true
 name = "hull"
 path = "src/main.rs"
 
+[features]
+dev-env = []
+
 [dependencies]
 hull-core = { path = "../core" }
 hull-runtime = { path = "../runtime" }

@@ -65,7 +65,8 @@ use crate::routines_view::RoutinesView;
 use crate::runtime_data::new_work::NewWorkComposer;
 use crate::runtime_data::{
     PortableProjectFolderOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
-    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun, valid_project_event_page,
+    ProjectSelectionEpoch, RuntimeHost, RuntimeHostGlobal, RuntimeProjectData, StartedRun,
+    valid_project_event_page,
 };
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
@@ -210,6 +211,75 @@ enum WideSidebarVisibility {
 }
 
 impl AppShell {
+    fn use_global_runtime_host(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<Arc<RuntimeHost>>, String> {
+        let Some(global) = cx.try_global::<RuntimeHostGlobal>() else {
+            return Ok(None);
+        };
+        let root = self
+            .runtime_data_dir
+            .clone()
+            .map_or_else(RuntimeHost::app_data_dir, Ok)?;
+        if !global.0.uses_data_dir(&root) {
+            return Err(
+                "Runtime is already initialized with a different data directory".to_owned(),
+            );
+        }
+        Ok(Some(global.0.clone()))
+    }
+
+    fn attach_runtime_host(&mut self, host: Arc<RuntimeHost>, cx: &mut Context<Self>) {
+        self.runtime_startup_error = None;
+        self.runtime_data = host.selected_project_data();
+        let provider_data = host.data();
+        if let Some(backup) = host.data_reset() {
+            let notice = format!(
+                "Hull started with fresh data. Your old data is kept in the data folder as {backup}."
+            );
+            self.new_work_notice = Some(notice);
+        }
+        self.runtime_host = Some(host);
+        if let Some(view) = &self.settings_view {
+            view.update(cx, |view, cx| {
+                view.set_runtime_state(Some(provider_data), false, cx)
+            });
+        }
+        let briefing_open = self.destination == AppDestination::AwayBriefing;
+        if let Some(data) = self.host_runtime_data() {
+            self.away
+                .update(cx, |away, cx| away.connect(data, briefing_open, cx));
+        }
+        if self.runtime_data.is_none() {
+            self.snapshot = AppSnapshot {
+                screen: AppScreen::NoProject,
+                project_name: None,
+                seats: Vec::new(),
+            };
+            self.no_project_open_folder_focus_pending = true;
+            self.set_destination(AppDestination::ProjectHome, cx);
+        }
+        self.request_project_list(cx);
+        self.request_project_entry_load(cx);
+    }
+
+    fn install_global_runtime_host(
+        host: Arc<RuntimeHost>,
+        cx: &mut Context<Self>,
+    ) -> Result<Arc<RuntimeHost>, String> {
+        match cx.try_global::<RuntimeHostGlobal>() {
+            Some(global) if global.0.shares_data_dir_with(&host) => Ok(global.0.clone()),
+            Some(_) => {
+                Err("Runtime is already initialized with a different data directory".to_owned())
+            }
+            None => {
+                cx.set_global(RuntimeHostGlobal(host.clone()));
+                Ok(host)
+            }
+        }
+    }
+
     pub(crate) fn restore_focus_after_new_work(
         &mut self,
         window: &mut Window,
@@ -440,12 +510,24 @@ impl AppShell {
         {
             return;
         }
+        match self.use_global_runtime_host(cx) {
+            Ok(Some(host)) => {
+                self.attach_runtime_host(host, cx);
+                return;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.runtime_startup_error = Some(error);
+                return;
+            }
+        }
         if let Some(view) = &self.settings_view {
             view.update(cx, |view, cx| view.set_runtime_state(None, true, cx));
         }
         let data_dir = self.runtime_data_dir.clone();
         let bootstrap = cx.background_spawn(async move {
-            data_dir.map_or_else(RuntimeHost::shared, RuntimeHost::shared_at)
+            let root = data_dir.map_or_else(RuntimeHost::app_data_dir, Ok)?;
+            RuntimeHost::start_at(root).map(Arc::new)
         });
         self.runtime_bootstrap_task = Some(cx.spawn(async move |this, cx| {
             let result = bootstrap.await;
@@ -453,38 +535,14 @@ impl AppShell {
                 shell.runtime_bootstrap_task = None;
                 match result {
                     Ok(host) => {
-                        shell.runtime_startup_error = None;
-                        shell.runtime_data = host.selected_project_data();
-                        let provider_data = host.data();
-                        if let Some(backup) = host.data_reset() {
-                            let notice = format!(
-                                "Hull started with fresh data. Your old data is kept in the data folder as {backup}."
-                            );
-                            shell.new_work_notice = Some(notice);
-                        }
-                        shell.runtime_host = Some(host);
-                        if let Some(view) = &shell.settings_view {
-                            view.update(cx, |view, cx| {
-                                view.set_runtime_state(Some(provider_data), false, cx);
-                            });
-                        }
-                        let briefing_open = shell.destination == AppDestination::AwayBriefing;
-                        if let Some(data) = shell.host_runtime_data() {
-                            shell
-                                .away
-                                .update(cx, |away, cx| away.connect(data, briefing_open, cx));
-                        }
-                        if shell.runtime_data.is_none() {
-                            shell.snapshot = AppSnapshot {
-                                screen: AppScreen::NoProject,
-                                project_name: None,
-                                seats: Vec::new(),
-                            };
-                            shell.no_project_open_folder_focus_pending = true;
-                            shell.set_destination(AppDestination::ProjectHome, cx);
-                        }
-                        shell.request_project_list(cx);
-                        shell.request_project_entry_load(cx);
+                        let host = match Self::install_global_runtime_host(host, cx) {
+                            Ok(host) => host,
+                            Err(error) => {
+                                shell.runtime_startup_error = Some(error);
+                                return;
+                            }
+                        };
+                        shell.attach_runtime_host(host, cx);
                     }
                     Err(error) => {
                         shell.runtime_startup_error = Some(error);

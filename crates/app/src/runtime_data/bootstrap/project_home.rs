@@ -26,6 +26,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     /// False when the Store root or filesystem health could not be conclusively observed.
     pub folder_health_confirmed: bool,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
+    pub mcp_failures: Option<Vec<hull_runtime::McpServerFailure>>,
     pub observed_at: Timestamp,
 }
 
@@ -266,6 +267,10 @@ async fn load_project_home_sources(
         folder_issue,
         folder_health_confirmed,
         recovery_issue,
+        mcp_failures: runtime
+            .project_mcp_failures(project)
+            .inspect_err(|error| tracing::warn!(%error, "project MCP status unavailable"))
+            .ok(),
         observed_at: Timestamp::now(),
     }
 }
@@ -283,6 +288,7 @@ impl ProjectHomeLoadOutcome {
             folder_issue: None,
             folder_health_confirmed: false,
             recovery_issue: None,
+            mcp_failures: None,
             observed_at: Timestamp::now(),
         }
     }
@@ -299,6 +305,7 @@ impl ProjectHomeLoadOutcome {
             folder_issue: None,
             folder_health_confirmed: false,
             recovery_issue: None,
+            mcp_failures: None,
             observed_at: Timestamp::now(),
         }
     }
@@ -315,6 +322,7 @@ impl ProjectHomeLoadOutcome {
             folder_issue: None,
             folder_health_confirmed: false,
             recovery_issue: None,
+            mcp_failures: None,
             observed_at: Timestamp::now(),
         }
     }

@@ -108,7 +108,7 @@ pub async fn open_host_runtime(
     let data_reset = store.moved_aside_as().map(str::to_owned);
     let tools = host_tool_registrations(project, &project_root, &runtime_data_dir);
     let mcp_project_root = project_root.clone();
-    let servers =
+    let (servers, config_failures) =
         tokio::task::spawn_blocking(move || load_project_mcp_servers(project, &mcp_project_root))
             .await
             .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
@@ -127,6 +127,14 @@ pub async fn open_host_runtime(
     )
     .await
     .map_err(OpenHostRuntimeError::Runtime)?;
+    runtime
+        .inner
+        .mcp_failures
+        .write()
+        .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+        .entry(project)
+        .or_default()
+        .extend(config_failures);
     runtime
         .set_initial_host_provider_route_settings(route_settings.clone())
         .map_err(OpenHostRuntimeError::Runtime)?;

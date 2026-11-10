@@ -165,11 +165,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: step 1 adds `hull seed --data-dir <scratch> --scenario <name>` (or uses the `capture_seed` example) and switches the capture scripts to it, proving parity. Step 2 deletes `capture_fixtures.rs`, `away/capture.rs`, `bootstrap/fixtures.rs`, `voice_controls/fixture.rs`, CAPTURE_MODE and the branches. All scenario reads move into `offscreen_capture.rs`, which produces one CaptureScenario passed in at construction. Gate the CLI dotenv loader with `cfg(any(debug_assertions, feature="dev-env"))` and drop the manifest-dir fallback. About -900 LOC.
 - Depends on: none.
 
-**P1-09 Hold the runtime host in a gpui Global**, low, simplify, S
-- Evidence: SHARED_RUNTIME_HOST is a static Weak singleton (`runtime_host.rs:29-51`).
-- How: hold the host in a gpui Global.
-- Depends on: none.
-
 ### Phase 2: rewrite and collapse
 
 #### 2a. Store hot paths and store replacement
@@ -459,11 +454,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ### Phase 4: release hardening
 
-**P4-01 Show each skipped `.mcp.json` server in the UI**, medium, fix, S
-- Evidence: the loader skips a bad server and logs its name and reason with `tracing::warn`, but nothing in the app shows it. The only MCP status the app has is the single open-time error in `runtime_host.rs`.
-- How: carry the per-server failures from `load_project_mcp_servers` to the project status surface and list them there. A server that parses but fails to connect still fails the whole open (`RuntimeError::McpSetup`); make that per-server too.
-- Depends on: none.
-
 **P4-03 Pre-release real-model smoke and the footprint check**, medium, fix, S
 - Merges: none (release gate from the TC-09 revision and the keep list).
 - Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP and ask_user using API-key routes in a scratch store. The fixture verifies failed exits and answer results; the real-model run remains. `examples/footprint.rs` measures about 267 KiB per seat.
@@ -530,7 +520,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] A downloaded zip opens without a Gatekeeper override.
 - [ ] First run leads to: connect a provider, open a folder, land in Hull chat with the project lead staffed (P3-01, P3-02).
 - [ ] The README quick start works for someone outside the team.
-- [ ] A bad `.mcp.json` entry is shown in the UI while the rest load (P4-01).
 
 **Data safety and restart**
 - [x] Killing the app mid-tool and relaunching marks the run interrupted. The next provider request is well-formed, and the tool is not re-run.
