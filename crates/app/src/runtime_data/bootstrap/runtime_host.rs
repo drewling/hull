@@ -1,14 +1,12 @@
 use super::ProjectRuntimeContexts;
 use super::{
-    Arc, HostProviderRouteSettings, Mutex, PathBuf, ProjectId, ReadTracker, Runtime,
-    RuntimeHostData, RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
+    Arc, HostProviderRouteSettings, PathBuf, ProjectId, ReadTracker, Runtime, RuntimeHostData,
+    RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
 };
-use std::{
-    fs,
-    path::Path,
-    sync::{OnceLock, Weak},
-    thread,
-};
+use gpui::Global;
+#[cfg(test)]
+use std::sync::Mutex;
+use std::{fs, path::Path, thread};
 use uuid::Uuid;
 
 pub struct RuntimeHost {
@@ -27,31 +25,25 @@ struct InitializedRuntime {
     data_reset: Option<String>,
 }
 
-static SHARED_RUNTIME_HOST: OnceLock<Mutex<Weak<RuntimeHost>>> = OnceLock::new();
+#[derive(Clone)]
+pub(crate) struct RuntimeHostGlobal(pub(crate) Arc<RuntimeHost>);
+
+impl Global for RuntimeHostGlobal {}
 
 impl RuntimeHost {
-    pub fn shared() -> Result<Arc<Self>, String> {
-        Self::shared_at(app_data_dir()?)
+    pub(crate) fn app_data_dir() -> Result<PathBuf, String> {
+        app_data_dir()
     }
 
-    pub fn shared_at(root: PathBuf) -> Result<Arc<Self>, String> {
-        let shared = SHARED_RUNTIME_HOST.get_or_init(|| Mutex::new(Weak::new()));
-        let mut shared_host = shared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(host) = shared_host.upgrade() {
-            return if host.root == root {
-                Ok(host)
-            } else {
-                Err("Runtime is already initialized with a different data directory".to_owned())
-            };
-        }
-        let host = Arc::new(Self::start_at(root)?);
-        *shared_host = Arc::downgrade(&host);
-        Ok(host)
+    pub(crate) fn uses_data_dir(&self, root: &Path) -> bool {
+        self.root == root
     }
 
-    pub(super) fn start_at(root: PathBuf) -> Result<Self, String> {
+    pub(crate) fn shares_data_dir_with(&self, other: &Self) -> bool {
+        self.root == other.root
+    }
+
+    pub(crate) fn start_at(root: PathBuf) -> Result<Self, String> {
         let host_root = root.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = oneshot::channel();
