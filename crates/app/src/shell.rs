@@ -552,12 +552,18 @@ impl AppShell {
                             shell.new_work_notice = Some(notice.clone());
                             cx.spawn(async move |this, cx| {
                                 cx.background_executor().timer(Duration::from_secs(20)).await;
-                                let _ = this.update(cx, |shell, cx| {
-                                    if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
-                                        shell.new_work_notice = None;
-                                        cx.notify();
-                                    }
-                                });
+                                let closed = this
+                                    .update(cx, |shell, cx| {
+                                        if shell.new_work_notice.as_deref() == Some(notice.as_str())
+                                        {
+                                            shell.new_work_notice = None;
+                                            cx.notify();
+                                        }
+                                    })
+                                    .is_err();
+                                if closed {
+                                    tracing::debug!("window closed before the reset notice expired");
+                                }
                             })
                             .detach();
                         }
