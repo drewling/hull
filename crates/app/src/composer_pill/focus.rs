@@ -144,10 +144,14 @@ impl Composer {
         if config.show_schedule {
             order.push(handles.schedule.clone());
         }
-        match status.voice_state {
-            VoiceControlState::Hidden | VoiceControlState::Cancelling => {}
-            VoiceControlState::Ready | VoiceControlState::Failed => {
-                if !status.voice_model_missing {
+        match self.voice_state(cx) {
+            VoiceControlState::Hidden => {}
+            VoiceControlState::Ready => {
+                if !self
+                    .dictation
+                    .as_ref()
+                    .is_some_and(|d| d.read(cx).model_missing())
+                {
                     order.push(handles.voice.clone());
                 }
             }
@@ -186,6 +190,8 @@ impl Composer {
         let focus_order = Rc::new(focus_order);
         let forward_order = focus_order.clone();
         let reverse_order = focus_order.clone();
+        let (keys, release) = (self.dictation.clone(), self.dictation.clone());
+        let stop_on_escape = self.is_new_work();
         composer
             .capture_action(move |_: &IndentInline, window, cx| {
                 window.prevent_default();
@@ -198,6 +204,15 @@ impl Composer {
                 cx.stop_propagation();
             })
             .capture_key_down(move |event, window, cx| {
+                if let Some(dictation) = &keys
+                    && dictation.update(cx, |dictation, cx| {
+                        dictation.key_down(event, stop_on_escape, cx)
+                    })
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 if event.keystroke.key.eq_ignore_ascii_case("tab") {
                     window.prevent_default();
                     move_composer_focus(
@@ -207,6 +222,14 @@ impl Composer {
                         window,
                         cx,
                     );
+                    cx.stop_propagation();
+                }
+            })
+            .on_key_up(move |event, window, cx| {
+                if let Some(dictation) = &release
+                    && dictation.update(cx, |dictation, cx| dictation.key_up(event, cx))
+                {
+                    window.prevent_default();
                     cx.stop_propagation();
                 }
             })

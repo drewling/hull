@@ -2,9 +2,7 @@
 
 use super::{DecisionsView, detail};
 use crate::theme::INBOX_DETAIL_BREAKPOINT;
-use crate::voice_capture::VoiceHost;
 use gpui::{Context, Focusable, Window, px};
-use std::time::Instant;
 
 impl DecisionsView {
     pub(super) fn handle_inbox_key_at_focus(
@@ -97,21 +95,15 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.dictate_key_down(event, window, cx) {
-            return true;
-        }
-        let voice_active = self.inbox_voice.capture.state.is_active();
-        if !event.is_held
-            && key == "escape"
-            && (self.inbox_voice.capture.hold_pending() || voice_active)
+        let voice_active = self.dictation.read(cx).is_active(cx);
+        let may_dictate = voice_active
+            || self.dictation.read(cx).hold_pending()
+            || self.inbox_voice_can_toggle(window);
+        if may_dictate
+            && self
+                .dictation
+                .update(cx, |dictation, cx| dictation.key_down(event, false, cx))
         {
-            if voice_active {
-                self.notices
-                    .confirm_action("Dictation discarded", Instant::now());
-                self.cancel_answer_recording(cx);
-            } else {
-                self.cancel_pending_hold();
-            }
             window.prevent_default();
             cx.stop_propagation();
             return true;
@@ -160,7 +152,8 @@ impl DecisionsView {
                 self.dispatch_inbox_action(InboxKeyAction::Dictate, window, cx)
             }
             InboxFocusStop::VoiceStop => {
-                self.stop_answer_recording(cx);
+                self.dictation
+                    .update(cx, |dictation, cx| dictation.stop(cx));
                 window.prevent_default();
                 true
             }

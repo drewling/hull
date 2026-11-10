@@ -179,7 +179,14 @@ impl DecisionsView {
                     .child(banner),
             );
         }
-        if let Some(status) = &self.state.answer_status {
+        let dictation = self.dictation.read(cx);
+        let status = self.state.answer_status.clone().or_else(|| {
+            dictation
+                .message()
+                .or_else(|| dictation.notice())
+                .map(str::to_owned)
+        });
+        if let Some(status) = &status {
             content = content.child(self.render_answer_status(status, cx));
         }
         self.render_answers(content, snapshot, window, cx)

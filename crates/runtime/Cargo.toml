@@ -13,8 +13,6 @@ hull-core = { path = "../core" }
 hull-store = { path = "../store" }
 hull-providers = { path = "../providers" }
 hull-mcp = { path = "../mcp" }
-hull-voice = { path = "../voice" }
-bzip2.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 globset.workspace = true
@@ -30,7 +28,6 @@ tokio-util.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
 sha2.workspace = true
-tar.workspace = true
 tempfile.workspace = true
 uuid.workspace = true
 libc.workspace = true
