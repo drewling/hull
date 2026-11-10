@@ -158,7 +158,6 @@ pub enum AggregateId {
     Project(crate::ProjectId),
     Mission(crate::MissionId),
     Slice(crate::SliceId),
-    Rig(crate::RigId),
     Seat(crate::SeatId),
     SeatTodoPlan(SeatId),
     Pod(crate::PodId),

@@ -281,7 +281,6 @@ fn decision_request(fixture: &DecisionFixture) -> DecisionRequest {
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {
-            count: 1,
             items: vec![BlockedWorkItem {
                 task: Some(task),
                 obligation: Some(obligation),
@@ -297,7 +296,6 @@ fn decision_request(fixture: &DecisionFixture) -> DecisionRequest {
             response: DecisionResponseKind::ResolveBlock,
             label: "Continue with the reversible option".into(),
             constraints: Vec::new(),
-            action: None,
         }],
         evidence: Vec::new(),
         proposal: None,

@@ -17,7 +17,6 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
     let mut request = request(project, requester, task, item);
     request.question_kind = DecisionQuestionKind::ResolveBlock;
     request.blocked = BlockedWorkContext {
-        count: 1,
         items: vec![BlockedWorkItem {
             task: Some(task),
             obligation: Some(item),
@@ -94,7 +93,6 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     let mut request = request(project, requester, task, item);
     request.question_kind = DecisionQuestionKind::ResolveBlock;
     request.blocked = BlockedWorkContext {
-        count: 1,
         items: vec![BlockedWorkItem {
             task: Some(task),
             obligation: Some(item),

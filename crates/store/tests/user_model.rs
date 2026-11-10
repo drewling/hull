@@ -95,7 +95,6 @@ fn fixture() -> Fixture {
         state: hull_core::DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: hull_core::BlockedWorkContext {
-            count: 0,
             items: Vec::new(),
             summary: String::new(),
         },
@@ -106,7 +105,6 @@ fn fixture() -> Fixture {
             response: DecisionResponseKind::Choose,
             label: "Prefer option A".to_owned(),
             constraints: Vec::new(),
-            action: None,
         }],
         evidence: Vec::new(),
         proposal: None,

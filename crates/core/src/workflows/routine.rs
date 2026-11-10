@@ -3,8 +3,6 @@ use crate::{ArtifactRef, Scope, SeatId, SourceRevision, Timestamp};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 
-pub const IANA_TZDATA_REVISION: &str = "2026e";
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RoutineDefinition {
     pub id: RoutineId,
@@ -48,13 +46,11 @@ pub enum Recurrence {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ValidatedZone {
     name: String,
-    tzdata_revision: String,
 }
 
 #[derive(Deserialize)]
 struct ValidatedZoneRepr {
     name: String,
-    tzdata_revision: String,
 }
 
 impl ValidatedZone {
@@ -84,18 +80,12 @@ impl ValidatedZone {
         let canonical = zone.iana_name().ok_or(RoutineError::InvalidZone)?;
         Ok(Self {
             name: canonical.to_owned(),
-            tzdata_revision: IANA_TZDATA_REVISION.to_owned(),
         })
     }
 
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    #[must_use]
-    pub fn tzdata_revision(&self) -> &str {
-        &self.tzdata_revision
     }
 }
 
@@ -105,13 +95,7 @@ impl<'de> Deserialize<'de> for ValidatedZone {
         D: Deserializer<'de>,
     {
         let repr = ValidatedZoneRepr::deserialize(deserializer)?;
-        let zone = Self::parse(&repr.name).map_err(serde::de::Error::custom)?;
-        if zone.tzdata_revision != repr.tzdata_revision {
-            return Err(serde::de::Error::custom(
-                RoutineError::InvalidTzdataRevision,
-            ));
-        }
-        Ok(zone)
+        Self::parse(&repr.name).map_err(serde::de::Error::custom)
     }
 }
 
@@ -165,8 +149,6 @@ pub enum RoutineError {
     ForbiddenUnknownZone,
     #[error("time zone data is unavailable")]
     MissingTzdata,
-    #[error("time zone data revision is invalid")]
-    InvalidTzdataRevision,
     #[error("one-off recurrence cannot include a time zone")]
     AmbiguousOneOff,
     #[error("local time could not be classified")]
@@ -222,15 +204,13 @@ impl RoutineDefinition {
         }
         match &self.recurrence {
             Recurrence::OneOff { .. } => {}
-            Recurrence::Daily { at_local, zone } => {
-                validate_local_time(*at_local, zone)?;
+            Recurrence::Daily { at_local, .. } => {
+                validate_local_time(*at_local)?;
             }
             Recurrence::Weekly {
-                weekdays,
-                at_local,
-                zone,
+                weekdays, at_local, ..
             } => {
-                validate_local_time(*at_local, zone)?;
+                validate_local_time(*at_local)?;
                 if weekdays.is_empty() {
                     return Err(RoutineError::EmptyWeekdays);
                 }
@@ -272,15 +252,9 @@ fn weekday_order(weekday: jiff::civil::Weekday) -> u8 {
     }
 }
 
-fn validate_local_time(
-    at_local: jiff::civil::Time,
-    zone: &ValidatedZone,
-) -> Result<(), RoutineError> {
+fn validate_local_time(at_local: jiff::civil::Time) -> Result<(), RoutineError> {
     if at_local.hour() > 23 || at_local.minute() > 59 || at_local.second() > 59 {
         return Err(RoutineError::InvalidCivilTime);
-    }
-    if zone.tzdata_revision != IANA_TZDATA_REVISION {
-        return Err(RoutineError::InvalidTzdataRevision);
     }
     Ok(())
 }
@@ -344,18 +318,6 @@ mod tests {
             Err(RoutineError::ForbiddenUnknownZone)
         );
         assert_eq!(ValidatedZone::parse(" "), Err(RoutineError::InvalidZone));
-    }
-
-    #[test]
-    fn validated_zone_round_trips_with_the_pinned_revision() {
-        let zone = ValidatedZone::parse("America/Los_Angeles").unwrap();
-        let encoded = serde_json::to_string(&zone).unwrap();
-        let decoded: ValidatedZone = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, zone);
-        assert_eq!(decoded.tzdata_revision(), IANA_TZDATA_REVISION);
-
-        let stale_revision = encoded.replace(IANA_TZDATA_REVISION, "2025b");
-        assert!(serde_json::from_str::<ValidatedZone>(&stale_revision).is_err());
     }
 
     #[test]

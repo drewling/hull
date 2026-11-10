@@ -51,7 +51,6 @@ impl Store {
                 || request.origin.obligation.is_some()
                 || request.origin.requester != input.owner
                 || request.scope.project() != project
-                || request.blocked.count != 0
                 || !request.blocked.items.is_empty()
                 || request
                     .response_options
