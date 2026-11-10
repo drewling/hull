@@ -2,8 +2,7 @@ use crate::{
     ActiveRun, ActiveRunGuard, DEFAULT_SEAT_SYSTEM_PROMPT, LEGACY_SEAT_SYSTEM_PROMPT,
     ProviderRegistration, Route, RunAdmitted, RunReservation, Runtime, RuntimeError,
     ToolDispatchMode, UserModelRewriteDispatchPin,
-    generation_admission::{self, PreparedGenerationAdmission},
-    generation_payload::GenerateInnerInput,
+    generation_admission::PreparedGenerationAdmission, generation_payload::GenerateInnerInput,
     generation_setup::PreparedGenerationRoutes,
 };
 use hull_core::{
@@ -44,16 +43,8 @@ pub(super) struct GenerationActivation {
     pub(super) _active_guard: ActiveRunGuard,
 }
 
-pub(super) async fn activate(
-    runtime: &Runtime,
-    input: GenerateInnerInput,
-) -> Result<Box<GenerationActivation>, RuntimeError> {
-    let prepared = *generation_admission::prepare(runtime, input).await?;
-    activate_prepared(runtime, prepared).await
-}
-
 #[allow(clippy::too_many_lines)] // Keep durable admission, event publication, and active-run handoff ordered.
-async fn activate_prepared(
+pub(super) async fn activate_prepared(
     runtime: &Runtime,
     prepared: PreparedGenerationAdmission,
 ) -> Result<Box<GenerationActivation>, RuntimeError> {
