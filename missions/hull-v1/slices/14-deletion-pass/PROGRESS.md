@@ -29,6 +29,7 @@
 - [x] Voice dictate toggle (review-reviewer-temp, 2026-11-09): inlined the sole-use state-to-action dispatch at its capture caller and removed the wrapper's matrix test. Ready/failed still start, starting cancels, recording stops, and all other states ignore; mounted shortcut behavior coverage remains. [SPEC](SPEC.md).
 - [x] Provider redaction test helper (design-designer, 2026-11-09): inlined the one-use redaction/source-chain checks into their sole status-error test caller. Every secret-safety assertion remains at the same exercised path. [SPEC](SPEC.md).
 - [x] Transcript denial copy (product-partner, 2026-11-10): inlined the one-use denial formatter into tool-result projection and removed its adapter; the retained projection test verifies user-visible denial text and URL redaction. [SPEC](SPEC.md).
+- [x] Working-directory success projection (product-partner, 2026-11-10): inlined the sole-use success outcome builder into the Store-result match; the confirmation text and revision are unchanged. [SPEC](SPEC.md).
 
 Status: active.
 

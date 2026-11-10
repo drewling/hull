@@ -1,7 +1,6 @@
 use crate::{Runtime, RuntimeError, StoreError, tools::tool_error as error};
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ProjectRelativePath, RunContext, SeatWorkingDirectory,
-    ToolCall, ToolOutcome,
+    AttemptId, CommandId, ContentBlock, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
 };
 use hull_store::SetSeatWorkingDirectoryForRunInput;
 use serde::Deserialize;
@@ -74,7 +73,20 @@ pub(crate) async fn set_working_directory(
         .store_call(move |store| store.set_seat_working_directory_for_run(input))
         .await
     {
-        Ok(receipt) => success(&receipt),
+        Ok(saved) => {
+            let path = saved.path.as_ref().map_or_else(
+                || "project root".to_owned(),
+                std::string::ToString::to_string,
+            );
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: format!(
+                        "Working directory set to {path} (CWD revision {}).",
+                        saved.revision
+                    ),
+                }],
+            }
+        }
         Err(error) => store_error(&error),
     }
 }
@@ -102,21 +114,6 @@ async fn validate_directory(
         return Err("the requested project path is not a directory".to_owned());
     }
     Ok(())
-}
-
-fn success(saved: &SeatWorkingDirectory) -> ToolOutcome {
-    let path = saved.path.as_ref().map_or_else(
-        || "project root".to_owned(),
-        std::string::ToString::to_string,
-    );
-    ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: format!(
-                "Working directory set to {path} (CWD revision {}).",
-                saved.revision
-            ),
-        }],
-    }
 }
 
 fn store_error(store_error: &RuntimeError) -> ToolOutcome {
