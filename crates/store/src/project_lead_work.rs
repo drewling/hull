@@ -75,7 +75,16 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
 
-            validate_active_project_name(&transaction, work.scope.project(), &input.project_name)?;
+            let project_name: Option<String> = transaction
+                .query_row(
+                    "SELECT name FROM projects WHERE id=?1 AND archived_at IS NULL",
+                    [work.scope.project().to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if project_name.as_deref() != Some(input.project_name.as_str()) {
+                return Err(StoreError::InvalidWorkExecutionInput);
+            }
             validate_scope_parents(&transaction, &work.scope)?;
             if !project_lead::lead_matches(&transaction, work.scope.project(), work.owner)? {
                 return Err(StoreError::ProjectLeadUnavailable);
@@ -138,90 +147,6 @@ impl Store {
             Ok(receipt)
         })
     }
-}
-
-fn validate_active_project_name(
-    transaction: &Transaction<'_>,
-    expected_project: ProjectId,
-    expected_name: &str,
-) -> Result<(), StoreError> {
-    let mut statement = transaction
-        .prepare("SELECT id,name FROM projects WHERE archived_at IS NULL ORDER BY id")?;
-    let mut rows = statement.query([])?;
-    let short_name = expected_name
-        .split_whitespace()
-        .next()
-        .unwrap_or(expected_name);
-    let expected_name_lowercase = expected_name.to_lowercase();
-    let short_name_lowercase = short_name.to_lowercase();
-    let use_full_name = literal_project_name_match(source_user_text, expected_name);
-    if !use_full_name && !literal_project_name_match(source_user_text, short_name) {
-        return Err(StoreError::InvalidWorkExecutionInput);
-    }
-    let mut exact_match: Option<(String, String)> = None;
-    let mut exact_matches = 0;
-    let mut short_match: Option<(String, String)> = None;
-    let mut short_matches = 0;
-    while let Some(row) = rows.next()? {
-        let id: String = row.get(0)?;
-        let name: String = row.get(1)?;
-        if name.to_lowercase() == expected_name_lowercase {
-            exact_matches += 1;
-            exact_match = Some((id.clone(), name.clone()));
-        }
-        if name
-            .split_whitespace()
-            .next()
-            .unwrap_or(&name)
-            .to_lowercase()
-            == short_name_lowercase
-        {
-            short_matches += 1;
-            short_match = Some((id, name));
-        }
-    }
-    let match_found = if use_full_name && exact_matches == 1 {
-        exact_match
-    } else if exact_matches > 1 || use_full_name {
-        None
-    } else if short_matches == 1 {
-        short_match
-    } else {
-        None
-    };
-    let Some((id, name)) = match_found else {
-        return Err(StoreError::InvalidWorkExecutionInput);
-    };
-    if id != expected_project.to_string() || name != expected_name {
-        return Err(StoreError::InvalidWorkExecutionInput);
-    }
-    Ok(())
-}
-
-/// Returns whether `name` appears as a complete project-name token in `text`.
-#[must_use]
-pub fn literal_project_name_match(text: &str, name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
-    let text = text.to_lowercase();
-    let name = name.to_lowercase();
-    text.match_indices(&name).any(|(start, matched)| {
-        let end = start + matched.len();
-        let left_is_boundary = text[..start]
-            .chars()
-            .next_back()
-            .is_none_or(|character| !is_name_character(character));
-        let right_is_boundary = text[end..]
-            .chars()
-            .next()
-            .is_none_or(|character| !is_name_character(character));
-        left_is_boundary && right_is_boundary
-    })
-}
-
-fn is_name_character(character: char) -> bool {
-    character.is_alphanumeric() || matches!(character, '_' | '-')
 }
 
 fn insert_lead_work_rows(
