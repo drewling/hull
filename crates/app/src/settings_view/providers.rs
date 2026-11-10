@@ -72,6 +72,7 @@ enum ProfileStatus {
 #[derive(Clone, Copy)]
 enum ProfileAction {
     SignIn,
+    ImportClaudeCode,
     SignOut,
     RetryRoutes,
 }
@@ -460,7 +461,13 @@ async fn complete_profile_action(
     action: ProfileAction,
 ) -> ActionCompletion {
     match action {
-        ProfileAction::SignIn => match data.reconnect_provider(route_id.clone()).await {
+        ProfileAction::SignIn | ProfileAction::ImportClaudeCode => match data
+            .reconnect_provider(
+                route_id.clone(),
+                matches!(action, ProfileAction::ImportClaudeCode),
+            )
+            .await
+        {
             Ok(outcome) => reconnect_completion(&outcome),
             Err(error) => sign_in_error_completion(&error),
         },
@@ -523,6 +530,10 @@ fn render_profile_row(
         .items_center()
         .gap(px(spacing::XS))
         .child(action)
+        .when_some(
+            render_import_claude_code_action(index, &row_id, row, cx),
+            gpui::ParentElement::child,
+        )
         .when_some(
             row.feedback
                 .filter(|feedback| feedback.retry_route_refresh && !row.busy)
@@ -588,6 +599,39 @@ fn render_route_retry_action(
             this.provider_profiles
                 .start_action(index, ProfileAction::RetryRoutes, context, cx);
         }))
+}
+
+fn render_import_claude_code_action(
+    index: usize,
+    row_id: &str,
+    row: &ProviderProfileRow,
+    cx: &mut Context<SettingsView>,
+) -> Option<Button> {
+    let signed_out = matches!(
+        profile_action_kind(row.status, row.busy, row.feedback),
+        ProfileActionKind::SignIn | ProfileActionKind::TryAgain
+    );
+    if row.option.provider != AuthProvider::Anthropic || !signed_out {
+        return None;
+    }
+    let restore_focus = row.action_focus.clone();
+    Some(
+        Button::new(format!("{row_id}-import-claude-code"))
+            .label("Use my Claude Code login")
+            .small()
+            .outline()
+            .tooltip("Copies the Claude Code login on this Mac into Hull's Keychain")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let parent_focus = this.focus.clone();
+                let context = provider_action_context(this, restore_focus.clone(), parent_focus);
+                this.provider_profiles.start_action(
+                    index,
+                    ProfileAction::ImportClaudeCode,
+                    context,
+                    cx,
+                );
+            })),
+    )
 }
 
 fn render_profile_action(
@@ -813,6 +857,9 @@ fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion
             ProviderConnectionError::Authentication(
                 AuthError::Browser | AuthError::BrowserWorker(_),
             ) => "Hull couldn't open the system browser. Try again.",
+            ProviderConnectionError::Authentication(AuthError::NoClaudeCodeLogin) => {
+                hull_runtime::auth::NO_CLAUDE_CODE_LOGIN_MESSAGE
+            }
             ProviderConnectionError::Authentication(AuthError::Provider) => {
                 "Provider sign-in couldn't be completed. Check your provider account and try again."
             }
