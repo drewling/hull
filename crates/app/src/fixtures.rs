@@ -1,7 +1,7 @@
 use crate::format::relative_age;
 use hull_core::{
-    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatLifecycleState, SeatView,
-    SeatViewSnapshot, Timestamp, ViewAvailability,
+    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatView, SeatViewSnapshot,
+    Timestamp, ViewAvailability,
 };
 use std::collections::HashMap;
 
@@ -24,9 +24,6 @@ pub enum AppSeatStatus {
     Idle,
     Failed,
     Stale,
-    // Used by capture fixtures and palette tests, but not live seat snapshots.
-    #[allow(dead_code)]
-    Human,
     Unknown,
 }
 
@@ -38,7 +35,6 @@ impl AppSeatStatus {
             Self::Idle => "Idle",
             Self::Failed => "Failed",
             Self::Stale => "Stale",
-            Self::Human => "You",
             Self::Unknown => "Unknown",
         }
     }
@@ -141,24 +137,16 @@ pub(crate) fn app_seat_status_for_view(seat: &SeatView) -> AppSeatStatus {
         SeatAttention::Unknown | SeatAttention::None
             if seat.last_activity == LastActivity::NeverActive
                 && !matches!(seat.current_run, ViewAvailability::Available(Some(_)))
-                && seat.delivery.execution != ExecutionState::Active =>
+                && seat.execution != ExecutionState::Running =>
         {
             AppSeatStatus::Idle
         }
         SeatAttention::Unknown => AppSeatStatus::Unknown,
-        SeatAttention::None if seat.delivery.execution == ExecutionState::Active => {
-            AppSeatStatus::Running
-        }
-        SeatAttention::None => match (&seat.current_run, &seat.current_task, &seat.lifecycle) {
-            (
-                ViewAvailability::Available(None),
-                ViewAvailability::Available(None),
-                ViewAvailability::Available(
-                    SeatLifecycleState::Awake
-                    | SeatLifecycleState::IdlePending
-                    | SeatLifecycleState::Dormant,
-                ),
-            ) => AppSeatStatus::Idle,
+        SeatAttention::None if seat.execution == ExecutionState::Running => AppSeatStatus::Running,
+        SeatAttention::None => match (&seat.current_run, &seat.current_task) {
+            (ViewAvailability::Available(None), ViewAvailability::Available(None)) => {
+                AppSeatStatus::Idle
+            }
             _ => AppSeatStatus::Unknown,
         },
     }
@@ -185,8 +173,7 @@ fn format_last_activity(activity: LastActivity, observed_at: Timestamp) -> (Stri
 mod tests {
     use super::{AppSeatStatus, app_seat_status_for_view, format_last_activity};
     use hull_core::{
-        DeliveryGuardState, ExecutionState, LastActivity, ProjectId, QuiescenceState,
-        SeatAttention, SeatDeliveryControl, SeatId, SeatLifecycleState, SeatTaskSummary, SeatView,
+        ExecutionState, LastActivity, ProjectId, SeatAttention, SeatId, SeatTaskSummary, SeatView,
         TaskId, Timestamp, ViewAvailability,
     };
 
@@ -197,33 +184,26 @@ mod tests {
             seat: SeatId::new(),
             pod: ViewAvailability::Unknown,
             display_name: "New seat".to_owned(),
-            lifecycle: ViewAvailability::Unknown,
+            execution: ExecutionState::Idle,
             attention: SeatAttention::Unknown,
             current_task: ViewAvailability::Unknown,
             current_run: ViewAvailability::Unknown,
             route_label: ViewAvailability::Unknown,
             last_activity: LastActivity::NeverActive,
             usage: ViewAvailability::Unknown,
-            delivery: SeatDeliveryControl {
-                effective_guard: DeliveryGuardState::Unknown,
-                execution: ExecutionState::Unknown,
-                quiescence: QuiescenceState::Unknown,
-                control_revision: ViewAvailability::Unknown,
-                reason: None,
-            },
         };
 
         assert_eq!(app_seat_status_for_view(&seat), AppSeatStatus::Idle);
     }
 
     #[test]
-    fn persisted_running_row_is_unknown_until_runtime_observes_local_execution() {
-        let mut seat = SeatView {
+    fn seat_with_a_running_run_is_running() {
+        let seat = SeatView {
             project: ProjectId::new(),
             seat: SeatId::new(),
             pod: ViewAvailability::Unknown,
             display_name: "Builder".to_owned(),
-            lifecycle: ViewAvailability::Available(SeatLifecycleState::Awake),
+            execution: ExecutionState::Running,
             attention: SeatAttention::None,
             current_task: ViewAvailability::Available(Some(SeatTaskSummary {
                 id: TaskId::new(),
@@ -233,18 +213,8 @@ mod tests {
             route_label: ViewAvailability::Unknown,
             last_activity: LastActivity::Unknown,
             usage: ViewAvailability::Unknown,
-            delivery: SeatDeliveryControl {
-                effective_guard: DeliveryGuardState::Unknown,
-                execution: ExecutionState::Unknown,
-                quiescence: QuiescenceState::Unknown,
-                control_revision: ViewAvailability::Unknown,
-                reason: None,
-            },
         };
 
-        assert_eq!(app_seat_status_for_view(&seat), AppSeatStatus::Unknown);
-
-        seat.delivery.execution = ExecutionState::Active;
         assert_eq!(app_seat_status_for_view(&seat), AppSeatStatus::Running);
     }
 

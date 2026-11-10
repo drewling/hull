@@ -28,11 +28,11 @@ pub use events::{
 };
 pub use formatting::{LocalTimestampDisplay, format_local_timestamp};
 pub use ids::{
-    AttemptId, AwayIntervalId, CommandId, ControlHolderId, DecisionId, DecisionOptionId, EffectId,
-    EventCursor, EventId, EvidenceEpisodeId, InvalidProviderCallId, InvalidRevision, MessageId,
-    MissionId, ModelSourceId, OccurrenceId, PodId, ProjectId, ProviderCallId, QueueItemId,
-    RoutineId, RunId, SeatId, SliceId, TaskId, Timestamp, TodoItemId, ToolCallId, UserModelId,
-    UserModelRevisionId, WakeId,
+    AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EffectId, EventCursor,
+    EventId, EvidenceEpisodeId, InvalidProviderCallId, InvalidRevision, MessageId, MissionId,
+    ModelSourceId, OccurrenceId, PodId, ProjectId, ProviderCallId, QueueItemId, RoutineId, RunId,
+    SeatId, SliceId, TaskId, Timestamp, TodoItemId, ToolCallId, UserModelId, UserModelRevisionId,
+    WakeId,
 };
 pub use mcp::McpCall;
 pub use messages::{
@@ -48,10 +48,9 @@ pub use seat_model::{
     SeatModelSelectionOutcome, SeatModelTarget,
 };
 pub use seat_view::{
-    AttentionReason, DeliveryGuardState, ExecutionState, LastActivity, QuiescenceState,
-    SeatAttention, SeatControlOutcome, SeatControlReason, SeatDeliveryControl, SeatLifecycleState,
-    SeatTaskSummary, SeatUsage, SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptPage,
-    TranscriptRecord, UsageCoverage, ViewAvailability,
+    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatUsage,
+    SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, UsageCoverage,
+    ViewAvailability,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{

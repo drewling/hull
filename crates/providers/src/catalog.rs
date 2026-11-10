@@ -1,79 +1,176 @@
+//! The one model catalog: limits, capabilities and standard API rates for every model Hull offers.
+//!
+//! Model id literals live here and in tests only (`scripts/check` enforces it). A model without
+//! `rates` shows "tokens only" instead of a cost; never put a price here that was not read from
+//! the provider's published page.
+//!
+//! Sources, checked 2026-11-09:
+//! - Anthropic limits: <https://platform.claude.com/docs/en/models/overview>
+//! - Anthropic rates and cache lifetime buckets: <https://platform.claude.com/docs/en/about-claude/pricing>
+//! - OpenAI limits: <https://developers.openai.com/api/docs/models>
+//! - OpenAI standard global rates, including 30m/12h cache writes, and the 272K short-context
+//!   threshold: <https://developers.openai.com/api/docs/pricing>
+//!
+//! OpenAI plan-session estimates are API-equivalent, not actual ChatGPT subscription charges.
+//! Only standard short-context rates are listed: cost is unknown when one request's input
+//! exceeds the model's `max_input_tokens` (Anthropic Haiku 100K, OpenAI 272K), where the
+//! providers charge a different rate.
+
 use hull_core::{CacheWriteDetails, CostAmount, CurrencyCode, TokenUsage};
 
 /// Immutable revision used for every usage record produced by this binary.
-pub const PRICE_CATALOG_REVISION: &str = "hull-api-standard-global-2026-10-22-v2";
+pub const PRICE_CATALOG_REVISION: &str = "hull-api-standard-global-2026-11-09-v1";
+
+/// Model Hull uses for OpenAI routes it creates itself.
+pub const DEFAULT_OPENAI_MODEL: &str = "gpt-6-luna";
+/// Model Hull uses for Anthropic routes it creates itself.
+pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-5-5";
 
 const RATE_SCALE: u128 = 10_000;
 const ROUNDING_HALF: u128 = RATE_SCALE / 2;
 
-#[derive(Clone, Copy)]
-enum InputSemantics {
-    UncachedOnly,
-    IncludesCachedBuckets,
+/// USD per million tokens, scaled by 10,000 to preserve published decimal rates. Cache writes
+/// are Anthropic 5m and 1h, or OpenAI 30m and 12h.
+#[derive(Clone, Copy, Debug)]
+pub struct Rates {
+    pub input: u64,
+    pub cache_read: u64,
+    pub cache_write_short: u64,
+    pub cache_write_long: u64,
+    pub output: u64,
+    /// Largest single-request input the listed rates cover.
+    pub max_input_tokens: Option<u64>,
 }
 
-#[derive(Clone, Copy)]
-struct ModelRates {
-    input_semantics: InputSemantics,
-    input: u64,
-    cached_input: u64,
-    cache_write_5m: u64,
-    cache_write_1h: u64,
-    cache_write_30m: u64,
-    cache_write_12h: u64,
-    output: u64,
-    max_input_tokens: Option<u64>,
+/// Published limits, capabilities and rates for one canonical `Route.model` id.
+#[derive(Clone, Copy, Debug)]
+pub struct ModelInfo {
+    pub id: &'static str,
+    pub provider: &'static str,
+    pub context_window_tokens: u32,
+    pub max_output_tokens: u32,
+    pub rates: Option<Rates>,
+    pub native_search: bool,
+    pub exact_token_count: bool,
 }
 
-// Prices are USD per million tokens, scaled by 10,000 to preserve published decimal rates.
-// Rates and semantics checked 2026-10-22 against the primary provider sources:
-// - Anthropic Sonnet 5.5: https://platform.claude.com/docs/en/models/sonnet-5-5/overview
-// - Anthropic cache lifetime buckets: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
-// - OpenAI GPT-6.1 Sol standard global rates, including 30m/12h cache writes:
-//   https://developers.openai.com/api/docs/pricing (checked 2026-10-22)
-// - OpenAI GPT-6.1 Sol context threshold and Responses tool support:
-//   https://developers.openai.com/api/docs/models/gpt-6.1-sol (checked 2026-10-22)
-// - OpenAI usage/cache buckets: https://developers.openai.com/api/docs/guides/prompt-caching
-// OpenAI plan-session estimates are API-equivalent, not actual ChatGPT subscription charges.
-// This catalog covers standard global API rates only. GPT-6 Astra and GPT-6.1 Sol long-context
-// rates are intentionally unknown when accumulated input may exceed the 272K short-context threshold.
-fn model_rates(provider: &str, model: &str) -> Option<ModelRates> {
-    match (provider, model) {
-        ("anthropic", "claude-sonnet-5-5") => Some(ModelRates {
-            input_semantics: InputSemantics::UncachedOnly,
-            input: 20_000,          // $2.00 / MTok
-            cached_input: 1_000,    // $0.10 / MTok
-            cache_write_5m: 25_000, // $2.50 / MTok
-            cache_write_1h: 40_000, // $4.00 / MTok
-            cache_write_30m: 0,
-            cache_write_12h: 0,
-            output: 100_000, // $10.00 / MTok
+const ANTHROPIC_CONTEXT: u32 = 1_000_000;
+const OPENAI_CONTEXT: u32 = 1_050_000;
+const OUTPUT_LIMIT: u32 = 128_000;
+const OPENAI_SHORT_CONTEXT: u64 = 272_000;
+
+const MODELS: &[ModelInfo] = &[
+    ModelInfo {
+        id: DEFAULT_ANTHROPIC_MODEL,
+        provider: "anthropic",
+        context_window_tokens: ANTHROPIC_CONTEXT,
+        max_output_tokens: OUTPUT_LIMIT,
+        rates: Some(Rates {
+            input: 1_000,             // $0.10 / MTok, prompts up to 100K tokens
+            cache_read: 100,          // $0.01 / MTok
+            cache_write_short: 1_250, // $0.125 / MTok
+            cache_write_long: 2_000,  // $0.20 / MTok
+            output: 5_000,            // $0.50 / MTok
+            max_input_tokens: Some(100_000),
+        }),
+        native_search: true,
+        exact_token_count: true,
+    },
+    ModelInfo {
+        id: "claude-sonnet-5-5",
+        provider: "anthropic",
+        context_window_tokens: ANTHROPIC_CONTEXT,
+        max_output_tokens: OUTPUT_LIMIT,
+        rates: Some(Rates {
+            input: 20_000,             // $2.00 / MTok
+            cache_read: 1_000,         // $0.10 / MTok
+            cache_write_short: 25_000, // $2.50 / MTok
+            cache_write_long: 40_000,  // $4.00 / MTok
+            output: 100_000,           // $10.00 / MTok
             max_input_tokens: None,
         }),
-        ("openai", "gpt-6-astra") => Some(ModelRates {
-            input_semantics: InputSemantics::IncludesCachedBuckets,
-            input: 100_000,       // $10.00 / MTok
-            cached_input: 10_000, // $1.00 / MTok
-            cache_write_5m: 0,
-            cache_write_1h: 0,
-            cache_write_30m: 125_000, // $12.50 / MTok
-            cache_write_12h: 250_000, // $25.00 / MTok
-            output: 500_000,          // $50.00 / MTok
-            max_input_tokens: Some(272_000),
+        native_search: true,
+        exact_token_count: true,
+    },
+    ModelInfo {
+        id: "claude-opus-5-5",
+        provider: "anthropic",
+        context_window_tokens: ANTHROPIC_CONTEXT,
+        max_output_tokens: OUTPUT_LIMIT,
+        rates: Some(Rates {
+            input: 40_000,             // $4.00 / MTok
+            cache_read: 2_000,         // $0.20 / MTok
+            cache_write_short: 50_000, // $5.00 / MTok
+            cache_write_long: 80_000,  // $8.00 / MTok
+            output: 200_000,           // $20.00 / MTok
+            max_input_tokens: None,
         }),
-        ("openai", "gpt-6.1-sol") => Some(ModelRates {
-            input_semantics: InputSemantics::IncludesCachedBuckets,
-            input: 20_000,       // $2.00 / MTok, standard, short context
-            cached_input: 1_000, // $0.10 / MTok
-            cache_write_5m: 0,
-            cache_write_1h: 0,
-            cache_write_30m: 25_000, // $2.50 / MTok
-            cache_write_12h: 50_000, // $5.00 / MTok
-            output: 100_000,         // $10.00 / MTok
-            max_input_tokens: Some(272_000),
+        native_search: true,
+        exact_token_count: true,
+    },
+    ModelInfo {
+        id: DEFAULT_OPENAI_MODEL,
+        provider: "openai",
+        context_window_tokens: OPENAI_CONTEXT,
+        max_output_tokens: OUTPUT_LIMIT,
+        rates: Some(Rates {
+            input: 1_000,             // $0.10 / MTok, short context
+            cache_read: 100,          // $0.01 / MTok
+            cache_write_short: 1_250, // $0.125 / MTok
+            cache_write_long: 2_500,  // $0.25 / MTok
+            output: 5_000,            // $0.50 / MTok
+            max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
         }),
-        _ => None,
-    }
+        native_search: true,
+        exact_token_count: true,
+    },
+    ModelInfo {
+        id: "gpt-6-astra",
+        provider: "openai",
+        context_window_tokens: OPENAI_CONTEXT,
+        max_output_tokens: OUTPUT_LIMIT,
+        rates: Some(Rates {
+            input: 100_000,             // $10.00 / MTok
+            cache_read: 10_000,         // $1.00 / MTok
+            cache_write_short: 125_000, // $12.50 / MTok
+            cache_write_long: 250_000,  // $25.00 / MTok
+            output: 500_000,            // $50.00 / MTok
+            max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
+        }),
+        native_search: true,
+        exact_token_count: false,
+    },
+    ModelInfo {
+        id: "gpt-6.1-sol",
+        provider: "openai",
+        context_window_tokens: OPENAI_CONTEXT,
+        max_output_tokens: OUTPUT_LIMIT,
+        rates: Some(Rates {
+            input: 20_000,             // $2.00 / MTok
+            cache_read: 1_000,         // $0.10 / MTok
+            cache_write_short: 25_000, // $2.50 / MTok
+            cache_write_long: 50_000,  // $5.00 / MTok
+            output: 100_000,           // $10.00 / MTok
+            max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
+        }),
+        native_search: true,
+        exact_token_count: false,
+    },
+];
+
+/// Returns the catalog entry for the exact canonical `Route.model` id.
+///
+/// Unknown ids deliberately return `None`. Callers that need a provider-mandated limit must
+/// choose and document their own fallback rather than treating an unknown model as known.
+#[must_use]
+pub fn model_info(model_id: &str) -> Option<&'static ModelInfo> {
+    MODELS.iter().find(|info| info.id == model_id)
+}
+
+/// The catalog entry for `model_id` when it belongs to `provider`.
+#[must_use]
+pub fn model_info_for(provider: &str, model_id: &str) -> Option<&'static ModelInfo> {
+    model_info(model_id).filter(|info| info.provider == provider)
 }
 
 /// Calculates an API-equivalent standard-rate estimate for a reported provider usage.
@@ -82,7 +179,8 @@ fn model_rates(provider: &str, model: &str) -> Option<ModelRates> {
 /// ambiguous, or checked arithmetic cannot represent the result. Rounding is performed once,
 /// half-up, after summing every token category into USD micros.
 pub fn calculate_usage_cost(provider: &str, model: &str, usage: TokenUsage) -> Option<CostAmount> {
-    let rates = model_rates(provider, model)?;
+    let info = model_info_for(provider, model)?;
+    let rates = info.rates?;
     // For cost estimation only, treat omitted cache counters as zero. Keep persisted fields
     // unknown so usage displays remain honest. Cache writes stay ambiguous when bucket details
     // exist without a total.
@@ -92,23 +190,32 @@ pub fn calculate_usage_cost(provider: &str, model: &str, usage: TokenUsage) -> O
         (None, None) => 0,
         (None, Some(_)) => return None,
     };
+    // Long-context tiers apply to the whole prompt. Anthropic reports cached tokens outside
+    // `input`; OpenAI already includes them.
+    let prompt_tokens = match provider {
+        "anthropic" => usage
+            .input
+            .checked_add(cache_read)?
+            .checked_add(cache_write)?,
+        _ => usage.input,
+    };
     if rates
         .max_input_tokens
-        .is_some_and(|maximum| usage.input > maximum)
+        .is_some_and(|maximum| prompt_tokens > maximum)
     {
         return None;
     }
 
-    let uncached_input = match rates.input_semantics {
-        InputSemantics::UncachedOnly => usage.input,
-        InputSemantics::IncludesCachedBuckets => usage
+    let uncached_input = match provider {
+        "anthropic" => usage.input,
+        _ => usage
             .input
             .checked_sub(cache_read.checked_add(cache_write)?)?,
     };
 
     let mut total = 0_u128;
     add_cost(&mut total, uncached_input, rates.input)?;
-    add_cost(&mut total, cache_read, rates.cached_input)?;
+    add_cost(&mut total, cache_read, rates.cache_read)?;
     add_cost(&mut total, usage.output, rates.output)?;
 
     if cache_write > 0 {
@@ -117,13 +224,8 @@ pub fn calculate_usage_cost(provider: &str, model: &str, usage: TokenUsage) -> O
         if short.checked_add(long)? != cache_write {
             return None;
         }
-        let (short_rate, long_rate) = match provider {
-            "anthropic" => (rates.cache_write_5m, rates.cache_write_1h),
-            "openai" => (rates.cache_write_30m, rates.cache_write_12h),
-            _ => return None,
-        };
-        add_cost(&mut total, short, short_rate)?;
-        add_cost(&mut total, long, long_rate)?;
+        add_cost(&mut total, short, rates.cache_write_short)?;
+        add_cost(&mut total, long, rates.cache_write_long)?;
     } else if usage
         .cache_write_details
         .is_some_and(cache_write_details_nonzero)
@@ -366,5 +468,32 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn default_models_are_priced_at_their_published_rates() {
+        let haiku = calculate_usage_cost(
+            "anthropic",
+            super::DEFAULT_ANTHROPIC_MODEL,
+            usage(100_000, 100_000, 0, 0, None),
+        )
+        .unwrap();
+        assert_eq!(haiku.micros, 60_000);
+        // Cached tokens count toward Haiku's 100K long-context threshold.
+        assert!(
+            calculate_usage_cost(
+                "anthropic",
+                super::DEFAULT_ANTHROPIC_MODEL,
+                usage(20_000, 10_000, 150_000, 0, None),
+            )
+            .is_none()
+        );
+        let luna = calculate_usage_cost(
+            "openai",
+            super::DEFAULT_OPENAI_MODEL,
+            usage(200_000, 200_000, 0, 0, None),
+        )
+        .unwrap();
+        assert_eq!(luna.micros, 120_000);
     }
 }

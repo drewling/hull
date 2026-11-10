@@ -351,16 +351,7 @@ fn build_decision_request(
     }
 
     let call_uuid = call_id.as_uuid();
-    let created_at = call_uuid
-        .get_timestamp()
-        .and_then(|timestamp| {
-            let (seconds, nanos) = timestamp.to_unix();
-            i64::try_from(seconds)
-                .ok()
-                .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, nanos))
-        })
-        .map(Timestamp::from_utc)
-        .ok_or(())?;
+    let created_at = Timestamp::from_uuid_v7(call_uuid).ok_or(())?;
     let decision = DecisionId::from_uuid(call_uuid);
     let mut response_options = Vec::with_capacity(arguments.options.len());
     for (index, label) in arguments.options.into_iter().enumerate() {

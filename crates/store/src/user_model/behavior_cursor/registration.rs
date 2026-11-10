@@ -159,7 +159,7 @@ fn existing_registration(
             Ok(ExistingRegistration::ActiveSame)
         }
         SourceStatus::Removed if input.reactivate_removed => Ok(ExistingRegistration::Removed),
-        SourceStatus::Removed | SourceStatus::Active => Err(StoreError::ControlBlocked),
+        SourceStatus::Removed | SourceStatus::Active => Err(StoreError::UserModelNotAuthorized),
     }
 }
 

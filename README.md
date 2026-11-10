@@ -56,7 +56,7 @@ Hull learns from the choices you make and the times you correct it, and keeps a 
 
 ### Keyboard first
 
-Press ⌘K to find seats and app actions. In a project, it also finds prompt commands and skills. Choose an action to run it, or choose a command or skill to start work. See [Using Hull](docs/usage.md) for command and skill locations, saved work plans, shell behavior and Away-mode limits.
+Press ⌘K to find seats and app actions. In a project, it also finds prompt commands and skills. Choose an action to run it, or choose a command or skill to start work. See [Using Hull](docs/usage.md) for command and skill locations, hooks, MCP and the CLI.
 
 <img src="assets/readme/palette.webp" width="100%" alt="The command palette searching Settings, with actions to open settings or shortcuts">
 
@@ -142,7 +142,7 @@ Pick an open GitHub issue and use `cargo check -p <crate>` while working. For th
 
 ## Docs
 
-- [Using Hull](docs/usage.md): command palette, prompt commands and skills, saved plans, project shell and Away-mode status
+- [Using Hull](docs/usage.md): tasks for work, Inbox, routines, commands and skills, hooks, MCP and the CLI
 - [Decisions](DECISIONS.md) and [Architecture](docs/architecture.md)
 
 ## Credits
