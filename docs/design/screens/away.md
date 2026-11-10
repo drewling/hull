@@ -2,7 +2,7 @@
 
 **Job:** "What happened while I was gone?" (ia.md, Away briefing). Read it once, open anything that needs me, press Done.
 
-**Behaviour is decided elsewhere.** The [Slice 07 SPEC](../../../missions/hull-v1/slices/07-autonomy/SPEC.md) and [PROGRESS](../../../missions/hull-v1/slices/07-autonomy/PROGRESS.md) own when the briefing opens, dismissal and reopen. This file specifies its presentation. Target, not evidence that it ships.
+**Behaviour.** After a successful return it opens once, and only when there is recorded activity or something waiting. An empty briefing and a failed read look different. Reopening is explicit and keeps the user's project, draft and navigation. This file specifies its presentation.
 
 **Closest references.** [Plane Inbox](../references/mobbin/10-plane-inbox.webp) and [Plain overview](../references/mobbin/14-plain-project-overview.webp) (ia.md), and the existing Inbox list for rows. Hull's own Inbox row, `theme.list_row`, `error_state`, `loading_state` and `empty_state` in `components/list_state.rs` are the pieces to use. No reference app has a "while you were away" page, so this follows Hull's list screens.
 

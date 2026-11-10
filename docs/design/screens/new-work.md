@@ -6,7 +6,7 @@ The user gives an ad-hoc ask to a project without ceremony. The primary path is 
 
 - This is for ad-hoc work. Missions and slices remain optional elsewhere. Do not add a mission selector here. The unimplemented Defined/Open-ended mission-mode proposal and its Name/Goal/Done fields are out of scope.
 - Keep project selection, `Seat · Auto` or an explicit seat, model selection, Run now/Schedule, voice input, and the approved example chips. They are secondary controls, not replacements for the request and Send path.
-- Keep slash-command and skill discovery and invocation in the composer per GOAL-V2. Selecting a prompt command or skill may fill or edit the request, but does not send it.
+- Keep slash-command and skill discovery and invocation in the composer per GOAL.md. Selecting a prompt command or skill may fill or edit the request, but does not send it.
 - Keep the existing Run now/Schedule option. Schedule remains the existing V1 follow-up, including its prompt layers. Do not introduce a new routine mode or change the standalone Routines screen in this spec.
 
 ## Request, project, and explicit send

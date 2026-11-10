@@ -31,9 +31,7 @@ Hull does what GOAL asks for. It does it with roughly twice the code it needs. M
 
 - The schema-reset check probes a table that was dropped, so the next schema bump locks every install out.
 - The Anthropic subscription path sends a Claude Agent SDK identity, which contradicts DECISIONS.md.
-- There is no licence and no third-party notices, yet release.yml already publishes on any `v*` tag.
 - The app is signed with an Apple Development identity and is not notarised, so Gatekeeper blocks it on other Macs.
-- The committed cargo config hardcodes `/Users/light/.hull-target` and makes sccache mandatory.
 
 ### LOC per crate (total, including tests)
 
@@ -138,29 +136,6 @@ Do these first. Most are small, and several stop real damage now.
 - How: this is an owner decision (see Q1). Recommended: remove the identity and the beta header, and support Claude through an API key or Console credits. Drop the unused scopes. Record the outcome as one true DECISIONS line and inject anything that remains in a single helper (P2-28).
 - Depends on: owner decision.
 
-**P0-04 Licence and third-party notices, and stop release.yml publishing until then**, blocker, doc, S
-- Merges: DOC-02.
-- Evidence: there is no LICENSE file. README.md:157-159 and DECISIONS.md:48 say "REVISIT before any public release". GOAL.md:18 says "other people can install it". `.github/workflows/release.yml` already publishes on any `v*` tag. Licence notes are hand-kept in PROVENANCE.md:5-19 and CONVENTIONS.md:27-29.
-- How: the owner picks a licence. Add `cargo deny check licenses` to CI, generate THIRD_PARTY_NOTICES with cargo-about in release.yml and bundle it into the .app, and keep the Parakeet NOTICE. Restrict release.yml to `workflow_dispatch` until the licence exists. Fix the README quick start for people outside the team.
-- Depends on: owner decision.
-
-**P0-05 Release signing, notarisation and a clean release build**, blocker, fix, M
-- Merges: TC-03, TC-M3.
-- Evidence: `release.yml:57` runs `scripts/sign-dev app`, which uses the "Apple Development:" identity (`sign-dev:16`) with `--timestamp=none` and no `--options runtime` (`:102`). There is no notarytool or stapler anywhere and no green-CI check. The release compile goes through the committed sccache and dev-rustc wrappers on the shared integrate runner (`release.yml:28-34`) and has no toolchain step.
-- How: the owner obtains a Developer ID Application certificate and a notarytool keychain profile. Add `scripts/sign-release` (about 25 lines): `codesign --options runtime --timestamp --entitlements scripts/macos/Hull.entitlements`, then `notarytool submit --wait`, then `stapler staple`. In release.yml, add `git merge-base --is-ancestor $GITHUB_SHA origin/main`, `rustup show active-toolchain`, and empty `RUSTC_WRAPPER` and `RUSTC_WORKSPACE_WRAPPER`. Delete sign-dev's app mode.
-- Depends on: Developer ID certificate (Q14).
-
-**P0-06 Make the committed cargo config portable and settle one target-dir story**, high, fix, S
-- Merges: TC-01, TC-22, DOC-21.
-- Evidence: `.cargo/config.toml:4` sets `target-dir = "/Users/light/.hull-target"`, `:8` sets `rustc-wrapper = "sccache"`, and `:14` sets SCCACHE_CACHE_SIZE. Four conventions disagree: AGENTS.md:34 (`~/.hull-target-dev` and `-staging`), README (`CARGO_TARGET_DIR=target`), ci.yml:113 and release.yml:31. `incremental = false` and `-ld_new` exist only to serve sccache. AGENTS.md:34 says "never run on real data", while `:71` says tests may use real data.
-- How: remove target-dir, the wrappers and `[env]` from the committed config. Add `scripts/setup-dev` (about 10 lines) that writes the per-machine `~/.cargo/config.toml`. Then drop `incremental=false` from the profiles, keeping `CARGO_INCREMENTAL=0` only in CI. Drop `-ld_new` once both runners report Xcode 15 or later. State one real-data rule: tests and captures use a scratch `--data-dir`, and real data only when the owner asks.
-- Depends on: none. TC-10 (P0-15) settles the workspace-wrapper line.
-
-**P0-07 CI correctness: fixtures in missions/ and the docs-only filter**, high, fix, S
-- Merges: TC-M1, DOC-M1, DOC-15.
-- Evidence: `ci.yml:92` treats `missions/*` as docs-only and skips fmt, clippy and tests, yet tests read fixtures from `missions/hull-v2/slices/{01,03}/fixtures` (`web_fetch/tests.rs:118,168`, `commands/tests.rs:40,380`, `app shell/palette_interactions.rs:228`). `ci.yml:139` "Run tests" ignores `docs_only`, and when the "Install Rust" step is skipped, CARGO_TARGET_DIR is never set.
-- How: move the fixtures to `crates/runtime/tests/fixtures/{web,skills}` and point the app test at them through `CARGO_MANIFEST_DIR`. Narrow the filter to `*.md|docs/*`. Add `&& steps.scope.outputs.docs_only != 'true'` to the tests step, and set CARGO_TARGET_DIR in the job-level `env:`.
-- Depends on: none. This blocks every deletion of `missions/`.
 
 **P0-08 MCP and shell tools must see the user's real PATH**, blocker, fix, S
 - Merges: MCP-01, HE-M2.
@@ -180,35 +155,21 @@ Do these first. Most are small, and several stop real damage now.
 - How: stage 1 renames the mod.rs files, removes every `#[path]`, and denies `mod_module_files`, `dbg_macro` and `todo`. Add `clippy.toml` with `allow-unwrap-in-tests` and `allow-expect-in-tests`. Stage 2 adds a 15-line `ResultExt::log_err()` (Zed util pattern), converts the non-entity `let _ =` calls, writes `.ok()` for GPUI entity updates, and deletes the non-macOS branches. Stage 3 sets `unwrap_used`, `expect_used` and `let_underscore_must_use` to warn, fixes them crate by crate, then flips to deny. Skip `indexing_slicing`. In `bounded_process.rs`, wrap the expected-ESRCH kills in one `kill_group_best_effort`.
 - Depends on: none.
 
-**P0-15 Branch, integration and dev-signing machinery**, medium, delete, M
-- Merges: TC-05, TC-10, DOC-M3.
-- Evidence: about 390 lines of shell. `ci.yml:40-98` and `:148-197` hold the docs-only and promotion logic, with a concurrency group named `staging-push-3`. `dev-integrate.yml` has 191 lines of force-with-lease merging. `scripts/ci-notify-red` has 60 lines and hardcodes `$HOME/.nvm/.../v22.16.0/bin`. Dev signing goes through `scripts/dev-rustc` (43 lines, which parses rustc arguments), `sign-dev` (122 lines, including an unreferenced live-proof mode) and `test-dev-signing.py` (280 lines). GitHub merge queue is not available on a private personal repo.
-- How: delete `dev-rustc`, the workspace-wrapper line and `test-dev-signing.py`. Reduce `sign-dev` to one function called from `scripts/ui-capture/dev.sh build` and from a `cargo run` runner shim. (CI already runs on main only with PR tests; `dev-integrate.yml` and `ci-notify-red` are gone.)
-- Depends on: P0-06.
-
-**P0-16 Dependency updates and licence checks**, medium, fix, S
-- Merges: TC-20.
-- Evidence: there are 36 exact `=` pins and no `dependabot.yml`, `deny.toml` or advisory check.
-- How: add dependabot (cargo plus github-actions, weekly, grouped) and `deny.toml` with advisories and a licence allow-list. Run `cargo deny check` in release.yml, not on every PR. Keep the exact pins.
-- Depends on: P0-04.
-
 **P0-17 Rewrite AGENTS.md as rules, not roles**, high, rewrite, M
 - Merges: DOC-03, DOC-06, TC-23, DOC-M5, DOC-M6, APP-M04, DOC-23.
 - Evidence: AGENTS.md defers to an out-of-repo CULTURE.md (`:3`). It covers seat worktrees (`:25`), role-named scorers (`:28`), machine targets (`:34`), a reference path that does not exist (`:67`) and rig behaviour (`:71-76`). It has 4 lines of Rust rules and no GPUI rules. Seven sources describe merging seven different ways (AGENTS.md:27, three `.agents` skills, DECISIONS.md:44 and :47, hull-v1 SPEC:40, README:134, mission.yaml proofPolicy). `:21` allows Store "via the facade", which permits exactly the coupling it means to forbid. `:43` pins model names. The owner's name and paths appear in 39 lines. DECISIONS.md holds stale entries (`:17` "one provider is enough", `:44`, `:46`, `:47`, and the supersession narratives at `:8`).
 - How: rewrite AGENTS.md at 89 lines or fewer (a net shrink, per its own `:81`). State the merge flow once. Rewrite `:21` as "crates/app never names hull_store types, including through hull_runtime re-exports". Add at most 15 lines of GPUI traps in our own words (`cx.notify` after state changes, no blocking on the UI thread, actions through keymap.rs, theme tokens only). Any rule enforced by a lint gets a one-line pointer instead of prose. Write "the owner" instead of the name, "cheapest configured route at low effort" instead of model names, and remove machine paths. Prune DECISIONS.md to about 20 rules that still bind. Move seat roles, the scoring rota and branch choreography to the OpenRig rig spec outside the repo.
 - Depends on: none.
 
-**P0-18 Delete process artifacts and move open work to issues**, high, delete, M
-- Merges: DOC-04, DOC-14, DOC-16, DOC-20, DOC-24, DOC-25 (SPEC part), DOC-M4, ARCH-21.
-- Evidence: 3,425 of 8,989 commits touch `missions/`. Slice 14 PROGRESS.md has 389 lines and 371 ticked micro-items across 1,296 commits, while its own top box ("remove protective machinery") is still unchecked. NOTES.md:19 claims there is no turn-limit CLI, but `cli/args.rs:124-132` implements one. `.agents/skills/{development,orchestration,review}-team` would be loaded as product skills when Hull runs on its own repo (`skills.rs:125,149`). Fifteen doc links point into `missions/` (`screens/away.md:5`, `ia.md:78`, `voice/README.md:7`, `usage.md`, `AGENTS.md:17-18`). The PR template has a PROGRESS checkbox.
-- How, in order: (1) P0-07 moves the fixtures. (2) Open boxes become GitHub issues with area labels, and AGENTS.md:35 and :74 point at issues. (3) Lift the behaviour that docs delegate to `missions/` into GOAL or the screen specs, and make the PR fail if `grep -rn 'missions/'` over docs and READMEs is non-empty. (4) Remove the template checkbox. (5) Delete all PROGRESS, NOTES, SPEC, mission.yaml and slice.yaml files and `.agents/skills/`. Leave `project.yaml` unless the owner confirms OpenRig no longer needs it. (6) Optionally add a three-line CI allowlist of markdown paths. Re-scope slice 14 to the structural deletions in Phase 2, measured by table count and production LOC.
-- Depends on: P0-07, P0-19.
-
-**P0-19 Merge product intent into one GOAL.md**, high, simplify, M
-- Merges: DOC-05, DOC-11, DOC-12, DOC-13, DOC-22, UX-23.
-- Evidence: intent is spread over five layers: GOAL (64 lines), GOAL-V2 (86), PRODUCT (29, which calls itself "a summary"), two mission SPECs and 21 slice SPECs. GOAL.md:13 contains `/Users/light/Downloads/...`, and `:51-58` is build process. GOAL-V2.md:41 specifies a hook-timeout result cache, and `:9`, `:69` and `:71` are history. README.md:117 shows a "future suggestions" edge and DECISIONS.md:33-34 an import and holdout, both against GOAL.md:36-37. The UX bar names Zed, Zeron and Mobbin, while the owner's stated bar is Claude Code desktop, ChatGPT desktop and t3code. AGENTS.md:47 says "compare with those, not other apps", while slice 11's SPEC names ChatGPT and Claude Code. GOAL req 4 says to use Mobbin.
-- How: write one GOAL.md of at most 150 lines: the alpha bar, numbered capabilities (V1 1-14 plus V2), and 1 to 3 observable acceptance lines each, with send, persistence and secret-safety terms copied verbatim. Hooks reduce to the event table, exit 0 continues, exit 2 blocks, a timeout is a visible error, and hooks cancel with the run. Set the UX bar in one line. Keep Mobbin and add captured Claude Code desktop, ChatGPT desktop and t3code references to `docs/design/references/`. The owner approves it in one PR. In a follow-up, delete PRODUCT.md, GOAL-V2.md and the SPECs. Remove the README suggestions edge and DECISIONS.md:33's import clause and :34.
+**P0-18 Remove project.yaml's missions root**, low, delete, S
+- Evidence: `missions/` and `.agents/` are gone, but `project.yaml` still names `missions: root: missions`. The owner has not confirmed OpenRig is done with the file.
+- How: once the owner confirms, delete the `missions:` block, or the file.
 - Depends on: owner sign-off.
+
+**P0-19 Reference captures for the UX bar**, low, doc, S
+- Evidence: GOAL.md names Claude Code desktop, ChatGPT desktop and t3code as the UX bar, but `docs/design/references/` holds only Mobbin captures. Tracked in issue 3007.
+- How: add captured references for the three apps and point `ia.md` at them.
+- Depends on: none.
 
 **P0-20 Add a relative-link check for Markdown**, low, doc, S
 - Evidence: `docs/architecture.md` and the crate READMEs now exist and were link-checked by hand; nothing in CI stops a later move from leaving dead relative links.
@@ -219,7 +180,7 @@ Do these first. Most are small, and several stop real damage now.
 - Merges: UX-24, UX-25, DOC-17, DOC-18.
 - Evidence: `docs/design` is 19,969 words. `seat-view.md` has 2,927 words and `inbox.md` 2,402, with file:line references and numbered fix tickets. `ia.md:78` points at a "Screen fixes" list that does not exist. Status prose appears in specs (`seat-view.md:24`, `hull.md:66`). Slice 11 PROGRESS is 7,746 words. There are two rubrics: `ui-review-rubric.md` (10 criteria, a 9+ gate on every touched screen) and slice 11 "How to judge" (6 criteria). `usage.md` is 193 lines of hedges and adapter internals.
 - How: cap each screen spec at 40 lines (job, primary action, layout sketch, states table, keys), with no file:line references, tickets or status. Cut `ia.md` to about 50 lines and merge `patterns.md` into it. Keep one rubric with 5 criteria, and gate only new or restructured screens (small fixes need a before/after screenshot). Rewrite `usage.md` as about 110 lines of tasks. Add a CI check that fails on spec length and on `:[0-9]+` references in docs/design.
-- Depends on: P0-18.
+- Depends on: none.
 
 ### Phase 1: delete dead, reversed and test-only code
 
@@ -340,7 +301,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-08 Work: one tasks table**, high, rewrite, L
 - Merges: STORE-07, ARCH-04.
 - Evidence: work is spread over `tasks`, `queue_items` (a linked list with DEFERRABLE FKs), `work_intents`, `work_execution_inputs`, `work_evidence`, `work_outcomes`, `work_acceptances`, `work_cancellations` and `away_interval_blockers`, with about 11 events and about 20 errors, including "task does not have a W2a work intent". It totals about 2.4K to 6.8K LOC. `handoff_with_context` is production code (`lib.rs:700`, `tools/handoff.rs:104`).
-- How: one tasks table (section 2). Handoff is one transaction that closes the row, inserts the successor, and appends the handoff context as a pending message for the new seat. Edit GOAL-V2.md:65 ("task rows" instead of "QueueItem events") in the same PR. Target about 1.5-2K LOC.
+- How: one tasks table (section 2). Handoff is one transaction that closes the row, inserts the successor, and appends the handoff context as a pending message for the new seat. Edit GOAL.md item 19 ("task rows" instead of queues) in the same PR if it names the mechanism. Target about 1.5-2K LOC.
 - Depends on: P2-07.
 
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
@@ -480,7 +441,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-31 Move the CLI into its own crate and trim subcommands**, high, split, M
 - Merges: ARCH-08, RT-28.
 - Evidence: runtime declares `[[bin]] hull`. `cli/` is about 4.5K LOC plus 624 for bin. `auth.rs` parses CLI arguments. Runtime depends on tracing-subscriber and dotenvy. `args.rs` (322) and `help.rs` (176) are hand-written. `seat_send.rs:136-150` re-hashes route files.
-- How: create `crates/cli` (hull-cli, bin `hull`) and move `cli/`, `bin/`, auth argument parsing, startup_env and tracing init into it. Grep `missions/`, `.agents` and `scripts/` for each subcommand, keep every one that is referenced, and fold the rest into `hull -p` flags. Use clap derive. Runtime is about -5.5K LOC and cli about 3K.
+- How: create `crates/cli` (hull-cli, bin `hull`) and move `cli/`, `bin/`, auth argument parsing, startup_env and tracing init into it. Grep `scripts/` and the docs for each subcommand, keep every one that is referenced, and fold the rest into `hull -p` flags. Use clap derive. Runtime is about -5.5K LOC and cli about 3K.
 - Depends on: none. Do it early in Phase 2.
 
 **P2-32 Voice: a plain transcribe function behind a feature, and a trimmed fork**, medium, simplify, M
@@ -697,7 +658,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P4-02 Default web search must not impersonate a browser**, medium, fix, S
 - Merges: RT-M03.
-- Evidence: `web_search.rs:31-32,498` scrapes `html.duckduckgo.com` with a Chrome/120 user agent. GOAL-V2.md:51 specifies Exa and Tavily.
+- Evidence: `web_search.rs:31-32,498` scrapes `html.duckduckgo.com` with a Chrome/120 user agent. GOAL.md item 17 specifies Exa and Tavily.
 - How: use an honest `Hull/<version>` user agent, or drop DuckDuckGo and return "configure Exa or Tavily, or use a model with native search". Keyless search only behind an opt-in (Q10). About -150 LOC.
 - Depends on: none.
 
@@ -705,7 +666,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: none (release gate from the TC-09 revision and the keep list).
 - Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP, undo and ask_user and is never run. `examples/footprint.rs` measures about 267 KiB per seat.
 - How: both run as manual pre-release steps in the checklist, or from release.yml on the integrate runner. Fail if per-seat RSS regresses more than 20% against `architecture.md`.
-- Depends on: P0-05.
+- Depends on: issue #3000 (Developer ID).
 
 ---
 
@@ -759,13 +720,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 ## 5. Alpha release checklist
 
 **Legal and distribution**
-- [ ] LICENSE committed. THIRD_PARTY_NOTICES generated by cargo-about and bundled in the .app. Parakeet NOTICE written by `hull voice install` (P0-04).
 - [ ] The Anthropic request shape decided, and the code and DECISIONS agree (P0-03).
-- [ ] `cargo deny check` (advisories and licences) passes in the release job (P0-16).
 
 **Build, signing, notarisation**
-- [ ] A fresh clone builds on a second Mac with no sccache and no home-path config (P0-06).
-- [ ] Release built only from a tag on main, with toolchain pinned, no dev wrappers and a clean cache (P0-05).
 - [ ] Signed with Developer ID, `--options runtime`, a secure timestamp and minimal entitlements (audio input only).
 - [ ] `notarytool submit --wait` succeeds and the ticket is stapled. `spctl -a -vv Hull.app` reports "accepted" on a machine that has never seen Hull.
 - [ ] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths (P1-08).

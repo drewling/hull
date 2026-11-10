@@ -1,0 +1,15 @@
+#!/bin/sh
+# Sign, notarise and staple the release app. Needs a Developer ID certificate.
+#   HULL_SIGN_IDENTITY   "Developer ID Application: ..." name or fingerprint
+#   HULL_NOTARY_PROFILE  keychain profile made with `xcrun notarytool store-credentials`
+# Usage: scripts/sign-release <Hull.app>
+set -eu
+app=${1:?usage: scripts/sign-release <Hull.app>}
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+codesign --force --options runtime --timestamp --identifier com.hull.desktop.app \
+    --entitlements "$root/scripts/macos/Hull.entitlements" --sign "${HULL_SIGN_IDENTITY:?}" "$app"
+codesign --verify --deep --strict "$app"
+zip=$(mktemp -d)/notarise.zip
+ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+xcrun notarytool submit "$zip" --keychain-profile "${HULL_NOTARY_PROFILE:?}" --wait
+xcrun stapler staple "$app"

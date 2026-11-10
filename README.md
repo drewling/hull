@@ -64,7 +64,7 @@ The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI se
 
 ## Where it is today
 
-Hull is an alpha macOS app. Mission specs and current acceptance progress live in [missions/](missions/).
+Hull is an alpha macOS app. [GOAL.md](GOAL.md) lists what it does and the open work is in GitHub issues.
 
 ## Quick start
 
@@ -73,12 +73,10 @@ You need macOS and [rustup](https://rustup.rs). The toolchain (Rust 1.99.1) is p
 ```sh
 git clone https://github.com/tayoonabule/hull.git
 cd hull
-export CARGO_TARGET_DIR=target
 cargo run --release -p hull-app
 ```
 
-> [!IMPORTANT]
-> `CARGO_TARGET_DIR=target` uses the ignored local `target/` folder instead of the maintainer's machine-specific Cargo target path. Keep this shell setting for the Cargo commands below, or choose another writable target folder.
+Optional for contributors: `scripts/setup-dev` writes a shared target directory and sccache to `~/.cargo/config.toml` if you have none.
 
 Hull stores its data in `~/Library/Application Support/Hull`. To try it without touching that, use a scratch folder:
 
@@ -103,7 +101,7 @@ On first launch, Hull has no project open. Choose a project folder, then press â
 
 ## How it works
 
-You talk to a project lead about an idea. Start a small task directly, or plan larger work as missions and slices. Seats work on assigned tasks, and anything that needs you comes back to the inbox. Your answers inform Hull's user model; suggested answers are not complete. Saved work plans keep a seat's steps visible in the seat view and project home. Runtime also includes a project-scoped shell tool for foreground and background work.
+You talk to a project lead about an idea. Start a small task directly, or plan larger work as missions and slices. Seats work on assigned tasks, and anything that needs you comes back to the inbox. Your answers inform Hull's user model. Saved work plans keep a seat's steps visible in the seat view and project home. Runtime also includes a project-scoped shell tool for foreground and background work.
 
 ```mermaid
 flowchart LR
@@ -114,7 +112,6 @@ flowchart LR
     S1 & S2 & S3 -->|questions| Inbox
     Inbox -->|you decide| You
     Inbox -->|your choices| Model[User model]
-    Model -->|future suggestions| Inbox
 ```
 
 ## Why Hull
@@ -123,7 +120,7 @@ Agent teams work best with a clear structure: missions and slices, a lead you ca
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) first. It covers how work flows, building, tests and PRs. [GOAL.md](GOAL.md) is the source of truth, [PRODUCT.md](PRODUCT.md) is the product shape, and [docs/design/ia.md](docs/design/ia.md) describes every screen.
+Read [AGENTS.md](AGENTS.md) first. It covers how work flows, building, tests and PRs. [GOAL.md](GOAL.md) is the source of truth, [docs/design/ia.md](docs/design/ia.md) describes every screen.
 
 ### Repo map
 
@@ -137,11 +134,11 @@ Read [AGENTS.md](AGENTS.md) first. It covers how work flows, building, tests and
 | [`crates/mcp`](crates/mcp) | MCP client sessions, scoped to a project |
 | [`crates/voice`](crates/voice) | Local voice transcription adapter |
 
-Other folders include [`missions`](missions/), with mission and slice specs and progress, and [`scripts`](scripts), with the build gate, signing and UI capture tools.
+Other folders include [`scripts`](scripts), with the build gate, signing and UI capture tools.
 
 ### Workflow
 
-Take the next step from a slice's `PROGRESS.md` and use `cargo check -p <crate>` while working. For the PR workflow, see [AGENTS.md](AGENTS.md#pull-requests).
+Pick an open GitHub issue and use `cargo check -p <crate>` while working. For the PR workflow, see [AGENTS.md](AGENTS.md#pull-requests).
 
 ## Docs
 
@@ -154,4 +151,4 @@ Hull is new code, not a fork. It learns from [Zed](https://zed.dev) and [Zeron](
 
 ## Licence
 
-No licence yet. The repository is private and nothing here is licensed for reuse until that changes.
+Apache-2.0. See [LICENSE](LICENSE). Third-party notices ship inside each release app.
