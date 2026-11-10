@@ -12,7 +12,6 @@ pub mod seat_model;
 pub mod seat_view;
 pub mod seat_working_directory;
 pub mod todo;
-pub mod tool_activity;
 pub mod usage;
 pub mod user_model;
 pub mod voice;
@@ -28,11 +27,10 @@ pub use events::{
     EventEnvelope, JournalScope, QueueItemCloseReason, RunState, RunStopReason,
 };
 pub use ids::{
-    AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EffectId, EventCursor,
-    EventId, EvidenceEpisodeId, InvalidProviderCallId, InvalidRevision, MessageId, MissionId,
-    ModelSourceId, OccurrenceId, PodId, ProjectId, ProviderCallId, QueueItemId, RoutineId, RunId,
-    SeatId, SliceId, TaskId, Timestamp, TodoItemId, ToolCallId, UserModelId, UserModelRevisionId,
-    WakeId,
+    AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EventCursor, EventId,
+    EvidenceEpisodeId, InvalidProviderCallId, InvalidRevision, MessageId, MissionId, ModelSourceId,
+    OccurrenceId, PodId, ProjectId, ProviderCallId, QueueItemId, RoutineId, RunId, SeatId, SliceId,
+    TaskId, Timestamp, TodoItemId, ToolCallId, UserModelId, UserModelRevisionId, WakeId,
 };
 pub use mcp::McpCall;
 pub use messages::{
@@ -55,9 +53,6 @@ pub use seat_view::{
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{
     MAX_TODO_PLAN_SERIALIZED_BYTES, TodoItem, TodoPlan, TodoPlanContent, TodoPlanError, TodoStatus,
-};
-pub use tool_activity::{
-    ToolActivityCategory, ToolActivityOutcome, ToolActivitySummary, ToolCallNoDispatchOutcome,
 };
 pub use usage::{
     CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, TerminalReason, TokenUsage,

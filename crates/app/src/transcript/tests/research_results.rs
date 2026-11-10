@@ -12,7 +12,6 @@ fn inbox_question_details_hide_raw_payload_while_copy_keeps_it() {
         Role::Tool,
         vec![ContentBlock::ToolResult(ToolResult::new(
             ToolCallId::new(),
-            None,
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: payload.clone(),
@@ -47,7 +46,6 @@ fn inbox_question_details_hide_raw_payload_while_copy_keeps_it() {
         Role::Tool,
         vec![ContentBlock::ToolResult(ToolResult::new(
             ToolCallId::new(),
-            None,
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: r#"{"decision_id":"decision-id","outcome":"answered"}"#.to_owned(),
@@ -168,7 +166,6 @@ fn tool_errors_redact_urls_and_hide_available_tool_inventory() {
         Role::Tool,
         vec![ContentBlock::ToolResult(ToolResult::new(
             ToolCallId::new(),
-            None,
             ToolOutcome::Error {
                 code: "redirect_stopped".to_owned(),
                 message: "Stopped destination: https://private.example/account/reset?token=secret"
@@ -187,9 +184,7 @@ fn tool_errors_redact_urls_and_hide_available_tool_inventory() {
     let unavailable = Message::new(
         MessageId::new(),
         Role::Tool,
-        vec![ContentBlock::ToolResult(ToolResult::new(
-            ToolCallId::new(),
-            None,
+        vec![ContentBlock::ToolResult(ToolResult::new(ToolCallId::new(),
             ToolOutcome::Error {
                 code: "tool_unavailable".to_owned(),
                 message: "This tool name is unavailable for the current request. Available tools: project.list, project.read, shell.exec".to_owned(),

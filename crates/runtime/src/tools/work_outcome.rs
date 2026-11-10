@@ -161,8 +161,9 @@ impl WorkOutcomeKind {
     }
 
     fn uncertain(self) -> ToolOutcome {
-        ToolOutcome::Unknown {
-            reason: format!(
+        ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: format!(
                 "work {} outcome is uncertain; read project work before retrying",
                 self.label()
             ),
@@ -232,8 +233,9 @@ fn work_outcome_not_started(
     cancellation: &CancellationToken,
     kind: WorkOutcomeKind,
 ) -> Option<ToolOutcome> {
-    cancellation.is_cancelled().then(|| ToolOutcome::Unknown {
-        reason: format!("work {} was admitted but did not start", kind.label()),
+    cancellation.is_cancelled().then(|| ToolOutcome::Error {
+        code: "outcome_unknown".into(),
+        message: format!("work {} was admitted but did not start", kind.label()),
     })
 }
 

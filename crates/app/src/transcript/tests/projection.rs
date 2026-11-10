@@ -52,9 +52,7 @@ fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results()
     let hook_result = Message::new(
         MessageId::new(),
         Role::Tool,
-        vec![ContentBlock::ToolResult(ToolResult::new(
-            hook_call_id,
-            None,
+        vec![ContentBlock::ToolResult(ToolResult::new(hook_call_id,
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: "stdout:\nPolicy inspected the file at https://secrets.example/path\nstderr:\n".to_owned(),
@@ -67,7 +65,6 @@ fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results()
         Role::Tool,
         vec![ContentBlock::ToolResult(ToolResult::new(
             hook_call_id,
-            None,
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: "stdout:\n\nstderr:\n".to_owned(),
@@ -78,9 +75,7 @@ fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results()
     let hook_error_output = Message::new(
         MessageId::new(),
         Role::Tool,
-        vec![ContentBlock::ToolResult(ToolResult::new(
-            hook_call_id,
-            None,
+        vec![ContentBlock::ToolResult(ToolResult::new(hook_call_id,
             ToolOutcome::Error {
                 code: "process_exit_2".to_owned(),
                 message: "exit_status: Some(2)\nstdout:\nuseful stdout detail\nstderr:\nuseful stderr detail".to_owned(),
@@ -92,7 +87,6 @@ fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results()
         Role::Tool,
         vec![ContentBlock::ToolResult(ToolResult::new(
             hook_call_id,
-            None,
             ToolOutcome::Denied {
                 reason: "Policy gate blocked this write at https://policy.example/rules".to_owned(),
             },
@@ -125,7 +119,6 @@ fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results()
         Role::Tool,
         vec![ContentBlock::ToolResult(ToolResult::new(
             ToolCallId::new(),
-            None,
             ToolOutcome::Denied {
                 reason: "The user-visible action was blocked".to_owned(),
             },
@@ -136,7 +129,6 @@ fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results()
         Role::Tool,
         vec![ContentBlock::ToolResult(ToolResult::new(
             ToolCallId::new(),
-            None,
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: "User-visible tool output".to_owned(),
@@ -280,9 +272,7 @@ fn paired_pre_tool_use_invalid_json_result_stays_visible_as_safe_hook_diagnostic
     let result = Message::new(
         MessageId::new(),
         Role::Tool,
-        vec![ContentBlock::ToolResult(ToolResult::new(
-            call_id,
-            None,
+        vec![ContentBlock::ToolResult(ToolResult::new(call_id,
             ToolOutcome::Error {
                 code: "hook_failed".to_owned(),
                 message: "PreToolUse hook failed: hook process output was not valid JSON; tool was not dispatched"

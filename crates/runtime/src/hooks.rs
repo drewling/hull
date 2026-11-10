@@ -359,7 +359,7 @@ fn pre_tool_use_veto_reason(reason: &str, outcome: &ToolOutcome) -> String {
             _ => None,
         }),
         ToolOutcome::Error { message, .. } => Some(message.as_str()),
-        ToolOutcome::Denied { .. } | ToolOutcome::Unknown { .. } | ToolOutcome::Cancelled => None,
+        ToolOutcome::Denied { .. } | ToolOutcome::Cancelled => None,
     };
     let stderr = text
         .and_then(|text| text.split_once("\nstderr:").map(|(_, stderr)| stderr))
@@ -528,7 +528,7 @@ pub(crate) fn redact_hook_outcome(mut outcome: ToolOutcome) -> ToolOutcome {
             }
         }
         ToolOutcome::Error { message, .. } => *message = redact_sensitive_text(message),
-        ToolOutcome::Denied { .. } | ToolOutcome::Unknown { .. } | ToolOutcome::Cancelled => {}
+        ToolOutcome::Denied { .. } | ToolOutcome::Cancelled => {}
     }
     outcome
 }

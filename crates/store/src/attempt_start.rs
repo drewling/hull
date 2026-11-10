@@ -165,14 +165,6 @@ fn ensure_attempt_start_available(
     if existing {
         return Err(StoreError::InvalidTransition);
     }
-    let has_unsettled_effect: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    if has_unsettled_effect {
-        return Err(StoreError::InvalidTransition);
-    }
     let has_running_attempt: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
         [run.to_string()],

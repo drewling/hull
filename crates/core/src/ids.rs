@@ -97,7 +97,6 @@ opaque_id!(
     QueueItemId,
     RunId,
     AttemptId,
-    EffectId,
     CommandId,
     EventId,
     ToolCallId,

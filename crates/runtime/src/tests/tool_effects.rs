@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn traversal_project_write_is_rejected_before_any_effect_or_file_change() {
+async fn traversal_project_write_is_rejected_without_changing_files() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -53,23 +53,10 @@ async fn traversal_project_write_is_rejected_before_any_effect_or_file_change() 
     assert_eq!(provider.request_count(), 2);
     assert!(provider.requests(|requests| has_tool_result(&requests[1])));
     assert!(!project_root.parent().unwrap().join("outside.txt").exists());
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    assert!(!events.iter().any(|envelope| matches!(
-        envelope.event,
-        hull_core::DomainEvent::EffectIntent {
-            run: event_run,
-            tool_name: ref name,
-            ..
-        } if event_run == run && name == "project.write_file"
-    )));
 }
 
 #[tokio::test]
-async fn malformed_tool_argument_fragments_never_create_an_effect() {
+async fn malformed_tool_argument_fragments_never_dispatch_the_tool() {
     let root = tempfile::tempdir().unwrap();
     let mut malformed = tool_turn("file-call-1", "echo", serde_json::json!({"text": "hello"}));
     malformed[1] = Ok(ProviderEvent::ToolCallArgumentsDelta {
@@ -121,23 +108,10 @@ async fn malformed_tool_argument_fragments_never_create_an_effect() {
     ));
     assert_eq!(provider.request_count(), 1);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    assert!(!events.iter().any(|envelope| matches!(
-        envelope.event,
-        hull_core::DomainEvent::EffectIntent { run: event_run, .. } if event_run == run
-    )));
-    assert!(!events.iter().any(|envelope| matches!(
-        envelope.event,
-        hull_core::DomainEvent::ToolCallNotDispatched { run: event_run, .. } if event_run == run
-    )));
 }
 
 #[tokio::test]
-async fn tool_schema_min_length_is_enforced_before_effect_intent() {
+async fn tool_schema_min_length_is_enforced_before_dispatch() {
     let root = tempfile::tempdir().unwrap();
     let provider = tool_then_done("echo", serde_json::json!({"text": ""}));
     let tool_calls = Arc::new(AtomicUsize::new(0));
@@ -183,29 +157,10 @@ async fn tool_schema_min_length_is_enforced_before_effect_intent() {
     assert_eq!(provider.request_count(), 2);
     assert!(provider.requests(|requests| has_tool_result(&requests[1])));
     assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    assert!(!events.iter().any(|envelope| matches!(
-        envelope.event,
-        hull_core::DomainEvent::EffectIntent { run: event_run, .. } if event_run == run
-    )));
-    assert!(events.iter().any(|envelope| matches!(
-        envelope.event,
-        hull_core::DomainEvent::ToolCallNotDispatched {
-            run: event_run,
-            attempt: event_attempt,
-            category: hull_core::ToolActivityCategory::Other,
-            outcome: hull_core::ToolCallNoDispatchOutcome::Error,
-            ..
-        } if event_run == run && event_attempt == attempt
-    )));
 }
 
 #[tokio::test]
-async fn unknown_tool_call_returns_error_and_continues_without_an_effect_intent() {
+async fn unknown_tool_call_returns_error_and_continues() {
     let root = tempfile::tempdir().unwrap();
     let mut proposal = tool_turn(
         "unknown-tool-call",
@@ -271,29 +226,6 @@ async fn unknown_tool_call_returns_error_and_continues_without_an_effect_intent(
                         && !message.contains("unregistered_tool")))
             })
     }));
-
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    let unknown_call = events
-        .iter()
-        .find_map(|event| match event.event {
-            hull_core::DomainEvent::ToolCallNotDispatched {
-                run: event_run,
-                attempt: event_attempt,
-                call,
-                category: hull_core::ToolActivityCategory::Other,
-                outcome: hull_core::ToolCallNoDispatchOutcome::Error,
-            } if event_run == run && event_attempt == attempt => Some(call),
-            _ => None,
-        })
-        .expect("unknown tool no-dispatch event is present");
-    assert!(!events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::EffectIntent { call, .. } if call == unknown_call
-    )));
 }
 
 #[tokio::test]
@@ -352,19 +284,10 @@ async fn duplicate_provider_call_ids_reject_the_complete_proposal_set_before_dis
     ));
     assert_eq!(provider.request_count(), 1);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    assert!(!events.iter().any(|envelope| matches!(
-        envelope.event,
-        hull_core::DomainEvent::EffectIntent { run: event_run, .. } if event_run == run
-    )));
 }
 
 #[tokio::test]
-async fn cancelled_tool_after_dispatch_is_persisted_as_uncertain() {
+async fn cancelled_tool_cancels_the_run() {
     let root = tempfile::tempdir().unwrap();
     let provider = tool_then_done("echo", serde_json::json!({"text": "hello"}));
     let schema_value = serde_json::json!({
@@ -403,7 +326,10 @@ async fn cancelled_tool_after_dispatch_is_persisted_as_uncertain() {
             Some(32),
         ))
         .await;
-    assert!(matches!(result, Err(RuntimeError::EffectOutcomeUncertain)));
+    assert!(matches!(
+        result,
+        Err(RuntimeError::Provider(ProviderError::Cancelled))
+    ));
     assert_eq!(provider.request_count(), 1);
     let events = runtime
         .events_after(project, EventCursor::ZERO)
@@ -412,16 +338,9 @@ async fn cancelled_tool_after_dispatch_is_persisted_as_uncertain() {
         .events;
     assert!(events.iter().any(|envelope| matches!(
         envelope.event,
-        hull_core::DomainEvent::EffectSettled {
-            outcome: ToolOutcome::Unknown { .. },
-            ..
-        }
-    )));
-    assert!(events.iter().any(|envelope| matches!(
-        envelope.event,
         hull_core::DomainEvent::RunTransitioned {
             run: event_run,
-            state: RunState::Uncertain,
+            state: RunState::Cancelled,
         } if event_run == run
     )));
 }

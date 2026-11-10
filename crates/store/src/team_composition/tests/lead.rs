@@ -2,7 +2,6 @@ use super::*;
 
 struct LeadRunAuthority {
     run: RunId,
-    attempt: hull_core::AttemptId,
 }
 
 fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRunAuthority {
@@ -46,7 +45,7 @@ fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRu
             None,
         )
         .unwrap();
-    LeadRunAuthority { run, attempt }
+    LeadRunAuthority { run }
 }
 
 fn create_lead_project(store: &Store, project: ProjectId, lead: SeatId) {
@@ -77,26 +76,13 @@ fn lead_slice_input(
 }
 
 #[test]
-fn revoked_lead_cannot_mutate_pod_after_effect_intent() {
+fn revoked_lead_cannot_mutate_pod() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
     let project = ProjectId::new();
     let lead = SeatId::new();
     create_lead_project(&store, project, lead);
     let authority = lead_run_authority(&store, project, lead);
-    store
-        .record_project_lead_effect_intent(
-            CommandId::new(),
-            authority.run,
-            authority.attempt,
-            hull_core::EffectId::new(),
-            hull_core::ToolCallId::new(),
-            "project.create_pod",
-            hull_core::ContentHash::sha256(br#"{"name":"Late pod"}"#),
-            lead,
-            project,
-        )
-        .unwrap();
     store
         .revoke_project_lead(CommandId::new(), project, lead)
         .unwrap();
@@ -126,19 +112,6 @@ fn lead_mission_creation_persists_after_store_reopen() {
     let lead = SeatId::new();
     create_lead_project(&store, project, lead);
     let authority = lead_run_authority(&store, project, lead);
-    store
-        .record_project_lead_effect_intent(
-            CommandId::new(),
-            authority.run,
-            authority.attempt,
-            hull_core::EffectId::new(),
-            hull_core::ToolCallId::new(),
-            "project.create_mission",
-            hull_core::ContentHash::sha256(br#"{"name":"Lead mission"}"#),
-            lead,
-            project,
-        )
-        .unwrap();
     let mission_input = CreateMissionInput {
         command_id: CommandId::new(),
         project,

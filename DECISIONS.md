@@ -21,7 +21,7 @@ Live calls that still shape the build. Older history is in git. Add new entries 
 
 - **2026-10-29 Hull global instructions.** The new canonical file is `AGENTS.md` under the effective Hull data directory, including an explicit data-dir override. Missing is normal. Do not automatically read other tools' global configs; portable seat instructions retain their pinned source path/hash as authority.
 - **2026-10-21 One SQLite store** (bundled rusqlite, WAL). One Hull process per data directory, enforced by a file lock. Authored files stay readable. Store is synchronous; Runtime owns async. One Tokio runtime with CancellationToken.
-- **2026-10-21 Effects persist before they run.** Provider fallback retries generation, never replays a completed or unknown tool effect.
+- **2026-11-10 A restart interrupts, nothing re-runs.** A restart marks unfinished tool calls interrupted with an unknown outcome and appends a synthetic error result; no tool re-runs automatically, and fallback retries only an attempt that dispatched no tool (audit P2-06).
 - **2026-10-21 MCP** via official RMCP, stdio and Streamable HTTP.
 - **2026-10-21 Scheduling runs while Hull is running and the Mac is awake.** Launch reconciles missed runs into one catch-up (24 h window). REVISIT if unattended wake is needed.
 - **2026-10-22 Routines** use Jiff with the bundled tz database; fold picks the earlier instant, a real gap is a visible skip, anything else is a visible error.

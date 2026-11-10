@@ -7,4 +7,4 @@ The synchronous SQLite authority for all operational state, one file per data di
 - Allowed deps: `hull-core`. Runtime calls Store through `spawn_blocking`; Store never awaits.
 - Commands commit state, events and any wake together or not at all.
 - No migrations in alpha: a mismatched Hull database is reset, an unrecognized one is rejected.
-- Trap: never hold a transaction over network work, and treat an effect with no result as unknown.
+- Trap: never hold a transaction over network work, and treat a tool call with no result as interrupted.

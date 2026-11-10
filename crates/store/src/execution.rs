@@ -327,7 +327,7 @@ impl Store {
     ///
     /// The run owner and the persisted attempt owner must both match. The
     /// transaction emits `RunTransitioned` before `AttemptTransitioned`; callers should signal
-    /// cancellation only after this method commits. Dispatched effects are not settled here.
+    /// cancellation only after this method commits.
     ///
     /// # Errors
     ///
@@ -445,12 +445,7 @@ impl Store {
                     [run.to_string()],
                     |row| row.get(0),
                 )?;
-                let has_unsettled_effect: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))",
-                    [run.to_string()],
-                    |row| row.get(0),
-                )?;
-                if has_running_attempt || has_unsettled_effect {
+                if has_running_attempt {
                     return Err(StoreError::InvalidTransition);
                 }
             }

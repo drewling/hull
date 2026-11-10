@@ -224,7 +224,6 @@ mod tests {
             Role::Tool,
             vec![ContentBlock::ToolResult(ToolResult::new(
                 ToolCallId::new(),
-                None,
                 page.outcome,
             ))],
         );

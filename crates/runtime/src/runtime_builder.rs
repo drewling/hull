@@ -243,7 +243,7 @@ impl Runtime {
                 tools: tool_map,
                 project_host_contexts: RwLock::new(HashMap::new()),
                 project_context_registration_gates: AsyncMutex::new(HashMap::new()),
-                project_write_admission_gates: AsyncMutex::new(HashMap::new()),
+                project_write_locks: Mutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
                 store_workers,

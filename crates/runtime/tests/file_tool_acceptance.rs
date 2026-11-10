@@ -1,5 +1,5 @@
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ContentHash, EventCursor, Message, MessageId, ProjectId,
+    AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
     ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
@@ -43,30 +43,17 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
         fs::read_to_string(acceptance.project_root.join(FILE_PATH)).unwrap(),
         FILE_CONTENT,
     );
-    let persisted_events = acceptance
+    let transcript = acceptance
         .store_observer
-        .events_after(acceptance.project, EventCursor::ZERO, 1000)
-        .unwrap()
-        .events;
-    let persisted_effect = persisted_events
-        .iter()
-        .find_map(|event| match &event.event {
-            hull_core::DomainEvent::EffectIntent {
-                run: event_run,
-                effect,
-                ..
-            } if *event_run == acceptance.run => Some(*effect),
-            _ => None,
-        })
-        .expect("file tool effect intent should be persisted");
-    assert!(persisted_events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::EffectSettled {
-            effect,
-            outcome: hull_core::ToolOutcome::Success { .. },
-            ..
-        } if *effect == persisted_effect
-    )));
+        .transcripts_for_run(acceptance.run)
+        .unwrap();
+    assert!(transcript.iter().any(
+        |record| record.message.content().iter().any(|block| matches!(
+            block,
+            hull_core::ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. })
+        ))
+    ));
     assert_eq!(acceptance.provider.request_count(), 2);
 
     fs::write(

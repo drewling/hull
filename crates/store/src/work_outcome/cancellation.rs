@@ -21,9 +21,8 @@ struct WorkCancellationDeclaration {
 impl Store {
     /// Records an owner-attributed cancellation declaration for active work.
     ///
-    /// The declaration is an attributed work outcome only. It leaves queue obligations and effect
-    /// records unchanged and does not stop generation, kill a provider, roll back work, or settle
-    /// effects. Runtime owns any separate generation-stop behavior.
+    /// The declaration is an attributed work outcome only. It leaves queue obligations unchanged
+    /// and does not stop generation, kill a provider, or roll back work. Runtime owns any separate generation-stop behavior.
     ///
     /// Selected evidence references must already be attached to this exact obligation. Runtime is
     /// responsible for verifying referenced bytes and hashes before calling this Store boundary.

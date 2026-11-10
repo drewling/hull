@@ -134,7 +134,7 @@ fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
     let kind = match index % 5 {
         0 => BriefingKind::WorkCompleted,
         1 => BriefingKind::Failure,
-        2 => BriefingKind::Uncertain,
+        2 => BriefingKind::Interrupted,
         3 => BriefingKind::Waiting,
         _ => BriefingKind::Blocked,
     };
@@ -167,7 +167,6 @@ fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
         decision: (index == 3).then(hull_core::DecisionId::new),
         run: matches!(index % 5, 0 | 1 | 4).then(hull_core::RunId::new),
         evidence,
-        tool_activity: Vec::new(),
         summary: None,
         detail: None,
         reason: match kind {
