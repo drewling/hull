@@ -1,37 +1,97 @@
-use super::results::{Availability, PaletteDiagnosticDetail, PaletteResult};
-use super::state::PaletteState;
+use super::results::{
+    Availability, PaletteDiagnosticDetail, PaletteResult, cap_seat_results, visible_results,
+};
 use super::{CommandPalette, PaletteCommandId, PaletteResultId, label_match_ranges};
 use crate::format::truncate_seat_name;
 use crate::hull_row::HullRow;
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT_SM, ICON_SIZE, LABEL_SIZE, LIST_ROW_HEIGHT,
-    META_SIZE, PALETTE_SEARCH_HEIGHT, spacing,
+    META_SIZE, spacing,
 };
 use gpui::{
     App, Context, FontWeight, HighlightStyle, InteractiveElement, IntoElement, Keystroke,
-    ParentElement, Styled, StyledText, WeakEntity, Window, div, px,
+    ParentElement, RenderOnce, Styled, StyledText, Task, WeakEntity, Window, div, px,
 };
 use gpui_component::button::Button;
 use gpui_component::kbd::Kbd;
 use gpui_component::list::{ListDelegate, ListState};
-use gpui_component::{Icon, IconName, IndexPath, Sizable, h_flex};
+use gpui_component::{Icon, IconName, IndexPath, Selectable, Sizable, h_flex};
 
-/// The list delegate: it owns the palette state, and results are grouped into list sections.
+/// The list delegate: it owns the filtered results, grouped into list sections. The list owns the
+/// query input and the selection.
 pub(super) struct PaletteResults {
-    pub(super) state: PaletteState,
+    items: Vec<PaletteResult>,
+    results: Vec<PaletteResult>,
+    seat_overflow: usize,
+    pub(super) query: String,
+    recent_seats: Vec<String>,
     palette: WeakEntity<CommandPalette>,
 }
 
 impl PaletteResults {
-    pub(super) fn new(state: PaletteState, palette: WeakEntity<CommandPalette>) -> Self {
-        Self { state, palette }
+    pub(super) fn new(palette: WeakEntity<CommandPalette>) -> Self {
+        Self {
+            items: Vec::new(),
+            results: Vec::new(),
+            seat_overflow: 0,
+            query: String::new(),
+            recent_seats: Vec::new(),
+            palette,
+        }
+    }
+
+    pub(super) fn set_items(&mut self, items: Vec<PaletteResult>, running_seats: &[String]) {
+        self.items = items;
+        for id in running_seats {
+            self.remember_seat(id);
+        }
+        self.refilter();
+    }
+
+    pub(super) fn remember_seat(&mut self, id: &str) {
+        self.recent_seats.retain(|recent| recent != id);
+        self.recent_seats.insert(0, id.to_owned());
+        self.recent_seats.truncate(5);
+        self.refilter();
+    }
+
+    /// Swaps the prompt-command rows discovered from the project for a fresh set.
+    pub(super) fn replace_discovered(&mut self, discovered: Vec<PaletteResult>) {
+        self.items.retain(|item| {
+            !matches!(
+                item.id,
+                PaletteResultId::PromptCommand(_)
+                    | PaletteResultId::PromptCommandRetry
+                    | PaletteResultId::PromptCommandEmpty
+                    | PaletteResultId::PromptCommandDiagnostics
+            )
+        });
+        self.items.extend(discovered);
+        self.refilter();
+    }
+
+    fn refilter(&mut self) {
+        (self.results, self.seat_overflow) = cap_seat_results(visible_results(
+            &self.items,
+            &self.query,
+            &self.recent_seats,
+        ));
+    }
+
+    pub(super) fn result_count(&self) -> usize {
+        self.results.len() + self.seat_overflow
+    }
+
+    pub(super) fn seat_overflow_message(&self) -> Option<String> {
+        (self.seat_overflow > 0)
+            .then(|| format!("{} more seats. Keep typing to narrow.", self.seat_overflow))
     }
 
     /// Consecutive results with the same group form one section.
     fn section_sizes(&self) -> Vec<usize> {
         let mut sizes: Vec<usize> = Vec::new();
         let mut previous_group = None;
-        for result in self.state.results() {
+        for result in &self.results {
             if previous_group == Some(result.group.as_str()) {
                 if let Some(last) = sizes.last_mut() {
                     *last += 1;
@@ -44,18 +104,12 @@ impl PaletteResults {
         sizes
     }
 
-    fn result_at(&self, path: IndexPath) -> Option<&PaletteResult> {
+    pub(super) fn result_at(&self, path: IndexPath) -> Option<&PaletteResult> {
         let before: usize = self.section_sizes().iter().take(path.section).sum();
-        self.state.results().get(before + path.row)
+        self.results.get(before + path.row)
     }
 
-    pub(super) fn selected_path(&self) -> Option<IndexPath> {
-        let selected = self.state.selected_id()?;
-        let index = self
-            .state
-            .results()
-            .iter()
-            .position(|result| &result.id == selected)?;
+    fn path_of_index(&self, index: usize) -> Option<IndexPath> {
         let mut remaining = index;
         for (section, size) in self.section_sizes().into_iter().enumerate() {
             if remaining < size {
@@ -65,10 +119,38 @@ impl PaletteResults {
         }
         None
     }
+
+    pub(super) fn path_of(&self, id: &PaletteResultId) -> Option<IndexPath> {
+        self.path_of_index(self.results.iter().position(|result| &result.id == id)?)
+    }
+
+    pub(super) fn first_available_path(&self) -> Option<IndexPath> {
+        let index = self
+            .results
+            .iter()
+            .position(|result| result.availability.is_available())
+            .or(if self.results.is_empty() {
+                None
+            } else {
+                Some(0)
+            })?;
+        self.path_of_index(index)
+    }
 }
 
 impl ListDelegate for PaletteResults {
-    type Item = HullRow;
+    type Item = PaletteRow;
+
+    fn perform_search(
+        &mut self,
+        query: &str,
+        _: &mut Window,
+        _: &mut Context<ListState<Self>>,
+    ) -> Task<()> {
+        query.clone_into(&mut self.query);
+        self.refilter();
+        Task::ready(())
+    }
 
     fn sections_count(&self, _: &App) -> usize {
         self.section_sizes().len().max(1)
@@ -100,22 +182,25 @@ impl ListDelegate for PaletteResults {
         )
     }
 
+    fn set_selected_index(
+        &mut self,
+        _: Option<IndexPath>,
+        _: &mut Window,
+        _: &mut Context<ListState<Self>>,
+    ) {
+    }
+
     fn render_item(
         &mut self,
         path: IndexPath,
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
-    ) -> Option<HullRow> {
+    ) -> Option<PaletteRow> {
         let result = self.result_at(path)?;
-        let selected = self.state.selected_id() == Some(&result.id);
-        Some(result_row(
-            path,
-            result,
-            selected,
-            self.state.query(),
-            &self.palette,
-            cx,
-        ))
+        Some(PaletteRow {
+            row: result_row(path, result, &self.query, &self.palette, cx),
+            selected: false,
+        })
     }
 
     fn render_empty(
@@ -124,7 +209,7 @@ impl ListDelegate for PaletteResults {
         cx: &mut Context<ListState<Self>>,
     ) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let query = self.state.query();
+        let query = &self.query;
         if query.is_empty() {
             return div().into_any_element();
         }
@@ -149,69 +234,52 @@ impl ListDelegate for PaletteResults {
             )
             .into_any_element()
     }
+}
 
-    fn set_selected_index(
-        &mut self,
-        path: Option<IndexPath>,
-        _: &mut Window,
-        _: &mut Context<ListState<Self>>,
-    ) {
-        if let Some(id) = path
-            .and_then(|path| self.result_at(path))
-            .map(|result| result.id.clone())
-        {
-            self.state.select_result(&id);
+/// A result row. The list tells it whether it is selected, so the accent bar is added at render.
+#[derive(IntoElement)]
+pub(super) struct PaletteRow {
+    row: HullRow,
+    selected: bool,
+}
+
+impl Selectable for PaletteRow {
+    fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.selected
+    }
+}
+
+impl RenderOnce for PaletteRow {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let row = self.row.selected(self.selected);
+        if self.selected {
+            row.child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(spacing::XS))
+                    .w(px(spacing::XXXS))
+                    .h(px(ICON_SIZE))
+                    .bg(cx.hull_theme().accent),
+            )
+        } else {
+            row
         }
     }
 }
 
-pub(super) fn search_header(state: &PaletteState, cx: &App) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    let query = state.query();
-    div()
-        .h(px(PALETTE_SEARCH_HEIGHT))
-        .flex_shrink_0()
-        .w_full()
-        .px(px(spacing::SM))
-        .flex()
-        .items_center()
-        .gap(px(spacing::XS))
-        .border_b_1()
-        .border_color(theme.border)
-        .text_size(px(BODY_SIZE))
-        .text_color(theme.text_faint)
-        .child(
-            Icon::new(IconName::Search)
-                .size(px(ICON_SIZE))
-                .text_color(theme.text_faint),
-        )
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(BODY_SIZE))
-                .text_color(if query.is_empty() {
-                    theme.text_faint
-                } else {
-                    theme.text
-                })
-                .child(if query.is_empty() {
-                    "Search seats and actions".to_owned()
-                } else {
-                    state.query_with_caret()
-                }),
-        )
-        .child(Kbd::new(Keystroke::parse("esc").expect("valid escape key")))
-}
-
-pub(super) fn diagnostic_details(state: &PaletteState, cx: &App) -> Vec<impl IntoElement + use<>> {
-    let expanded = state.diagnostics_expanded()
-        && matches!(
-            state.selected_id(),
-            Some(PaletteResultId::PromptCommandDiagnostics)
-        );
-    let details = state
-        .selected_result()
-        .filter(|_| expanded)
+pub(super) fn diagnostic_details(
+    selected: Option<&PaletteResult>,
+    expanded: bool,
+    cx: &App,
+) -> Vec<impl IntoElement + use<>> {
+    let details = selected
+        .filter(|result| expanded && result.id == PaletteResultId::PromptCommandDiagnostics)
         .map(|result| result.diagnostic_details.as_slice())
         .unwrap_or_default();
     details
@@ -267,16 +335,13 @@ pub(super) fn overflow_line(message: &str, cx: &App) -> impl IntoElement + use<>
 fn result_row(
     path: IndexPath,
     result: &PaletteResult,
-    selected: bool,
     query: &str,
     palette: &WeakEntity<CommandPalette>,
     cx: &App,
 ) -> HullRow {
     let theme = cx.hull_theme();
-    let hover_id = result.id.clone();
     let hover_palette = palette.clone();
     let mut row = HullRow::new(("palette-row", path.section * 1000 + path.row))
-        .selected(selected)
         .h(px(LIST_ROW_HEIGHT))
         .w_full()
         .flex_shrink_0()
@@ -288,19 +353,8 @@ fn result_row(
         .gap(px(spacing::XS))
         .text_size(px(BODY_SIZE))
         .on_mouse_move(move |_, window, cx| {
-            let _ = hover_palette.update(cx, |palette, cx| palette.hover(&hover_id, window, cx));
+            let _ = hover_palette.update(cx, |palette, cx| palette.hover(path, window, cx));
         });
-    if selected {
-        row = row.child(
-            div()
-                .absolute()
-                .left(px(0.0))
-                .top(px(spacing::XS))
-                .w(px(spacing::XXXS))
-                .h(px(ICON_SIZE))
-                .bg(theme.accent),
-        );
-    }
     if result.id == PaletteResultId::Command(PaletteCommandId::OpenProject) {
         row = row.child(
             Icon::new(IconName::Folder)
@@ -397,11 +451,16 @@ fn result_label(result: &PaletteResult, query: &str, cx: &App) -> impl IntoEleme
         .child(StyledText::new(visible_label).with_highlights(highlights))
 }
 
-pub(super) fn footer(state: &PaletteState, cx: &App) -> impl IntoElement + use<> {
+pub(super) fn footer(
+    selected: Option<&PaletteResult>,
+    diagnostics_expanded: bool,
+    result_count: usize,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
-    let enter_action = state.selected_result().map(|result| {
+    let enter_action = selected.map(|result| {
         let status = if matches!(&result.id, PaletteResultId::PromptCommandDiagnostics) {
-            if state.diagnostics_expanded() {
+            if diagnostics_expanded {
                 "Hide"
             } else {
                 "Details"
@@ -428,7 +487,6 @@ pub(super) fn footer(state: &PaletteState, cx: &App) -> impl IntoElement + use<>
             ))
             .child(status)
     });
-    let result_count = state.result_count();
     let count_label = if result_count == 1 {
         "1 result".to_owned()
     } else {

@@ -238,6 +238,7 @@ pub struct AppShell {
     rail_index: usize,
     selected_index: Option<usize>,
     palette: Option<Entity<CommandPalette>>,
+    palette_return_focus: Option<FocusHandle>,
 }
 
 #[derive(Default)]
@@ -479,6 +480,7 @@ impl AppShell {
             rail_index: 0,
             selected_index: None,
             palette: None,
+            palette_return_focus: None,
         };
         #[cfg(feature = "offscreen-capture")]
         if let Some(notice) = project_open_busy_notice_capture_fixture() {
@@ -578,7 +580,9 @@ impl AppShell {
     ) {
         let narrow = window.bounds().size.width < px(960.);
         let focus_target = toggle_sidebar_state(&mut self.ui.roster, keyboard_navigation, narrow);
-        self.dismiss_palette(window, cx);
+        if self.palette_is_open(cx) {
+            self.close_palette(window, cx);
+        }
         match focus_target {
             PaletteFocusTarget::Shell => self.focus_handle.focus(window, cx),
             PaletteFocusTarget::SidebarOverlay => self.overlay_focus_handle.focus(window, cx),

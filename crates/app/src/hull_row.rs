@@ -167,16 +167,6 @@ pub(crate) fn keyboard_focus_ring(cx: &gpui::App) -> BoxShadow {
         .inset()
 }
 
-impl gpui_component::Selectable for HullRow {
-    fn selected(self, selected: bool) -> Self {
-        Self::selected(self, selected)
-    }
-
-    fn is_selected(&self) -> bool {
-        self.selected
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::HullRow;

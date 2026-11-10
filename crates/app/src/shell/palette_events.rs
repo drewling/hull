@@ -4,28 +4,28 @@ use super::helpers::{
 };
 use super::{AppDestination, AppShell, selected_seat_unavailability};
 use crate::fixtures::AppSeatStatus;
-use crate::keymap::KeymapState;
+use crate::keymap::{self, ActionId, KeymapState};
 use crate::palette::{
-    CommandPalette, PaletteCommandId, PaletteEvent, PaletteOpening, PaletteResultId,
-    app_palette_results, apply_keymap_shortcuts, prompt_command_arguments,
+    CommandPalette, PaletteCommandId, PaletteEvent, PaletteResultId, app_palette_results,
+    apply_keymap_shortcuts, prompt_command_arguments,
 };
-use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Window};
+use gpui::{App, AppContext as _, Context, Entity, Window};
 
 impl AppShell {
     pub(super) fn palette_is_open(&self, cx: &App) -> bool {
         self.palette
             .as_ref()
-            .is_some_and(|palette| palette.read(cx).is_open(cx))
+            .is_some_and(|palette| palette.read(cx).is_open())
     }
 
     pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let return_focus = window.focused(cx).unwrap_or_else(|| {
+        self.palette_return_focus = Some(window.focused(cx).unwrap_or_else(|| {
             if self.ui.roster.sidebar_overlay {
                 self.overlay_focus_handle.clone()
             } else {
                 self.focus_handle.clone()
             }
-        });
+        }));
         let selected_id = self
             .selected_index
             .and_then(|index| self.snapshot.seats.get(index))
@@ -40,18 +40,13 @@ impl AppShell {
         if let Some(keymap) = cx.try_global::<KeymapState>() {
             apply_keymap_shortcuts(&mut items, keymap);
         }
-        let opening = PaletteOpening {
-            items,
-            running_seats: self
-                .snapshot
-                .seats
-                .iter()
-                .filter(|seat| seat.status == AppSeatStatus::Running)
-                .map(|seat| seat.id.clone())
-                .collect(),
-            runtime_data: self.runtime_data.clone(),
-            return_focus,
-        };
+        let running_seats: Vec<String> = self
+            .snapshot
+            .seats
+            .iter()
+            .filter(|seat| seat.status == AppSeatStatus::Running)
+            .map(|seat| seat.id.clone())
+            .collect();
         let palette = self.palette.clone().unwrap_or_else(|| {
             let palette = cx.new(|cx| CommandPalette::new(window, cx));
             cx.subscribe_in(&palette, window, Self::on_palette_event)
@@ -59,19 +54,23 @@ impl AppShell {
             self.palette = Some(palette.clone());
             palette
         });
-        palette.update(cx, |palette, cx| palette.open(opening, window, cx));
-        self.focus_handle.focus(window, cx);
+        let runtime_data = self.runtime_data.clone();
+        palette.update(cx, |palette, cx| {
+            palette.open(items, &running_seats, runtime_data, window, cx);
+        });
         cx.notify();
     }
 
     /// Closes the palette and puts focus back where it was, or on the open composer.
     pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let return_focus = self.dismiss_palette(window, cx);
+        if let Some(palette) = &self.palette {
+            palette.update(cx, CommandPalette::close);
+        }
         if let Some(composer) = &self.new_work
             && composer.read(cx).is_open()
         {
             composer.update(cx, |composer, cx| composer.focus_editor(window, cx));
-        } else if let Some(focus_handle) = return_focus {
+        } else if let Some(focus_handle) = self.palette_return_focus.take() {
             focus_handle.focus(window, cx);
         } else {
             self.focus_handle.focus(window, cx);
@@ -79,14 +78,42 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Closes the palette for callers that set focus themselves.
-    pub(super) fn dismiss_palette(
+    /// The shortcuts that still work while the palette's search input has focus.
+    pub(super) fn handle_palette_shortcut(
         &mut self,
+        event: &gpui::KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<FocusHandle> {
-        let palette = self.palette.clone()?;
-        palette.update(cx, |palette, cx| palette.close(window, cx))
+    ) -> bool {
+        let matches = |action| {
+            cx.try_global::<KeymapState>()
+                .is_some_and(|state| keymap::matches_state(event, action, state))
+        };
+        let toggle_palette = matches(ActionId::OpenCommandPalette);
+        let switch_project = matches(ActionId::SwitchProject);
+        let toggle_sidebar = matches(ActionId::ToggleSidebar);
+        if toggle_palette {
+            self.close_palette(window, cx);
+        } else if switch_project {
+            if !event.is_held
+                && self
+                    .new_work
+                    .as_ref()
+                    .is_none_or(|composer| !composer.read(cx).is_open())
+            {
+                self.close_palette(window, cx);
+                self.ui.switcher_open = true;
+                window.prevent_default();
+            }
+        } else if toggle_sidebar {
+            if !event.is_held {
+                self.toggle_sidebar_overlay(window, true, cx);
+            }
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
     }
 
     fn on_palette_event(
@@ -111,12 +138,6 @@ impl AppShell {
                 }
                 self.execute_palette_result(id.clone(), query, *keyboard_navigation, window, cx);
             }
-        }
-    }
-
-    fn set_palette_notice(&mut self, notice: &str, cx: &mut Context<Self>) {
-        if let Some(palette) = &self.palette {
-            palette.update(cx, |palette, cx| palette.set_notice(notice.to_owned(), cx));
         }
     }
 
@@ -157,7 +178,7 @@ impl AppShell {
                 self.toggle_sidebar_overlay(window, keyboard_navigation, cx);
             }
             PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher) => {
-                self.dismiss_palette(window, cx);
+                self.close_palette(window, cx);
                 self.ui.switcher_open = true;
             }
             PaletteResultId::Command(PaletteCommandId::OpenProject) => {
@@ -217,7 +238,11 @@ impl AppShell {
                 self.close_palette(window, cx);
             }
             PaletteResultId::Command(_) => {
-                self.set_palette_notice("This action is not available yet.", cx);
+                if let Some(palette) = &self.palette {
+                    palette.update(cx, |palette, cx| {
+                        palette.set_notice("This action is not available yet.".to_owned(), cx);
+                    });
+                }
             }
         }
     }

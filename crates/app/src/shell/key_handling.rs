@@ -25,14 +25,10 @@ impl AppShell {
         {
             set_keyboard_navigation_active(&mut self.ui.roster, true);
         }
-        if self.swallow_palette_enter_repeat(event, window, cx) {
-            return;
-        }
         if self.handle_named_shortcut(event, window, cx) {
             return;
         }
         if self.palette_is_open(cx) {
-            self.handle_palette_key_down(event, window, cx);
             return;
         }
         if self.destination == AppDestination::AwayBriefing
@@ -355,19 +351,6 @@ impl AppShell {
         true
     }
 
-    pub(super) fn swallow_palette_enter_repeat(
-        &mut self,
-        event: &gpui::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.palette.clone().is_some_and(|palette| {
-            palette.update(cx, |palette, cx| {
-                palette.swallow_enter_repeat(event, window, cx)
-            })
-        })
-    }
-
     pub(super) fn handle_user_model_tab(
         &self,
         normalized_key: &str,
@@ -431,11 +414,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.palette.clone().is_some_and(|palette| {
-            palette.update(cx, |palette, _| palette.consume_enter_key_up(event))
-        }) {
-            window.prevent_default();
-        }
         if matches!(
             event.keystroke.key.to_ascii_lowercase().as_str(),
             "d" | "shift" | "cmd" | "meta" | "super"
@@ -471,42 +449,6 @@ impl AppShell {
         {
             window.prevent_default();
             cx.stop_propagation();
-        }
-    }
-
-    pub(super) fn handle_palette_key_down(
-        &mut self,
-        event: &gpui::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !event.is_held
-            && self
-                .new_work
-                .as_ref()
-                .is_none_or(|composer| !composer.read(cx).is_open())
-            && cx
-                .try_global::<KeymapState>()
-                .is_some_and(|state| keymap::matches_state(event, ActionId::SwitchProject, state))
-        {
-            self.close_palette(window, cx);
-            self.ui.switcher_open = true;
-            window.prevent_default();
-            cx.notify();
-            return;
-        }
-        if cx
-            .try_global::<KeymapState>()
-            .is_some_and(|state| keymap::matches_state(event, ActionId::ToggleSidebar, state))
-        {
-            if !event.is_held {
-                self.toggle_sidebar_overlay(window, true, cx);
-                cx.notify();
-            }
-            return;
-        }
-        if let Some(palette) = self.palette.clone() {
-            palette.update(cx, |palette, cx| palette.handle_key_down(event, window, cx));
         }
     }
 
