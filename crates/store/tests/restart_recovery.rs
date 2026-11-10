@@ -118,6 +118,7 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
     );
     let transcript = store.transcripts_for_run(run).unwrap();
     assert_eq!(transcript.len(), 3, "only the unmatched call gets a result");
+    assert_eq!(transcript[2].message.role(), Role::Tool);
     let [ContentBlock::ToolResult(result)] = transcript[2].message.content() else {
         panic!("the last message is the synthetic tool result");
     };

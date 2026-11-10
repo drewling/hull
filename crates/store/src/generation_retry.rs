@@ -7,9 +7,8 @@ use rusqlite::{OptionalExtension, Transaction, params};
 impl Store {
     /// Loads only retry-detection state for one generation from a consistent SQLite read.
     ///
-    /// This avoids making a generation depend on materializing the complete project-wide
-    /// [`StartupSnapshot`]. The latest attempt is returned separately from the requested attempt
-    /// because either may be needed to validate a retry.
+    /// The latest attempt is returned separately from the requested attempt because either may
+    /// be needed to validate a retry.
     ///
     /// # Errors
     ///

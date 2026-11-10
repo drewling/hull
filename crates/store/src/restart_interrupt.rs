@@ -4,7 +4,7 @@ use super::{
     transcript::insert_transcript,
 };
 use hull_core::{ContentBlock, MessageId, Role, ToolCallId, ToolOutcome, ToolResult};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 
 const INTERRUPTED_RESULT: &str =
     "Interrupted by app restart; outcome unknown. Inspect state before retrying.";
@@ -38,44 +38,22 @@ pub(crate) fn interrupt_unfinished(transaction: &Transaction<'_>) -> Result<(), 
 fn interrupt_run(transaction: &Transaction<'_>, run: RunId) -> Result<(), StoreError> {
     let context = load_run_context(transaction, run)?;
     let run_text = run.to_string();
-    let last_attempt: Option<String> = transaction
-        .query_row(
-            "SELECT attempt_id FROM attempts WHERE run_id=?1 ORDER BY rowid DESC LIMIT 1",
-            [&run_text],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if let Some(attempt) = &last_attempt {
-        append_missing_tool_results(transaction, &context, parse_id(attempt)?)?;
-    }
-
-    let running_attempts = {
+    let attempts = {
         let mut statement = transaction
-            .prepare("SELECT attempt_id FROM attempts WHERE run_id=?1 AND state='running'")?;
+            .prepare("SELECT attempt_id,state FROM attempts WHERE run_id=?1 ORDER BY rowid")?;
         statement
-            .query_map([&run_text], |row| row.get::<_, String>(0))?
+            .query_map([&run_text], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
             .collect::<Result<Vec<_>, _>>()?
     };
-    for attempt_text in running_attempts {
-        let attempt = parse_id::<AttemptId>(&attempt_text)?;
-        transaction.execute(
-            "UPDATE attempts SET state='interrupted' WHERE run_id=?1 AND attempt_id=?2",
-            params![run_text, attempt_text],
-        )?;
-        append_event(
-            transaction,
-            &context.scope,
-            AggregateId::Attempt(attempt),
-            next_aggregate_version(transaction, "attempt", &attempt_text)?,
-            CommandId::new(),
-            Actor::Seat(context.owner),
-            DomainEvent::AttemptTransitioned {
-                run,
-                attempt,
-                state: AttemptState::Interrupted,
-                failure_detail: None,
-            },
-        )?;
+    if let Some((last, _)) = attempts.last() {
+        append_missing_tool_results(transaction, &context, parse_id(last)?)?;
+    }
+    for (attempt_text, state) in &attempts {
+        if state == "running" {
+            interrupt_attempt(transaction, &context, parse_id(attempt_text)?)?;
+        }
     }
 
     // The effects table goes away with the effect ledger; until then an open row would block
@@ -116,6 +94,33 @@ fn interrupt_run(transaction: &Transaction<'_>, run: RunId) -> Result<(), StoreE
     Ok(())
 }
 
+fn interrupt_attempt(
+    transaction: &Transaction<'_>,
+    context: &hull_core::RunContext,
+    attempt: AttemptId,
+) -> Result<(), StoreError> {
+    let attempt_text = attempt.to_string();
+    transaction.execute(
+        "UPDATE attempts SET state='interrupted' WHERE run_id=?1 AND attempt_id=?2",
+        params![context.run.to_string(), attempt_text],
+    )?;
+    append_event(
+        transaction,
+        &context.scope,
+        AggregateId::Attempt(attempt),
+        next_aggregate_version(transaction, "attempt", &attempt_text)?,
+        CommandId::new(),
+        Actor::Seat(context.owner),
+        DomainEvent::AttemptTransitioned {
+            run: context.run,
+            attempt,
+            state: AttemptState::Interrupted,
+            failure_detail: None,
+        },
+    )?;
+    Ok(())
+}
+
 fn append_missing_tool_results(
     transaction: &Transaction<'_>,
     context: &hull_core::RunContext,
@@ -140,23 +145,21 @@ fn append_missing_tool_results(
     if unmatched.is_empty() {
         return Ok(());
     }
-    let results = unmatched
-        .into_iter()
-        .map(|call| {
-            ContentBlock::ToolResult(ToolResult::new(
-                call,
-                None,
-                ToolOutcome::Error {
-                    code: "interrupted".to_owned(),
-                    message: INTERRUPTED_RESULT.to_owned(),
-                },
-            ))
-        })
-        .collect();
-    insert_transcript(
-        transaction,
-        context,
-        attempt,
-        Message::new(MessageId::new(), Role::Tool, results),
-    )
+    for call in unmatched {
+        let result = ContentBlock::ToolResult(ToolResult::new(
+            call,
+            None,
+            ToolOutcome::Error {
+                code: "interrupted".to_owned(),
+                message: INTERRUPTED_RESULT.to_owned(),
+            },
+        ));
+        insert_transcript(
+            transaction,
+            context,
+            attempt,
+            Message::new(MessageId::new(), Role::Tool, vec![result]),
+        )?;
+    }
+    Ok(())
 }

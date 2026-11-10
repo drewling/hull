@@ -514,8 +514,8 @@ pub enum EffectState {
 
 /// Retry-only state needed to distinguish a new generation from a replay or interrupted run.
 ///
-/// Unlike [`StartupSnapshot`], this reads only the requested run, the requested attempt if it
-/// exists, and that run's latest attempt. It is not a project-wide startup or recovery snapshot.
+/// Reads only the requested run, the requested attempt if it exists, and that run's latest
+/// attempt.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GenerationRetrySnapshot {
     pub run: Option<RunRecord>,
