@@ -1,0 +1,213 @@
+use gpui::{Context, EventEmitter, Task};
+use hull_core::{
+    AwayInterval, AwayIntervalId, AwayPolicy, BriefingItem, DecisionId, EventCursor, PresenceMode,
+    ProjectId,
+};
+use hull_runtime::{DecisionReadContext, ProjectListItem};
+
+use crate::runtime_data::RuntimeHostData;
+use footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
+
+#[cfg(feature = "offscreen-capture")]
+mod capture;
+pub(crate) mod footer;
+mod rendering;
+mod requests;
+
+const BRIEFING_LOAD_ERROR: &str = "Could not load what happened while you were away.";
+
+/// What the shell does for the view: show it, close it, or open what a row points at.
+pub(crate) enum AwayEvent {
+    ShowBriefing,
+    Dismissed,
+    OpenDecision {
+        project: ProjectId,
+        decision: DecisionId,
+    },
+    OpenProject {
+        id: ProjectId,
+        name: String,
+    },
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum Work {
+    #[default]
+    Idle,
+    LoadingPolicy,
+    UpdatingPresence,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum Returned {
+    #[default]
+    Unchecked,
+    Loading,
+    Checked,
+}
+
+/// The Away switch and the briefing of the latest returned interval. One task owns every read, so a
+/// newer request drops the older one.
+#[derive(Default)]
+pub(crate) struct AwayView {
+    data: Option<RuntimeHostData>,
+    projects: Vec<ProjectListItem>,
+    policy: Option<AwayPolicy>,
+    work: Work,
+    status_error: Option<String>,
+    interval: Option<AwayInterval>,
+    returned: Returned,
+    context: Option<DecisionReadContext>,
+    items: Vec<BriefingItem>,
+    briefing_loading: bool,
+    briefing_failed: bool,
+    /// The user asked to return; cleared when they navigate elsewhere before the return lands.
+    returning: bool,
+    open_on_return: Option<(AwayIntervalId, EventCursor)>,
+    focus_done_pending: bool,
+    task: Option<Task<()>>,
+    #[cfg(feature = "offscreen-capture")]
+    capture: Option<(capture::Scenario, ProjectId, AwayInterval)>,
+}
+
+impl EventEmitter<AwayEvent> for AwayView {}
+
+impl AwayView {
+    pub(crate) fn set_projects(&mut self, projects: &[ProjectListItem]) {
+        self.projects = projects.to_vec();
+    }
+
+    /// Starts over on a new host, keeping whether the briefing is on screen.
+    pub(crate) fn connect(
+        &mut self,
+        data: RuntimeHostData,
+        briefing_open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        *self = Self {
+            data: Some(data),
+            projects: std::mem::take(&mut self.projects),
+            focus_done_pending: briefing_open,
+            work: Work::LoadingPolicy,
+            ..Self::default()
+        };
+        self.start(requests::Stage::Policy, cx);
+        cx.notify();
+    }
+
+    /// The briefing was asked for: focus Done and read it again if nothing usable is loaded.
+    pub(crate) fn show(&mut self, cx: &mut Context<Self>) {
+        self.focus_done_pending = true;
+        let needs_load = self.work == Work::Idle
+            && self.returned != Returned::Loading
+            && (self.briefing_failed || self.interval.is_none() || self.context.is_none());
+        if needs_load {
+            self.retry(cx);
+        }
+        cx.notify();
+    }
+
+    /// Leaving for another screen withdraws a pending "open the briefing on return".
+    pub(crate) fn cancel_return(&mut self) {
+        self.returning = false;
+        self.open_on_return = None;
+    }
+
+    pub(crate) fn is_away(&self) -> bool {
+        self.policy
+            .as_ref()
+            .is_some_and(|policy| policy.mode == PresenceMode::Away)
+    }
+
+    pub(crate) fn footer_state(&self) -> AwayFooterState {
+        let status = if self.work == Work::LoadingPolicy
+            || self.policy.is_none() && self.status_error.is_none()
+        {
+            AwayFooterStatus::Loading
+        } else {
+            match self.policy.as_ref().map(|policy| policy.mode) {
+                Some(PresenceMode::Present) => AwayFooterStatus::Present,
+                Some(PresenceMode::Away) => AwayFooterStatus::Away,
+                None => AwayFooterStatus::Unavailable,
+            }
+        };
+        let briefing = if self.briefing_failed {
+            AwayBriefingState::Failed
+        } else if self.interval.is_some() {
+            AwayBriefingState::Available
+        } else {
+            AwayBriefingState::Hidden
+        };
+        AwayFooterState {
+            status,
+            busy: self.work != Work::Idle,
+            briefing,
+        }
+    }
+
+    fn clear_loaded(&mut self) {
+        self.interval = None;
+        self.context = None;
+        self.items.clear();
+    }
+
+    /// Only the interval the user just returned from may open the briefing by itself.
+    fn matches_return(&self, interval: &AwayInterval) -> bool {
+        self.open_on_return.is_none_or(|(id, cursor)| {
+            interval.id == id
+                && interval
+                    .ended
+                    .is_some_and(|ended| ended.end_cursor == cursor)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn briefing_project_destination_requires_a_matching_list_entry() {
+        let visible_project = ProjectId::new();
+        let projects = vec![ProjectListItem {
+            id: visible_project,
+            name: "Visible project".to_owned(),
+            root: "/project".into(),
+            created_at: hull_core::Timestamp::now(),
+            order: 0,
+            archived_at: None,
+        }];
+
+        assert_eq!(
+            rendering::project_named(visible_project, &projects)
+                .map(|project| project.name.as_str()),
+            Some("Visible project")
+        );
+        assert!(rendering::project_named(ProjectId::new(), &projects).is_none());
+    }
+
+    #[test]
+    fn return_intent_matches_only_the_exact_returned_interval_and_cursor() {
+        let id = AwayIntervalId::new();
+        let cursor = EventCursor::new(42);
+        let state = AwayView {
+            open_on_return: Some((id, cursor)),
+            ..AwayView::default()
+        };
+        let interval = |id, end_cursor| AwayInterval {
+            id,
+            policy_revision: hull_core::AwayPolicyRevision::FIRST,
+            started_at: hull_core::Timestamp::now(),
+            start_cursor: EventCursor::new(20),
+            ended: Some(hull_core::AwayIntervalEnd {
+                returned_at: hull_core::Timestamp::now(),
+                end_cursor,
+                policy_revision: hull_core::AwayPolicyRevision::FIRST,
+            }),
+        };
+
+        assert!(state.matches_return(&interval(id, cursor)));
+        assert!(!state.matches_return(&interval(AwayIntervalId::new(), cursor)));
+        assert!(!state.matches_return(&interval(id, EventCursor::new(43))));
+    }
+}

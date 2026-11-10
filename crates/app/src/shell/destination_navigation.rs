@@ -78,7 +78,14 @@ impl AppShell {
         {
             inbox.update(cx, |inbox, _| inbox.invalidate_review_link_activation());
         }
-        self.prepare_away_navigation_change(self.destination, destination);
+        if destination != AppDestination::AwayBriefing && destination != self.destination {
+            self.away.update(cx, |away, _| away.cancel_return());
+        }
+        if destination == AppDestination::AwayBriefing && self.destination != destination {
+            self.away_return_destination = Some(self.destination);
+        } else if destination != self.destination {
+            self.away_return_destination = None;
+        }
         if self.destination == AppDestination::HullConversation
             && destination != AppDestination::HullConversation
             && let Some(view) = &self.hull_conversation

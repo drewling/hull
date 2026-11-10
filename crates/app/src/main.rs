@@ -1,6 +1,6 @@
 mod about;
 mod assets;
-mod away_footer;
+mod away;
 #[cfg(any(test, feature = "offscreen-capture"))]
 pub(crate) mod capture_fixtures;
 mod components;

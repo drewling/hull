@@ -173,7 +173,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P1-08 Capture and fixture machinery out of production render paths**, high, delete, M
 - Merges: APP-07, TC-17, APP-26.
 - Evidence: there are 74 `offscreen-capture` cfg sites in 13 files. Env reads sit in render paths: `HULL_CAPTURE_PROJECT_HOME_STATE` (`project_home_rendering.rs:805-826`), `HULL_AWAY_CAPTURE`, `HULL_USER_MODEL_CAPTURE_ERROR` (under `debug_assertions`) and `HULL_VOICE_CAPTURE`. `voice_controls/fixture.rs` sniffs argv. There is a `theme.rs:355-375` CAPTURE_MODE static. The CLI's dotenv loader (`crates/cli/src/startup_env.rs`) falls back to `CARGO_MANIFEST_DIR` in release builds. Capture is load-bearing for UI review (commit `79b64a354`).
-- How: step 1 adds `hull seed --data-dir <scratch> --scenario <name>` (or uses the `capture_seed` example) and switches the capture scripts to it, proving parity. Step 2 deletes `capture_fixtures.rs`, `away_capture.rs`, `bootstrap/fixtures.rs`, `voice_controls/fixture.rs`, CAPTURE_MODE and the branches. All scenario reads move into `offscreen_capture.rs`, which produces one CaptureScenario passed in at construction. Gate the CLI dotenv loader with `cfg(any(debug_assertions, feature="dev-env"))` and drop the manifest-dir fallback. About -900 LOC.
+- How: step 1 adds `hull seed --data-dir <scratch> --scenario <name>` (or uses the `capture_seed` example) and switches the capture scripts to it, proving parity. Step 2 deletes `capture_fixtures.rs`, `away/capture.rs`, `bootstrap/fixtures.rs`, `voice_controls/fixture.rs`, CAPTURE_MODE and the branches. All scenario reads move into `offscreen_capture.rs`, which produces one CaptureScenario passed in at construction. Gate the CLI dotenv loader with `cfg(any(debug_assertions, feature="dev-env"))` and drop the manifest-dir fallback. About -900 LOC.
 - Depends on: none.
 
 **P1-09 Hold the runtime host in a gpui Global**, low, simplify, S
@@ -354,8 +354,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-43 Shell becomes a thin Workspace with one Entity per destination, organised by feature**, high, split, XL
 - Merges: APP-01, APP-23, ARCH-24.
-- Evidence: The command palette is now a `CommandPalette` Entity (`palette.rs`). AppShell still holds the sidebar, project home, away view and workspace state in one struct, and the shell module is still large. Project home spans 4 files (about 3.2K LOC), and so does the Inbox (about 6K). Many files are over 500 lines.
-- How, one PR each with tests moved: (1) Sidebar entity, (2) ProjectHomeView, (3) AwayView, (4) `active: Destination`, holding one Entity per destination. Use one folder per surface (`inbox/{model,view,detail}.rs`) with production files at 600 lines or fewer. Remove each allow when its function is split. The target shell is 2K LOC or less.
+- Evidence: The command palette is now a `CommandPalette` Entity (`palette.rs`). The Away view is now an `AwayView` Entity (`away.rs`, `away/`). AppShell still holds the sidebar, project home and workspace state in one struct, and the shell module is still large. Project home spans 4 files (about 3.2K LOC), and so does the Inbox (about 6K). Many files are over 500 lines.
+- How, one PR each with tests moved: (1) Sidebar entity, (2) ProjectHomeView, (3) `active: Destination`, holding one Entity per destination. Use one folder per surface (`inbox/{model,view,detail}.rs`) with production files at 600 lines or fewer. Remove each allow when its function is split. The target shell is 2K LOC or less.
 - Depends on: P2-41.
 
 **P2-44 Keyboard handling on GPUI actions and key contexts**, high, rewrite, L
@@ -467,12 +467,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: the header says "0 working · 4 idle · 1 status unknown" next to three "Pending · 1 queued request" rows. Needs you duplicates the Inbox (`project_home_rendering.rs:498-612`), and ia.md:66 keeps it deliberately. Project home is about 3.2K LOC.
 - How: derive the header counts and Active work from one per-seat status value, add a test that queued work is never counted as idle, and drop "Some scopes unavailable". Then propose replacing Needs you with "N waiting in Inbox", editing ia.md:66 in the same PR (Q5).
 - Depends on: P2-13.
-
-**P3-12 Away state visible where the user works**, low, fix, S
-- Merges: UX-27.
-- Evidence: away is a toggle in the sidebar footer. The away files total about 1.5K LOC.
-- How: add one indicator in the Hull chat header or composer footer, bound to the same state, with the toggle in one place. About 30 LOC.
-- Depends on: P2-05.
 
 **P3-13 Recapture README screenshots from the pinned build**, medium, fix, S
 - Merges: UX-22.

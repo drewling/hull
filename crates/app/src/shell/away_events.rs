@@ -1,0 +1,56 @@
+use super::{AppDestination, AppShell};
+use crate::away::AwayEvent;
+use gpui::{Context, Entity, Window};
+
+impl AppShell {
+    pub(super) fn on_away_event(
+        &mut self,
+        _: &Entity<crate::away::AwayView>,
+        event: &AwayEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            AwayEvent::ShowBriefing => self.open_away_briefing(window, cx),
+            AwayEvent::Dismissed => self.dismiss_away_briefing(window, cx),
+            AwayEvent::OpenDecision { project, decision } => {
+                self.open_inbox_decision(*project, *decision, window, cx);
+            }
+            AwayEvent::OpenProject { id, name } => self.switch_project(*id, name.clone(), cx),
+        }
+    }
+
+    pub(super) fn dismiss_away_briefing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let destination = self
+            .away_return_destination
+            .take()
+            .unwrap_or(AppDestination::ProjectHome);
+        let focus_before_dismiss = window.focused(cx);
+        let return_focus = self
+            .away_return_focus
+            .take()
+            .unwrap_or_else(|| self.main_content_focus.clone());
+        if destination == AppDestination::HullConversation {
+            self.open_hull_conversation(window, cx);
+        } else {
+            self.set_destination(destination, cx);
+        }
+        cx.on_next_frame(window, move |shell, window, cx| {
+            let focus_unchanged = window
+                .focused(cx)
+                .is_none_or(|focused| Some(focused) == focus_before_dismiss);
+            if shell.destination == destination && focus_unchanged {
+                return_focus.focus(window, cx);
+            }
+        });
+    }
+
+    pub(crate) fn open_away_briefing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.destination != AppDestination::AwayBriefing {
+            self.away_return_focus = window.focused(cx);
+        }
+        self.set_destination(AppDestination::AwayBriefing, cx);
+        self.away.update(cx, |away, cx| away.show(cx));
+        cx.notify();
+    }
+}
