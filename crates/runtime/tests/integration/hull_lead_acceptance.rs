@@ -205,10 +205,10 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
     let host_usage: i64 = connection
         .query_row(
-            "SELECT COUNT(*) FROM usage_records u JOIN runs r ON r.id = u.run_id WHERE r.project_id IS NULL",
-            [],
+            "SELECT COUNT(*) FROM usage WHERE project_id IS NULL AND seat_id = ?1",
+            [SeatId::HULL_LEAD.to_string()],
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(host_usage, 2, "each Hull lead run records its usage");
+    assert_eq!(host_usage, 4, "each Hull lead response records usage");
 }

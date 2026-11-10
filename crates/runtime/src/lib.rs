@@ -127,7 +127,6 @@ pub use provider_connection::{
     ProviderRouteSelectionOutcome,
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
-pub(crate) use provider_usage::{merge_usage, usage_counts_overflow};
 pub(crate) use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
 pub use runtime_command::RuntimeCommand;
@@ -187,12 +186,11 @@ use hull_core::QueueItemId;
 use hull_core::Scope;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId,
-    ProjectId, Role, RunContext, RunId, RunState, SeatId, SourceRevision, TaskId, TerminalReason,
-    Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute,
-    UsageStatus, WakeId,
+    ProjectId, Role, RunContext, RunId, RunState, SeatId, SourceRevision, TaskId, Timestamp,
+    TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, WakeId,
 };
 use hull_mcp::{McpError, McpSession};
-use hull_providers::{PRICE_CATALOG_REVISION, ProviderRateLimitWindow, calculate_usage_cost};
+use hull_providers::{ProviderRateLimitWindow, calculate_usage_cost};
 use hull_store::{SnapshotWithCursor, WakeState, WakeStopReason};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;

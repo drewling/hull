@@ -126,16 +126,17 @@ fn project_event_decision_changes(
         .collect()
 }
 
+/// Usage is written while a run is in flight, so a run changing state is when totals settle.
 fn project_event_changes_mission_usage(
     project: ProjectId,
-    mission: hull_core::MissionId,
     events: &[hull_core::EventEnvelope],
 ) -> bool {
-    events.iter().any(|envelope| match &envelope.event {
-        hull_core::DomainEvent::UsageRecorded { usage, .. } => usage
-            .scope
-            .is_some_and(|scope| scope.project() == project && scope.mission() == Some(mission)),
-        _ => false,
+    events.iter().any(|envelope| {
+        envelope.scope.project() == Some(project)
+            && matches!(
+                envelope.event,
+                hull_core::DomainEvent::RunTransitioned { .. }
+            )
     })
 }
 
@@ -443,10 +444,7 @@ impl AppShell {
         if scope.project() != project || scope.slice().is_some() {
             return;
         }
-        let Some(mission) = scope.mission() else {
-            return;
-        };
-        if project_event_changes_mission_usage(project, mission, events) {
+        if scope.mission().is_some() && project_event_changes_mission_usage(project, events) {
             self.refresh_selected_mission_usage(cx);
         }
     }

@@ -192,20 +192,16 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let covered_message_count = runtime.compact_context(input).await.unwrap();
     assert!(covered_message_count > 0);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
+    let usage = runtime
+        .usage_totals(project, hull_core::UsageBy::Seat)
         .await
         .unwrap();
     assert_eq!(
-        events.events
+        usage
             .iter()
-            .filter(|event| matches!(
-                event.event,
-                hull_core::DomainEvent::UsageRecorded { ref usage, .. }
-                    if usage.run == run
-                        && usage.status == hull_core::UsageStatus::ProviderReported
-                        && usage.tokens.is_some_and(|tokens| tokens.input == 7 && tokens.output == 3)
-            ))
+            .filter(|totals| totals.responses == 1
+                && totals.input_tokens == 7
+                && totals.output_tokens == 3)
             .count(),
         1,
         "successful manual compaction records one provider usage row"

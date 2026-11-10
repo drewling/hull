@@ -1,5 +1,6 @@
+use crate::provider_usage::ResponseSource;
 use crate::{AttemptId, Provider, Route, RunId, Runtime, RuntimeError};
-use hull_core::{Message, ProjectId, SeatId, TokenUsage, ToolSchema};
+use hull_core::{Message, ProjectId, SeatId, ToolSchema};
 use hull_providers::ProviderEffort;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -18,13 +19,11 @@ pub(super) struct ProviderCallInput<'a> {
     pub(super) owner: SeatId,
     pub(super) call_kind: super::turn_loop::CallKind,
     pub(super) completed_landing: bool,
+    pub(super) usage_source: ResponseSource<'a>,
 }
 
 pub(super) struct ProviderCallState<'a> {
     pub(super) final_text: &'a mut String,
-    pub(super) tokens: &'a mut Option<TokenUsage>,
-    pub(super) usage_aggregation_overflowed: &'a mut bool,
-    pub(super) every_provider_turn_reported_usage: &'a mut bool,
     pub(super) generation_activity_started: &'a mut bool,
     pub(super) generation_tool_activity_started: &'a mut bool,
     pub(super) context_window_retry_used: &'a mut bool,
@@ -76,10 +75,11 @@ pub(super) async fn run(
                         == hull_providers::FailureKind::ContextWindowExceeded
             );
             *state.final_text = partial.text;
-            *state.every_provider_turn_reported_usage &= partial.tokens.is_some();
-            *state.usage_aggregation_overflowed |=
-                crate::usage_counts_overflow(state.tokens.as_ref(), partial.tokens.as_ref());
-            *state.tokens = crate::merge_usage(std::mem::take(state.tokens), partial.tokens);
+            if partial.tokens.is_some() {
+                runtime
+                    .record_response_usage(input.usage_source, partial.tokens)
+                    .await;
+            }
             if retryable_context_error
                 && !input.completed_landing
                 && !*state.context_window_retry_used
@@ -96,9 +96,8 @@ pub(super) async fn run(
     };
     *state.generation_activity_started |= turn.activity_started;
     *state.generation_tool_activity_started |= turn.tool_activity_started;
-    *state.every_provider_turn_reported_usage &= turn.tokens.is_some();
-    *state.usage_aggregation_overflowed |=
-        crate::usage_counts_overflow(state.tokens.as_ref(), turn.tokens.as_ref());
-    *state.tokens = crate::merge_usage(std::mem::take(state.tokens), turn.tokens);
+    runtime
+        .record_response_usage(input.usage_source, turn.tokens)
+        .await;
     ProviderCallOutcome::Turn(turn)
 }

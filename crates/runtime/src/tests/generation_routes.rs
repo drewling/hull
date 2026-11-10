@@ -60,11 +60,6 @@ async fn provider_failure_is_persisted_without_a_transcript() {
             ..
         } if event_run == run
     )));
-    assert!(events.events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::UsageRecorded { ref usage, .. }
-            if usage.run == run && usage.status == UsageStatus::Unknown
-    )));
     let record = runtime.run_record(project, run).await.unwrap().unwrap();
     assert_eq!(
         record.error.as_deref(),
@@ -125,15 +120,27 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
             ..
         } if event_run == run
     )));
-    assert!(events.events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::UsageRecorded { ref usage, .. }
-            if usage.run == run
-                && usage.status == UsageStatus::ProviderReported
-                && usage.tokens.is_some_and(|tokens| {
-                    tokens.input == 7 && tokens.output == 3
-                })
-    )));
+    let usage = runtime
+        .usage_totals(project, hull_core::UsageBy::Seat)
+        .await
+        .unwrap();
+    assert!(
+        usage
+            .iter()
+            .any(|totals| totals.input_tokens == 7 && totals.output_tokens == 3)
+    );
+    let view = runtime.seat_view_snapshot(project, 10).await.unwrap();
+    let seat_usage = view
+        .seats
+        .iter()
+        .find(|view| view.seat == seat)
+        .unwrap()
+        .usage;
+    assert_eq!(
+        (seat_usage.responses, seat_usage.priced_responses),
+        (1, 0),
+        "an unpriced route reaches the seat view as tokens only"
+    );
     assert!(!events.events.iter().any(|event| matches!(
         event.event,
         hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run
@@ -221,4 +228,54 @@ async fn refreshed_route_source_rejects_generation_before_dispatch_or_run_creati
     assert_eq!(provider.request_count(), 0);
     let after = runtime.snapshot(project).await.unwrap().cursor;
     assert_eq!(after, before);
+}
+
+#[tokio::test]
+async fn usage_rows_store_the_uncached_input_the_provider_reported_whatever_the_route_id() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider::new(vec![vec![
+            Ok(ProviderEvent::Usage(hull_core::TokenUsage {
+                input: 10,
+                output: 3,
+                cache_read: Some(90),
+                cache_write: Some(0),
+                cache_write_details: None,
+            })),
+            Ok(ProviderEvent::Incomplete),
+        ]])),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    drop(
+        runtime
+            .submit(RuntimeCommand::Generate {
+                command_id: CommandId::new(),
+                run: RunId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                owner: seat,
+                route: RouteId::from("scripted-route"),
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("route.toml").unwrap(),
+                    ContentHash::sha256(b"route"),
+                ),
+                messages: Vec::new(),
+                effort: None,
+                max_output_tokens: Some(16),
+            })
+            .await,
+    );
+    let totals = runtime
+        .usage_totals(project, hull_core::UsageBy::Seat)
+        .await
+        .unwrap();
+    assert_eq!(
+        (totals[0].input_tokens, totals[0].cache_read_tokens),
+        (10, 90)
+    );
+    assert_eq!(totals[0].cache_hit_percent(), Some(90));
 }

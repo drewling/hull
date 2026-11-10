@@ -1,12 +1,10 @@
 use hull_core::{
-    AttemptId, CacheWriteDetails, CommandId, ContentBlock, CostAmount, CurrencyCode, EventCursor,
-    Message, MessageId, ProjectId, QueueItemId, Role, RunId, Scope, SeatId, TaskId, TerminalReason,
-    TokenUsage, TranscriptCursor, UsageRecord, UsageRoute, UsageStatus, ViewAvailability,
+    AttemptId, CommandId, ContentBlock, EventCursor, Message, MessageId, MissionId, ProjectId,
+    QueueItemId, ResponseUsage, Role, RunId, SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy,
+    UsageSubject, ViewAvailability,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
-
-mod mission_usage;
 
 fn create_roster(store: &Store, project: ProjectId, seats: &[SeatId]) {
     store
@@ -76,11 +74,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
     for seat in &snapshot.seats {
         assert_eq!(seat.pod, ViewAvailability::Unsupported);
         assert_eq!(seat.execution, hull_core::ExecutionState::Idle);
-        let ViewAvailability::Available(usage) = &seat.usage else {
-            panic!("usage projection should be available");
-        };
-        assert_eq!(usage.status, UsageStatus::Unknown);
-        assert_eq!(usage.token_coverage, hull_core::UsageCoverage::Unknown);
+        assert_eq!(seat.usage.responses, 0);
     }
     assert_eq!(
         store.events_after(project, EventCursor::ZERO, 100).unwrap(),
@@ -156,97 +150,100 @@ fn seat_execution_is_derived_from_its_runs() -> Result<(), StoreError> {
     Ok(())
 }
 
-#[test]
-fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_details() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let store = Store::open(&database).unwrap();
-    create_roster(&store, project, &[seat]);
-    for (index, (currency, catalog, bucket)) in [("USD", "catalog-b", 5), ("EUR", "catalog-a", 7)]
-        .into_iter()
-        .enumerate()
-    {
-        let (run, attempt) = start_usage_attempt(&store, project, seat);
-        let usage = UsageRecord {
-            report_key: format!("usage-{index}"),
+fn record_response(
+    store: &Store,
+    (project, seat, mission): (ProjectId, SeatId, MissionId),
+    (run, attempt): (RunId, AttemptId),
+    (output, cost_microusd): (u64, Option<u64>),
+) {
+    store
+        .record_usage(&ResponseUsage {
             run,
             attempt,
-            scope: Some(Scope::new(project, None, None).unwrap()),
             seat,
-            route: UsageRoute {
-                provider: "anthropic".into(),
-                model: "fixture-model".into(),
-                price_catalog_revision: Some(catalog.into()),
+            project: Some(project),
+            mission: Some(mission),
+            model: "fixture-model".to_owned(),
+            tokens: TokenUsage {
+                input: 10,
+                output,
+                cache_read: Some(5),
+                ..TokenUsage::default()
             },
-            tokens: Some(TokenUsage {
-                input: 10 + index as u64,
-                output: 3,
-                cache_read: Some(2),
-                cache_write: Some(bucket),
-                cache_write_details: Some(CacheWriteDetails::Anthropic {
-                    cache_write_5m: Some(bucket),
-                    cache_write_1h: Some(0),
-                }),
-            }),
-            cost: Some(CostAmount {
-                micros: 100 + index as u64,
-                currency: CurrencyCode::new(currency).unwrap(),
-            }),
-            status: UsageStatus::ProviderReported,
-            terminal_reason: TerminalReason::Completed,
-        };
-        store.record_usage(CommandId::new(), usage, seat).unwrap();
-        store
-            .finish_run(
-                CommandId::new(),
-                run,
-                hull_core::RunState::Completed,
-                seat,
-                None,
-            )
-            .unwrap();
-    }
-    let complete_usage = store
-        .seat_view_snapshot(project, 10)
-        .unwrap()
-        .seats
-        .remove(0)
-        .usage;
-    let ViewAvailability::Available(complete_usage) = complete_usage else {
-        panic!("usage projection should be available");
-    };
-    let complete_tokens = complete_usage
-        .tokens
-        .expect("complete provider reports should include aggregate tokens");
-    assert_eq!(complete_tokens.cache_read, Some(4));
-    assert_eq!(complete_tokens.cache_write, Some(12));
+            cost_microusd,
+        })
+        .unwrap();
+}
 
-    let (_, _) = start_usage_attempt(&store, project, seat);
+#[test]
+fn usage_totals_sum_by_seat_and_mission_and_keep_unpriced_responses_visible() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let (first, second) = (SeatId::new(), SeatId::new());
+    create_roster(&store, project, &[first, second]);
+    let (first_mission, second_mission) = (MissionId::new(), MissionId::new());
+    let first_run = start_usage_attempt(&store, project, first);
+    let second_run = start_usage_attempt(&store, project, second);
+    record_response(
+        &store,
+        (project, first, first_mission),
+        first_run,
+        (1, Some(100)),
+    );
+    record_response(
+        &store,
+        (project, first, first_mission),
+        first_run,
+        (2, None),
+    );
+    record_response(
+        &store,
+        (project, second, second_mission),
+        second_run,
+        (4, Some(50)),
+    );
 
-    let usage = store
-        .seat_view_snapshot(project, 10)
-        .unwrap()
-        .seats
-        .remove(0)
-        .usage;
-    let ViewAvailability::Available(usage) = usage else {
-        panic!("usage projection should be available");
+    let seats = store.usage_totals(project, UsageBy::Seat).unwrap();
+    let seat_totals = |seat| {
+        *seats
+            .iter()
+            .find(|t| t.subject == UsageSubject::Seat(seat))
+            .unwrap()
     };
-    assert_eq!(usage.status, UsageStatus::ProviderReported);
-    assert_eq!(usage.token_coverage, hull_core::UsageCoverage::Partial);
-    assert_eq!(usage.cost_coverage, hull_core::UsageCoverage::Partial);
-    let tokens = usage
-        .tokens
-        .expect("known token subtotal should be retained");
-    assert_eq!(tokens.input, 21);
-    assert_eq!(tokens.output, 6);
-    assert_eq!(tokens.cache_read, None);
-    assert_eq!(tokens.cache_write, None);
-    assert_eq!(tokens.cache_write_details, None);
-    assert_eq!(usage.costs.len(), 2);
-    assert_eq!(usage.catalog_revisions, vec!["catalog-a", "catalog-b"]);
+    let first_totals = seat_totals(first);
+    assert_eq!(
+        (
+            first_totals.responses,
+            first_totals.priced_responses,
+            first_totals.cost_microusd
+        ),
+        (2, 1, 100)
+    );
+    assert_eq!(
+        (first_totals.input_tokens, first_totals.output_tokens),
+        (20, 3)
+    );
+    assert_eq!(first_totals.cache_hit_percent(), Some(33));
+    assert_eq!(seat_totals(second).cost_microusd, 50);
+
+    let missions = store.usage_totals(project, UsageBy::Mission).unwrap();
+    let mission_totals = |mission| {
+        *missions
+            .iter()
+            .find(|t| t.subject == UsageSubject::Mission(mission))
+            .unwrap()
+    };
+    assert_eq!(mission_totals(first_mission).responses, 2);
+    assert_eq!(mission_totals(second_mission).output_tokens, 4);
+
+    let snapshot = store.seat_view_snapshot(project, 10).unwrap();
+    let view = snapshot
+        .seats
+        .iter()
+        .find(|view| view.seat == first)
+        .unwrap();
+    assert_eq!(view.usage, first_totals);
 }
 
 #[test]

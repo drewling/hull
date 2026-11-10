@@ -174,8 +174,12 @@ mod tests {
     use super::{AppSeatStatus, app_seat_status_for_view, format_last_activity};
     use hull_core::{
         ExecutionState, LastActivity, ProjectId, SeatAttention, SeatId, SeatTaskSummary, SeatView,
-        TaskId, Timestamp, ViewAvailability,
+        TaskId, Timestamp, UsageSubject, UsageTotals, ViewAvailability,
     };
+
+    fn no_usage() -> UsageTotals {
+        UsageTotals::empty(UsageSubject::Seat(SeatId::new()))
+    }
 
     #[test]
     fn never_active_seat_without_a_known_run_is_idle_even_when_projection_is_partial() {
@@ -190,7 +194,7 @@ mod tests {
             current_run: ViewAvailability::Unknown,
             route_label: ViewAvailability::Unknown,
             last_activity: LastActivity::NeverActive,
-            usage: ViewAvailability::Unknown,
+            usage: no_usage(),
         };
 
         assert_eq!(app_seat_status_for_view(&seat), AppSeatStatus::Idle);
@@ -212,7 +216,7 @@ mod tests {
             current_run: ViewAvailability::Available(Some(hull_core::RunId::new())),
             route_label: ViewAvailability::Unknown,
             last_activity: LastActivity::Unknown,
-            usage: ViewAvailability::Unknown,
+            usage: no_usage(),
         };
 
         assert_eq!(app_seat_status_for_view(&seat), AppSeatStatus::Running);

@@ -222,7 +222,7 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
     server.join().expect("fixture joins");
     assert!(matches!(events[0], Ok(ProviderEvent::TextDelta(ref text)) if text == "hello"));
     assert!(matches!(events[1], Ok(ProviderEvent::Usage(ref usage))
-    if usage.input == 7
+    if usage.input == 4
         && usage.output == 3
         && usage.cache_read == Some(2)
         && usage.cache_write == Some(1)

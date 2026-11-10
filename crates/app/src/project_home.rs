@@ -13,13 +13,13 @@ use crate::runtime_data::{
     ProjectSelection,
 };
 use hull_core::{
-    CostAmount, DecisionSnapshot, PodId, ProjectId, SeatId, SeatUsage, SeatView, SeatViewSnapshot,
-    UsageCoverage, UsageStatus, ViewAvailability,
+    DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot, UsageTotals,
+    ViewAvailability,
 };
 use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot, ProjectLeadDesignation};
 use hull_runtime::{PodRecord, ProjectMissionSnapshot, ProjectRecord};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -91,32 +91,6 @@ pub(crate) struct NeedsYouSection {
     pub next: Option<hull_runtime::DecisionInboxCursor>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ProjectCostCoverage {
-    Complete,
-    Partial,
-    Unknown,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct ProjectCostSummary {
-    pub coverage: ProjectCostCoverage,
-    /// Known totals by currency. Empty amounts do not imply zero when coverage is unknown.
-    pub amounts: Vec<CostAmount>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct MissionUsageSummary {
-    pub cost_line: String,
-    pub token_line: String,
-}
-
-impl MissionUsageSummary {
-    pub(crate) fn compact_line(&self) -> String {
-        format!("{} · {}", self.cost_line, self.token_line)
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct MissionUsageRefresh {
     in_flight: bool,
@@ -142,140 +116,47 @@ impl MissionUsageRefresh {
     }
 }
 
-pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
-    let estimated = usage.status == UsageStatus::Estimated;
-    let status_unknown = usage.status == UsageStatus::Unknown;
-    let cost_line = if usage.costs.is_empty() {
-        "Cost unknown".to_owned()
-    } else {
-        let amounts = usage
-            .costs
-            .iter()
-            .map(mission_cost_amount_label)
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let prefix = match (usage.cost_coverage, estimated) {
-            (UsageCoverage::Complete, true) => "est. ",
-            (UsageCoverage::Complete, false) => "",
-            (_, true) => "Recorded est. ",
-            (_, false) => "Recorded ",
-        };
-        let suffix = mission_usage_coverage_suffix(usage.cost_coverage, status_unknown);
-        format!("Cost {prefix}{amounts}{suffix}")
+pub(crate) fn mission_usage_line(usage: &UsageTotals) -> String {
+    let Some(cost) = crate::format::usage_label(usage) else {
+        return "No usage yet".to_owned();
     };
-
-    let token_line = match (usage.token_coverage, usage.tokens) {
-        (UsageCoverage::Unknown, _) | (_, None) => "Tokens unknown".to_owned(),
-        (coverage, Some(tokens)) => {
-            let prefix = match (coverage, estimated) {
-                (UsageCoverage::Complete, true) => "est. ",
-                (UsageCoverage::Complete, false) => "",
-                (_, true) => "Recorded est. ",
-                (_, false) => "Recorded ",
-            };
-            let suffix = mission_usage_coverage_suffix(coverage, status_unknown);
-            match usage.total_tokens {
-                Some(total) => format!("Tokens {prefix}{total}{suffix}"),
-                None => match tokens.input.checked_add(tokens.output) {
-                    Some(subtotal) => format!(
-                        "Input/output tokens {prefix}{subtotal} (total including cache unknown){suffix}"
-                    ),
-                    None => "Tokens unknown".to_owned(),
-                },
-            }
-        }
-    };
-
-    MissionUsageSummary {
-        cost_line,
-        token_line,
-    }
+    let tokens = usage
+        .input_tokens
+        .saturating_add(usage.output_tokens)
+        .saturating_add(usage.cache_read_tokens)
+        .saturating_add(usage.cache_write_tokens);
+    format!("{cost} · {tokens} tokens")
 }
 
-fn mission_usage_coverage_suffix(coverage: UsageCoverage, status_unknown: bool) -> String {
-    let coverage_label = match coverage {
-        UsageCoverage::Complete => None,
-        UsageCoverage::Partial => Some("partial"),
-        UsageCoverage::Unknown => Some("coverage unknown"),
-    };
-    match (coverage_label, status_unknown) {
-        (Some(label), true) => format!(" ({label}, status unknown)"),
-        (Some(label), false) => format!(" ({label})"),
-        (None, true) => " (status unknown)".to_owned(),
-        (None, false) => String::new(),
-    }
-}
-
-fn mission_cost_amount_label(amount: &CostAmount) -> String {
-    let major = amount.micros / 1_000_000;
-    let fraction = amount.micros % 1_000_000;
-    let mut fractional_digits = format!("{fraction:06}");
-    while fractional_digits.ends_with('0') && fractional_digits.len() > 2 {
-        fractional_digits.pop();
-    }
-    let amount_label = format!("{major}.{fractional_digits}");
-    match amount.currency.as_str() {
-        "USD" => format!("${amount_label} USD"),
-        "EUR" => format!("€{amount_label} EUR"),
-        "GBP" => format!("£{amount_label} GBP"),
-        "JPY" if fraction == 0 => format!("¥{major} JPY"),
-        "JPY" => format!("JPY {amount_label}"),
-        currency => format!("{currency} {amount_label}"),
-    }
+/// Cost summed over every seat, or `None` while the seat snapshot is unavailable.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ProjectCostSummary {
+    pub cost_microusd: u64,
+    pub responses: u64,
+    pub priced_responses: u64,
 }
 
 impl ProjectCostSummary {
-    fn unknown() -> Self {
-        Self {
-            coverage: ProjectCostCoverage::Unknown,
-            amounts: Vec::new(),
-        }
-    }
-
-    fn from_snapshot(snapshot: &SeatViewSnapshot) -> Self {
+    fn from_snapshot(snapshot: &SeatViewSnapshot) -> Option<Self> {
         if snapshot.availability != ViewAvailability::Available(()) {
-            return Self::unknown();
+            return None;
         }
-
-        let mut coverage = ProjectCostCoverage::Complete;
-        let mut has_incomplete_usage = false;
-        let mut totals = BTreeMap::<String, CostAmount>::new();
-        for seat in &snapshot.seats {
-            let ViewAvailability::Available(usage) = &seat.usage else {
-                has_incomplete_usage = true;
-                continue;
-            };
-            match usage.cost_coverage {
-                UsageCoverage::Unknown => {
-                    has_incomplete_usage = true;
-                    continue;
+        Some(snapshot.seats.iter().fold(
+            Self {
+                cost_microusd: 0,
+                responses: 0,
+                priced_responses: 0,
+            },
+            |sum, seat| {
+                Self {
+                    cost_microusd: sum.cost_microusd.saturating_add(seat.usage.cost_microusd),
+                    responses: sum.responses.saturating_add(seat.usage.responses),
+                    priced_responses: sum
+                        .priced_responses
+                        .saturating_add(seat.usage.priced_responses),
                 }
-                UsageCoverage::Partial => coverage = ProjectCostCoverage::Partial,
-                UsageCoverage::Complete => {}
-            }
-            for cost in &usage.costs {
-                let key = cost.currency.as_str().to_owned();
-                if let Some(total) = totals.get_mut(&key) {
-                    let Some(sum) = total.micros.checked_add(cost.micros) else {
-                        return Self::unknown();
-                    };
-                    total.micros = sum;
-                } else {
-                    totals.insert(key, cost.clone());
-                }
-            }
-        }
-        if has_incomplete_usage {
-            coverage = if totals.is_empty() {
-                ProjectCostCoverage::Unknown
-            } else {
-                ProjectCostCoverage::Partial
-            };
-        }
-        Self {
-            coverage,
-            amounts: totals.into_values().collect(),
-        }
+            },
+        ))
     }
 }
 
@@ -299,8 +180,8 @@ pub(crate) struct ProjectHomeModel {
     pub needs_you_expanded: bool,
     pub active_work_expanded: bool,
     pub selected_row: Option<ProjectHomeRow>,
-    pub cost: ProjectCostSummary,
-    pub mission_usage: ProjectHomeSection<SeatUsage>,
+    pub cost: Option<ProjectCostSummary>,
+    pub mission_usage: ProjectHomeSection<UsageTotals>,
     pub mission_usage_mission: Option<hull_core::MissionId>,
     mission_usage_generation: u64,
     pub snoozed: HashSet<hull_core::DecisionId>,
@@ -382,7 +263,7 @@ impl ProjectHomeModel {
             needs_you_expanded: false,
             active_work_expanded: false,
             selected_row: None,
-            cost: ProjectCostSummary::unknown(),
+            cost: None,
             mission_usage: ProjectHomeSection::Loading,
             mission_usage_mission: None,
             mission_usage_generation: 0,
@@ -408,7 +289,7 @@ impl ProjectHomeModel {
         selection: &ProjectSelection,
         mission: hull_core::MissionId,
         generation: u64,
-        result: Result<SeatUsage, ProjectLoadError>,
+        result: Result<UsageTotals, ProjectLoadError>,
     ) -> bool {
         if &self.selection != selection
             || self.mission_usage_mission != Some(mission)
@@ -808,13 +689,13 @@ impl ProjectHomeModel {
                 )
             }
             Ok(_) => {
-                self.cost = ProjectCostSummary::unknown();
+                self.cost = None;
                 ProjectHomeSection::Failed(ProjectLoadError::from(
                     hull_runtime::RuntimeError::InvalidProjectCommand,
                 ))
             }
             Err(error) => {
-                self.cost = ProjectCostSummary::unknown();
+                self.cost = None;
                 ProjectHomeSection::Failed(error)
             }
         };

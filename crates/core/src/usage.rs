@@ -1,4 +1,4 @@
-use crate::{AttemptId, RunId, Scope, SeatId};
+use crate::{AttemptId, MissionId, ProjectId, RunId, SeatId};
 use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -28,23 +28,6 @@ pub enum CacheWriteDetails {
         cache_write_30m: Option<u64>,
         cache_write_12h: Option<u64>,
     },
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UsageStatus {
-    ProviderReported,
-    Estimated,
-    Unknown,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TerminalReason {
-    Completed,
-    Failed,
-    Cancelled,
-    Interrupted,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -91,24 +74,71 @@ pub struct CostAmount {
     pub currency: CurrencyCode,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct UsageRoute {
-    pub provider: String,
-    pub model: String,
-    pub price_catalog_revision: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct UsageRecord {
-    pub report_key: String,
+/// One provider response's usage, written once to the `usage` table.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ResponseUsage {
     pub run: RunId,
     pub attempt: AttemptId,
-    /// None for the Hull lead, which has no project.
-    pub scope: Option<Scope>,
     pub seat: SeatId,
-    pub route: UsageRoute,
-    pub tokens: Option<TokenUsage>,
-    pub cost: Option<CostAmount>,
-    pub status: UsageStatus,
-    pub terminal_reason: TerminalReason,
+    // ponytail: nullable so Host runs (the Hull lead, once it is a seat) can record usage with no
+    // project; make it ProjectId when every run has one.
+    pub project: Option<ProjectId>,
+    pub mission: Option<MissionId>,
+    pub model: String,
+    pub tokens: TokenUsage,
+    /// `None` when the catalog has no price for the model or the response reported no usage.
+    pub cost_microusd: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UsageBy {
+    Seat,
+    Mission,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum UsageSubject {
+    Seat(SeatId),
+    Mission(MissionId),
+}
+
+/// Summed usage for one seat or mission. `cost_microusd` sums only priced responses, so it is a
+/// lower bound unless `priced_responses == responses`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct UsageTotals {
+    pub subject: UsageSubject,
+    /// Uncached input only; cached tokens are counted in the two cache fields.
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub cost_microusd: u64,
+    pub responses: u64,
+    pub priced_responses: u64,
+}
+
+impl UsageTotals {
+    #[must_use]
+    pub const fn empty(subject: UsageSubject) -> Self {
+        Self {
+            subject,
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            cost_microusd: 0,
+            responses: 0,
+            priced_responses: 0,
+        }
+    }
+
+    /// Share of prompt tokens served from cache, or `None` before any prompt tokens exist.
+    #[must_use]
+    pub fn cache_hit_percent(&self) -> Option<u64> {
+        let prompt = self
+            .input_tokens
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.cache_write_tokens);
+        (prompt > 0).then(|| self.cache_read_tokens.saturating_mul(100) / prompt)
+    }
 }

@@ -346,11 +346,6 @@ pub enum DomainEvent {
         message: Message,
         sequence: u64,
     },
-    UsageRecorded {
-        usage: crate::UsageRecord,
-        #[serde(default = "initial_usage_revision")]
-        revision: u32,
-    },
     WakeRequested {
         wake: crate::WakeId,
         task: crate::TaskId,
@@ -411,10 +406,6 @@ pub enum RunStopReason {
     MaxTurns,
     /// Retained to deserialize historical run-stop events; current runtime does not emit this reason.
     LoopDetected,
-}
-
-fn initial_usage_revision() -> u32 {
-    1
 }
 
 #[cfg(test)]
