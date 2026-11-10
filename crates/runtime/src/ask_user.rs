@@ -411,7 +411,10 @@ fn build_decision_request(
 }
 
 fn store_error(error: &StoreError) -> ToolOutcome {
-    use StoreError::*;
+    use StoreError::{
+        CommandPayloadConflict, DecisionAlreadyExists, DecisionNotAuthorized, InvalidDecision,
+        InvalidDecisionState, InvalidTransition, StaleFence, WrongOwner,
+    };
     let (code, message) = if error.is_kind(&StaleFence)
         || error.is_kind(&WrongOwner)
         || error.is_kind(&InvalidTransition)
