@@ -380,11 +380,6 @@ pub enum DomainEvent {
         message: Message,
         sequence: u64,
     },
-    TranscriptContextCleared {
-        seat: crate::SeatId,
-        run: RunId,
-        sequence: u64,
-    },
     UsageRecorded {
         usage: crate::UsageRecord,
         #[serde(default = "initial_usage_revision")]

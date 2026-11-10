@@ -34,6 +34,8 @@ CREATE TABLE events(
     event_id TEXT NOT NULL UNIQUE,
     project_id TEXT REFERENCES projects(id),
     payload TEXT NOT NULL,
+    aggregate_kind TEXT GENERATED ALWAYS AS (json_extract(payload,'$.aggregate.kind')) VIRTUAL,
+    aggregate_id TEXT GENERATED ALWAYS AS (json_extract(payload,'$.aggregate.id')) VIRTUAL,
     CHECK(COALESCE(
         (project_id IS NULL AND json_type(payload,'$.scope')='object' AND json(json_extract(payload,'$.scope'))='{"kind":"owner_global"}')
         OR
@@ -222,6 +224,7 @@ CREATE TABLE seats(
     model_route_outcome TEXT CHECK(model_route_outcome IS NULL OR model_route_outcome IN ('applied','pending','superseded','cleared','failed')),
     working_directory_revision INTEGER NOT NULL DEFAULT 0 CHECK(working_directory_revision >= 0),
     working_directory_path TEXT,
+    context_start_id INTEGER NOT NULL DEFAULT 0,
     CHECK((id='00000000-0000-4000-8000-000000000001' AND project_id IS NULL) OR (id!='00000000-0000-4000-8000-000000000001' AND project_id IS NOT NULL))
 );
 CREATE TABLE slices(
@@ -249,11 +252,13 @@ CREATE TABLE tool_call_no_dispatch(
     FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
 );
 CREATE TABLE transcripts(
+    id INTEGER PRIMARY KEY,
     run_id TEXT NOT NULL REFERENCES runs(id),
     sequence INTEGER NOT NULL CHECK(sequence >= 0),
     attempt_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
     message_json TEXT NOT NULL,
-    PRIMARY KEY(run_id,sequence)
+    UNIQUE(run_id,sequence)
 );
 CREATE TABLE usage_records(
     run_id TEXT NOT NULL,
@@ -389,6 +394,7 @@ CREATE INDEX decision_snapshots_by_inbox ON decision_snapshots(project_id,state,
 CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_id,cursor,decision_id);
 CREATE INDEX effects_by_run_state ON effects(run_id,state);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
+CREATE INDEX events_by_aggregate ON events(aggregate_kind,aggregate_id,cursor);
 CREATE UNIQUE INDEX one_pending_queue_item_per_task ON queue_items(task_id) WHERE state='pending';
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
 CREATE INDEX project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);

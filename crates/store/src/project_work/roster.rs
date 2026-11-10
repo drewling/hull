@@ -188,8 +188,6 @@ impl Store {
     }
 
     /// Reads a bounded page ordered by creation time and stable ID.
-    /// The first page's project event high-water freezes membership, excluding seats created during
-    /// continuation even if their timestamps sort before or within the existing roster.
     ///
     /// # Errors
     /// Returns `ProjectNotFound`, `LimitExceeded`, or a cursor error when the cursor is invalid.
@@ -209,35 +207,15 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, project)?;
-            let current_high_water: i64 = transaction.query_row(
-                "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",
-                [project.to_string()],
-                |row| row.get(0),
-            )?;
-            let high_water = match after {
-                Some(cursor)
-                    if cursor.high_water > 0 && cursor.high_water <= current_high_water =>
-                {
-                    cursor.high_water
-                }
-                Some(_) => return Err(StoreError::InvalidProjectRosterCursor),
-                None => current_high_water,
-            };
             let mut statement = transaction.prepare(
                 "SELECT id,name,role,created_at,pod_id FROM seats
                  WHERE project_id=?1
-                 AND id IN (
-                     SELECT json_extract(payload,'$.event.data.seat') FROM events
-                     WHERE project_id=?1 AND cursor<=?2
-                     AND json_extract(payload,'$.event.kind')='seat_created'
-                 )
-                 AND (?3 IS NULL OR created_at>?3 OR (created_at=?3 AND id>?4))
-                 ORDER BY created_at,id LIMIT ?5",
+                 AND (?2 IS NULL OR created_at>?2 OR (created_at=?2 AND id>?3))
+                 ORDER BY created_at,id LIMIT ?4",
             )?;
             let rows = statement.query_map(
                 params![
                     project.to_string(),
-                    high_water,
                     after.map(|cursor| cursor.created_at.as_str()),
                     after.map(|cursor| cursor.seat.to_string()),
                     i64::try_from(limit + 1)
@@ -279,7 +257,6 @@ impl Store {
                 .then(|| {
                     last_key.map(|(created_at, seat)| ProjectSeatCursor {
                         project,
-                        high_water,
                         created_at,
                         seat,
                     })
