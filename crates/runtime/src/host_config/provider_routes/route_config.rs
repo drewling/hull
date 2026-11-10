@@ -94,7 +94,6 @@ pub(super) struct RouteEntry {
     pub(super) provider: ProviderKind,
     pub(super) endpoint: String,
     pub(super) model: String,
-    #[serde(default)]
     pub(super) auth: Option<RouteAuth>,
     pub(super) effort: Option<ProviderEffort>,
     pub(super) max_output_tokens: Option<u32>,
