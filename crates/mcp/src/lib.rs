@@ -528,12 +528,12 @@ impl McpSession {
             if catalog.revision.as_ref() != Some(&call.catalog_revision) {
                 return Err(McpError::StaleCatalog.into());
             }
-            match catalog.tools.get(call.call.name()) {
-                Some(hash) if hash == &call.schema_hash => {}
-                Some(_) => return Err(McpError::StaleCatalog.into()),
-                None => {
-                    return Err(McpError::UnknownTool(call.call.name().to_owned()).into());
-                }
+            let schema_hash = catalog
+                .tools
+                .get(call.call.name())
+                .ok_or_else(|| McpError::UnknownTool(call.call.name().to_owned()))?;
+            if schema_hash != &call.schema_hash {
+                return Err(McpError::StaleCatalog.into());
             }
         }
         let arguments = call
@@ -554,22 +554,7 @@ impl McpSession {
         broker(call).await?;
 
         let effect_id = call.effect_id;
-        let reason = if cancellation.is_cancelled() {
-            Some("cancelled after broker commit before transport dispatch")
-        } else if self.cancellation.is_cancelled() {
-            Some("session closed after broker commit before transport dispatch")
-        } else if tokio::time::Instant::now() >= deadline {
-            Some("deadline elapsed after broker commit before transport dispatch")
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
-            return Err(InvocationError::Uncertain {
-                effect_id,
-                reason: reason.into(),
-                source: None,
-            });
-        }
+        self.check_after_broker(effect_id, cancellation, deadline)?;
         let _dispatch_guard = on_dispatch();
         let call_id = call.call.id();
         let request =
@@ -617,6 +602,31 @@ impl McpSession {
             }
         };
         Ok(ToolResult::new(call_id, Some(effect_id), outcome))
+    }
+
+    fn check_after_broker(
+        &self,
+        effect_id: EffectId,
+        cancellation: &CancellationToken,
+        deadline: tokio::time::Instant,
+    ) -> Result<(), InvocationError> {
+        let reason = if cancellation.is_cancelled() {
+            Some("cancelled after broker commit before transport dispatch")
+        } else if self.cancellation.is_cancelled() {
+            Some("session closed after broker commit before transport dispatch")
+        } else if tokio::time::Instant::now() >= deadline {
+            Some("deadline elapsed after broker commit before transport dispatch")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return Err(InvocationError::Uncertain {
+                effect_id,
+                reason: reason.into(),
+                source: None,
+            });
+        }
+        Ok(())
     }
 
     /// Close the transport and owned child process. The session cannot be reused.
