@@ -69,9 +69,19 @@ uuid = { version = "=1.29.0", features = ["serde", "v5", "v7"] }
 sherpa-onnx-sys = { path = "vendor/sherpa-onnx-sys" }
 
 [workspace.lints.rust]
-unused = "deny"
+# warn, not deny: CI's -D warnings still blocks, and half-finished local edits keep compiling.
+unused = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-print_stdout = "allow"
+# `pedantic` removed: it produced ~239 #[allow]s and little signal. Keep the one pedantic lint we want.
+too_many_lines = "warn"            # threshold in clippy.toml; strict target in scripts/ratchet/clippy.toml
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+# Promoted when their count reaches 0 (mod_module_files: when scripts/check mod_rs is 0):
+# unwrap_used, expect_used, panic, indexing_slicing, let_underscore_must_use,
+# let_underscore_future, allow_attributes, allow_attributes_without_reason, disallowed_methods
+

@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Hull quality gate. Hard rules fail at once. Counted metrics fail if a count rises above
+# scripts/check.baseline (a missing key counts as 0).
+#   scripts/check                 full run (includes an extra clippy pass)
+#   scripts/check --fast          skip the clippy ratchet (local use)
+#   scripts/check --update        rewrite the baseline from the tree; commit it (counts only go down)
+#   scripts/check --against REF   also fail if the committed baseline rose versus REF (CI)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+base=scripts/check.baseline
+fast=0; update=0; ref=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --fast) fast=1 ;;
+    --update) update=1 ;;
+    --against) ref=${2:?}; shift ;;
+    *) echo "usage: scripts/check [--fast] [--update] [--against REF]"; exit 2 ;;
+  esac
+  shift
+done
+[ "$update$fast" != 11 ] || { echo "--update needs the full run (no --fast)"; exit 2; }
+fail=0
+hard() { echo "FAIL $*"; fail=1; }
+
+# ---- hard rules ---------------------------------------------------------------
+[ "$(wc -l < AGENTS.md)" -le 120 ] || hard "AGENTS.md is over 120 lines"
+if grep -nE 'design-designer|design-researcher|product-partner|ui-impl|core-impl|\.worktrees/' AGENTS.md; then
+  hard "AGENTS.md names rig seats or roles; they live in the rig spec"
+fi
+scripts/check-deps || fail=1
+scripts/check-links || fail=1
+
+# ---- counted metrics ----------------------------------------------------------
+not_test=(--glob '!**/tests/**' --glob '!**/tests.rs' --glob '!**/*_tests.rs' --glob '!**/test_support.rs')
+count() {
+  local key=$1 regex=$2; shift 2
+  printf '%s %s\n' "$key" "$({ rg -c --with-filename -e "$regex" "$@" || true; } | awk -F: '{ s += $NF } END { print s + 0 }')"
+}
+# Lines before a trailing inline `#[cfg(test)] mod x {` block.
+prod_lines() {
+  awk '/^#\[cfg\(test\)\]$/ { if ((getline next_line) > 0 && next_line ~ /^(pub(\(crate\))? )?mod [a-z_0-9]+ *\{/) exit; n += 2; next } { n++ } END { print n + 0 }' "$1"
+}
+metrics() {
+  git ls-files 'crates/*.rs' | grep -vE '/tests/|(^|/|_)tests\.rs$|/test_support\.rs$' | while read -r file; do
+    n=$(prod_lines "$file"); [ "$n" -le 600 ] || echo "size:$file $n"
+  done
+  for file in crates/*/README.md; do n=$(wc -l < "$file" | tr -d ' '); [ "$n" -le 15 ] || echo "size:$file $n"; done
+  printf 'mod_rs %s\n' "$(git ls-files 'crates/*.rs' | grep -cE '(^|/)mod\.rs$' || true)"
+  count path_attr '#\[path' crates
+  count for_test_fn 'fn \w+_for_test\b' crates
+  count generation_counter '(_generation|_epoch): u64' crates "${not_test[@]}"
+  count command_id_new 'CommandId::new\(\)' crates "${not_test[@]}"
+  count source_revision_new 'SourceRevision::new\(' crates "${not_test[@]}"
+  count const_max 'const MAX_' crates "${not_test[@]}"
+  count legacy '(?i)\blegacy' crates --glob '*.rs'
+  count process_code '\b[Ff][0-9]+[a-z]?[-_]|\b[Ss]lice ?0?[0-9]+|\bSLICE[0-9]|\bWP[0-9]+\b' crates --glob '*.rs'
+  count foreign_identity 'Claude Agent SDK|claude-code-[0-9]' crates
+  count fake_provider 'impl\b.*\bProvider for\b' crates
+  count tokio_runtime_builder 'tokio::runtime::Builder' crates "${not_test[@]}"
+  count app_store_types 'hull_runtime::(Store|StoreError)\b|\b(DecisionInboxCursor|EventCursor|EventPage)\b' crates/app/src
+  count app_env_read 'env::var(_os)?\(' crates/app/src --glob '!main.rs' --glob '!offscreen_capture.rs'
+  count app_key_down 'on_key_down|capture_key_down' crates/app/src
+  count ui_colour '\b(rgba?|hsla?)\(0x|\b(rgba|hsla)\(' crates/app/src --glob '!theme.rs' "${not_test[@]}"
+  count ui_px '\bpx\([0-9]' crates/app/src --glob '!theme.rs' --glob '!components/**' "${not_test[@]}"
+  count runtime_reexports_store '^pub use hull_store::' crates/runtime/src/lib.rs
+  count store_fs_io 'std::fs::|tempfile::' crates/store/src --glob '!persistence.rs' "${not_test[@]}"
+  count store_json_extract 'json_extract\(' crates/store/src "${not_test[@]}"
+  count store_error_variants '^\s*#\[error\(' crates/store/src/lib.rs
+  printf 'schema_tables %s\n' "$(grep -c '^CREATE TABLE' crates/store/src/current_schema.sql)"
+  printf 'schema_tables_without_goal %s\n' \
+    "$(awk '/^CREATE TABLE/ && prev !~ /^-- GOAL/ { n++ } { prev = $0 } END { print n + 0 }' crates/store/src/current_schema.sql)"
+  printf 'test_targets %s\n' "$(cat crates/*/Cargo.toml | grep -c '^\[\[test\]\]' || true)"
+  # Doc guard: docs were 38% of commits. Only these Markdown paths may exist.
+  printf 'docs_unlisted_md %s\n' "$(git ls-files '*.md' | grep -vcE \
+    '^(README|AGENTS|CLAUDE|GOAL|DECISIONS)\.md$|^docs/(architecture|usage|RUST|alpha-audit)\.md$|^docs/design/|^crates/[^/]+/(README\.md$|tests/fixtures/)|^scripts/.+/README\.md$|^vendor/|^\.github/' || true)"
+  printf 'docs_md_lines %s\n' "$(git ls-files '*.md' | grep -v '^vendor/' | tr '\n' '\0' | xargs -0 cat | wc -l | tr -d ' ')"
+  printf 'dead_pub_fn %s\n' "$(scripts/dead-pub | wc -l | tr -d ' ')"
+  [ "$fast" = 1 ] || scripts/lint-ratchet
+}
+over() {
+  awk 'FILENAME == ARGV[1] { limit[$1] = $2; next }
+       { l = ($1 in limit) ? limit[$1] : 0; if ($2 + 0 > l + 0) { print "FAIL " $1 ": " $2 " > baseline " l; bad = 1 } }
+       END { exit bad }' "$1" "$2"
+}
+now=$(metrics | sort)
+if [ "$update" = 1 ]; then printf '%s\n' "$now" > "$base"; echo "wrote $base"; exit "$fail"; fi
+[ -f "$base" ] || { echo "no $base yet: run scripts/check --update"; exit 1; }
+over "$base" <(printf '%s\n' "$now") || fail=1
+if [ -n "$ref" ] && git cat-file -e "$ref:$base" 2>/dev/null; then
+  over <(git show "$ref:$base") "$base" \
+    || { echo "The baseline rose versus $ref. Lower the code, or ask the owner for the ratchet-raise label."; fail=1; }
+fi
+exit "$fail"

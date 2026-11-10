@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# A pub fn whose name appears only once in non-test sources has no caller. Uses inside inline
+# test modules still count as callers; the dead-pub count is a ratchet, so that only makes it lenient.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+not_test=(--glob '!**/tests/**' --glob '!**/tests.rs' --glob '!**/*_tests.rs' --glob '!**/test_support.rs')
+rg --no-filename -o -r '$1' "${not_test[@]}" -e '^\s*pub (?:async )?fn ([a-z_0-9]+)' crates | sort -u | while read -r name; do
+  uses=$({ rg -o -w "${not_test[@]}" -e "$name" crates || true; } | wc -l)
+  [ "$uses" -gt 1 ] || echo "$name"
+done
