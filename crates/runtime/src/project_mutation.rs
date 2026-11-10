@@ -29,6 +29,19 @@ pub(crate) enum ProjectMutationWriteError {
     Io,
 }
 
+impl From<RuntimeError> for ProjectMutationWriteError {
+    fn from(error: RuntimeError) -> Self {
+        match error {
+            RuntimeError::Store(error)
+                if error.is_kind(&hull_store::StoreError::InvalidProjectFilePath) =>
+            {
+                Self::InvalidPath
+            }
+            error => Self::Runtime(error),
+        }
+    }
+}
+
 impl ProjectMutationContext {
     pub(crate) fn new(run: RunContext, tool_round: u64) -> Option<Self> {
         (tool_round > 0).then_some(Self { run, tool_round })
@@ -99,15 +112,7 @@ impl Runtime {
                     &capture_path,
                 )
             })
-            .await
-            .map_err(|error| match error {
-                RuntimeError::Store(error)
-                    if error.is_kind(&hull_store::StoreError::InvalidProjectFilePath) =>
-                {
-                    ProjectMutationWriteError::InvalidPath
-                }
-                error => ProjectMutationWriteError::Runtime(error),
-            })?;
+            .await?;
 
         if expected_hash
             .as_ref()

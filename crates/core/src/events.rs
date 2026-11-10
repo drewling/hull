@@ -473,6 +473,8 @@ pub enum DomainEvent {
 #[serde(rename_all = "snake_case")]
 pub enum RunStopReason {
     MaxTurns,
+    /// Retained to deserialize historical run-stop events; current runtime does not emit this reason.
+    LoopDetected,
 }
 
 fn initial_usage_revision() -> u32 {

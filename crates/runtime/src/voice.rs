@@ -418,6 +418,7 @@ fn map_transcribe_error(error: TranscribeError) -> VoiceOperationError {
         TranscribeError::Cancelled => VoiceOperationError::Cancelled,
         TranscribeError::UnsupportedFormat
         | TranscribeError::LimitExceeded
+        | TranscribeError::TransportFailed
         | TranscribeError::InferenceFailed
         | TranscribeError::InvalidAudio
         | TranscribeError::ConsentRequired

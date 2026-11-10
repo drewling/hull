@@ -9,15 +9,6 @@ const MANUAL_ANSWER_LEARNING_PAGE_SIZE: usize = 100;
 const MANUAL_ANSWER_LEARNING_PAGE_BUDGET: usize = 2;
 const MANUAL_ANSWER_LEARNING_CONFLICT_BUDGET: usize = 3;
 
-fn decision_receipt() -> CommitReceipt {
-    CommitReceipt {
-        first_cursor: None,
-        last_cursor: None,
-        task: None,
-        queue_item: None,
-    }
-}
-
 impl Runtime {
     /// Commits a decision answer and performs best-effort learning from its durable journal.
     ///
@@ -126,10 +117,7 @@ impl Runtime {
                 );
             }
         }
-        Ok(AnswerDecisionSubmission {
-            receipt: decision_receipt(),
-            learning,
-        })
+        Ok(learning)
     }
 
     pub(crate) async fn resume_manual_answer_learning(
@@ -366,21 +354,6 @@ impl Runtime {
                     input,
                 )
                 .await
-            }
-            RuntimeCommand::CreateDecision(input) => {
-                self.store_call(move |store| store.create_decision(input))
-                    .await?;
-                Ok(decision_receipt())
-            }
-            RuntimeCommand::AdvanceDecisionRoute(input) => {
-                self.store_call(move |store| store.advance_decision_route(input))
-                    .await?;
-                Ok(decision_receipt())
-            }
-            RuntimeCommand::CancelDecision(input) => {
-                self.store_call(move |store| store.cancel_decision(input))
-                    .await?;
-                Ok(decision_receipt())
             }
             _ => Err(RuntimeError::InvalidCommandDispatch),
         }

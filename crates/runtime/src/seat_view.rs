@@ -1,12 +1,11 @@
 use hull_core::{
-    Actor, CommandId, ContentBlock, ContentHash, ControlHolderId, DeliveryGuardState,
-    DeliveryPolicy, EventCursor, ExecutionState, Message, ProjectId, QuiescenceState, Role, RunId,
-    SeatControlOutcome, SeatId, SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor,
-    TranscriptPage, ViewAvailability,
+    Actor, CommandId, ContentBlock, ControlHolderId, DeliveryGuardState, EventCursor,
+    ExecutionState, Message, ProjectId, QuiescenceState, Role, RunId, SeatControlOutcome, SeatId,
+    SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor, TranscriptPage, ViewAvailability,
 };
 use hull_store::{
     AcquireSeatControlInput, EnsureNativeSeatInput as StoreEnsureNativeSeatInput,
-    EnsureNativeSeatReceipt, ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
+    ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
 };
 use std::collections::HashSet;
 
@@ -36,6 +35,7 @@ pub struct EnsureNativeSeatForStart {
 pub struct TranscriptMessageBlock {
     pub sequence: u64,
     pub message: Message,
+    #[serde(default)]
     pub committed_at: Option<Timestamp>,
 }
 
@@ -97,45 +97,6 @@ pub struct SeatTranscriptRun {
     pub run: RunId,
     pub task: TaskId,
     pub user_messages: Vec<Message>,
-}
-
-/// An unforgeable capability for a single acquired seat-control session.
-///
-/// The token is neither serializable nor exposed by accessors. Store persists only its digest.
-#[derive(Clone)]
-pub struct ControlLease {
-    project: ProjectId,
-    seat: SeatId,
-    control_revision: u64,
-    holder: ControlHolderId,
-    request: CommandId,
-    token: CommandId,
-}
-
-impl ControlLease {
-    #[must_use]
-    pub const fn project(&self) -> ProjectId {
-        self.project
-    }
-    #[must_use]
-    pub const fn seat(&self) -> SeatId {
-        self.seat
-    }
-    #[must_use]
-    pub const fn control_revision(&self) -> u64 {
-        self.control_revision
-    }
-    #[must_use]
-    pub const fn holder(&self) -> ControlHolderId {
-        self.holder
-    }
-}
-
-/// Result of the explicit second takeover action. A blocked result has no lease and leaves the
-/// durable delivery guard paused.
-pub struct SeatControlAcquisition {
-    pub status: SeatControlStatus,
-    pub lease: Option<ControlLease>,
 }
 
 impl Runtime {
@@ -255,7 +216,7 @@ impl Runtime {
     }
 
     /// Performs the explicit takeover acknowledgement. Store rechecks durable quiescence in the
-    /// same immediate transaction that records Acquired and the lease digest.
+    /// same immediate transaction that records Acquired.
     ///
     /// # Errors
     /// Returns an error if the operation cannot start, the local runtime has not drained, or Store
@@ -270,7 +231,7 @@ impl Runtime {
         expected_control_revision: u64,
         actor: Actor,
         holder: ControlHolderId,
-    ) -> Result<SeatControlAcquisition, RuntimeError> {
+    ) -> Result<SeatControlStatus, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let runtime_quiescent = !self
             .inner
@@ -283,22 +244,10 @@ impl Runtime {
             self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
                 .await?;
         }
-        // Replaying a successful acquisition in this Runtime instance returns the same capability.
-        let cached_lease = self
-            .inner
-            .issued_control_leases
-            .lock()
-            .map_err(|_| hull_store::StoreError::Poisoned)?
-            .get(&command_id)
-            .cloned();
         // Requesting control commits the paused Store guard first, so no new Generate can enter.
-        // Keep the lease withheld while any locally admitted generation still owns its finalizer.
-        // Store independently checks durable runs, attempts and unsettled effects in the same
-        // acquisition transaction.
-        let token = cached_lease
-            .as_ref()
-            .map_or_else(CommandId::new, |lease| lease.token);
-        let lease_hash = ContentHash::sha256(token.to_string().as_bytes());
+        // Keep acquisition blocked while any locally admitted generation still owns its
+        // finalizer. Store independently checks durable runs, attempts and unsettled effects in
+        // the same acquisition transaction.
         let input = AcquireSeatControlInput {
             project,
             seat,
@@ -306,27 +255,12 @@ impl Runtime {
             expected_control_revision,
             actor,
             holder,
-            lease_hash,
             runtime_quiescent,
         };
-        let acquired = self
+        let status = self
             .acquire_seat_control_in_store(command_id, input)
             .await?;
-        let status = acquired.status;
-        let lease = if status.outcome == SeatControlOutcome::Acquired && acquired.lease_valid {
-            let lease = cached_lease.unwrap_or_else(|| ControlLease {
-                project,
-                seat,
-                control_revision: status.control_revision,
-                holder,
-                request,
-                token,
-            });
-            self.inner
-                .issued_control_leases
-                .lock()
-                .map_err(|_| hull_store::StoreError::Poisoned)?
-                .insert(command_id, lease.clone());
+        if status.outcome == SeatControlOutcome::Acquired {
             self.observe_control(
                 project,
                 seat,
@@ -336,9 +270,6 @@ impl Runtime {
                 QuiescenceState::Quiescent,
                 None,
             )?;
-            Some(lease)
-        } else if status.outcome == SeatControlOutcome::Acquired {
-            None
         } else {
             self.observe_control(
                 project,
@@ -349,47 +280,51 @@ impl Runtime {
                 QuiescenceState::Blocked,
                 status.reason,
             )?;
-            None
-        };
-        Ok(SeatControlAcquisition { status, lease })
+        }
+        Ok(status)
     }
 
     async fn acquire_seat_control_in_store(
         &self,
         command_id: CommandId,
         input: AcquireSeatControlInput,
-    ) -> Result<hull_store::AcquireSeatControlResult, RuntimeError> {
+    ) -> Result<SeatControlStatus, RuntimeError> {
         self.store_call(move |store| store.acquire_seat_control(command_id, input))
             .await
     }
 
     /// Explicitly hands control back. The durable guard is released before this returns, so any
-    /// later automatic admission is serialized after the acknowledged handback.
+    /// later automatic admission is serialized after the acknowledged handback. The request,
+    /// holder and revision identify the acquired session; Store verifies the original actor.
     ///
     /// # Errors
-    /// Returns an error if Store rejects the lease or control revision.
+    /// Returns an error if Store rejects the request, actor, holder or control revision.
+    #[allow(clippy::too_many_arguments)]
     pub async fn handback_seat_control(
         &self,
         command_id: CommandId,
-        lease: &ControlLease,
+        project: ProjectId,
+        seat: SeatId,
+        request: CommandId,
+        expected_control_revision: u64,
+        holder: ControlHolderId,
         actor: Actor,
     ) -> Result<SeatControlStatus, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let input = ReleaseSeatControlInput {
-            project: lease.project,
-            seat: lease.seat,
-            request: lease.request,
-            expected_control_revision: lease.control_revision,
+            project,
+            seat,
+            request,
+            expected_control_revision,
             actor,
-            holder: lease.holder,
-            lease_hash: ContentHash::sha256(lease.token.to_string().as_bytes()),
+            holder,
         };
         let status = self
             .store_call(move |store| store.release_seat_control(command_id, input))
             .await?;
         self.observe_control(
-            lease.project,
-            lease.seat,
+            project,
+            seat,
             status.control_revision,
             DeliveryGuardState::Open,
             ExecutionState::Unknown,
@@ -404,8 +339,8 @@ impl Runtime {
     /// Reuses an eligible seat or ensures one native assistant for a Start request.
     ///
     /// Callers must preflight the configured route and sign-in state before invoking this method.
-    /// Store returns the chosen seat and whether it was created. Seat eligibility and project
-    /// state are read atomically in the same transaction that selects or provisions the seat.
+    /// Seat eligibility and project state are read atomically in the same transaction that selects
+    /// or provisions the seat.
     ///
     /// # Errors
     /// Returns an error when the authoritative roster is unavailable, no seat is safely eligible,
@@ -413,7 +348,7 @@ impl Runtime {
     pub async fn ensure_native_seat_for_start(
         &self,
         input: EnsureNativeSeatForStart,
-    ) -> Result<EnsureNativeSeatReceipt, RuntimeError> {
+    ) -> Result<SeatId, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let store_input = StoreEnsureNativeSeatInput {
             command_id: input.request_id,
@@ -594,45 +529,6 @@ impl Runtime {
             }
         }
         Ok(snapshot)
-    }
-
-    /// Changes the desired delivery policy using the caller's control revision. This is a durable
-    /// preference, not proof that the effective runtime guard changed.
-    ///
-    /// # Errors
-    /// Returns a Store error if membership, revision, or command validation fails.
-    pub async fn set_seat_delivery_policy(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        seat: SeatId,
-        expected_control_revision: u64,
-        policy: DeliveryPolicy,
-    ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| {
-            store.set_seat_delivery_policy(
-                command_id,
-                project,
-                seat,
-                expected_control_revision,
-                policy,
-            )
-        })
-        .await?;
-        self.observe_control(
-            project,
-            seat,
-            expected_control_revision + 1,
-            match policy {
-                DeliveryPolicy::Paused => DeliveryGuardState::Protected,
-                DeliveryPolicy::Automatic => DeliveryGuardState::Open,
-            },
-            ExecutionState::Unknown,
-            QuiescenceState::Unknown,
-            None,
-        )?;
-        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]

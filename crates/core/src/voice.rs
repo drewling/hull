@@ -408,6 +408,8 @@ pub enum TranscribeError {
     UnsupportedFormat,
     #[error("voice request exceeded a configured limit")]
     LimitExceeded,
+    #[error("transcription transport failed")]
+    TransportFailed,
     #[error("transcription inference failed")]
     InferenceFailed,
     #[error("audio chunk is empty or malformed")]

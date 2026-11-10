@@ -238,6 +238,7 @@ pub struct TranscriptRecord {
     pub sequence: u64,
     pub message: Message,
     /// Available on paged transcript reads for showing when the message was committed.
+    #[serde(default)]
     pub committed_at: Option<Timestamp>,
 }
 
