@@ -1,5 +1,5 @@
-#[cfg(any(debug_assertions, feature = "offscreen-capture"))]
 use crate::theme::ActiveHullTheme as _;
+#[cfg(any(debug_assertions, feature = "offscreen-capture"))]
 use std::sync::OnceLock;
 
 use gpui::{AnyElement, ParentElement, Styled, div, prelude::*, px};
