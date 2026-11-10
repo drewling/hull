@@ -212,9 +212,8 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
         .insert_pending_message(
             &hull_store::PendingMessage {
                 id,
-                project: Some(project),
                 seat: bravo,
-                task: Some(task),
+                work: Some((project, task)),
                 from_seat: alpha,
                 text: "ping".into(),
                 created_at: Timestamp::now(),

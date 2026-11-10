@@ -28,7 +28,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let record = load_run(&transaction, usage.run)?;
-            if record.context.project() != Some(usage.scope.project()) {
+            if record.context.project() != usage.scope.map(|scope| scope.project()) {
                 return Err(StoreError::WrongOwner);
             }
             if usage.attempt > record.attempt {

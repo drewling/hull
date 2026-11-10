@@ -7,10 +7,9 @@ use rusqlite::{OptionalExtension, params};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PendingMessage {
     pub id: MessageId,
-    /// None for a message to the Hull lead, which belongs to no project.
-    pub project: Option<ProjectId>,
     pub seat: SeatId,
-    pub task: Option<TaskId>,
+    /// The project and task that receive the message; None for the Hull lead, which has neither.
+    pub work: Option<(ProjectId, TaskId)>,
     pub from_seat: SeatId,
     pub text: String,
     pub created_at: Timestamp,
@@ -37,7 +36,7 @@ impl Store {
                 params![
                     message.id.to_string(),
                     message.seat.to_string(),
-                    message.task.map(|task| task.to_string()),
+                    message.work.map(|(_, task)| task.to_string()),
                     message.from_seat.to_string(),
                     message.text,
                     timestamp_text(message.created_at),
@@ -124,9 +123,9 @@ impl Store {
                 let (id, seat, task, from_seat, text, created_at) = row?;
                 messages.push(PendingMessage {
                     id: parse_id(&id)?,
-                    project,
                     seat: parse_id(&seat)?,
-                    task: task.as_deref().map(parse_id).transpose()?,
+                    work: project
+                        .zip(task.as_deref().map(parse_id).transpose()?),
                     from_seat: parse_id(&from_seat)?,
                     text,
                     created_at: parse_timestamp(&created_at)?,

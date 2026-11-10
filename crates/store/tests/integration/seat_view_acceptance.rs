@@ -173,7 +173,7 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
             report_key: format!("usage-{index}"),
             run,
             attempt,
-            scope: Scope::new(project, None, None).unwrap(),
+            scope: Some(Scope::new(project, None, None).unwrap()),
             seat,
             route: UsageRoute {
                 provider: "anthropic".into(),

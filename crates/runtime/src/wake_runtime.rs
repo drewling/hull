@@ -366,8 +366,7 @@ impl Runtime {
         self.generate(
             input.generate_command_id,
             RunId::new(),
-            Some(task),
-            Some(scope),
+            Some((scope, task)),
             input.wake.target,
             selected_route_id,
             selected_route.source_revision.clone(),

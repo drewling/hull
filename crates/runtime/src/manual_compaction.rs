@@ -205,7 +205,7 @@ fn prepare_manual_compaction_usage(
         report_key: format!("manual-compaction-{}", CommandId::new()),
         run: target.run,
         attempt: target.attempt,
-        scope: Scope::of_project(project),
+        scope: Some(Scope::of_project(project)),
         seat,
         route: UsageRoute {
             provider: route.provider.as_str().to_owned(),

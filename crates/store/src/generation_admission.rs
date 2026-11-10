@@ -52,9 +52,6 @@ impl Store {
             RunTarget::Project { project, task } => Some((project, task)),
             RunTarget::Host => None,
         };
-        if project_task.is_none() && (selection.is_some() || wake.is_some()) {
-            return Err(StoreError::WrongOwner);
-        }
 
         self.with_connection(|connection| {
             let transaction =

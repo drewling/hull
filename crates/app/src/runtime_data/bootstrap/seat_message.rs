@@ -65,7 +65,6 @@ impl RuntimeProjectData {
         let runtime = self.runtime.clone();
         let input = DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            project: Some(project),
             seat: seat.seat,
             message: Message::new(
                 MessageId::new(),
@@ -74,8 +73,7 @@ impl RuntimeProjectData {
             ),
             execution: SeatMessageExecution {
                 run,
-                task: Some(task_id),
-                scope: Some(work.scope),
+                work: Some((work.scope, task_id)),
                 route: route.route,
                 route_source: route.route_source,
                 max_output_tokens: None,

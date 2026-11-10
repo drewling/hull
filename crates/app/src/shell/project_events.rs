@@ -132,9 +132,9 @@ fn project_event_changes_mission_usage(
     events: &[hull_core::EventEnvelope],
 ) -> bool {
     events.iter().any(|envelope| match &envelope.event {
-        hull_core::DomainEvent::UsageRecorded { usage, .. } => {
-            usage.scope.project() == project && usage.scope.mission() == Some(mission)
-        }
+        hull_core::DomainEvent::UsageRecorded { usage, .. } => usage
+            .scope
+            .is_some_and(|scope| scope.project() == project && scope.mission() == Some(mission)),
         _ => false,
     })
 }

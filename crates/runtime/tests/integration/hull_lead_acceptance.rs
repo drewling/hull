@@ -202,4 +202,13 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         );
     });
     assert_eq!(store.host_chat_history().unwrap().len(), 2);
+    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    let host_usage: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM usage_records u JOIN runs r ON r.id = u.run_id WHERE r.project_id IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(host_usage, 2, "each Hull lead run records its usage");
 }

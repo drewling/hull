@@ -87,11 +87,6 @@ fn framed_text(sender: &str, text: &str) -> String {
     format!("Message from {sender}:\n\n{text}")
 }
 
-/// Whether `to` addresses the Hull lead, which every project seat can message.
-fn names_hull_lead(to: &str) -> bool {
-    to.trim().eq_ignore_ascii_case("hull")
-}
-
 impl Runtime {
     /// Saves a message for the seat named `to` and starts its delivery in the background.
     /// Returns `false` when `to` is not exactly one seat the sender can reach: a seat in the
@@ -104,7 +99,7 @@ impl Runtime {
         text: String,
     ) -> Result<bool, RuntimeError> {
         let recipient = match project {
-            _ if names_hull_lead(to) && from_seat != SeatId::HULL_LEAD => {
+            _ if to.trim().eq_ignore_ascii_case("hull") && from_seat != SeatId::HULL_LEAD => {
                 Some((None, SeatId::HULL_LEAD))
             }
             Some(project) => {
@@ -127,9 +122,8 @@ impl Runtime {
         };
         let message = PendingMessage {
             id: MessageId::new(),
-            project,
             seat,
-            task: project.map(|_| TaskId::new()),
+            work: project.map(|project| (project, TaskId::new())),
             from_seat,
             text,
             created_at: Timestamp::now(),
@@ -193,37 +187,37 @@ impl Runtime {
     async fn deliver_pending_message(&self, message: PendingMessage) -> Result<(), RuntimeError> {
         let PendingMessage {
             id,
-            project,
             seat,
-            task,
+            work,
             from_seat,
             text,
             ..
         } = message;
-        let sender = self.sender_label(project, from_seat).await?;
+        let sender = self
+            .sender_label(work.map(|(project, _)| project), from_seat)
+            .await?;
         let framed = framed_text(&sender, &text);
         let run = RunId::new();
-        let execution = match (project, task) {
-            (Some(project), Some(task)) => {
+        let execution = match work {
+            Some((project, task)) => {
                 let (route, route_source) =
                     crate::generation_commands::seat_selection_placeholder_route()?;
                 SeatMessageExecution {
                     run,
-                    task: Some(task),
-                    scope: Some(
+                    work: Some((
                         Scope::new(project, None, None)
                             .map_err(|_| RuntimeError::InvalidSeatMessage)?,
-                    ),
+                        task,
+                    )),
                     route,
                     route_source,
                     max_output_tokens: None,
                 }
             }
-            _ => self.hull_lead_execution(run)?,
+            None => self.hull_lead_execution(run)?,
         };
         let input = DeliverSeatMessageInput {
             command_id: CommandId::from_uuid(uuid::Uuid::new_v5(&id.as_uuid(), b"deliver")),
-            project,
             seat,
             message: Message::new(
                 MessageId::new(),
@@ -261,7 +255,7 @@ impl Runtime {
             .store_call(move |store| store.seat_label(from_seat))
             .await?;
         Ok(match label {
-            Some((name, Some(project))) => format!("{name}, the lead of {project}"),
+            Some((name, Some(project))) => format!("{name} on {project}"),
             Some((name, None)) => name,
             None => from_seat.to_string(),
         })
@@ -276,7 +270,7 @@ impl Runtime {
         let mut admitted = self.subscribe_run_admitted();
         let runtime = self.clone();
         let mut delivery = tokio::spawn(async move {
-            if input.project.is_some() {
+            if input.project().is_some() {
                 runtime
                     .deliver_seat_message_with_seat_model_selection(input)
                     .await
@@ -309,7 +303,7 @@ impl Runtime {
 /// The task that receives a message, created together with the saved message. The Hull lead
 /// has no tasks.
 fn message_work(message: &PendingMessage) -> Result<Option<CreateWorkInput>, RuntimeError> {
-    let (Some(project), Some(task)) = (message.project, message.task) else {
+    let Some((project, task)) = message.work else {
         return Ok(None);
     };
     Ok(Some(CreateWorkInput {
@@ -350,7 +344,6 @@ impl Runtime {
         }
         let input = DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            project: None,
             seat,
             message: Message::new(
                 MessageId::new(),
@@ -374,8 +367,7 @@ impl Runtime {
         };
         Ok(SeatMessageExecution {
             run,
-            task: None,
-            scope: None,
+            work: None,
             route,
             route_source,
             max_output_tokens: None,

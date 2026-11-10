@@ -139,13 +139,13 @@ pub(super) async fn prepare(
     let prior_chat_history = if input.retry_interrupted || input.decision_retry.is_some() {
         Vec::new()
     } else {
-        match (input.project(), input.task) {
-            (Some(project), task) => {
+        match input.work {
+            Some((scope, task)) => {
                 runtime
-                    .load_completed_chat_history(project, input.owner, task)
+                    .load_completed_chat_history(scope.project(), input.owner, Some(task))
                     .await?
             }
-            (None, _) => runtime.load_host_chat_history().await?,
+            None => runtime.load_host_chat_history().await?,
         }
     };
 

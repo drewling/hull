@@ -103,7 +103,8 @@ pub struct UsageRecord {
     pub report_key: String,
     pub run: RunId,
     pub attempt: AttemptId,
-    pub scope: Scope,
+    /// None for the Hull lead, which has no project.
+    pub scope: Option<Scope>,
     pub seat: SeatId,
     pub route: UsageRoute,
     pub tokens: Option<TokenUsage>,

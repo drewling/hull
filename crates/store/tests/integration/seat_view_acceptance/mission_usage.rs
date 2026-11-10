@@ -65,7 +65,7 @@ fn report_provider_tokens(
         report_key: format!("{provider}-{attempt}"),
         run,
         attempt,
-        scope,
+        scope: Some(scope),
         seat,
         route: UsageRoute {
             provider: provider.into(),
@@ -94,7 +94,7 @@ fn report(
         report_key: "provider-attempt".into(),
         run,
         attempt,
-        scope,
+        scope: Some(scope),
         seat,
         route: UsageRoute {
             provider: "anthropic".into(),

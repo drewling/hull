@@ -658,8 +658,7 @@ impl Runtime {
                 .generate(
                     command_id,
                     run,
-                    Some(task),
-                    Some(scope),
+                    Some((scope, task)),
                     owner,
                     route,
                     route_source,

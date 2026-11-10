@@ -154,7 +154,7 @@ fn usage_record_keeps_unknowns_explicit_and_costs_exact() {
         report_key: "provider-response-1".into(),
         run: RunId::new(),
         attempt: hull_core::AttemptId::FIRST,
-        scope: Scope::new(project, None, None).unwrap(),
+        scope: Some(Scope::new(project, None, None).unwrap()),
         seat: SeatId::new(),
         route: UsageRoute {
             provider: "provider-x".into(),

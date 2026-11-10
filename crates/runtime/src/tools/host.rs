@@ -6,7 +6,7 @@ use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::{ProjectId, SeatId, ToolCall, ToolOutcome, ToolSchema};
 use serde::Serialize;
 
-pub(crate) const HULL_LEAD_PROMPT: &str = include_str!("../prompts/hull_lead.md");
+pub(crate) const HULL_LEAD_PROMPT: &str = include_str!("../prompts/hull_lead.txt");
 
 #[derive(Serialize)]
 struct ProjectEntry {
@@ -14,6 +14,8 @@ struct ProjectEntry {
     name: String,
     root: std::path::PathBuf,
     lead_seat: Option<String>,
+    #[serde(skip)]
+    lead: Option<SeatId>,
 }
 
 pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
@@ -77,12 +79,7 @@ impl Runtime {
                 }
                 let lead = store.project_lead_designation(project.id)?.seat;
                 let lead_seat = match lead {
-                    Some(lead) => store
-                        .project_seat_page(project.id, None, 500)?
-                        .seats
-                        .into_iter()
-                        .find(|seat| seat.id == lead)
-                        .map(|seat| seat.name),
+                    Some(lead) => store.seat_label(lead)?.map(|(name, _)| name),
                     None => None,
                 };
                 entries.push(ProjectEntry {
@@ -90,6 +87,7 @@ impl Runtime {
                     name: project.name,
                     root: project.root,
                     lead_seat,
+                    lead,
                 });
             }
             Ok(entries)
@@ -113,24 +111,11 @@ impl Runtime {
         else {
             return Ok(None);
         };
-        let leads = self
-            .store_call(move |store| {
-                let mut leads = Vec::new();
-                for project in store.list_projects(0, 500)?.projects {
-                    let named = project.name.eq_ignore_ascii_case(&project_ref)
-                        || project.id.to_string() == project_ref;
-                    if project.archived_at.is_none()
-                        && named
-                        && let Some(seat) = store.project_lead_designation(project.id)?.seat
-                    {
-                        leads.push((project.id, seat));
-                    }
-                }
-                Ok(leads)
-            })
-            .await?;
-        Ok(match leads.as_slice() {
-            [lead] => Some(*lead),
+        let mut leads = self.project_entries().await?.into_iter().filter(|entry| {
+            entry.name.eq_ignore_ascii_case(&project_ref) || entry.id.to_string() == project_ref
+        });
+        Ok(match (leads.next(), leads.next()) {
+            (Some(entry), None) => entry.lead.map(|lead| (entry.id, lead)),
             _ => None,
         })
     }

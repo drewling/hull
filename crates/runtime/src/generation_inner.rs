@@ -24,7 +24,7 @@ impl Runtime {
         skip_all,
         fields(
             run_id = %input.run,
-            task_id = ?input.task,
+            task_id = ?input.work.map(|(_, task)| task),
             project_id = ?input.project(),
             seat_id = %input.owner,
             route_id = %input.route_id.as_str(),
@@ -568,36 +568,33 @@ impl Runtime {
                     .then_some(tokens)
                     .flatten()
                     .and_then(|usage| calculate_usage_cost(&provider.name, &route.model, usage));
-                // ponytail: the Hull lead has no project to charge, so its runs record no usage; add a host scope to UsageRecord when its cost matters
-                if let Some(scope) = scope {
-                    let usage = UsageRecord {
-                        report_key: format!("provider-attempt-{route_index}"),
-                        run,
-                        attempt,
-                        scope,
-                        seat: owner,
-                        route: UsageRoute {
-                            provider: provider.name.clone(),
-                            model: route.model.clone(),
-                            price_catalog_revision: Some(PRICE_CATALOG_REVISION.to_owned()),
-                        },
-                        tokens,
-                        cost,
-                        status: if tokens.is_some() {
-                            UsageStatus::ProviderReported
-                        } else {
-                            UsageStatus::Unknown
-                        },
-                        terminal_reason: TerminalReason::Failed,
-                    };
-                    match self
-                        .store_call(move |store| store.record_usage(CommandId::new(), usage, owner))
-                        .await
-                    {
-                        Ok(_) => fallback_usage_recorded = true,
-                        Err(error) => {
-                            finalization_error.get_or_insert(error);
-                        }
+                let usage = UsageRecord {
+                    report_key: format!("provider-attempt-{route_index}"),
+                    run,
+                    attempt,
+                    scope,
+                    seat: owner,
+                    route: UsageRoute {
+                        provider: provider.name.clone(),
+                        model: route.model.clone(),
+                        price_catalog_revision: Some(PRICE_CATALOG_REVISION.to_owned()),
+                    },
+                    tokens,
+                    cost,
+                    status: if tokens.is_some() {
+                        UsageStatus::ProviderReported
+                    } else {
+                        UsageStatus::Unknown
+                    },
+                    terminal_reason: TerminalReason::Failed,
+                };
+                match self
+                    .store_call(move |store| store.record_usage(CommandId::new(), usage, owner))
+                    .await
+                {
+                    Ok(_) => fallback_usage_recorded = true,
+                    Err(error) => {
+                        finalization_error.get_or_insert(error);
                     }
                 }
                 if finalization_error.is_none() && !cancellation.is_cancelled() {
@@ -660,7 +657,7 @@ impl Runtime {
             } else {
                 TerminalReason::Failed
             };
-            if let (false, Some(scope)) = (fallback_usage_recorded, scope) {
+            if !fallback_usage_recorded {
                 let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
                     .then_some(tokens)
                     .flatten()

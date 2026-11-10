@@ -55,8 +55,7 @@ pub(super) async fn activate_prepared(
     } = prepared;
     let GenerateInnerInput {
         run,
-        task,
-        scope,
+        work,
         owner,
         messages,
         max_output_tokens,
@@ -67,6 +66,8 @@ pub(super) async fn activate_prepared(
         rewrite_pin,
         ..
     } = input;
+    let scope = work.map(|(scope, _)| scope);
+    let task = work.map(|(_, task)| task);
     let PreparedGenerationRoutes {
         route,
         has_tools,
