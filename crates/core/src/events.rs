@@ -329,22 +329,11 @@ pub enum DomainEvent {
         task: TaskId,
         item: QueueItemId,
         owner: SeatId,
-        predecessor: Option<QueueItemId>,
     },
     QueueItemClosed {
         task: TaskId,
         item: QueueItemId,
         reason: QueueItemCloseReason,
-        successor: Option<QueueItemId>,
-    },
-    QueueItemHandedOff {
-        task: TaskId,
-        source: QueueItemId,
-        successor: QueueItemId,
-        from_owner: SeatId,
-        to_owner: SeatId,
-        #[serde(default)]
-        context: Option<crate::WorkHandoffContext>,
     },
     RunTransitioned {
         run: RunId,
@@ -558,7 +547,6 @@ mod journal_scope_tests {
 #[serde(rename_all = "snake_case")]
 pub enum QueueItemCloseReason {
     Completed,
-    HandedOff,
     Cancelled,
 }
 

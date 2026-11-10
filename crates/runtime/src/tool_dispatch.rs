@@ -637,17 +637,6 @@ impl Runtime {
                 cancellation,
             )
             .await
-        } else if let ToolBackend::ProjectDelegateWork { .. } = &registration.backend {
-            crate::tools::delegation::delegate_work(
-                self,
-                tool_execution_context,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectHandoffWork { .. } = &registration.backend {
-            crate::tools::handoff::handoff_work(self, tool_execution_context, &call, cancellation)
-                .await
         } else if let ToolBackend::ProjectSendMessage { .. } = &registration.backend {
             crate::tools::messaging::send_message(self, tool_execution_context, &call).await
         } else if let ToolBackend::ProjectCompleteWork { .. } = &registration.backend {

@@ -15,8 +15,6 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
-pub(crate) mod delegation;
-pub(crate) mod handoff;
 mod mcp;
 pub(crate) mod messaging;
 mod project;
@@ -72,8 +70,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_rename_pod(project));
     tools.push(ToolRegistration::project_rename_seat(project));
     tools.push(ToolRegistration::project_set_seat_pod(project));
-    tools.push(ToolRegistration::project_delegate_work(project));
-    tools.push(ToolRegistration::project_handoff_work(project));
     tools.push(ToolRegistration::project_send_message(project));
     tools.push(ToolRegistration::project_complete_work(project));
     tools.push(ToolRegistration::project_cancel_work(project));
@@ -266,12 +262,6 @@ pub(crate) enum ToolBackend {
         project: ProjectId,
         root: PathBuf,
     },
-    ProjectDelegateWork {
-        project: ProjectId,
-    },
-    ProjectHandoffWork {
-        project: ProjectId,
-    },
     ProjectSendMessage {
         project: ProjectId,
     },
@@ -343,7 +333,6 @@ impl ToolBackend {
             | Self::ProjectRenameSeat { project }
             | Self::ProjectSetSeatPod { project }
             | Self::ProjectUpdateLeadSeatInstructions { project, .. }
-            | Self::ProjectDelegateWork { project }
             | Self::ProjectListSeats { project }
             | Self::ProjectListActiveWork { project }
             | Self::ProjectReadTaskResult { project }
@@ -392,8 +381,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
             | ToolBackend::ProjectSetWorkingDirectory { project, .. }
-            | ToolBackend::ProjectDelegateWork { project }
-            | ToolBackend::ProjectHandoffWork { project }
             | ToolBackend::ProjectSendMessage { project }
             | ToolBackend::ProjectCompleteWork { project }
             | ToolBackend::ProjectCancelWork { project }
