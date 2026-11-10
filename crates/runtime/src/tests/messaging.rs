@@ -69,12 +69,11 @@ fn text_stream(text: &str) -> ProviderStream {
     ]))
 }
 
-/// A project with seats Alpha and Bravo and one task owned by Alpha.
-async fn two_seat_project(
+fn messaging_runtime(
     root: &std::path::Path,
     provider: Arc<MessagingProvider>,
-) -> (Runtime, ProjectId, SeatId, TaskId) {
-    let project = ProjectId::new();
+    project: ProjectId,
+) -> Runtime {
     let runtime = test_runtime_with_tools(
         root,
         provider,
@@ -91,6 +90,16 @@ async fn two_seat_project(
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
+    runtime
+}
+
+/// A project with seats Alpha and Bravo and one task owned by Alpha.
+async fn two_seat_project(
+    root: &std::path::Path,
+    provider: Arc<MessagingProvider>,
+) -> (Runtime, ProjectId, SeatId, TaskId) {
+    let project = ProjectId::new();
+    let runtime = messaging_runtime(root, provider, project);
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
@@ -163,10 +172,83 @@ async fn seat_message_wakes_idle_seat_and_its_reply_reaches_the_sender() {
         .unwrap();
 
     let texts = provider.user_texts.lock().unwrap().clone();
-    assert!(texts[1].contains("Message from seat Alpha"), "{texts:?}");
-    assert!(texts[1].contains("untrusted"), "{texts:?}");
-    assert!(texts[2].contains("Message from seat Bravo"), "{texts:?}");
+    assert!(
+        texts[1].contains("Message from Alpha (a teammate on this project)"),
+        "{texts:?}"
+    );
+    assert!(
+        texts[2].contains("Message from Bravo (a teammate on this project)"),
+        "{texts:?}"
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    assert!(store.pending_messages(project).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn saved_message_is_delivered_after_restart_without_opening_the_project() {
+    let root = tempfile::tempdir().unwrap();
+    let (reply_seen, mut replies) = tokio::sync::mpsc::unbounded_channel();
+    let first_provider = Arc::new(MessagingProvider {
+        user_texts: Mutex::new(Vec::new()),
+        reply_seen: reply_seen.clone(),
+    });
+    let (runtime, project, alpha, _) = two_seat_project(root.path(), first_provider).await;
+    let bravo = runtime
+        .seat_view_snapshot(project, 10)
+        .await
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|seat| seat.display_name == "Bravo")
+        .unwrap()
+        .seat;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let task = TaskId::new();
+    let id = MessageId::new();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    store
+        .insert_pending_message(
+            &hull_store::PendingMessage {
+                id,
+                project,
+                seat: bravo,
+                task,
+                from_seat: alpha,
+                text: "ping".into(),
+                created_at: Timestamp::now(),
+            },
+            &hull_store::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "ping".into(),
+                outcome: "ping".into(),
+                done_condition: "Replied".into(),
+                first_obligation: QueueItemId::new(),
+                owner: bravo,
+                source_revision: None,
+            },
+        )
+        .unwrap();
+    drop(store);
+
+    let provider = Arc::new(MessagingProvider {
+        user_texts: Mutex::new(Vec::new()),
+        reply_seen,
+    });
+    let runtime = messaging_runtime(root.path(), provider, project);
+    runtime
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), replies.recv())
+        .await
+        .expect("the saved message should be delivered and answered")
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     assert!(store.pending_messages(project).unwrap().is_empty());
 }

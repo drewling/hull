@@ -276,6 +276,9 @@ fn initialize_runtime(
     tokio
         .block_on(async { runtime.start_routine_scheduler() })
         .map_err(|_| "Hull routine scheduler could not start".to_owned())?;
+    tokio
+        .block_on(runtime.open_projects_with_pending_messages(root))
+        .map_err(|_| "Hull could not deliver saved messages".to_owned())?;
     Ok(InitializedRuntime {
         runtime,
         route_settings,

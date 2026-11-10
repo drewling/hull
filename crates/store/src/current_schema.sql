@@ -69,6 +69,7 @@ CREATE TABLE missions(
 CREATE TABLE pending_messages(
     id TEXT PRIMARY KEY,
     seat_id TEXT NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
     from_seat TEXT NOT NULL,
     text TEXT NOT NULL,
     created_at TEXT NOT NULL

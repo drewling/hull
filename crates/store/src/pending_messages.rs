@@ -1,5 +1,6 @@
+use crate::{CreateWorkInput, TransactionBehavior, work_creation::persist_create_work};
 use crate::{Store, StoreError, parse_id, parse_timestamp, seat_view::timestamp_text};
-use hull_core::{MessageId, ProjectId, SeatId, Timestamp};
+use hull_core::{MessageId, ProjectId, SeatId, TaskId, Timestamp};
 use rusqlite::params;
 
 /// A message to a seat that has not yet been handed to that seat's turn.
@@ -8,29 +9,53 @@ pub struct PendingMessage {
     pub id: MessageId,
     pub project: ProjectId,
     pub seat: SeatId,
+    pub task: TaskId,
     pub from_seat: SeatId,
     pub text: String,
     pub created_at: Timestamp,
 }
 
 impl Store {
-    /// Records a message for `message.seat` until [`Store::delete_pending_message`] removes it.
+    /// Records a message and the task that will receive it in one transaction.
     ///
     /// # Errors
     /// Returns an error if the seat does not exist or the write fails.
-    pub fn insert_pending_message(&self, message: &PendingMessage) -> Result<(), StoreError> {
+    pub fn insert_pending_message(
+        &self,
+        message: &PendingMessage,
+        work: &CreateWorkInput,
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
-            connection.execute(
-                "INSERT INTO pending_messages(id, seat_id, from_seat, text, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            persist_create_work(&transaction, work)?;
+            transaction.execute(
+                "INSERT INTO pending_messages(id, seat_id, task_id, from_seat, text, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     message.id.to_string(),
                     message.seat.to_string(),
+                    message.task.to_string(),
                     message.from_seat.to_string(),
                     message.text,
                     timestamp_text(message.created_at),
                 ],
             )?;
+            transaction.commit()?;
             Ok(())
+        })
+    }
+
+    /// Lists projects that have messages waiting for delivery.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails or a row is malformed.
+    pub fn projects_with_pending_messages(&self) -> Result<Vec<ProjectId>, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT DISTINCT seats.project_id FROM pending_messages JOIN seats ON seats.id = pending_messages.seat_id",
+            )?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+            rows.map(|row| parse_id(&row?)).collect()
         })
     }
 
@@ -55,7 +80,7 @@ impl Store {
     pub fn pending_messages(&self, project: ProjectId) -> Result<Vec<PendingMessage>, StoreError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT pending_messages.id, pending_messages.seat_id, pending_messages.from_seat, pending_messages.text, pending_messages.created_at
+                "SELECT pending_messages.id, pending_messages.seat_id, pending_messages.task_id, pending_messages.from_seat, pending_messages.text, pending_messages.created_at
                  FROM pending_messages JOIN seats ON seats.id = pending_messages.seat_id
                  WHERE seats.project_id = ?1
                  ORDER BY pending_messages.created_at, pending_messages.id",
@@ -67,15 +92,17 @@ impl Store {
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
                     row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
                 ))
             })?;
             let mut messages = Vec::new();
             for row in rows {
-                let (id, seat, from_seat, text, created_at) = row?;
+                let (id, seat, task, from_seat, text, created_at) = row?;
                 messages.push(PendingMessage {
                     id: parse_id(&id)?,
                     project,
                     seat: parse_id(&seat)?,
+                    task: parse_id(&task)?,
                     from_seat: parse_id(&from_seat)?,
                     text,
                     created_at: parse_timestamp(&created_at)?,
