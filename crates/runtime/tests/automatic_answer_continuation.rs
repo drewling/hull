@@ -1,4 +1,3 @@
-use futures_util::stream;
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AwayIntervalId, BlockedWorkContext, BlockedWorkItem,
     CommandId, ContentBlock, ContentHash, DecisionAnswer, DecisionHopState, DecisionId,
@@ -8,56 +7,24 @@ use hull_core::{
     ProjectRelativePath, QueueItemId, Role, Scope, SeatId, SetPresenceInput, SourceRevision,
     TaskId, Timestamp, WakeId,
 };
-use hull_providers::{
-    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
-    ProviderStream, Route, RouteId,
-};
+use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DecisionReadContext, ProviderRegistration, Runtime, RuntimeCommand, WakeDispatchInput,
     WakeDispatchOutcome, WorkExecutionInputV1,
+    testing::{ScriptedProvider, text_turn},
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
 };
-use std::{
-    fs,
-    path::Path,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
-use tokio_util::sync::CancellationToken;
+use std::{fs, path::Path, sync::Arc};
 
 const CONTINUATION_OUTPUT: &str = "continued after the automatic answer";
-
-struct ContinuationProvider {
-    calls: AtomicUsize,
-    received: Arc<Mutex<Vec<Message>>>,
-}
-
-impl Provider for ContinuationProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        *self.received.lock().unwrap() = request.messages().to_vec();
-        Box::pin(async {
-            Ok(Box::pin(stream::iter([
-                Ok(ProviderEvent::TextDelta(CONTINUATION_OUTPUT.into())),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
-}
 
 struct Harness {
     _root: tempfile::TempDir,
     runtime: Runtime,
     store: Store,
-    provider: Arc<ContinuationProvider>,
+    provider: Arc<ScriptedProvider>,
     route: RouteId,
     project: ProjectId,
     seat: SeatId,
@@ -71,7 +38,7 @@ struct Harness {
 fn build_runtime(
     root: &Path,
     route: &RouteId,
-    provider: &Arc<ContinuationProvider>,
+    provider: &Arc<ScriptedProvider>,
 ) -> (Runtime, Store) {
     let provider_id = ProviderId::from("automatic-answer-continuation-provider");
     let store = Store::open(root.join("store.sqlite")).unwrap();
@@ -315,10 +282,7 @@ async fn harness() -> Harness {
     let task = TaskId::new();
     let obligation = QueueItemId::new();
     let route = RouteId::from("automatic-answer-continuation-route");
-    let provider = Arc::new(ContinuationProvider {
-        calls: AtomicUsize::new(0),
-        received: Arc::new(Mutex::new(Vec::new())),
-    });
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(CONTINUATION_OUTPUT)]));
     let (runtime, store) = build_runtime(root.path(), &route, &provider);
     let work_input = seed_project_work(
         &runtime,
@@ -372,7 +336,10 @@ fn automatic_answer(h: &Harness) -> AnswerDecisionInput {
 }
 
 fn assert_continuation_messages(h: &Harness) {
-    let received = h.provider.received.lock().unwrap().clone();
+    let received = h
+        .provider
+        .requests(|requests| requests.last().map(|request| request.messages.clone()))
+        .unwrap();
     let original_index = received
         .iter()
         .position(|message| message == &h.work_input)
@@ -443,7 +410,7 @@ async fn assert_dispatched_continuation(h: &Harness) {
         outcome,
         WakeDispatchOutcome::Dispatched { wake, .. } if wake == h.wake
     ));
-    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(h.provider.request_count(), 1);
     assert_continuation_messages(h);
     let events = h
         .runtime
