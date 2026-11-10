@@ -10,6 +10,6 @@ for binary in "$@"; do
         hull-app) identifier=com.hull.desktop.app ;;
         *) identifier=com.hull.desktop.dev ;;
     esac
-    codesign --force --timestamp=none --sign "$identity" --identifier "$identifier" "$binary" 2>/dev/null
+    codesign --force --timestamp=none --sign "$identity" --identifier "$identifier" "$binary"
     codesign --verify --strict "$binary"
 done

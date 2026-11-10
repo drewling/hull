@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   release:
@@ -37,10 +38,16 @@ jobs:
         run: rustup show active-toolchain
 
       - name: Licences and advisories
-        run: cargo deny check licenses advisories
+        run: |
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          command -v cargo-deny >/dev/null || cargo install --locked cargo-deny
+          cargo deny check licenses advisories
 
       - name: Third-party notices
-        run: cargo about generate --locked --config about.toml scripts/macos/about.hbs > "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
+        run: |
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          command -v cargo-about >/dev/null || cargo install --locked cargo-about
+          cargo about generate --locked --config about.toml scripts/macos/about.hbs > "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
 
       - name: Build app
         env:

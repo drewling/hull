@@ -99,7 +99,7 @@ jobs:
 
       # The setup-rust-toolchain action runs `brew install bash` on macOS, which
       # fails on a self-hosted Mac. Use the runner's own rustup instead. sccache
-      # (brew) is the rustc wrapper from .cargo/config.toml.
+      # (brew) is the rustc wrapper from the runner's ~/.cargo/config.toml.
       - name: Install Rust (rust-toolchain.toml)
         if: steps.scope.outputs.docs_only != 'true'
         env:
