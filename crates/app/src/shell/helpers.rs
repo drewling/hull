@@ -267,3 +267,23 @@ pub(super) fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> 
         }
     })
 }
+
+/// Takes the Return key-up that matches the Return key-down which ran a palette command, so it
+/// cannot click the row that took focus when the palette closed (#130).
+pub(super) fn consume_palette_enter_key_up(is_enter: bool, pending: &mut bool) -> bool {
+    is_enter && std::mem::take(pending)
+}
+
+#[cfg(test)]
+mod palette_enter_key_up_tests {
+    use super::consume_palette_enter_key_up;
+
+    #[test]
+    fn return_key_up_after_a_palette_command_does_not_reach_the_focused_row() {
+        let mut pending = true;
+
+        assert!(!consume_palette_enter_key_up(false, &mut pending));
+        assert!(consume_palette_enter_key_up(true, &mut pending));
+        assert!(!consume_palette_enter_key_up(true, &mut pending));
+    }
+}

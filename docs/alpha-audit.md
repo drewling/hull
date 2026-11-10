@@ -348,8 +348,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-43 Shell becomes a thin Workspace with one Entity per destination, organised by feature**, high, split, XL
 - Merges: APP-01, APP-23, ARCH-24.
-- Evidence: AppShell (`shell.rs:176-265`) has about 86 fields, 10 tasks, 5 epochs and a `struct_excessive_bools` allow. The shell module is 15,782 LOC. Project home spans 4 files (about 3.2K LOC), and so does the Inbox (about 6K). 23 files are over 800 lines and 52 over 500.
-- How, one PR each with tests moved: (1) Sidebar entity, (2) ProjectHomeView, (3) AwayView, (4) CommandPalette, (5) `active: Destination`, holding one Entity per destination. Use one folder per surface (`inbox/{model,view,detail}.rs`) with production files at 600 lines or fewer. Remove each allow when its function is split. The target shell is 2K LOC or less.
+- Evidence: The command palette is now a `CommandPalette` Entity (`palette.rs`). AppShell still holds the sidebar, project home, away view and workspace state in one struct, and the shell module is still large. Project home spans 4 files (about 3.2K LOC), and so does the Inbox (about 6K). Many files are over 500 lines.
+- How, one PR each with tests moved: (1) Sidebar entity, (2) ProjectHomeView, (3) AwayView, (4) `active: Destination`, holding one Entity per destination. Use one folder per surface (`inbox/{model,view,detail}.rs`) with production files at 600 lines or fewer. Remove each allow when its function is split. The target shell is 2K LOC or less.
 - Depends on: P2-41.
 
 **P2-44 Keyboard handling on GPUI actions and key contexts**, high, rewrite, L
@@ -366,8 +366,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-46 Adopt the gpui-component 0.8.0 widgets Hull hand-builds**, high, rewrite, L
 - Merges: APP-13, UX-16, UX-M1.
-- Evidence: the pinned 0.8.0 ships sidebar, command, list, setting, title_bar, spinner, empty, skeleton, notification, tab, dialog, virtual_list, diff, questionnaire, message_scroller and speech. Hull uses only input, button, tooltip, menu, scroll, switch, kbd and text. It hand-builds the sidebar (about 2K LOC), the palette (about 2.4K), `hull_spinner`, empty and loading states (duplicated at `shell/widgets.rs:597`), tabs (4 renderers), the title bar, focus_trap and list_nav. `components/` is only 362 LOC. There are 138 raw `px(<digit>)`.
-- How: adopt one module at a time, verified with capture and score, in order of least risk: Spinner, Empty/Skeleton, TitleBar, List+ListDelegate for palette results, setting::Settings, tab, dialog and notification, message_scroller, then try SidebarMenu. Add `page_header` and `row` to components. Each kept hand-roll gets a `ponytail:` comment naming the gap. Add a check that bans `px(<digit>` outside `theme.rs` and components. Record a keep or adopt verdict per module in architecture.md. Roughly -3K LOC.
+- Evidence: the pinned 0.8.0 ships sidebar, command, list, setting, title_bar, spinner, empty, skeleton, notification, tab, dialog, virtual_list, diff, questionnaire, message_scroller and speech. Hull uses only input, button, tooltip, menu, scroll, switch, kbd and text. It hand-builds the sidebar (about 2K LOC), `hull_spinner`, empty and loading states (duplicated at `shell/widgets.rs:597`), tabs (4 renderers), the title bar, focus_trap and list_nav. `components/` is only 362 LOC. There are 138 raw `px(<digit>)`.
+- How: adopt one module at a time, verified with capture and score, in order of least risk: Spinner, Empty/Skeleton, TitleBar, setting::Settings, tab, dialog and notification, message_scroller, then try SidebarMenu. Add `page_header` and `row` to components. Each kept hand-roll gets a `ponytail:` comment naming the gap. Add a check that bans `px(<digit>` outside `theme.rs` and components. Record a keep or adopt verdict per module in architecture.md. Roughly -3K LOC.
 - Depends on: none.
 
 **P2-47 View code out of the data layer**, high, split, M
