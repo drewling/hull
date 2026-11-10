@@ -1,4 +1,3 @@
-use super::palette_rendering::app_shell_palette_overlay;
 use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
 use super::widgets::{
     detail_header, empty_state, main_region, new_work_started_notice, no_project_empty_state,
@@ -137,15 +136,12 @@ impl Render for AppShell {
         if let Some(composer) = &self.capture_new_work_recording {
             root = root.child(composer.clone());
         }
-        if self.palette.is_open() {
-            root = root.child(app_shell_palette_overlay(
-                &self.palette,
-                self.palette_notice.as_deref(),
-                window,
-                cx.entity().downgrade(),
-                &self.palette_scroll_handle,
-                cx,
-            ));
+        if let Some(palette) = self
+            .palette
+            .as_ref()
+            .filter(|palette| palette.read(cx).is_open())
+        {
+            root = root.child(palette.clone());
         }
         #[cfg(feature = "offscreen-capture")]
         let show_new_work_notice = self.capture_new_work_recording.is_none();
@@ -198,7 +194,11 @@ impl Render for AppShell {
             let palette_shortcut = cx.try_global::<KeymapState>().is_some_and(|state| {
                 keymap::matches_state(event, ActionId::OpenCommandPalette, state)
             });
-            if this.palette.is_open() || palette_shortcut {
+            if this.palette_is_open(cx) {
+                if this.handle_palette_shortcut(event, window, cx) {
+                    cx.stop_propagation();
+                }
+            } else if palette_shortcut {
                 this.handle_key_down(event, window, cx);
                 cx.stop_propagation();
             }

@@ -59,6 +59,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 focus_mode: ComposerFocusMode::Inline,
             },
             editor,
+            None,
             cx,
         )
     });

@@ -143,8 +143,7 @@ impl NewWorkComposer {
     }
 
     pub(super) fn begin_submit(&mut self, cx: &mut Context<Self>) {
-        #[cfg(target_os = "macos")]
-        if self.voice.state.is_active() {
+        if self.dictation_active(cx) {
             self.status.error = Some(
                 "Stop or cancel voice capture before starting work. Review the draft before running it."
                     .to_owned(),

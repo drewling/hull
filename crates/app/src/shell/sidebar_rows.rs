@@ -386,32 +386,6 @@ pub(super) fn seat_row(
     row
 }
 
-pub(super) fn truncate_seat_name(name: &str, max_chars: usize) -> String {
-    let chars = name.chars().collect::<Vec<_>>();
-    if chars.len() <= max_chars || max_chars < 2 {
-        return name.to_owned();
-    }
-
-    let visible_chars = max_chars - 1;
-    if seat_name_has_id_suffix(name) {
-        let prefix_chars = visible_chars.div_ceil(2);
-        let suffix_chars = visible_chars - prefix_chars;
-        let prefix = chars[..prefix_chars].iter().collect::<String>();
-        let suffix = chars[chars.len() - suffix_chars..]
-            .iter()
-            .collect::<String>();
-        format!("{prefix}…{suffix}")
-    } else {
-        let prefix = chars[..visible_chars].iter().collect::<String>();
-        format!("{prefix}…")
-    }
-}
-
-pub(super) fn seat_name_has_id_suffix(name: &str) -> bool {
-    let suffix = name.rsplit(['-', '_']).next().unwrap_or(name);
-    !suffix.is_empty() && suffix.chars().all(|character| character.is_ascii_digit())
-}
-
 pub(super) fn seat_accessibility_label(
     current_task: &str,
     name: &str,

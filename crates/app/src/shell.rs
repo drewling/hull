@@ -1,8 +1,7 @@
 use gpui::{
     Anchor, AnyElement, Context, DismissEvent, Entity, FocusHandle, Focusable, FontWeight,
-    HighlightStyle, InteractiveElement, Keystroke, MouseButton, PathPromptOptions, Render,
-    ScrollHandle, StyledText, Subscription, Task, WeakFocusHandle, Window, WindowAppearance, div,
-    prelude::*, px, svg, uniform_list,
+    InteractiveElement, Keystroke, PathPromptOptions, Render, ScrollHandle, Subscription, Task,
+    WeakFocusHandle, Window, WindowAppearance, div, prelude::*, px, svg, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -26,15 +25,10 @@ use crate::{
     fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot},
     hull_row::HullRow,
     launch::AppLaunch,
-    palette::{
-        Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
-        app_palette_results, append_prompt_command_diagnostics, append_prompt_command_retry,
-        append_prompt_commands, apply_keymap_shortcuts, label_match_ranges,
-    },
+    palette::CommandPalette,
     theme::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
-        LABEL_SIZE, LIST_ROW_HEIGHT, META_SIZE, PALETTE_NOTICE_RESERVE_HEIGHT,
-        PALETTE_SEARCH_HEIGHT, PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH,
+        LABEL_SIZE, META_SIZE, PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH,
         PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, PROJECT_LIST_ROW_HEIGHT,
         SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, SURFACE_RADIUS, TITLE_SIZE,
         TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
@@ -48,7 +42,6 @@ use crate::project_home::{
     NEEDS_YOU_PREVIEW_COUNT, ProjectCostCoverage, ProjectCostSummary, ProjectHomeModel,
     ProjectHomeRow, ProjectHomeSection,
 };
-use crate::voice_capture::VoiceHost;
 
 pub(super) const PROJECT_PAGE_SIZE: usize = if cfg!(test) { 2 } else { 500 };
 
@@ -58,24 +51,19 @@ mod away_capture;
 mod helpers;
 mod hull_conversation_sidebar;
 mod key_handling;
+mod palette_events;
 mod render;
 mod seat_selection;
 mod widgets;
 use helpers::{
     DetailLayout, FocusVisibility, PaletteFocusTarget, ShellLayout, WideFocusTarget,
-    focus_narrow_detail, focus_ring_visibility, focus_roster_seat, move_narrow_focus_for_tab,
-    project_creation_from_root, roster_handles_vertical_navigation,
+    consume_palette_enter_key_up, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
+    move_narrow_focus_for_tab, project_creation_from_root, roster_handles_vertical_navigation,
     schedule_composer_on_next_frame, selected_seat_position, set_keyboard_navigation_active,
     sidebar_is_visible, step_wide_focus_target, toggle_sidebar_state, watch_contrast_preference,
 };
-use widgets::{
-    consume_palette_enter_key_up, palette_footer, palette_notice, projects_status,
-    sidebar_seat_roster, status_dot, swallow_held_palette_enter,
-};
+use widgets::{projects_status, sidebar_seat_roster, status_dot};
 mod destination_navigation;
-mod palette_interactions;
-mod palette_rendering;
-mod palette_rows;
 mod project_active_work_rendering;
 mod project_events;
 mod project_home_rendering;
@@ -235,7 +223,6 @@ pub struct AppShell {
     project_event_progress: project_events::ProjectEventProgress,
     capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
-    _activation_subscription: Subscription,
     _contrast_task: Task<()>,
     ui: ShellUiState,
     pub(crate) focus_handle: FocusHandle,
@@ -245,14 +232,11 @@ pub struct AppShell {
     no_project_open_folder_focus_pending: bool,
     project_home_title_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
-    palette_return_focus: Option<FocusHandle>,
     new_work_return_focus: Option<WeakFocusHandle>,
-    palette_scroll_handle: ScrollHandle,
     rail_index: usize,
     selected_index: Option<usize>,
-    palette: PaletteState,
-    palette_notice: Option<String>,
-    palette_command_epoch: u64,
+    palette: Option<Entity<CommandPalette>>,
+    palette_return_focus: Option<FocusHandle>,
 }
 
 #[derive(Default)]
@@ -261,7 +245,7 @@ struct ShellUiState {
     appearance_override: Option<WindowAppearance>,
     switcher_open: bool,
     roster: RosterUiState,
-    palette_enter_latched: bool,
+    palette_enter_key_up_pending: bool,
     loading_scroll_handle: ScrollHandle,
 }
 
@@ -353,29 +337,6 @@ impl AppShell {
         let destination = initial_destination(&launch);
         let appearance_subscription =
             cx.observe_window_appearance(window, |shell, _window, cx| shell.apply_theme(cx));
-        let activation_subscription = cx.observe_window_activation(window, |shell, window, cx| {
-            if window.is_window_active() {
-                return;
-            }
-            #[cfg(target_os = "macos")]
-            if let Some(composer) = shell.new_work.as_ref() {
-                composer.update(cx, |composer, cx| {
-                    composer.release_hold_to_talk(cx);
-                });
-            }
-            #[cfg(target_os = "macos")]
-            if let Some(seat_view) = shell.seat_view.as_ref() {
-                seat_view.update(cx, |seat_view, cx| {
-                    seat_view.release_hold_to_talk(cx);
-                });
-            }
-            #[cfg(target_os = "macos")]
-            if let Some(inbox) = shell.inbox.as_ref() {
-                inbox.update(cx, |inbox, cx| {
-                    inbox.release_hold_to_talk(cx);
-                });
-            }
-        });
         if !capture_mode {
             let shell = cx.entity().downgrade();
             let window_handle = window.window_handle();
@@ -403,11 +364,6 @@ impl AppShell {
         let project_home_title_focus = cx.focus_handle().tab_stop(true);
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
-        let palette = PaletteState::new(app_palette_results(
-            &snapshot,
-            None,
-            Some("Open New work first"),
-        ));
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
         let rename_subscription = cx.subscribe(&rename_input, |_shell, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -483,7 +439,6 @@ impl AppShell {
             project_event_progress: project_events::ProjectEventProgress::default(),
             capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
-            _activation_subscription: activation_subscription,
             _contrast_task: contrast_task,
             ui: ShellUiState {
                 increase_contrast,
@@ -496,14 +451,11 @@ impl AppShell {
             no_project_open_folder_focus_pending,
             project_home_title_focus,
             overlay_focus_handle,
-            palette_return_focus: None,
             new_work_return_focus: None,
-            palette_scroll_handle: ScrollHandle::new(),
             rail_index: 0,
             selected_index: None,
-            palette,
-            palette_notice: None,
-            palette_command_epoch: 0,
+            palette: None,
+            palette_return_focus: None,
         };
         #[cfg(feature = "offscreen-capture")]
         if let Some(notice) = project_open_busy_notice_capture_fixture() {
@@ -595,82 +547,6 @@ impl AppShell {
         self.start_runtime_host(cx);
     }
 
-    fn remember_palette_focus(&mut self, window: &Window, cx: &Context<Self>) {
-        self.palette_return_focus = window.focused(cx).or_else(|| {
-            Some(if self.ui.roster.sidebar_overlay {
-                self.overlay_focus_handle.clone()
-            } else {
-                self.focus_handle.clone()
-            })
-        });
-    }
-
-    fn restore_palette_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(composer) = &self.new_work
-            && composer.read(cx).is_open()
-        {
-            composer.update(cx, |composer, cx| composer.focus_editor(window, cx));
-            self.palette_return_focus = None;
-        } else if let Some(focus_handle) = self.palette_return_focus.take() {
-            focus_handle.focus(window, cx);
-        } else {
-            self.focus_handle.focus(window, cx);
-        }
-    }
-
-    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette_command_epoch = self.palette_command_epoch.wrapping_add(1);
-        self.palette.close();
-        self.restore_palette_focus(window, cx);
-    }
-
-    fn refresh_palette_commands(&mut self, cx: &mut Context<Self>) {
-        self.palette_command_epoch = self.palette_command_epoch.wrapping_add(1);
-        let epoch = self.palette_command_epoch;
-        let Some(data) = self.runtime_data.clone() else {
-            return;
-        };
-        let snapshot = self.snapshot.clone();
-        let selected_id = self
-            .selected_index
-            .and_then(|index| self.snapshot.seats.get(index))
-            .map(|seat| seat.id.clone());
-        let start_work_reason = self
-            .new_work
-            .as_ref()
-            .map_or(Some("Open New work first"), |composer| {
-                composer.read(cx).palette_start_reason()
-            });
-        cx.spawn(async move |this, cx| {
-            let registry = data.discover_commands().await;
-            let _ = this.update(cx, |shell, cx| {
-                if shell.palette_command_epoch != epoch || !shell.palette.is_open() {
-                    return;
-                }
-                let mut items =
-                    app_palette_results(&snapshot, selected_id.as_deref(), start_work_reason);
-                if let Some(keymap) = cx.try_global::<KeymapState>() {
-                    apply_keymap_shortcuts(&mut items, keymap);
-                }
-                match registry {
-                    Ok(registry) => {
-                        shell.palette_notice = registry.incomplete_discovery_warning();
-                        append_prompt_commands(&mut items, registry.entries());
-                        append_prompt_command_diagnostics(&mut items, registry.diagnostics());
-                    }
-                    Err(error) => {
-                        shell.palette_notice = None;
-                        append_prompt_command_retry(&mut items, &error);
-                    }
-                }
-                shell.palette.replace_items(items);
-                shell.palette.prioritize_running_seats(&snapshot.seats);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     fn toggle_sidebar_overlay(
         &mut self,
         window: &mut Window,
@@ -679,8 +555,9 @@ impl AppShell {
     ) {
         let narrow = window.bounds().size.width < px(960.);
         let focus_target = toggle_sidebar_state(&mut self.ui.roster, keyboard_navigation, narrow);
-        self.palette.close();
-        self.palette_return_focus = None;
+        if self.palette_is_open(cx) {
+            self.close_palette(window, cx);
+        }
         match focus_target {
             PaletteFocusTarget::Shell => self.focus_handle.focus(window, cx),
             PaletteFocusTarget::SidebarOverlay => self.overlay_focus_handle.focus(window, cx),

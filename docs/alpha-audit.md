@@ -60,7 +60,7 @@ hull-store     ~19 plain tables, one Mutex<Connection>, WAL         (~8K prod)  
 hull-providers adapters (Anthropic, OpenAI Responses, OpenAI-compat), auth + Keychain,
                model catalog, fallback classification              (~5K prod)
 hull-mcp       rmcp sessions shared across seats                    (~1K)
-hull-voice     capture + local Parakeet transcribe (feature "voice") (~1.5K)
+hull-voice     local Parakeet transcribe and model install (feature "transcribe", used behind the app's "voice")
 hull-runtime   the harness: agent_loop, tools/, prompt+compaction, hooks/skills/commands,
                scheduler, away+briefing, user-model rewrite, web    (~16K prod + ~6K tests)
 hull-cli       `hull -p`, `hull run`, `hull auth`, `hull init`, used subcommands (~3K)
@@ -318,12 +318,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: move the route file schema and the adapter match into hull-providers as `resolve(route) -> Arc<dyn Provider>`. Runtime keeps the file path, credential references, summaries and seat-to-route selection. Fold the credential references into `provider-routes.json` if that deletes `auth.rs` metadata code. Skip it if the move is only churn.
 - Depends on: none.
 
-**P2-32 Voice: a plain transcribe function behind a feature, and a trimmed fork**, medium, simplify, M
-- Merges: RT-21, VOI-01, VOI-02, APP-17, UX-17, APP-M06.
-- Evidence: `runtime/voice.rs` (480) and `voice_model_install.rs` (550) pull bzip2 and tar into the harness. The core voice types are 697 LOC: an AudioDisclosure that only ever holds LocalOnly, a ConsentRequired error for a cloud path that does not exist, a TranscriptionSession trait with one impl, and a 4-state cancellation fence. The vendored sherpa fork is 3.7K LOC, mostly Tauri, Android, iOS and Windows code plus a 836-line README. There are per-screen VoiceHost impls for seat (173), decisions (493), new_work (299) and bootstrap (111). gpui-component 0.8.0 ships a `speech` module.
-- How: move voice and install out of the runtime into hull-voice and the app. Core keeps VoiceTarget, TranscriptText and the ids. Write `transcribe(&ParakeetTranscriber, samples, rate)` run on `spawn_blocking`, and replace the fence with a CancellationToken plus a re-check after capture starts. Gate it behind a default-on `voice` feature so CLI and CI builds skip sherpa and cpal. Trim the fork to the macOS static path (about 300-400 LOC) and record the reason in DECISIONS. Dictation moves into the `Composer` entity (it already emits `ComposerEvent::Voice(VoiceAction)` and the seat and new-work parents still host the capture), so the per-screen voice files go away. Spike `gpui_component::speech` and note any gap in a `ponytail:` comment. About -2.5K LOC excluding vendor.
-- Depends on: none.
-
 **P2-33 Core types and one time library**, low, simplify, L
 - Merges: CORE-05, CORE-06, ARCH-17.
 - Evidence: `ViewAvailability<T>` has 4 states with 121 uses. chrono is a dependency of all 7 crates, and jiff of core, runtime and app.
@@ -360,8 +354,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-43 Shell becomes a thin Workspace with one Entity per destination, organised by feature**, high, split, XL
 - Merges: APP-01, APP-23, ARCH-24.
-- Evidence: AppShell (`shell.rs:176-265`) has about 86 fields, 10 tasks, 5 epochs and a `struct_excessive_bools` allow. The shell module is 15,782 LOC. Project home spans 4 files (about 3.2K LOC), and so does the Inbox (about 6K). 23 files are over 800 lines and 52 over 500.
-- How, one PR each with tests moved: (1) Sidebar entity, (2) ProjectHomeView, (3) AwayView, (4) CommandPalette, (5) `active: Destination`, holding one Entity per destination. Use one folder per surface (`inbox/{model,view,detail}.rs`) with production files at 600 lines or fewer. Remove each allow when its function is split. The target shell is 2K LOC or less.
+- Evidence: The command palette is now a `CommandPalette` Entity (`palette.rs`). AppShell still holds the sidebar, project home, away view and workspace state in one struct, and the shell module is still large. Project home spans 4 files (about 3.2K LOC), and so does the Inbox (about 6K). Many files are over 500 lines.
+- How, one PR each with tests moved: (1) Sidebar entity, (2) ProjectHomeView, (3) AwayView, (4) `active: Destination`, holding one Entity per destination. Use one folder per surface (`inbox/{model,view,detail}.rs`) with production files at 600 lines or fewer. Remove each allow when its function is split. The target shell is 2K LOC or less.
 - Depends on: P2-41.
 
 **P2-44 Keyboard handling on GPUI actions and key contexts**, high, rewrite, L
@@ -378,8 +372,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-46 Adopt the gpui-component 0.8.0 widgets Hull hand-builds**, high, rewrite, L
 - Merges: APP-13, UX-16, UX-M1.
-- Evidence: the pinned 0.8.0 ships sidebar, command, list, setting, title_bar, spinner, empty, skeleton, notification, tab, dialog, virtual_list, diff, questionnaire, message_scroller and speech. Hull uses only input, button, tooltip, menu, scroll, switch, kbd and text. It hand-builds the sidebar (about 2K LOC), the palette (about 2.4K), `hull_spinner`, empty and loading states (duplicated at `shell/widgets.rs:597`), tabs (4 renderers), the title bar, focus_trap and list_nav. `components/` is only 362 LOC. There are 138 raw `px(<digit>)`.
-- How: adopt one module at a time, verified with capture and score, in order of least risk: Spinner, Empty/Skeleton, TitleBar, List+ListDelegate for palette results, setting::Settings, tab, dialog and notification, message_scroller, then try SidebarMenu. Add `page_header` and `row` to components. Each kept hand-roll gets a `ponytail:` comment naming the gap. Add a check that bans `px(<digit>` outside `theme.rs` and components. Record a keep or adopt verdict per module in architecture.md. Roughly -3K LOC.
+- Evidence: the pinned 0.8.0 ships sidebar, command, list, setting, title_bar, spinner, empty, skeleton, notification, tab, dialog, virtual_list, diff, questionnaire, message_scroller and speech. Hull uses only input, button, tooltip, menu, scroll, switch, kbd and text. It hand-builds the sidebar (about 2K LOC), `hull_spinner`, empty and loading states (duplicated at `shell/widgets.rs:597`), tabs (4 renderers), the title bar, focus_trap and list_nav. `components/` is only 362 LOC. There are 138 raw `px(<digit>)`.
+- How: adopt one module at a time, verified with capture and score, in order of least risk: Spinner, Empty/Skeleton, TitleBar, setting::Settings, tab, dialog and notification, message_scroller, then try SidebarMenu. Add `page_header` and `row` to components. Each kept hand-roll gets a `ponytail:` comment naming the gap. Add a check that bans `px(<digit>` outside `theme.rs` and components. Record a keep or adopt verdict per module in architecture.md. Roughly -3K LOC.
 - Depends on: none.
 
 **P2-47 View code out of the data layer**, high, split, M
@@ -587,7 +581,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] Inbox answer routes back. Away mode answers, logs its reasoning and shows the briefing.
 - [ ] A routine wakes a dormant seat, and the result lands in the inbox or briefing (P2-11).
 - [ ] Per-seat and per-mission cost and cache hit rate are visible for the default models (P2-21).
-- [ ] `hull -p` pipe mode works headless. Voice dictation works with the `voice` feature on (P2-32).
+- [ ] `hull -p` pipe mode works headless. Voice dictation works with the `voice` feature on.
 - [ ] The manual pre-release `smoke.sh` passes against a real model (P4-03).
 
 **Docs and repo hygiene**
@@ -609,7 +603,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 | Q7 | Should user-model learning default to on? | On by default, with a visible off switch in Settings. "Use" follows away mode. A model that does nothing by default cannot deliver away mode. |
 | Q8 | Keep the New work modal, or make Cmd-N focus the lead's chat with Schedule in the composer? | Make it the lead's chat. Schedule moves into the composer. Delete the modal once one-off scheduling is proven there. |
 | Q9 | Inbox: drop the Elsewhere tab and the session-only snooze? | Replace Elsewhere with a collapsed "Hull is handling N" in Waiting. Delete snooze for alpha. |
-| Q11 | Ship voice in the alpha build? | Yes, it is GOAL 12. Default-on `voice` feature for the app, off for CLI and CI builds. Trim the sherpa fork to macOS. |
 | Q12 | Hull chat home vs "Hull" naming: keep "Hull chat" as the sidebar label? | Keep "Hull chat" per GOAL, use "Hull" only for the app, and never name a demo project "Hull". |
 | Q13 | Delete `docs/adr/` and fold still-true lines into DECISIONS, and remove `project.yaml` if OpenRig no longer needs it? | Delete the ADRs now (they actively defend machinery being removed). Leave `project.yaml` until the rig is confirmed to no longer read it. |
 | Q14 | After the alpha tag, carry `user_profile` and `routines` across schema bumps? | Yes, with a plain SQL copy of those two tables (not a migration framework). Everything else may still start fresh. |

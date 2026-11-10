@@ -3,7 +3,7 @@
 The one async facade and agent harness for the app and the headless `hull` CLI.
 
 - Entry: [src/lib.rs](src/lib.rs). The `hull` binary lives in `hull-cli`.
-- Allowed deps: `hull-core`, `hull-store`, `hull-providers`, `hull-mcp`, `hull-voice`. It never
+- Allowed deps: `hull-core`, `hull-store`, `hull-providers`, `hull-mcp`. It never
   re-exports Store types.
 - Run order: validate and commit the run, stream, dispatch each tool, record the
   result, commit terminal state.

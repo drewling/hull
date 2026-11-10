@@ -199,9 +199,7 @@ impl Render for DecisionsView {
             toast.set_focused(undo_focused, Instant::now());
         }
         if self.editor_decision != self.state.selected {
-            self.invalidate_answer_voice(cx);
-            self.inbox_voice.target_id = hull_core::VoiceTargetId::new();
-            self.inbox_voice.revision = hull_core::DraftRevision::new(0);
+            self.cancel_answer_recording(cx);
             self.editor_decision = self.state.selected;
             let draft = self.state.draft.clone();
             self.editor
@@ -265,6 +263,14 @@ impl Render for DecisionsView {
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(|this, event, window, cx| {
                 if this.handle_inbox_key(event, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_up(cx.listener(|this, event, _, cx| {
+                if this
+                    .dictation
+                    .update(cx, |dictation, cx| dictation.key_up(event, cx))
+                {
                     cx.stop_propagation();
                 }
             }))
