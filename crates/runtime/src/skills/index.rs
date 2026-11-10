@@ -1,33 +1,22 @@
 use std::fmt::Write as _;
 
-use super::{
-    MAX_INDEX_BYTES, MAX_INDEX_DESCRIPTION_CHARS, MAX_SKILL_LIST_DESCRIPTION_CHARS,
-    MAX_SKILL_LIST_ENTRIES, SkillDiagnosticKind, SkillListEntry, SkillListPage, SkillRegistry,
-};
+use super::{MAX_INDEX_BYTES, SkillDiagnosticKind, SkillListEntry, SkillListPage, SkillRegistry};
 
 impl SkillRegistry {
     /// Returns bounded metadata for skills that permit model invocation.
     #[must_use]
     pub fn list(&self) -> SkillListPage {
         let mut entries = Vec::new();
-        let mut omitted = 0;
         for entry in self
             .entries
             .iter()
             .filter(|entry| !entry.disable_model_invocation)
         {
-            if entries.len() == MAX_SKILL_LIST_ENTRIES {
-                omitted += 1;
-                continue;
-            }
             let description = entry
                 .description
                 .split_whitespace()
                 .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(MAX_SKILL_LIST_DESCRIPTION_CHARS)
-                .collect();
+                .join(" ");
             entries.push(SkillListEntry {
                 name: entry.name.clone(),
                 description,
@@ -42,7 +31,6 @@ impl SkillRegistry {
 
         SkillListPage {
             entries,
-            omitted,
             discovery_incomplete,
         }
     }
@@ -58,12 +46,7 @@ impl SkillRegistry {
             if entry.disable_model_invocation {
                 continue;
             }
-            let description = entry
-                .description
-                .chars()
-                .take(MAX_INDEX_DESCRIPTION_CHARS)
-                .collect::<String>();
-            let line = format!("- {}: {}\n", entry.name, description);
+            let line = format!("- {}: {}\n", entry.name, entry.description);
             if index.len().saturating_add(line.len()) > MAX_INDEX_BYTES {
                 omitted += 1;
                 continue;

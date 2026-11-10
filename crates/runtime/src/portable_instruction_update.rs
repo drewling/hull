@@ -7,8 +7,6 @@ use hull_store::{
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 
-const MAX_INSTRUCTION_BYTES: usize = crate::MAX_PROJECT_FILE_BYTES;
-
 struct ValidatedInstructionUpdate {
     instructions: String,
     before_bytes: Vec<u8>,
@@ -133,7 +131,7 @@ async fn validate_update(
             "instructions must be text",
         ));
     };
-    if instructions.len() > MAX_INSTRUCTION_BYTES {
+    if instructions.len() > crate::MAX_PROJECT_FILE_BYTES {
         return Err(project_edit::error(
             "instructions_too_large",
             "seat instructions exceed the project file limit",

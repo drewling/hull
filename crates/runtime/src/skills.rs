@@ -16,12 +16,7 @@ use std::{
 use thiserror::Error;
 
 const MAX_DISCOVERED_DIRECTORIES: usize = 512;
-const MAX_FRONTMATTER_BYTES: usize = 16 * 1024;
-const MAX_SKILL_BODY_BYTES: u64 = 256 * 1024;
 const MAX_INDEX_BYTES: usize = 12 * 1024;
-const MAX_INDEX_DESCRIPTION_CHARS: usize = 320;
-const MAX_SKILL_LIST_ENTRIES: usize = 50;
-const MAX_SKILL_LIST_DESCRIPTION_CHARS: usize = 120;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SkillScope {
@@ -64,8 +59,6 @@ pub struct SkillListEntry {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillListPage {
     pub entries: Vec<SkillListEntry>,
-    /// Visible skills beyond the listing cap.
-    pub omitted: usize,
     pub discovery_incomplete: bool,
 }
 
@@ -439,7 +432,7 @@ fn metadata_read_diagnostic(
     let message = match error {
         MetadataReadError::Io(error) => format!("skill metadata could not be read: {error}"),
         MetadataReadError::MissingFrontmatter => "skill must start with YAML frontmatter".into(),
-        MetadataReadError::TooLarge => "skill frontmatter exceeds the discovery limit".into(),
+        MetadataReadError::TooLarge => "skill file is larger than the project file limit".into(),
         MetadataReadError::Invalid { name, line } => {
             if let Some(name) = name {
                 invalid_definition_names.push(name);
@@ -454,22 +447,17 @@ fn metadata_read_diagnostic(
 }
 
 fn read_frontmatter(path: &Path) -> Result<Frontmatter, MetadataReadError> {
-    let file = File::open(path).map_err(MetadataReadError::Io)?;
-    let mut bounded = file.take((MAX_FRONTMATTER_BYTES + 1) as u64);
-    let mut bytes = Vec::with_capacity(MAX_FRONTMATTER_BYTES + 1);
-    bounded
-        .read_to_end(&mut bytes)
-        .map_err(MetadataReadError::Io)?;
-    let content = std::str::from_utf8(&bytes).map_err(|_| MetadataReadError::Invalid {
-        name: None,
-        line: None,
-    })?;
-    let Some((yaml, _body)) = split_frontmatter(content) else {
-        return if bytes.len() > MAX_FRONTMATTER_BYTES {
-            Err(MetadataReadError::TooLarge)
-        } else {
-            Err(MetadataReadError::MissingFrontmatter)
-        };
+    let content = read_bounded_text(path)
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::InvalidData => MetadataReadError::Invalid {
+                name: None,
+                line: None,
+            },
+            _ => MetadataReadError::Io(error),
+        })?
+        .ok_or(MetadataReadError::TooLarge)?;
+    let Some((yaml, _body)) = split_frontmatter(&content) else {
+        return Err(MetadataReadError::MissingFrontmatter);
     };
     serde_yaml_ng::from_str(yaml).map_err(|error| MetadataReadError::Invalid {
         name: recover_name(yaml),
@@ -503,10 +491,10 @@ fn read_skill_body(
         return Err(SkillLoadError::Changed);
     }
     let metadata = fs::metadata(&canonical_source).map_err(SkillLoadError::Read)?;
-    if !metadata.is_file() || metadata.len() > MAX_SKILL_BODY_BYTES {
+    if !metadata.is_file() {
         return Err(SkillLoadError::Changed);
     }
-    let content = read_bounded_text(&canonical_source, MAX_SKILL_BODY_BYTES)
+    let content = read_bounded_text(&canonical_source)
         .map_err(SkillLoadError::Read)?
         .ok_or(SkillLoadError::Changed)?;
     let (frontmatter, body) = split_frontmatter(&content).ok_or(SkillLoadError::Changed)?;
@@ -520,7 +508,8 @@ fn read_skill_body(
     Ok(body.to_owned())
 }
 
-fn read_bounded_text(path: &Path, max_bytes: u64) -> std::io::Result<Option<String>> {
+fn read_bounded_text(path: &Path) -> std::io::Result<Option<String>> {
+    let max_bytes = crate::MAX_PROJECT_FILE_BYTES as u64;
     let file = File::open(path)?;
     let mut content = String::new();
     file.take(max_bytes.saturating_add(1))
@@ -801,7 +790,7 @@ mod tests {
     fn metadata_discovery_stops_at_frontmatter_even_when_the_body_is_large() {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("project");
-        let body = "x".repeat(MAX_FRONTMATTER_BYTES * 2);
+        let body = "x".repeat(32 * 1024);
         write_skill(
             &project,
             ".agents/skills/large-body/SKILL.md",
@@ -913,8 +902,8 @@ mod tests {
     fn model_index_reports_only_skills_excluded_by_its_byte_bound() {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("project");
-        let skill_count = MAX_INDEX_BYTES / MAX_INDEX_DESCRIPTION_CHARS + 5;
-        let description = "x".repeat(MAX_INDEX_DESCRIPTION_CHARS);
+        let skill_count = MAX_INDEX_BYTES / 320 + 5;
+        let description = "x".repeat(320);
         for index in 0..skill_count {
             let name = format!("skill-{index:02}");
             write_skill(

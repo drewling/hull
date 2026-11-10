@@ -1,4 +1,4 @@
-use super::{CommandError, MAX_CONTEXT_BYTES, read_bounded};
+use super::{CommandError, read_project_file};
 
 use std::{fs, path::Path};
 
@@ -49,29 +49,12 @@ pub(super) fn expand_context_files(
             serde_json::to_string(reference).map_err(|_| CommandError::ContextFile)?
         );
         let closing = "\n</context-file>\n";
-        let remaining_body = &after[reference_end..];
-        let reserved = output
-            .len()
-            .checked_add(opening.len())
-            .and_then(|length| length.checked_add(closing.len()))
-            .and_then(|length| length.checked_add(remaining_body.len()))
-            .ok_or(CommandError::TooLarge)?;
-        let remaining = MAX_CONTEXT_BYTES
-            .checked_sub(reserved)
-            .ok_or(CommandError::TooLarge)?;
-        let remaining = u64::try_from(remaining).map_err(|_| CommandError::TooLarge)?;
-        let contents = read_bounded(&canonical, remaining)?;
+        let contents = read_project_file(&canonical)?;
         output.push_str(&opening);
         output.push_str(&contents);
         output.push_str(closing);
-        pending = remaining_body;
-        if output.len().saturating_add(pending.len()) > MAX_CONTEXT_BYTES {
-            return Err(CommandError::TooLarge);
-        }
+        pending = &after[reference_end..];
     }
     output.push_str(pending);
-    if output.len() > MAX_CONTEXT_BYTES {
-        return Err(CommandError::TooLarge);
-    }
     Ok(output)
 }
