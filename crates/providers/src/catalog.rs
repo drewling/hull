@@ -167,16 +167,10 @@ pub fn model_info(model_id: &str) -> Option<&'static ModelInfo> {
     MODELS.iter().find(|info| info.id == model_id)
 }
 
-/// Whether `provider`'s own web search tool works with `model_id`.
+/// The catalog entry for `model_id` when it belongs to `provider`.
 #[must_use]
-pub fn supports_native_search(provider: &str, model_id: &str) -> bool {
-    model_info(model_id).is_some_and(|info| info.provider == provider && info.native_search)
-}
-
-/// Whether `provider` can count a request's input tokens exactly for `model_id`.
-#[must_use]
-pub fn supports_exact_token_count(provider: &str, model_id: &str) -> bool {
-    model_info(model_id).is_some_and(|info| info.provider == provider && info.exact_token_count)
+pub fn model_info_for(provider: &str, model_id: &str) -> Option<&'static ModelInfo> {
+    model_info(model_id).filter(|info| info.provider == provider)
 }
 
 /// Calculates an API-equivalent standard-rate estimate for a reported provider usage.
@@ -185,7 +179,7 @@ pub fn supports_exact_token_count(provider: &str, model_id: &str) -> bool {
 /// ambiguous, or checked arithmetic cannot represent the result. Rounding is performed once,
 /// half-up, after summing every token category into USD micros.
 pub fn calculate_usage_cost(provider: &str, model: &str, usage: TokenUsage) -> Option<CostAmount> {
-    let info = model_info(model).filter(|info| info.provider == provider)?;
+    let info = model_info_for(provider, model)?;
     let rates = info.rates?;
     // For cost estimation only, treat omitted cache counters as zero. Keep persisted fields
     // unknown so usage displays remain honest. Cache writes stay ambiguous when bucket details

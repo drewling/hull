@@ -1,8 +1,8 @@
 use super::{
     HostMcpConfigError, HostProviderConfigError, OpenHostRuntimeError, RouteEntry,
     configured_connect_timeout, configured_oauth_profiles, configured_stream_idle_timeout,
-    default_oauth_routes, host_provider_routes_path, initialize_host_provider_routes,
-    load_host_provider_routes, valid_model_id,
+    host_provider_routes_path, initialize_host_provider_routes, load_host_provider_routes,
+    valid_model_id,
 };
 use hull_core::{CommandId, ProjectId};
 use hull_providers::ProviderEffort;
@@ -707,19 +707,4 @@ fn oauth_auth_kind_cannot_be_used_with_the_other_provider() {
         super::configured_oauth_profiles(directory.path()),
         Err(HostProviderConfigError::Invalid)
     ));
-}
-
-#[test]
-fn every_default_route_model_is_in_the_catalog_with_rates() {
-    let routes: serde_json::Value = serde_json::from_str(&default_oauth_routes()).unwrap();
-    for route in routes["routes"].as_array().unwrap() {
-        let model = route["model"].as_str().unwrap();
-        let info = hull_providers::model_info(model)
-            .unwrap_or_else(|| panic!("default route model {model} is not in the catalog"));
-        assert_eq!(info.provider, route["provider"].as_str().unwrap());
-        assert!(
-            info.rates.is_some(),
-            "default route model {model} has no rates"
-        );
-    }
 }

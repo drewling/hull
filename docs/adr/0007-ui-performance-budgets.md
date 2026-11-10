@@ -6,7 +6,7 @@ kind: adr
 
 # ADR 0007: UI performance budgets
 
-Accepted 2026-10-21, with numeric targets frozen 2026-10-22. These are engineering targets, not measured results or limits on agent work. See [Slice 04](../../missions/hull-v1/slices/04-ui-and-seat-view/PROGRESS.md) for current acceptance.
+Accepted 2026-10-21, with numeric targets frozen 2026-10-22. These are engineering targets, not measured results or limits on agent work. See Slice 04 for current acceptance.
 
 | Metric | Target |
 |---|---|

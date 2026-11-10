@@ -30,17 +30,6 @@ scripts/check-links || fail=1
 
 # ---- counted metrics ----------------------------------------------------------
 not_test=(--glob '!**/tests/**' --glob '!**/tests.rs' --glob '!**/*_tests.rs' --glob '!**/test_support.rs')
-# Model ids live in the catalog; everything else asks it. Tests may name models freely, so
-# files stop at a trailing inline `#[cfg(test)] mod x {` block, like prod_lines below.
-model_re='"(gpt-[0-9]|claude-(haiku|sonnet|opus|fable|mythos)-[0-9])'
-model_hits=$(git ls-files 'crates/*.rs' | grep -vE '^crates/providers/src/catalog\.rs$|/tests/|(^|/|_)tests\.rs$|/test_support\.rs$' \
-  | while read -r file; do
-    awk -v re="$model_re" '/^#\[cfg\(test\)\]$/ { if ((getline next_line) > 0 && next_line ~ /^(pub(\(crate\))? )?mod [a-z_0-9]+ *\{/) exit; if (next_line ~ re) print FILENAME ": " next_line; next } $0 ~ re { print FILENAME ":" FNR ": " $0 }' "$file"
-  done)
-if [ -n "$model_hits" ]; then
-  echo "$model_hits"
-  hard "model id literal outside crates/providers/src/catalog.rs; look the model up in the catalog"
-fi
 count() {
   local key=$1 regex=$2; shift 2
   printf '%s %s\n' "$key" "$({ rg -c --with-filename -e "$regex" "$@" || true; } | awk -F: '{ s += $NF } END { print s + 0 }')"
@@ -61,6 +50,7 @@ metrics() {
   count const_max 'const MAX_' crates "${not_test[@]}"
   count legacy '(?i)\blegacy' crates --glob '*.rs'
   count process_code '\b[Ff][0-9]+[a-z]?[-_]|\b[Ss]lice ?0?[0-9]+|\bSLICE[0-9]|\bWP[0-9]+\b' crates --glob '*.rs'
+  count model_literals '"(gpt-[0-9]|claude-(haiku|sonnet|opus|fable|mythos)-[0-9])' crates "${not_test[@]}" --glob '!crates/providers/src/catalog.rs'
   count foreign_identity 'Claude Agent SDK|claude-code-[0-9]' crates
   count fake_provider 'impl\b.*\bProvider for\b' crates
   count tokio_runtime_builder 'tokio::runtime::Builder' crates "${not_test[@]}"

@@ -10,7 +10,7 @@ pub mod adapters;
 
 pub use catalog::{
     DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, ModelInfo, PRICE_CATALOG_REVISION,
-    calculate_usage_cost, model_info, supports_exact_token_count, supports_native_search,
+    calculate_usage_cost, model_info, model_info_for,
 };
 pub use fallback::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, FailureKind,
