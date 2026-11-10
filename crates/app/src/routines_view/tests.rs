@@ -165,7 +165,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
     use hull_runtime::{CreateRoutineInput, Runtime, RuntimeCommand, Store};
 
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
     let root = tempfile::tempdir().expect("test data directory");
@@ -293,7 +293,7 @@ fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::Test
     use hull_runtime::{Runtime, RuntimeCommand, Store};
 
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
     let root = tempfile::tempdir().expect("test data directory");
@@ -401,7 +401,7 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
     use hull_runtime::{CreateRoutineInput, EditRoutineInput, Runtime, RuntimeCommand, Store};
 
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
     let root = tempfile::tempdir().expect("test data directory");

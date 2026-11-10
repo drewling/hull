@@ -173,7 +173,7 @@ mod tests {
 
     #[gpui::test]
     fn recording_continues_after_the_app_loses_focus(test_cx: &mut gpui::TestAppContext) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data, project) = voice_monitor_test_data();
         let session = VoiceSessionId::new();
@@ -234,7 +234,7 @@ mod tests {
     #[gpui::test]
     fn escape_stops_recording_without_discarding_partial_text(test_cx: &mut gpui::TestAppContext) {
         test_cx.executor().allow_parking();
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data, project) = voice_monitor_test_data();
         let session = VoiceSessionId::new();

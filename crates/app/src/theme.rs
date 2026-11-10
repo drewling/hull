@@ -6,8 +6,9 @@ pub(crate) fn focus_ring(
     child: impl IntoElement,
     focus: &FocusHandle,
     window: &Window,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     div()
         .track_focus(&focus.clone().tab_stop(true))
         .tab_stop(true)
@@ -23,8 +24,9 @@ pub(crate) fn focus_ring(
 
 /// Inset keyboard-focus ring for sidebar rows that are buttons.
 pub(crate) fn inset_focus_ring(
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> impl FnOnce(gpui::StyleRefinement) -> gpui::StyleRefinement + 'static {
+    let theme = cx.hull_theme();
     let color = theme.focus;
     move |style| {
         style.shadow(vec![
@@ -62,7 +64,29 @@ pub struct Theme {
     pub overlay_scrim: Rgba,
 }
 
+impl gpui::Global for Theme {}
+
+/// Reads the active theme: set once at startup and replaced only by `set_active`.
+pub trait ActiveHullTheme {
+    fn hull_theme(&self) -> Theme;
+}
+
+impl ActiveHullTheme for gpui::App {
+    fn hull_theme(&self) -> Theme {
+        *self.global::<Theme>()
+    }
+}
+
 impl Theme {
+    /// Make `appearance` and contrast the active theme and push it into the kit.
+    /// This is the only place the global changes.
+    pub fn set_active(appearance: WindowAppearance, increase_contrast: bool, cx: &mut gpui::App) {
+        let theme = Self::for_appearance(appearance, increase_contrast);
+        cx.set_global(theme);
+        theme.apply_to_kit(cx);
+        cx.refresh_windows();
+    }
+
     /// Apply the common interaction surface to a list row without changing its
     /// content layout or padding. Callers keep their row's existing geometry,
     /// while the square background and pressed state always cover the full
@@ -167,18 +191,8 @@ impl Theme {
     /// Push Hull's tokens into the global gpui-component theme so kit widgets
     /// (list items, tooltips) draw in Hull colours and on the macOS type scale.
     /// `Theme::update` keeps colors, tokens and the Base projection in step.
-    pub fn apply_to_kit(self, cx: &mut gpui::App) {
+    fn apply_to_kit(self, cx: &mut gpui::App) {
         use gpui_component::{Theme as KitTheme, ThemeMode};
-        // `Theme::update` refreshes every window, so only push on a change or
-        // the shell would re-render forever.
-        let key = AppliedKitTheme {
-            dark: self.dark,
-            increase_contrast: self.increase_contrast,
-        };
-        if cx.try_global::<AppliedKitTheme>() == Some(&key) {
-            return;
-        }
-        cx.set_global(key);
         let mode = if self.dark {
             ThemeMode::Dark
         } else {
@@ -392,14 +406,11 @@ pub fn appearance_override(value: Option<&str>, fallback: WindowAppearance) -> W
     }
 }
 
-/// The Hull palette last pushed into the kit theme.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct AppliedKitTheme {
-    dark: bool,
-    increase_contrast: bool,
+#[cfg(test)]
+pub(crate) fn init_test_app(cx: &mut gpui::App) {
+    gpui_kit::init(cx);
+    Theme::set_active(WindowAppearance::Light, false, cx);
 }
-
-impl gpui::Global for AppliedKitTheme {}
 
 pub const TITLEBAR_HEIGHT: f32 = 28.0;
 pub const TITLEBAR_TOP_PAD: f32 = 4.0;

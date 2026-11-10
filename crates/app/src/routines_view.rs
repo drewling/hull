@@ -44,7 +44,7 @@ use crate::{
     theme::{
         BODY_SIZE, CONTROL_HEIGHT_SM, DIALOG_WIDTH, META_SIZE, ROUTINE_NEXT_RUN_WIDTH,
         ROUTINE_SEAT_MAX_WIDTH, ROUTINE_TITLE_MAX_WIDTH, STATUS_DOT_SIZE, SURFACE_RADIUS,
-        TITLE_SIZE, Theme, spacing,
+        TITLE_SIZE, spacing,
     },
 };
 

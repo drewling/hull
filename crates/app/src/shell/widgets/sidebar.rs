@@ -28,11 +28,11 @@ pub(in crate::shell) fn sidebar(
     project_menu: Option<ProjectId>,
     project_notice: Option<&str>,
     inbox_count: crate::decisions::InboxCountState,
-    theme: &Theme,
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
     switcher: AnyElement,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     let mut sidebar = div()
         .w(px(width))
         .h_full()
@@ -47,7 +47,6 @@ pub(in crate::shell) fn sidebar(
         window,
         cx,
         narrow,
-        theme,
         selection.destination == AppDestination::HullConversation,
         selection.hull_conversation_unread,
         &shell,
@@ -61,10 +60,10 @@ pub(in crate::shell) fn sidebar(
             snapshot,
             status_unconfirmed,
             selected_project.is_some(),
-            theme,
             selection,
             shell,
             (switcher, conversation_row),
+            cx,
         );
     }
 
@@ -73,9 +72,9 @@ pub(in crate::shell) fn sidebar(
     if snapshot.screen == AppScreen::Loading {
         sidebar = sidebar
             .child(inbox_row(
-                theme,
                 selection.destination == AppDestination::Inbox,
                 inbox_count,
+                cx,
             ))
             .child(project_list_rows(
                 window,
@@ -89,7 +88,6 @@ pub(in crate::shell) fn sidebar(
                 project_command_busy,
                 project_menu,
                 project_notice,
-                theme,
                 &shell,
                 &[],
                 project_home,
@@ -99,9 +97,9 @@ pub(in crate::shell) fn sidebar(
     } else if snapshot.screen == AppScreen::NoSeats {
         sidebar = sidebar
             .child(inbox_row(
-                theme,
                 selection.destination == AppDestination::Inbox,
                 inbox_count,
+                cx,
             ))
             .child(project_list_rows(
                 window,
@@ -114,7 +112,6 @@ pub(in crate::shell) fn sidebar(
                 project_command_busy,
                 project_menu,
                 project_notice,
-                theme,
                 &shell,
                 &[],
                 project_home,
@@ -124,15 +121,14 @@ pub(in crate::shell) fn sidebar(
             .child(
                 div()
                     .px(px(16.))
-                    .child(empty_state_note("No seats yet", theme)),
+                    .child(empty_state_note("No seats yet", cx)),
             );
     } else {
-        let theme = *theme;
         sidebar = sidebar
             .child(inbox_row(
-                &theme,
                 selection.destination == AppDestination::Inbox,
                 inbox_count,
+                cx,
             ))
             .child(project_list_rows(
                 window,
@@ -145,7 +141,6 @@ pub(in crate::shell) fn sidebar(
                 project_command_busy,
                 project_menu,
                 project_notice,
-                &theme,
                 &shell,
                 &snapshot.seats,
                 project_home,
@@ -155,39 +150,38 @@ pub(in crate::shell) fn sidebar(
     }
     sidebar = sidebar
         .child(super::sidebar_rendering::project_navigation_rows(
-            theme,
             &shell,
             selection,
             selected_project.is_some(),
+            cx,
         ))
         .child(div().flex_1())
         .child(away_sidebar_row(
-            theme,
             selection.away.status,
             crate::away_footer::AwayFooterLayout::Full,
             selection.away.busy,
             selection.away.briefing,
             shell.clone(),
+            cx,
         ))
         .child(settings_sidebar_row(
-            theme,
             selection.destination == AppDestination::Settings,
             shell.clone(),
+            cx,
         ));
     sidebar
 }
 
 fn away_sidebar_row(
-    theme: &Theme,
     status: crate::away_footer::AwayFooterStatus,
     layout: crate::away_footer::AwayFooterLayout,
     busy: bool,
     briefing: crate::away_footer::AwayBriefingState,
     shell: gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
 ) -> impl IntoElement {
     let toggle_shell = shell.clone();
     crate::away_footer::render(
-        theme,
         status,
         layout,
         busy,
@@ -200,15 +194,16 @@ fn away_sidebar_row(
         move |window, cx| {
             let _ = shell.update(cx, |shell, cx| shell.open_away_briefing(window, cx));
         },
+        cx,
     )
 }
 
 pub(in crate::shell) fn settings_sidebar_row(
-    theme: &Theme,
     active: bool,
     shell: gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
-    HullRow::new("sidebar-settings", theme)
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    HullRow::new("sidebar-settings")
         .selected(active)
         .h(px(36.))
         .w_full()
@@ -231,8 +226,8 @@ pub(in crate::shell) fn settings_sidebar_row(
                         .flex()
                         .justify_center()
                         .child(settings_sidebar_icon(
-                            theme,
                             crate::theme::SIDEBAR_NAV_ICON_SIZE,
+                            cx,
                         )),
                 )
                 .child("Settings"),
@@ -242,10 +237,10 @@ pub(in crate::shell) fn settings_sidebar_row(
 pub(in crate::shell) fn sidebar_seat_roster(
     seats: &[(usize, AppSeat)],
     sidebar_width: f32,
-    theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
     let entries = seats
         .iter()
         .map(|(fixture_index, seat)| SidebarEntry::Seat {
@@ -253,7 +248,6 @@ pub(in crate::shell) fn sidebar_seat_roster(
             seat: seat.clone(),
         })
         .collect::<Vec<_>>();
-    let theme = *theme;
     let selection = SidebarSelection {
         rail_index: selection.rail_index,
         keyboard_navigation_active: selection.keyboard_navigation_active,
@@ -285,7 +279,6 @@ pub(in crate::shell) fn sidebar_seat_roster(
                     seat_index,
                     seat.clone(),
                     sidebar_width,
-                    &theme,
                     RowState {
                         selected: !selection.destination.is_inbox()
                             && selection.selected_index == Some(seat_index),
@@ -305,13 +298,15 @@ pub(in crate::shell) fn sidebar_seat_roster(
                             cx.notify();
                         });
                     },
+                    cx,
                 )
                 .into_any_element()
             }
         }))
 }
 
-pub(in crate::shell) fn projects_status(text: &str, theme: &Theme) -> impl IntoElement {
+pub(in crate::shell) fn projects_status(text: &str, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     div()
         .px(px(crate::theme::SIDEBAR_HEADER_INSET_X))
         .py(px(8.))
@@ -322,9 +317,10 @@ pub(in crate::shell) fn projects_status(text: &str, theme: &Theme) -> impl IntoE
 
 pub(in crate::shell) fn project_rename_overlay(
     input: &Entity<InputState>,
-    theme: &Theme,
     shell: gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let weak = shell.clone();
     let cancel_shell = shell;
     div()
@@ -379,10 +375,11 @@ pub(in crate::shell) fn project_rename_overlay(
 /// Fixed Inbox entry above the seat list. Dispatches the same action as the
 /// palette so every path into the Inbox shares one handler.
 pub(in crate::shell) fn inbox_row(
-    theme: &Theme,
     active: bool,
     count: crate::decisions::InboxCountState,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let muted = theme.text_muted;
     let trailing = if inbox_count_is_unknown(count) {
         div()
@@ -400,7 +397,7 @@ pub(in crate::shell) fn inbox_row(
             None => div().into_any_element(),
         }
     };
-    HullRow::new("sidebar-inbox", theme)
+    HullRow::new("sidebar-inbox")
         .selected(active)
         .h(px(crate::theme::SIDEBAR_NAV_ROW_HEIGHT))
         .w_full()
@@ -460,11 +457,12 @@ pub(in crate::shell) fn narrow_sidebar(
     snapshot: &AppSnapshot,
     status_unconfirmed: bool,
     learned_available: bool,
-    theme: &Theme,
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
     (switcher, conversation_row): (AnyElement, AnyElement),
+    cx: &gpui::App,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     let SidebarSelection {
         rail_index,
         keyboard_navigation_active,
@@ -472,7 +470,6 @@ pub(in crate::shell) fn narrow_sidebar(
         destination,
         ..
     } = *selection;
-    let theme = *theme;
     let statuses = snapshot
         .seats
         .iter()
@@ -500,27 +497,24 @@ pub(in crate::shell) fn narrow_sidebar(
         .border_color(theme.border)
         .child(switcher)
         .child(conversation_row)
-        .child(rail_inbox_button(
-            &theme,
-            destination == AppDestination::Inbox,
-        ))
+        .child(rail_inbox_button(destination == AppDestination::Inbox, cx))
         .child(rail_destination_button(
-            &theme,
             destination == AppDestination::Routines,
             IconName::Calendar,
             "Routines",
             shell.clone(),
             AppDestination::Routines,
             None,
+            cx,
         ))
         .child(rail_destination_button(
-            &theme,
             learned_available && destination == AppDestination::UserModel,
             IconName::CircleUser,
             "What Hull has learned",
             shell.clone(),
             AppDestination::UserModel,
             (!learned_available).then_some("Select a project to view what Hull has learned"),
+            cx,
         ))
         .child(narrow_rail_seat_list(
             statuses,
@@ -529,18 +523,17 @@ pub(in crate::shell) fn narrow_sidebar(
             keyboard_navigation_active,
             rail_index,
             rail_shell,
-            &theme,
         ))
         .child(away_sidebar_row(
-            &theme,
             selection.away.status,
             crate::away_footer::AwayFooterLayout::Compact,
             selection.away.busy,
             selection.away.briefing,
             shell,
+            cx,
         ))
         .child(centered_rail_item(
-            HullRow::new("rail-settings", &theme)
+            HullRow::new("rail-settings")
                 .selected(destination == AppDestination::Settings)
                 .focusable()
                 .size(px(crate::theme::SIDEBAR_RAIL_BUTTON))
@@ -549,7 +542,7 @@ pub(in crate::shell) fn narrow_sidebar(
                 .justify_center()
                 .accessibility_label("Settings and shortcuts")
                 .tooltip("Settings and shortcuts")
-                .child(settings_sidebar_icon(&theme, crate::theme::ICON_SIZE))
+                .child(settings_sidebar_icon(crate::theme::ICON_SIZE, cx))
                 .on_click(move |_, window, cx| {
                     let _ = settings_shell.update(cx, |shell, cx| {
                         shell.open_settings_from_interaction(window, cx);
@@ -574,10 +567,8 @@ fn narrow_rail_seat_list(
     keyboard_navigation_active: bool,
     rail_index: usize,
     shell: gpui::WeakEntity<AppShell>,
-    theme: &Theme,
 ) -> impl IntoElement {
-    let theme = *theme;
-    uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
+    uniform_list("seat-rail", statuses.len(), move |range, _window, cx| {
         range
             .map(|index| {
                 let (status, name) = statuses[index].clone();
@@ -594,7 +585,7 @@ fn narrow_rail_seat_list(
                     selected,
                     rail_focus,
                     shell.clone(),
-                    &theme,
+                    cx,
                 ))
             })
             .collect::<Vec<_>>()
@@ -603,7 +594,8 @@ fn narrow_rail_seat_list(
     .w_full()
 }
 
-fn settings_sidebar_icon(theme: &Theme, size: f32) -> impl IntoElement {
+fn settings_sidebar_icon(size: f32, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     Icon::new(IconName::Settings)
         .size(px(size))
         .text_color(theme.text_muted)
@@ -616,9 +608,9 @@ pub(in crate::shell) fn rail_seat_row(
     selected: bool,
     keyboard_focused: bool,
     shell: gpui::WeakEntity<AppShell>,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> impl IntoElement + 'static {
-    let theme = *theme;
+    let theme = cx.hull_theme();
     let initial = name
         .chars()
         .find(|character| character.is_alphanumeric())
@@ -627,7 +619,7 @@ pub(in crate::shell) fn rail_seat_row(
             |character| character.to_uppercase().collect::<String>(),
         );
     let seat_label = format!("{name}, {} status", status.label().to_lowercase());
-    HullRow::new(("seat-rail", index), &theme)
+    HullRow::new(("seat-rail", index))
         .selected(selected || keyboard_focused)
         .focusable()
         .size(px(crate::theme::SIDEBAR_RAIL_BUTTON))
@@ -670,7 +662,7 @@ pub(in crate::shell) fn rail_seat_row(
                                     .absolute()
                                     .right(px(0.))
                                     .bottom(px(0.))
-                                    .child(status_dot(status, &theme)),
+                                    .child(status_dot(status, cx)),
                             )
                         }),
                 ),
@@ -686,16 +678,16 @@ pub(in crate::shell) fn rail_seat_row(
 }
 
 pub(in crate::shell) fn rail_destination_button(
-    theme: &Theme,
     active: bool,
     icon: IconName,
     label: &'static str,
     shell: gpui::WeakEntity<AppShell>,
     destination: AppDestination,
     unavailable_tooltip: Option<&'static str>,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let available = unavailable_tooltip.is_none();
-    let theme = *theme;
     div()
         .h(px(SEAT_ROW_HEIGHT))
         .w(px(SIDEBAR_RAIL_WIDTH))
@@ -704,14 +696,11 @@ pub(in crate::shell) fn rail_destination_button(
         .items_center()
         .justify_center()
         .child(
-            HullRow::new(
-                match destination {
-                    AppDestination::Routines => "rail-routines",
-                    AppDestination::UserModel => "rail-user-model",
-                    _ => "rail-destination",
-                },
-                &theme,
-            )
+            HullRow::new(match destination {
+                AppDestination::Routines => "rail-routines",
+                AppDestination::UserModel => "rail-user-model",
+                _ => "rail-destination",
+            })
             .selected(active)
             .focusable()
             .size(px(crate::theme::SIDEBAR_RAIL_BUTTON))
@@ -737,8 +726,11 @@ pub(in crate::shell) fn rail_destination_button(
         )
 }
 
-pub(in crate::shell) fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement {
-    let theme = *theme;
+pub(in crate::shell) fn rail_inbox_button(
+    active: bool,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     div()
         .h(px(SEAT_ROW_HEIGHT))
         .w(px(SIDEBAR_RAIL_WIDTH))
@@ -747,7 +739,7 @@ pub(in crate::shell) fn rail_inbox_button(theme: &Theme, active: bool) -> impl I
         .items_center()
         .justify_center()
         .child(
-            HullRow::new("rail-inbox", &theme)
+            HullRow::new("rail-inbox")
                 .selected(active)
                 .focusable()
                 .size(px(crate::theme::SIDEBAR_RAIL_BUTTON))

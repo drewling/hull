@@ -2,6 +2,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::theme::ActiveHullTheme as _;
 use gpui::{
     App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, Render, Window, div,
     prelude::*, px,
@@ -9,7 +10,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, Selectable, Sizable, list::ListItem, tooltip::Tooltip};
 
 use super::{ModelChoiceListener, ModelPickerChoice};
-use crate::theme::{META_SIZE, Theme, spacing};
+use crate::theme::{META_SIZE, spacing};
 
 pub(crate) struct ModelMenu {
     choices: Vec<ModelPickerChoice>,
@@ -19,7 +20,6 @@ pub(crate) struct ModelMenu {
     return_focus: FocusHandle,
     selected: usize,
     settings_highlighted: bool,
-    theme: Theme,
 }
 
 impl ModelMenu {
@@ -28,7 +28,6 @@ impl ModelMenu {
         status: Option<String>,
         handler: Option<ModelChoiceListener>,
         return_focus: FocusHandle,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Self {
         let selected = choices
@@ -44,7 +43,6 @@ impl ModelMenu {
             return_focus,
             selected,
             settings_highlighted: false,
-            theme: *theme,
         }
     }
 
@@ -139,7 +137,7 @@ impl ModelMenu {
                 div()
                     .min_w_0()
                     .whitespace_normal()
-                    .text_color(self.theme.text_muted)
+                    .text_color(cx.hull_theme().text_muted)
                     .child(choice.detail.clone()),
             )
             .when_some(reason, |row, reason| {
@@ -147,7 +145,7 @@ impl ModelMenu {
                     div()
                         .min_w_0()
                         .whitespace_normal()
-                        .text_color(self.theme.text_faint)
+                        .text_color(cx.hull_theme().text_faint)
                         .child(reason),
                 )
             })
@@ -178,9 +176,9 @@ impl Render for ModelMenu {
             .flex_col()
             .min_w_0()
             .rounded(px(crate::theme::CONTROL_RADIUS))
-            .bg(self.theme.surface)
+            .bg(cx.hull_theme().surface)
             .border_1()
-            .border_color(self.theme.border)
+            .border_color(cx.hull_theme().border)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers != gpui::Modifiers::default() {
                     return;
@@ -207,9 +205,9 @@ impl Render for ModelMenu {
                         .py(px(spacing::XS))
                         .text_size(px(META_SIZE))
                         .text_color(if unknown {
-                            self.theme.status_waiting
+                            cx.hull_theme().status_waiting
                         } else {
-                            self.theme.text_muted
+                            cx.hull_theme().text_muted
                         })
                         .child(status.clone())
                         .tooltip(move |window, cx| Tooltip::new(status.clone()).build(window, cx)),
@@ -228,7 +226,7 @@ impl Render for ModelMenu {
                     .selected(self.selected == settings_index)
                     .secondary_selected(self.selected == settings_index)
                     .border_t_1()
-                    .border_color(self.theme.border)
+                    .border_color(cx.hull_theme().border)
                     .child("Open Settings")
                     .suffix(|_, _| Icon::new(IconName::Settings).small())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -240,7 +238,7 @@ impl Render for ModelMenu {
                     .px(px(spacing::SM))
                     .py(px(spacing::XS))
                     .text_size(px(META_SIZE))
-                    .text_color(self.theme.text_muted)
+                    .text_color(cx.hull_theme().text_muted)
                     .child("Applies to the next turn"),
             )
     }

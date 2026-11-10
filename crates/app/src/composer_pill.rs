@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+use crate::theme::ActiveHullTheme as _;
 use gpui::{
     Animation, AnimationExt as _, App, ClickEvent, Entity, FocusHandle, Focusable, FontFeatures,
     RenderOnce, Styled, Window, div, prelude::*, px,
@@ -22,7 +23,7 @@ use crate::hull_spinner::{hull_spinner, hull_spinner_inked};
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::{
     BODY_SIZE, COMPOSER_ACTION_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
-    HULL_SPINNER_INLINE_SIZE, ICON_SIZE_SM, META_SIZE, SURFACE_RADIUS, Theme, spacing,
+    HULL_SPINNER_INLINE_SIZE, ICON_SIZE_SM, META_SIZE, SURFACE_RADIUS, spacing,
 };
 use crate::voice_controls::{
     RecordingCancelVisibility, VoiceControlHandlers, VoiceControlState, render_voice_controls,
@@ -50,7 +51,8 @@ pub(crate) const NEW_WORK_EXAMPLES: [(&str, &str); 3] = [
     ),
 ];
 
-fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
+fn progress_indicator(progress: String, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     div()
         .id("composer-progress-status")
         .role(gpui::Role::Status)
@@ -59,7 +61,7 @@ fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
         .gap(px(spacing::ICON_GAP))
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
-        .child(hull_spinner(HULL_SPINNER_INLINE_SIZE, theme, true))
+        .child(hull_spinner(HULL_SPINNER_INLINE_SIZE, true, cx))
         .child(progress)
 }
 
@@ -235,7 +237,6 @@ pub(crate) struct ComposerPillProps {
     pub editor_disabled: bool,
     pub progress: Option<String>,
     pub sending: bool,
-    pub theme: Theme,
     pub schedule_focus: FocusHandle,
     pub routine_focus: FocusHandle,
     pub focus_handles: ComposerPillFocusHandles,
@@ -345,9 +346,9 @@ impl ComposerPill {
     pub(crate) fn split_title(
         mut self,
         window: &Window,
-        theme: &Theme,
+        cx: &gpui::App,
     ) -> (Option<gpui::AnyElement>, Self) {
-        let title = self.title_row(window, theme);
+        let title = self.title_row(window, cx);
         self.title_is_external = title.is_some();
         self.props.title = None;
         (title, self)
@@ -421,8 +422,9 @@ impl ComposerPill {
         handler: Option<Listener>,
         focus: Option<&FocusHandle>,
         window: &Window,
-        theme: &Theme,
-    ) -> impl IntoElement {
+        cx: &gpui::App,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.hull_theme();
         if let Some(handler) = handler {
             let accessibility_label = label
                 .strip_prefix("Seat · ")
@@ -464,7 +466,7 @@ impl ComposerPill {
                             cx.stop_propagation();
                         }
                     })
-                    .child(crate::theme::focus_ring(button, focus, window, theme))
+                    .child(crate::theme::focus_ring(button, focus, window, cx))
                     .into_any_element()
             } else {
                 button
@@ -494,7 +496,7 @@ impl ComposerPill {
                         .child(label),
                 );
             if let Some(focus) = focus {
-                crate::theme::focus_ring(chip, focus, window, theme).into_any_element()
+                crate::theme::focus_ring(chip, focus, window, cx).into_any_element()
             } else {
                 chip.into_any_element()
             }
@@ -508,8 +510,9 @@ impl ComposerPill {
         handler: Option<Listener>,
         focus: &FocusHandle,
         window: &Window,
-        theme: &Theme,
+        cx: &gpui::App,
     ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         let (label, tooltip) = if is_schedule {
             ("Schedule", "Run on a schedule")
         } else {
@@ -541,15 +544,15 @@ impl ComposerPill {
                 button.on_click(move |event, window, cx| handler(event, window, cx))
             })
             .into_any_element();
-        Self::focusable_control(button, focus, window, theme, focus_handler)
+        Self::focusable_control(button, focus, window, focus_handler, cx)
     }
 
     fn focusable_control(
         child: gpui::AnyElement,
         focus: &FocusHandle,
         window: &Window,
-        theme: &Theme,
         handler: Option<Listener>,
+        cx: &gpui::App,
     ) -> gpui::AnyElement {
         let mut wrapper = div();
         if let Some(handler) = handler {
@@ -562,7 +565,7 @@ impl ComposerPill {
             });
         }
         wrapper
-            .child(crate::theme::focus_ring(child, focus, window, theme))
+            .child(crate::theme::focus_ring(child, focus, window, cx))
             .into_any_element()
     }
 
@@ -571,10 +574,11 @@ impl ComposerPill {
         presentation: &ComposerPillPresentation,
         dictate_shortcut: Option<String>,
         window: &Window,
-        theme: &Theme,
+        cx: &gpui::App,
     ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
-        let send_button = self.send_control(window, theme, presentation);
+        let send_button = self.send_control(window, presentation, cx);
         let mut actions = div()
             .flex()
             .items_center()
@@ -582,7 +586,7 @@ impl ComposerPill {
             .flex_shrink_0()
             .gap(px(spacing::ICON_GAP))
             .when_some(self.props.progress.clone(), |this, progress| {
-                this.child(progress_indicator(progress, theme))
+                this.child(progress_indicator(progress, cx))
             });
         if self.props.show_routine {
             let mut routine_controls = div()
@@ -598,7 +602,7 @@ impl ComposerPill {
                     self.handlers.routine.clone(),
                     &self.props.routine_focus,
                     window,
-                    theme,
+                    cx,
                 ));
             if self.props.show_schedule {
                 routine_controls = routine_controls.child(Self::routine_mode_button(
@@ -608,14 +612,14 @@ impl ComposerPill {
                     self.handlers.schedule.clone(),
                     &self.props.schedule_focus,
                     window,
-                    theme,
+                    cx,
                 ));
             }
             actions = actions.child(routine_controls);
         }
         actions
             .when_some(
-                self.voice_control_group(&id, dictate_shortcut, window, theme),
+                self.voice_control_group(&id, dictate_shortcut, window, cx),
                 gpui::ParentElement::child,
             )
             .child(send_button)
@@ -625,9 +629,9 @@ impl ComposerPill {
     fn toolbar(
         &self,
         window: &Window,
-        theme: &Theme,
         presentation: &ComposerPillPresentation,
         dictate_shortcut: Option<String>,
+        cx: &gpui::App,
     ) -> gpui::AnyElement {
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
         let focus_handles = &self.props.focus_handles;
@@ -650,7 +654,7 @@ impl ComposerPill {
                     project_handler,
                     project_focus,
                     window,
-                    theme,
+                    cx,
                 ))
             })
             .when_some(self.props.seat.clone(), |this, seat| {
@@ -661,13 +665,13 @@ impl ComposerPill {
                     seat_handler,
                     seat_focus,
                     window,
-                    theme,
+                    cx,
                 )))
             });
         if self.props.show_model_chip {
-            selectors = selectors.child(self.model_chip(window, theme));
+            selectors = selectors.child(self.model_chip(window, cx));
         }
-        let actions = self.action_controls(presentation, dictate_shortcut, window, theme);
+        let actions = self.action_controls(presentation, dictate_shortcut, window, cx);
 
         div()
             .w_full()
@@ -684,9 +688,10 @@ impl ComposerPill {
     fn send_control(
         &self,
         window: &Window,
-        theme: &Theme,
         presentation: &ComposerPillPresentation,
+        cx: &gpui::App,
     ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         let id = format!("{}.send", self.props.id_prefix);
         let send_fill = if presentation.send_disabled {
             theme.disabled_surface
@@ -720,7 +725,7 @@ impl ComposerPill {
             .child(if self.props.stop_active {
                 Icon::new(IconName::Square).into_any_element()
             } else if self.props.sending {
-                hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, theme, send_text, send_text)
+                hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, send_text, send_text, cx)
             } else {
                 Icon::new(IconName::ArrowUp).into_any_element()
             })
@@ -739,8 +744,8 @@ impl ComposerPill {
                 send_button,
                 &self.props.focus_handles.send,
                 window,
-                theme,
                 Some(handler),
+                cx,
             )
         } else {
             send_button
@@ -780,7 +785,7 @@ impl ComposerPill {
         id: &impl Fn(&str) -> String,
         shortcut: Option<String>,
         window: &Window,
-        theme: &Theme,
+        cx: &gpui::App,
     ) -> Option<gpui::AnyElement> {
         let handlers = VoiceControlHandlers {
             record: self.handlers.voice_record.clone(),
@@ -805,7 +810,7 @@ impl ComposerPill {
             focus_handles: Some(&self.props.focus_handles),
             action_focus: None,
             stop_focus: None,
-            theme,
+            cx,
             window: Some(window),
         })
     }
@@ -944,9 +949,10 @@ impl ComposerPill {
     fn error_view(
         error: Option<String>,
         retry: Option<Listener>,
-        theme: &Theme,
         id_prefix: &str,
+        cx: &gpui::App,
     ) -> Option<impl IntoElement> {
+        let theme = cx.hull_theme();
         let error = error?;
         let retry_id = format!("{id_prefix}.retry");
         Some(
@@ -977,7 +983,8 @@ impl ComposerPill {
         )
     }
 
-    fn model_status_message(&self, window: &Window, theme: &Theme) -> Option<gpui::AnyElement> {
+    fn model_status_message(&self, window: &Window, cx: &gpui::App) -> Option<gpui::AnyElement> {
+        let theme = cx.hull_theme();
         if self.props.reserve_model_status_line || self.props.model_status.is_some() {
             let warning = self.props.model_chip_state == ModelChipState::Unavailable
                 && !self.props.model_status_quiet;
@@ -1011,7 +1018,7 @@ impl ComposerPill {
             }
             if self.props.model_chip_state == ModelChipState::Unavailable
                 && !self.props.reserve_model_status_line
-                && let Some(sign_in) = self.provider_settings_control(window, theme, false)
+                && let Some(sign_in) = self.provider_settings_control(window, false, cx)
             {
                 row = row.child(sign_in);
             }
@@ -1020,7 +1027,8 @@ impl ComposerPill {
         None
     }
 
-    fn recording_status_dot(theme: &Theme, reduce_motion: bool) -> gpui::AnyElement {
+    fn recording_status_dot(reduce_motion: bool, cx: &gpui::App) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         let dot = div()
             .size(px(crate::theme::STATUS_DOT_SIZE))
             .rounded_full()
@@ -1040,7 +1048,8 @@ impl ComposerPill {
         }
     }
 
-    fn voice_status_messages(&self, theme: &Theme, reduce_motion: bool) -> Vec<gpui::AnyElement> {
+    fn voice_status_messages(&self, reduce_motion: bool, cx: &gpui::App) -> Vec<gpui::AnyElement> {
+        let theme = cx.hull_theme();
         let mut messages = Vec::new();
         if let Some(state) = crate::voice_controls::capture_fixture_state() {
             let mut row = div()
@@ -1052,8 +1061,8 @@ impl ComposerPill {
                 .gap(px(spacing::XS))
                 .role(gpui::Role::Status)
                 .child(crate::voice_controls::simulated_marker(
-                    theme,
                     &self.props.id_prefix,
+                    cx,
                 ));
             if let Some(label) = match state {
                 VoiceControlState::Recording => Some(format!(
@@ -1066,7 +1075,7 @@ impl ComposerPill {
                 _ => None,
             } {
                 if state == VoiceControlState::Recording && self.props.send_label == "Send work" {
-                    row = row.child(Self::recording_status_dot(theme, reduce_motion));
+                    row = row.child(Self::recording_status_dot(reduce_motion, cx));
                 }
                 row = row.child(
                     div()
@@ -1090,7 +1099,7 @@ impl ComposerPill {
                     .items_center()
                     .gap(px(spacing::XS))
                     .role(gpui::Role::Status)
-                    .child(Self::recording_status_dot(theme, reduce_motion))
+                    .child(Self::recording_status_dot(reduce_motion, cx))
                     .child(
                         div()
                             .min_w_0()
@@ -1103,9 +1112,9 @@ impl ComposerPill {
             } else {
                 messages.push(crate::voice_controls::status_line(
                     status,
-                    theme,
                     &self.props.id_prefix,
                     self.rendered_voice_state() != VoiceControlState::Recording,
+                    cx,
                 ));
             }
         }
@@ -1115,16 +1124,17 @@ impl ComposerPill {
     fn status_messages(
         &self,
         window: &Window,
-        theme: &Theme,
         reduce_motion: bool,
+        cx: &gpui::App,
     ) -> Vec<gpui::AnyElement> {
-        let mut messages = self.voice_status_messages(theme, reduce_motion);
+        let theme = cx.hull_theme();
+        let mut messages = self.voice_status_messages(reduce_motion, cx);
         let reserve_model_status = self.props.reserve_model_status_line
             && !(self.props.send_label == "Send work"
                 && self.rendered_voice_state().is_busy()
                 && self.props.model_status.is_none());
         if (reserve_model_status || self.props.model_status.is_some())
-            && let Some(model_status) = self.model_status_message(window, theme)
+            && let Some(model_status) = self.model_status_message(window, cx)
         {
             messages.push(model_status);
         }
@@ -1145,8 +1155,8 @@ impl ComposerPill {
                             .gap(px(spacing::SM))
                             .child(hull_spinner(
                                 crate::theme::HULL_SPINNER_INLINE_SIZE,
-                                theme,
                                 true,
+                                cx,
                             ))
                     })
                     .child(notice)
@@ -1158,10 +1168,11 @@ impl ComposerPill {
     pub(crate) fn recovery_notice_view(
         notice: ComposerRecoveryNotice,
         focus_handles: &[FocusHandle],
-        theme: &Theme,
         window: &Window,
         id_prefix: &str,
-    ) -> impl IntoElement {
+        cx: &gpui::App,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.hull_theme();
         let action = if !recovery_action_is_visible(&notice) {
             None
         } else if notice.busy {
@@ -1224,8 +1235,7 @@ impl ComposerPill {
                     })
                 });
             Some(
-                crate::theme::focus_ring(div().child(button), focus, window, theme)
-                    .into_any_element(),
+                crate::theme::focus_ring(div().child(button), focus, window, cx).into_any_element(),
             )
         } else {
             None
@@ -1253,22 +1263,23 @@ impl ComposerPill {
 
     fn recovery_notice_element(
         props: &ComposerPillProps,
-        theme: &Theme,
         window: &Window,
+        cx: &gpui::App,
     ) -> Option<gpui::AnyElement> {
         props.recovery_notice.clone().map(|notice| {
             Self::recovery_notice_view(
                 notice,
                 &props.focus_handles.recovery_actions,
-                theme,
                 window,
                 &props.id_prefix,
+                cx,
             )
             .into_any_element()
         })
     }
 
-    fn title_row(&self, window: &Window, theme: &Theme) -> Option<gpui::AnyElement> {
+    fn title_row(&self, window: &Window, cx: &gpui::App) -> Option<gpui::AnyElement> {
+        let theme = cx.hull_theme();
         let title = self.props.title.clone()?;
         let close_handler = self.handlers.close.clone();
         let close_id = format!("{}.close", self.props.id_prefix);
@@ -1292,8 +1303,8 @@ impl ComposerPill {
                 close.into_any_element(),
                 &self.props.focus_handles.close,
                 window,
-                theme,
                 close_handler,
+                cx,
             )
         } else {
             close.into_any_element()
@@ -1321,8 +1332,9 @@ impl ComposerPill {
         visible: bool,
         interactive: bool,
         window: &Window,
-        theme: &Theme,
+        cx: &gpui::App,
     ) -> Vec<gpui::AnyElement> {
+        let theme = cx.hull_theme();
         if !visible {
             return Vec::new();
         }
@@ -1364,8 +1376,8 @@ impl ComposerPill {
                         button.into_any_element(),
                         focus,
                         window,
-                        theme,
                         self.handlers.examples.get(index).cloned(),
+                        cx,
                     )
                 } else {
                     button.into_any_element()
@@ -1381,8 +1393,9 @@ impl ComposerPill {
         voice_busy: bool,
         rendered_voice_state: VoiceControlState,
         composer_focus_active: bool,
-        theme: &Theme,
+        cx: &gpui::App,
     ) -> gpui::Stateful<gpui::Div> {
+        let theme = cx.hull_theme();
         div()
             .id(format!("{}.surface", self.props.id_prefix))
             .w_full()
@@ -1466,7 +1479,7 @@ impl ComposerPill {
 
 impl RenderOnce for ComposerPill {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = self.props.theme;
+        let theme = cx.hull_theme();
         let editor = self.props.editor.read(cx);
         let ask = editor.value().to_string();
         let editor_focused = editor.focus_handle(cx).is_focused(window);
@@ -1503,7 +1516,7 @@ impl RenderOnce for ComposerPill {
         let dictate_shortcut = cx
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
-        let toolbar = self.toolbar(window, &theme, &presentation, dictate_shortcut);
+        let toolbar = self.toolbar(window, &presentation, dictate_shortcut, cx);
         let focus_order = self.focus_order(
             &presentation,
             &self.props.focus_handles.recovery_actions,
@@ -1511,17 +1524,17 @@ impl RenderOnce for ComposerPill {
             examples_interactive,
             cx,
         );
-        let status_messages = self.status_messages(window, &theme, cx.reduce_motion());
-        let recovery_notice = Self::recovery_notice_element(&self.props, &theme, window);
-        let title = self.title_row(window, &theme);
-        let examples = self.example_buttons(examples_visible, examples_interactive, window, &theme);
+        let status_messages = self.status_messages(window, cx.reduce_motion(), cx);
+        let recovery_notice = Self::recovery_notice_element(&self.props, window, cx);
+        let title = self.title_row(window, cx);
+        let examples = self.example_buttons(examples_visible, examples_interactive, window, cx);
         let mut pill = self.input_surface(
             editor_height,
             title,
             voice_busy,
             rendered_voice_state,
             composer_focus_active,
-            &theme,
+            cx,
         );
 
         if editor_focused {
@@ -1533,8 +1546,8 @@ impl RenderOnce for ComposerPill {
             Self::error_view(
                 self.props.error.clone(),
                 self.handlers.retry.clone(),
-                &theme,
                 &self.props.id_prefix,
+                cx,
             ),
             gpui::ParentElement::child,
         );

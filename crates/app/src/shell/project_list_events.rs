@@ -429,7 +429,7 @@ mod tests {
     fn external_project_creation_refreshes_visible_sidebar_without_changing_selection(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         let root = tempfile::tempdir().expect("test data directory");
         let executor = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -518,7 +518,7 @@ mod tests {
     fn external_project_rename_refreshes_paginated_sidebar_without_changing_selection(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         let root = tempfile::tempdir().expect("test data directory");
         let executor = tokio::runtime::Builder::new_current_thread()
             .enable_all()

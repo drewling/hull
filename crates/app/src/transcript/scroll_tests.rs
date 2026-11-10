@@ -308,7 +308,7 @@ fn successive_compactions_in_one_run_say_again_but_a_new_run_starts_over() {
 
 #[gpui::test]
 fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let directory = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat_id = SeatId::new();

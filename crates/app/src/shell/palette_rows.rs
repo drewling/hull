@@ -1,6 +1,11 @@
 use super::*;
+use crate::theme::ActiveHullTheme as _;
 
-pub(super) fn palette_search_header(palette: &PaletteState, theme: &Theme) -> impl IntoElement {
+pub(super) fn palette_search_header(
+    palette: &PaletteState,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let query = palette.query();
     div()
         .h(px(PALETTE_SEARCH_HEIGHT))
@@ -38,11 +43,12 @@ pub(super) fn palette_search_header(palette: &PaletteState, theme: &Theme) -> im
 
 pub(super) fn palette_results_rows(
     palette: &PaletteState,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     max_height: f32,
     scroll_handle: &ScrollHandle,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let no_matches = !palette.query().is_empty() && palette.results().is_empty();
     let mut rows = div()
         .flex()
@@ -58,7 +64,7 @@ pub(super) fn palette_results_rows(
         scroll_handle.scroll_to_item(child_index);
     }
     if no_matches {
-        rows = rows.child(palette_no_matches(palette.query(), theme));
+        rows = rows.child(palette_no_matches(palette.query(), cx));
     }
 
     let mut previous_group: Option<&str> = None;
@@ -82,19 +88,15 @@ pub(super) fn palette_results_rows(
             result,
             palette.selected_id() == Some(&result.id),
             palette.query(),
-            theme,
             shell,
+            cx,
         ));
         if palette.diagnostics_expanded()
             && palette.selected_id() == Some(&result.id)
             && matches!(&result.id, PaletteResultId::PromptCommandDiagnostics)
         {
             for (detail_index, diagnostic) in result.diagnostic_details.iter().enumerate() {
-                rows = rows.child(palette_diagnostic_detail_row(
-                    diagnostic,
-                    detail_index,
-                    theme,
-                ));
+                rows = rows.child(palette_diagnostic_detail_row(diagnostic, detail_index, cx));
             }
         }
         if palette.seat_overflow_count() > 0
@@ -104,7 +106,7 @@ pub(super) fn palette_results_rows(
                 .all(|next| !matches!(&next.id, PaletteResultId::Seat(_)))
             && let Some(message) = palette.seat_overflow_message()
         {
-            rows = rows.child(palette_seat_overflow_row(&message, theme));
+            rows = rows.child(palette_seat_overflow_row(&message, cx));
         }
     }
     rows
@@ -113,8 +115,9 @@ pub(super) fn palette_results_rows(
 fn palette_diagnostic_detail_row(
     diagnostic: &crate::palette::PaletteDiagnosticDetail,
     index: usize,
-    theme: &Theme,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     div()
         .id(("palette-diagnostic-detail", index))
         .flex()
@@ -140,7 +143,8 @@ fn palette_diagnostic_detail_row(
         )
 }
 
-fn palette_seat_overflow_row(message: &str, theme: &Theme) -> impl IntoElement {
+fn palette_seat_overflow_row(message: &str, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     div()
         .h(px(LIST_ROW_HEIGHT))
         .flex_shrink_0()
@@ -153,7 +157,8 @@ fn palette_seat_overflow_row(message: &str, theme: &Theme) -> impl IntoElement {
         .child(message.to_owned())
 }
 
-fn palette_no_matches(query: &str, theme: &Theme) -> impl IntoElement {
+fn palette_no_matches(query: &str, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let query_preview = crate::format::ellipsize(query, 32);
     div()
         .min_h(px(120.0))
@@ -179,15 +184,16 @@ fn palette_result_row(
     result: &crate::palette::PaletteResult,
     selected: bool,
     query: &str,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let hover_result_id = result.id.clone();
     let click_result_id = result.id.clone();
     let retry_row = matches!(&result.id, PaletteResultId::PromptCommandRetry);
     let hover_shell = (*shell).clone();
     let click_shell = (*shell).clone();
-    let mut row = crate::hull_row::HullRow::new(("palette-row", index), theme)
+    let mut row = crate::hull_row::HullRow::new(("palette-row", index))
         .selected(selected)
         .h(px(LIST_ROW_HEIGHT))
         .w_full()
@@ -231,7 +237,7 @@ fn palette_result_row(
         );
     }
 
-    if let Some(icon) = palette_result_icon(result, theme) {
+    if let Some(icon) = palette_result_icon(result, cx) {
         row = row.child(icon);
     }
 
@@ -241,7 +247,7 @@ fn palette_result_row(
             .flex_shrink_0()
             .overflow_hidden()
             .text_ellipsis()
-            .child(palette_result_label(result, query, theme)),
+            .child(palette_result_label(result, query, cx)),
     );
     row = row.child(
         div()
@@ -278,7 +284,8 @@ fn palette_result_row(
     row
 }
 
-fn palette_result_icon(result: &crate::palette::PaletteResult, theme: &Theme) -> Option<Icon> {
+fn palette_result_icon(result: &crate::palette::PaletteResult, cx: &gpui::App) -> Option<Icon> {
+    let theme = cx.hull_theme();
     (result.id == PaletteResultId::Command(PaletteCommandId::OpenProject)).then(|| {
         Icon::new(IconName::Folder)
             .size(px(ICON_SIZE))
@@ -303,8 +310,9 @@ fn palette_retry_button(shell: &gpui::WeakEntity<AppShell>) -> impl IntoElement 
 fn palette_result_label(
     result: &crate::palette::PaletteResult,
     query: &str,
-    theme: &Theme,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let available = matches!(&result.availability, Availability::Available);
     let visible_label = truncate_seat_name(&result.label, 30);
     let highlights = if available {
