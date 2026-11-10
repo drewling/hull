@@ -16,8 +16,8 @@ use hull_core::{
     WakeId,
 };
 use hull_providers::{
-    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WakeDispatchInput,

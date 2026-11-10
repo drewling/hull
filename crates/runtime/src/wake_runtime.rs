@@ -506,7 +506,6 @@ impl Runtime {
             messages,
             input.max_output_tokens,
             input.effort,
-            false,
             None,
             Some(wake_admission),
             ToolDispatchMode::Enabled,

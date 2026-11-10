@@ -693,7 +693,6 @@ impl Runtime {
                     messages,
                     max_output_tokens,
                     effort,
-                    false,
                     None,
                     None,
                     ToolDispatchMode::Enabled,
