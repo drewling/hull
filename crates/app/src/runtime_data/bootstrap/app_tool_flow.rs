@@ -6,15 +6,14 @@ use hull_core::{
     TaskId, TodoItem, TodoItemId, TodoStatus, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_runtime::{
-    Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
-    ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
-    Route, RouteCapabilities, RouteId, RuntimeTool, ToolExecutionContext, ToolFuture,
-};
-use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
     RuntimeCommand, ShutdownMode, ToolRegistration, host_config::host_tool_registrations,
 };
 use hull_runtime::{CreateWorkInput, Store};
+use hull_runtime::{
+    CredentialRef, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
+    ProviderRequest, ProviderStream, Route, RouteId, RuntimeTool, ToolExecutionContext, ToolFuture,
+};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -93,12 +92,6 @@ struct ParallelSeatProvider {
 }
 
 impl Provider for ParallelSeatProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -121,12 +114,6 @@ impl Provider for ParallelSeatProvider {
 }
 
 impl Provider for AppToolFlowProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -281,13 +268,6 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         "https://example.invalid",
         "fixture-model",
         Some(CredentialRef::from("fixture-credential")),
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([Capability::Streaming]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     );
     let items = vec![
         TodoItem {
@@ -527,13 +507,6 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
         "https://example.invalid",
         "fixture-model",
         Some(CredentialRef::from("fixture-credential")),
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([Capability::Streaming]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     );
     let store = Store::open(temp.path().join("store.sqlite")).unwrap();
     let runtime = Runtime::new_with_tools(

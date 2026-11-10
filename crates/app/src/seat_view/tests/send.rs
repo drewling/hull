@@ -359,10 +359,6 @@ impl Drop for ActiveStreamDrop {
 }
 
 impl Provider for BlockingSeatProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -389,10 +385,6 @@ fn seat_stop_test_route() -> Route {
         "https://example.invalid",
         "fixture-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([Capability::Streaming]),
-            available: CapabilityAvailability::from_iter([Capability::Streaming]),
-        },
     )
 }
 

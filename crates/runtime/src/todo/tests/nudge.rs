@@ -52,10 +52,6 @@ async fn run_plan_fixture(
         "https://example.invalid",
         "fixture-model",
         None,
-        RouteCapabilities {
-            required: BTreeSet::from([Capability::Streaming]).into(),
-            available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
-        },
     );
     let mut provider = todo_provider(
         vec![active_item.clone(), pending_item.clone()],

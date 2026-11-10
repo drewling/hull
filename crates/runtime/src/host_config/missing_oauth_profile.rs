@@ -1,8 +1,7 @@
 //! A route whose validated local metadata has no saved OAuth profile.
 
 use hull_providers::{
-    CapabilityAvailability, Provider, ProviderError, ProviderFuture, ProviderRequest,
-    ProviderStream, Route,
+    Provider, ProviderError, ProviderFuture, ProviderRequest, ProviderStream, Route,
 };
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -47,10 +46,6 @@ impl MissingOAuthProfile {
 }
 
 impl Provider for MissingOAuthProfile {
-    fn capabilities(&self, route: &Route) -> CapabilityAvailability {
-        self.adapter.capabilities(route)
-    }
-
     fn preflight_route(&self, route: &Route) -> Result<(), ProviderError> {
         Err(self.route_failure(route))
     }

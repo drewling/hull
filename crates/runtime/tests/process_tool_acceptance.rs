@@ -12,9 +12,8 @@ use hull_core::{
     TaskId, TokenUsage, ToolOutcome,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
-    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
-    RouteCapabilities, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use hull_runtime::{
     ProcessLimits, ProviderRegistration, Runtime, RuntimeCommand, RuntimeError, ToolRegistration,
@@ -94,12 +93,6 @@ impl ProviderGate {
 }
 
 impl Provider for ProcessProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -212,16 +205,6 @@ async fn harness(
         "https://example.invalid",
         "qa-process-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     );
     let runtime = Runtime::new_with_tools(
         store.clone(),

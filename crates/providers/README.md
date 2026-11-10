@@ -1,6 +1,6 @@
 # hull-providers
 
-Provider transport, credentials, normalized streaming, route and fallback types, pricing.
+Provider transport, credentials, normalized streaming, route types, pricing.
 
 - Entry: [src/lib.rs](src/lib.rs); the seam is [provider.rs](src/provider.rs), adapters in
   [adapters/](src/adapters).
