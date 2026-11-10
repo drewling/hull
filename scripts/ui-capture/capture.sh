@@ -55,6 +55,11 @@ if ! grep -Fxq 'Identifier=com.hull.desktop.app' <<<"$SIGNATURE_DETAILS" ||
 fi
 
 mkdir -p "$OUT"
+# The launchd job is a new process, so reading the scenario from the repo (under ~/Documents) would
+# raise a macOS "access files in your Documents folder" prompt. Hand it a copy in the out dir.
+[[ -f $SCEN ]] || SCEN="$(dirname "$0")/$SCEN"
+cp "$SCEN" "$OUT/scenario.scn"
+SCEN=$(cd "$OUT" && pwd)/scenario.scn
 APP_ENV_ARGS=("HULL_APPEARANCE=$THEME" "HULL_OFFSCREEN_SCENARIO=$SCEN" "HULL_OFFSCREEN_OUT=$OUT"
   "HULL_OFFSCREEN_SIZE=$SIZE" "HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1")
 if [[ $HAS_ENV_ARGS == 1 ]]; then
