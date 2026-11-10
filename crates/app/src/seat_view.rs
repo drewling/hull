@@ -52,7 +52,7 @@ fn composer_config(show_model_chip: bool) -> ComposerConfig {
         show_routine: false,
         show_schedule: false,
         retry_button: false,
-        show_model_chip: show_model_chip,
+        show_model_chip,
         provider_sign_in: false,
         reserve_model_status_line: false,
         focus_mode: ComposerFocusMode::Inline,
@@ -205,6 +205,41 @@ impl SeatView {
         }))
     }
 
+    fn on_editor_event(&mut self, event: &InputEvent, cx: &mut Context<Self>) {
+        match event {
+            InputEvent::Change => {
+                let raw_text = self.editor.read(cx).value().clone();
+                let restoring_draft = self.restoring_draft.take();
+                if restoring_draft.as_deref() == Some(raw_text.as_str()) {
+                    cx.notify();
+                    return;
+                }
+                self.composer_error = None;
+                self.composer_notice = None;
+                if let Some(dictation) = self.dictation(cx) {
+                    dictation.update(cx, |dictation, cx| dictation.editor_changed(cx));
+                }
+                if let Err(error) = crate::voice_preferences::save_seat_composer_draft(
+                    &self.draft_preferences_path,
+                    self.data.data_dir(),
+                    self.target.project,
+                    self.target.seat,
+                    &raw_text,
+                ) {
+                    tracing::warn!(%error, project = ?self.target.project, seat = %self.target.seat, "failed to save seat composer draft");
+                    self.composer_error = Some(DRAFT_SAVE_ERROR.to_owned());
+                }
+                cx.notify();
+            }
+            InputEvent::PressEnter {
+                secondary: false, ..
+            } => {
+                self.send_message(cx);
+            }
+            _ => {}
+        }
+    }
+
     fn new_with_draft_preferences_path(
         data: RuntimeHostData,
         target: SeatViewTarget,
@@ -247,38 +282,8 @@ impl SeatView {
             editor
         });
         let window_handle = window.window_handle();
-        let editor_for_events = editor.clone();
-        let editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
-            InputEvent::Change => {
-                let raw_text = editor_for_events.read(cx).value().clone();
-                let restoring_draft = view.restoring_draft.take();
-                if restoring_draft.as_deref() == Some(raw_text.as_str()) {
-                    cx.notify();
-                    return;
-                }
-                view.composer_error = None;
-                view.composer_notice = None;
-                if let Some(dictation) = view.dictation(cx) {
-                    dictation.update(cx, |dictation, cx| dictation.editor_changed(cx));
-                }
-                if let Err(error) = crate::voice_preferences::save_seat_composer_draft(
-                    &view.draft_preferences_path,
-                    view.data.data_dir(),
-                    view.target.project,
-                    view.target.seat,
-                    &raw_text,
-                ) {
-                    tracing::warn!(%error, project = ?view.target.project, seat = %view.target.seat, "failed to save seat composer draft");
-                    view.composer_error = Some(DRAFT_SAVE_ERROR.to_owned());
-                }
-                cx.notify();
-            }
-            InputEvent::PressEnter {
-                secondary: false, ..
-            } => {
-                view.send_message(cx);
-            }
-            _ => {}
+        let editor_subscription = cx.subscribe(&editor, |view, _, event, cx| {
+            view.on_editor_event(event, cx)
         });
         let composer_focus = editor.read(cx).focus_handle(cx);
         composer_focus.focus(window, cx);

@@ -111,14 +111,6 @@ pub(super) async fn activate_prepared(
     };
     runtime.inner.tool_activity.set_attempt(run, attempt);
     let tool_activity = runtime.inner.tool_activity.finish_guard(run);
-    let _ = runtime.inner.admitted.send(RunAdmitted {
-        project: scope.as_ref().map(Scope::project),
-        task,
-        run,
-        attempt,
-        owner,
-    });
-
     let active = register_active_run(
         runtime,
         run,
@@ -126,6 +118,13 @@ pub(super) async fn activate_prepared(
         reservation,
         scope.as_ref().map(Scope::project),
     )?;
+    let _ = runtime.inner.admitted.send(RunAdmitted {
+        project: scope.as_ref().map(Scope::project),
+        task,
+        run,
+        attempt,
+        owner,
+    });
 
     Ok(Box::new(GenerationActivation {
         _tool_activity: tool_activity,

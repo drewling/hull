@@ -1,6 +1,10 @@
 use super::*;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises admission, streaming, queueing and cancellation through one host facade."
+)]
 fn project_free_send_admits_streams_and_queues_before_completion() {
     use hull_runtime::{
         ConfiguredRouteSummary, HostProviderRouteSettings, ProviderId, ProviderRegistration, Route,

@@ -2,6 +2,7 @@
 mod activity;
 #[cfg(test)]
 mod copy_tests;
+mod find;
 mod history;
 mod presentation;
 #[cfg(test)]
@@ -81,6 +82,7 @@ pub(crate) struct TranscriptView {
     tool_activity: Option<hull_runtime::ToolActivitySnapshot>,
     tool_activity_task: Option<Task<()>>,
     tool_activity_generation: u64,
+    find: Option<find::FindState>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -476,6 +478,7 @@ impl TranscriptView {
             tool_activity: None,
             tool_activity_task: None,
             tool_activity_generation: 0,
+            find: None,
         };
         view.list.set_follow_mode(FollowMode::Tail);
         let weak = cx.entity().downgrade();
@@ -502,6 +505,7 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         if self.target == target {
+            self.find = None;
             self.data = data;
             self.seat_name = seat_name;
             return;

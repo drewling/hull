@@ -65,9 +65,11 @@ impl TranscriptView {
                 if std::mem::take(&mut this.history_reload_pending) {
                     this.load_history(cx);
                 }
+                this.rebuild_find(cx);
                 cx.notify();
             });
         }));
+        self.rebuild_find(cx);
         cx.notify();
     }
 
@@ -186,6 +188,7 @@ impl TranscriptView {
             self.list.splice(insertion..insertion, count);
         }
         self.recalculate_loaded_run_count();
+        self.rebuild_find(cx);
         cx.notify();
     }
 
@@ -289,6 +292,7 @@ impl TranscriptView {
         self.rows.retain(|row| row.run != run);
         self.rows.splice(start..start, replacement);
         self.list.splice(start..start + old_count, new_count);
+        self.rebuild_find(cx);
         cx.notify();
     }
 
@@ -442,9 +446,11 @@ impl TranscriptView {
                 {
                     this.load_history(cx);
                 }
+                this.rebuild_find(cx);
                 cx.notify();
             });
         }));
+        self.rebuild_find(cx);
         cx.notify();
     }
 
@@ -461,6 +467,7 @@ impl TranscriptView {
         } else if self.history_load_state == TranscriptHistoryLoadState::Loading {
             self.history_reload_pending = true;
         }
+        self.rebuild_find(cx);
         cx.notify();
     }
 
@@ -639,6 +646,7 @@ impl TranscriptView {
     pub(super) fn follow_latest(&mut self, cx: &mut Context<Self>) {
         self.list.scroll_to_end();
         self.list.set_follow_mode(FollowMode::Tail);
+        self.rebuild_find(cx);
         cx.notify();
     }
 

@@ -284,7 +284,37 @@ impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_composer(window, cx);
         div()
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+            .key_context("SeatChat")
+            .on_action(
+                cx.listener(|this, _: &crate::keymap::FindInChat, window, cx| {
+                    this.transcript
+                        .update(cx, |transcript, cx| transcript.open_find(window, cx));
+                }),
+            )
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if cx
+                    .try_global::<crate::keymap::KeymapState>()
+                    .is_some_and(|state| {
+                        crate::keymap::matches_state(
+                            event,
+                            crate::keymap::ActionId::FindInChat,
+                            state,
+                        )
+                    })
+                {
+                    window.dispatch_action(Box::new(crate::keymap::FindInChat), cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && event.keystroke.modifiers == gpui::Modifiers::default()
+                    && this
+                        .transcript
+                        .update(cx, |transcript, cx| transcript.close_find(window, cx))
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 if event.keystroke.key.eq_ignore_ascii_case("escape")
                     && !event.is_held
                     && event.keystroke.modifiers == gpui::Modifiers::default()

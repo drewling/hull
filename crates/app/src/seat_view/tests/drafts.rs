@@ -114,6 +114,25 @@ fn navigating_between_host_and_projects_restores_each_draft_after_recreation(
             assert_eq!(view.editor.read(cx).value(), "host draft");
         })
     });
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let run = RunId::new();
+            view.record_pending_sent_draft(host_target, run, "host draft".to_owned());
+            view.apply_run_transition(host_target, run, RunState::Completed, cx);
+        })
+    });
+    window.run_until_parked();
+    assert_eq!(
+        crate::voice_preferences::load_seat_composer_draft(
+            &preferences,
+            Some(directory.path()),
+            None,
+            hull_core::SeatId::HULL_LEAD,
+        )
+        .unwrap(),
+        None,
+        "successful completion clears the persisted submitted draft"
+    );
     drop(view);
     let (reopened, reopened_window) = test_cx.add_window_view(|window, cx| {
         SeatView::new_with_draft_preferences_path(

@@ -63,6 +63,52 @@ impl Runtime {
             .await
     }
 
+    /// Stops a queued or active seat message. Returns false while admission is still in flight
+    /// or the message has already finished. Subscribe to admission before calling to retry the
+    /// in-flight case without dropping its generation future.
+    ///
+    /// # Errors
+    /// Returns an error if cancellation cannot be persisted or queue bookkeeping fails.
+    pub async fn cancel_seat_message(&self, run: RunId) -> Result<bool, RuntimeError> {
+        let queued = {
+            let active = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            if active.contains_key(&run) {
+                None
+            } else {
+                let mut queues = self
+                    .inner
+                    .queued_seat_messages
+                    .lock()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                let queued = queues.values_mut().find_map(|queue| {
+                    let position = queue
+                        .messages
+                        .iter()
+                        .position(|message| message.input.execution.run == run)?;
+                    queue.messages.remove(position)
+                });
+                let Some(queued) = queued else {
+                    return Ok(false);
+                };
+                Some(queued)
+            }
+        };
+        if let Some(queued) = queued {
+            let _ = queued.started.send(Err(RuntimeError::RunNotActive));
+            let _ = queued.completion.send(Err(RuntimeError::RunNotActive));
+            return Ok(true);
+        }
+        match self.cancel(CommandId::new(), run).await {
+            Ok(_) => Ok(true),
+            Err(RuntimeError::RunNotActive) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     pub(super) async fn deliver_seat_message_inner(
         &self,
         mut input: DeliverSeatMessageInput,

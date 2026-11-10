@@ -1,0 +1,503 @@
+use std::{collections::HashMap, ops::Range};
+
+use gpui::{
+    Context, Entity, FocusHandle, Focusable, HighlightStyle, Subscription, Window, prelude::*,
+};
+use gpui_component::{
+    Disableable, IconName, Sizable,
+    button::{Button, ButtonVariants},
+    input::{Input, InputEvent, InputState},
+    text::{RangeHighlight, TextViewState},
+};
+
+use super::{TranscriptMessageKey, TranscriptRowKind, TranscriptView, presentation};
+use crate::theme::ActiveHullTheme as _;
+
+type SegmentKey = (TranscriptMessageKey, usize);
+
+pub(super) struct FindState {
+    input: Entity<InputState>,
+    _input_subscription: Subscription,
+    _text_subscriptions: Vec<Subscription>,
+    previous_focus: Option<FocusHandle>,
+    pub(super) results: FindResults,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct FindResults {
+    segments: HashMap<SegmentKey, FindSegment>,
+    matches: Vec<FindMatch>,
+    selected: usize,
+}
+
+#[derive(Clone)]
+struct FindSegment {
+    row: usize,
+    text: String,
+    code: Option<usize>,
+    rich: Option<Entity<TextViewState>>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct FindMatch {
+    row: usize,
+    segment: SegmentKey,
+    range: Range<usize>,
+}
+
+impl TranscriptView {
+    pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_none() {
+            let previous_focus = window.focused(cx);
+            let input =
+                cx.new(|cx| InputState::new(window, cx).placeholder("Find in loaded messages"));
+            let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
+                InputEvent::Change => this.refresh_find_matches(cx),
+                InputEvent::PressEnter { shift, .. } => this.move_find_match(*shift, cx),
+                _ => {}
+            });
+            self.find = Some(FindState {
+                input,
+                _input_subscription: subscription,
+                _text_subscriptions: Vec::new(),
+                previous_focus,
+                results: FindResults::default(),
+            });
+            self.rebuild_find(cx);
+        }
+        if let Some(find) = &self.find {
+            find.input.read(cx).focus_handle(cx).focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(find) = self.find.take() else {
+            return false;
+        };
+        if let Some(focus) = find.previous_focus {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    pub(super) fn rebuild_find(&mut self, cx: &mut Context<Self>) {
+        if self.find.is_none() {
+            return;
+        }
+        let mut segments = HashMap::new();
+        let mut subscriptions = Vec::new();
+        for (row_index, row) in self.rows.iter().enumerate() {
+            let message = row.message();
+            if !matches!(
+                message.role(),
+                hull_core::Role::User | hull_core::Role::Assistant
+            ) || message
+                .content()
+                .iter()
+                .any(|block| matches!(block, hull_core::ContentBlock::ToolCall(_)))
+            {
+                continue;
+            }
+            let Some((role, body)) = presentation::transcript_display_message(message) else {
+                continue;
+            };
+            let key = match &row.kind {
+                TranscriptRowKind::Prompt { task, index, .. } => TranscriptMessageKey::Prompt {
+                    run: row.run,
+                    task: *task,
+                    index: *index,
+                },
+                TranscriptRowKind::Block(block) => TranscriptMessageKey::Block {
+                    run: row.run,
+                    sequence: block.sequence,
+                },
+            };
+            let mut code_index = 0;
+            for (index, segment) in presentation::transcript_segments(&body)
+                .into_iter()
+                .enumerate()
+            {
+                let (text, markdown, code) = match segment {
+                    presentation::TranscriptSegment::Text(text) => {
+                        (text, role == "Assistant", None)
+                    }
+                    presentation::TranscriptSegment::Code(text) => {
+                        let index = code_index;
+                        code_index += 1;
+                        (text, false, Some(index))
+                    }
+                };
+                let rich = markdown.then(|| cx.new(|cx| TextViewState::markdown(&text, cx)));
+                if let Some(rich) = &rich {
+                    subscriptions
+                        .push(cx.observe(rich, |this, _, cx| this.refresh_find_matches(cx)));
+                }
+                segments.insert(
+                    (key, index),
+                    FindSegment {
+                        row: row_index,
+                        text,
+                        code,
+                        rich,
+                    },
+                );
+            }
+        }
+        if let Some(find) = &mut self.find {
+            find._text_subscriptions = subscriptions;
+            find.results.segments = segments;
+            find.results.matches.clear();
+        }
+        self.refresh_find_matches(cx);
+    }
+
+    fn refresh_find_matches(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else { return };
+        let query = find.input.read(cx).value();
+        let mut matches = Vec::new();
+        for (key, segment) in &find.results.segments {
+            let text = segment
+                .rich
+                .as_ref()
+                .map(|rich| rich.read(cx).rendered_text());
+            for range in find_ranges(
+                text.as_ref()
+                    .map_or(segment.text.as_str(), |text| text.as_str()),
+                &query,
+            ) {
+                matches.push(FindMatch {
+                    row: segment.row,
+                    segment: *key,
+                    range,
+                });
+            }
+        }
+        matches.sort_by_key(|item| (item.row, item.segment.1, item.range.start));
+        if matches == find.results.matches {
+            return;
+        }
+        find.results.matches = matches;
+        find.results.selected = 0;
+        self.apply_find_highlights(cx);
+        self.reveal_find_match(cx);
+        cx.notify();
+    }
+
+    fn move_find_match(&mut self, previous: bool, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else { return };
+        let count = find.results.matches.len();
+        if count == 0 {
+            return;
+        }
+        find.results.selected = if previous {
+            (find.results.selected + count - 1) % count
+        } else {
+            (find.results.selected + 1) % count
+        };
+        self.apply_find_highlights(cx);
+        self.reveal_find_match(cx);
+        cx.notify();
+    }
+
+    fn apply_find_highlights(&self, cx: &mut Context<Self>) {
+        let Some(find) = &self.find else { return };
+        for (key, segment) in &find.results.segments {
+            if let Some(rich) = &segment.rich {
+                let highlights = find
+                    .results
+                    .ranges(*key, cx)
+                    .into_iter()
+                    .map(|(range, style)| {
+                        RangeHighlight::new(range, style.background_color.unwrap_or_default())
+                    });
+                rich.update(cx, |state, cx| {
+                    if let Err(error) = state.set_range_highlights(highlights, cx) {
+                        tracing::warn!(?error, "Could not highlight transcript search matches");
+                    }
+                });
+            }
+        }
+    }
+
+    fn reveal_find_match(&self, cx: &mut Context<Self>) {
+        let Some(find) = &self.find else { return };
+        let Some(selected) = find.results.matches.get(find.results.selected) else {
+            return;
+        };
+        self.list.scroll_to_reveal_item(selected.row);
+        if let Some(rich) = find
+            .results
+            .segments
+            .get(&selected.segment)
+            .and_then(|segment| segment.rich.as_ref())
+        {
+            rich.update(cx, |state, cx| {
+                if let Err(error) = state.reveal_range(selected.range.clone(), cx) {
+                    tracing::warn!(?error, "Could not reveal transcript search match");
+                }
+            });
+        }
+    }
+
+    pub(super) fn render_find(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let Some(find) = &self.find else {
+            return gpui::div();
+        };
+        let count = find.results.matches.len();
+        let position = if count == 0 {
+            0
+        } else {
+            find.results.selected + 1
+        };
+        gpui::div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(cx.hull_theme().border)
+            .child(
+                Input::new(&find.input)
+                    .aria_label("Find in loaded messages")
+                    .w_full(),
+            )
+            .child(
+                gpui::div()
+                    .flex_shrink_0()
+                    .text_color(cx.hull_theme().text_muted)
+                    .child(format!("{position} of {count} · loaded messages")),
+            )
+            .child(
+                Button::new("transcript-find-previous")
+                    .icon(IconName::ChevronUp)
+                    .small()
+                    .ghost()
+                    .tooltip("Previous match (Shift-Enter)")
+                    .accessibility_label("Previous match")
+                    .disabled(count == 0)
+                    .on_click(cx.listener(|this, _, _, cx| this.move_find_match(true, cx))),
+            )
+            .child(
+                Button::new("transcript-find-next")
+                    .icon(IconName::ChevronDown)
+                    .small()
+                    .ghost()
+                    .tooltip("Next match (Enter)")
+                    .accessibility_label("Next match")
+                    .disabled(count == 0)
+                    .on_click(cx.listener(|this, _, _, cx| this.move_find_match(false, cx))),
+            )
+            .child(
+                Button::new("transcript-find-close")
+                    .icon(IconName::Close)
+                    .small()
+                    .ghost()
+                    .tooltip("Close Find (Esc)")
+                    .accessibility_label("Close Find")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_find(window, cx);
+                    })),
+            )
+    }
+}
+
+impl FindResults {
+    pub(super) fn rich(
+        &self,
+        key: TranscriptMessageKey,
+        segment: usize,
+    ) -> Option<&Entity<TextViewState>> {
+        self.segments
+            .get(&(key, segment))
+            .and_then(|segment| segment.rich.as_ref())
+    }
+
+    pub(super) fn code_ranges(
+        &self,
+        key: TranscriptMessageKey,
+        index: usize,
+        cx: &gpui::App,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        self.segments
+            .iter()
+            .find(|(segment_key, segment)| segment_key.0 == key && segment.code == Some(index))
+            .map_or_else(Vec::new, |(key, _)| self.ranges(*key, cx))
+    }
+
+    pub(super) fn ranges(
+        &self,
+        key: SegmentKey,
+        cx: &gpui::App,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        self.matches
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.segment == key)
+            .map(|(index, item)| {
+                (
+                    item.range.clone(),
+                    HighlightStyle {
+                        background_color: Some(
+                            cx.hull_theme()
+                                .chat_find_highlight(index == self.selected)
+                                .into(),
+                        ),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect()
+    }
+}
+
+fn find_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
+    let needle: Vec<_> = query.chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut matches = Vec::new();
+    let mut previous_end = 0;
+    'start: for (start, _) in text.char_indices() {
+        if start < previous_end {
+            continue;
+        }
+        let Some(tail) = text.get(start..) else {
+            continue;
+        };
+        let mut expected = needle.iter();
+        for (offset, character) in tail.char_indices() {
+            for folded in character.to_lowercase() {
+                if expected.next() != Some(&folded) {
+                    continue 'start;
+                }
+            }
+            if expected.len() == 0 {
+                previous_end = start + offset + character.len_utf8();
+                matches.push(start..previous_end);
+                continue 'start;
+            }
+        }
+    }
+    matches
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{TranscriptRow, TranscriptRowKind};
+    use super::*;
+    use crate::{runtime_data::RuntimeHost, seat_view::SeatViewTarget};
+    use hull_core::{ContentBlock, Message, MessageId, Role, RunId, SeatId};
+    use hull_runtime::TranscriptMessageBlock;
+
+    #[test]
+    fn case_insensitive_find_keeps_unicode_byte_boundaries() {
+        let text = "Écho éCHO café İ";
+        let ranges = find_ranges(text, "écho");
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(
+            ranges
+                .iter()
+                .map(|range| text.get(range.clone()).unwrap())
+                .collect::<Vec<_>>(),
+            vec!["Écho", "éCHO"]
+        );
+        assert_eq!(
+            find_ranges(text, "i\u{307}"),
+            vec![text.len() - 2..text.len()]
+        );
+        assert!(find_ranges(text, "").is_empty());
+        assert_eq!(find_ranges("aaaa", "aa"), vec![0..2, 2..4]);
+    }
+
+    #[gpui::test]
+    fn find_searches_rendered_markdown_and_code_and_wraps(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(crate::theme::init_test_app);
+        let directory = tempfile::tempdir().unwrap();
+        let host = RuntimeHost::start_at(directory.path().to_owned()).unwrap();
+        let data = host.data();
+        let target = SeatViewTarget {
+            project: None,
+            seat: SeatId::HULL_LEAD,
+        };
+        let run = RunId::new();
+        let (view, window) = test_cx.add_window_view(move |_, cx| {
+            let mut view = TranscriptView::new(data, target, "Hull".into(), cx);
+            view.request_generation += 1;
+            view.load_task = None;
+            view.error = None;
+            view.run = Some(run);
+            view.rows = vec![TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                    sequence: 1,
+                    message: Message::new(
+                        MessageId::new(),
+                        Role::Assistant,
+                        vec![ContentBlock::Text {
+                            text:
+                                "**Écho** [écho](https://example.com)\n```rust\nlet écho = 1;\n```"
+                                    .into(),
+                        }],
+                    ),
+                    committed_at: None,
+                }),
+            }];
+            view.list.reset(view.rows.len());
+            view
+        });
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.open_find(window, cx);
+                let input = view.find.as_ref().unwrap().input.clone();
+                input.update(cx, |input, cx| {
+                    input.set_value("éCHO", window, cx);
+                    cx.emit(InputEvent::Change);
+                });
+            })
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        });
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let input = view.find.as_ref().unwrap().input.clone();
+                assert_eq!(view.find.as_ref().unwrap().results.matches.len(), 3);
+                input.update(cx, |_, cx| {
+                    cx.emit(InputEvent::PressEnter {
+                        secondary: false,
+                        shift: true,
+                    })
+                });
+                let _ = window;
+            })
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                assert_eq!(view.find.as_ref().unwrap().results.selected, 2);
+                let input = view.find.as_ref().unwrap().input.clone();
+                input.update(cx, |input, cx| {
+                    input.set_value("https://example.com", window, cx);
+                    cx.emit(InputEvent::Change);
+                });
+            })
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(view.find.as_ref().unwrap().results.matches.is_empty());
+                assert!(view.close_find(window, cx));
+                assert!(view.find.is_none());
+            })
+        });
+    }
+}

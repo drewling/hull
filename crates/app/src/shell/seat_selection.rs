@@ -32,13 +32,13 @@ impl AppShell {
         self.seat_view_target = Some(target);
         let view = match self.seat_view.clone().filter(|_| same_target) {
             Some(view) => {
-                if view.read(cx).seat() != Some(&seat) {
-                    if let Err(error) = view.update(cx, |view, cx| {
+                if view.read(cx).seat() != Some(&seat)
+                    && let Err(error) = view.update(cx, |view, cx| {
                         view.set_target(host, target, Some((data, seat)), window, cx)
-                    }) {
-                        self.new_work_notice = Some(error.to_owned());
-                        return;
-                    }
+                    })
+                {
+                    self.new_work_notice = Some(error.to_owned());
+                    return;
                 }
                 view
             }

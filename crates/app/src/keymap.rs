@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 
 const MAX_KEYMAP_CHORD_CHARS: usize = 64;
 
-gpui::actions!(hull_keymap, [OpenSettings]);
+gpui::actions!(hull_keymap, [OpenSettings, FindInChat]);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum ActionId {
@@ -205,7 +205,7 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         label: "Find in chat",
         section: "Chat",
         chord: "secondary-f",
-        context: "Hull chat",
+        context: "In a chat",
     },
     ActionBinding {
         id: ActionId::NextProjectHomeRow,

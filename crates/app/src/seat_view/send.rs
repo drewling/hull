@@ -163,6 +163,7 @@ impl SeatView {
                 if can_clear {
                     editor.update(cx, |editor, editor_cx| {
                         editor.set_value(String::new(), window, editor_cx);
+                        editor_cx.emit(gpui_component::input::InputEvent::Change);
                     });
                 }
             });
