@@ -14,15 +14,6 @@ pub enum ViewAvailability<T> {
     Unknown,
 }
 
-/// Persisted lifecycle of a durable seat, independent of its current work state.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SeatLifecycleState {
-    Awake,
-    IdlePending,
-    Dormant,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttentionReason {
@@ -89,63 +80,9 @@ pub struct SeatUsage {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum DeliveryGuardState {
-    Open,
-    Protected,
-    Pending,
-    Blocked,
-    Unknown,
-    Unsupported,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum ExecutionState {
+    Running,
     Idle,
-    Active,
-    Stopping,
-    Unknown,
-    Unsupported,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum QuiescenceState {
-    Quiescent,
-    Pending,
-    Blocked,
-    Unknown,
-    Unsupported,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SeatControlReason {
-    DeliveryInFlight,
-    ExecutionInFlight,
-    UncancellableOperation,
-    StoreUnavailable,
-    UnsupportedOperation,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SeatControlOutcome {
-    Pending,
-    Blocked,
-    Acquired,
-    Released,
-}
-
-/// Observed control state. Effectiveness and execution/quiescence are Runtime observations, not
-/// authority grants.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SeatDeliveryControl {
-    pub effective_guard: DeliveryGuardState,
-    pub execution: ExecutionState,
-    pub quiescence: QuiescenceState,
-    pub control_revision: ViewAvailability<u64>,
-    pub reason: Option<SeatControlReason>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -154,14 +91,13 @@ pub struct SeatView {
     pub seat: SeatId,
     pub pod: ViewAvailability<Option<PodId>>,
     pub display_name: String,
-    pub lifecycle: ViewAvailability<SeatLifecycleState>,
+    pub execution: ExecutionState,
     pub attention: SeatAttention,
     pub current_task: ViewAvailability<Option<SeatTaskSummary>>,
     pub current_run: ViewAvailability<Option<RunId>>,
     pub route_label: ViewAvailability<Option<String>>,
     pub last_activity: LastActivity,
     pub usage: ViewAvailability<SeatUsage>,
-    pub delivery: SeatDeliveryControl,
 }
 
 /// Complete project seat projection and the durable event cursor from one coherent snapshot.

@@ -1,9 +1,8 @@
 //! One-shot CLI pipe execution, foreground lifecycle, and output formatting.
 
 use super::{
-    CliError, CommandId, ContentHash, Path, ProjectId, ProjectRelativePath, ROSTER_LIMIT, RunId,
-    Runtime, STARTUP_LIMIT, SeatId, ShutdownMode, SourceRevision, Timestamp, json_error, parse_id,
-    send, transcript,
+    CliError, CommandId, Path, ProjectId, ROSTER_LIMIT, RunId, Runtime, STARTUP_LIMIT, SeatId,
+    ShutdownMode, json_error, parse_id, send, transcript,
 };
 use serde_json::{Value, json};
 use std::{
@@ -285,8 +284,6 @@ pub(super) async fn process_foreground_tick(
     runtime: &Runtime,
     project: ProjectId,
     host_routes: &hull_runtime::HostProviderRoutes,
-    source_revision: &SourceRevision,
-    idle_policy: hull_runtime::lifecycle::IdlePolicy,
     wake_retry_after: &mut HashMap<hull_core::WakeId, tokio::time::Instant>,
 ) -> Result<bool, CliError> {
     let now = runtime.scheduler_now()?;
@@ -303,13 +300,6 @@ pub(super) async fn process_foreground_tick(
         if after.is_none() {
             break;
         }
-    }
-    if idle_policy.enabled {
-        let seats = runtime
-            .seat_lifecycle_records(project, STARTUP_LIMIT)
-            .await?;
-        reconcile_foreground_idle_seats(runtime, project, source_revision, now, idle_policy, seats)
-            .await;
     }
     Ok(had_foreground_activity)
 }
@@ -366,30 +356,6 @@ async fn dispatch_due_foreground_wakes(
     Ok(())
 }
 
-async fn reconcile_foreground_idle_seats(
-    runtime: &Runtime,
-    project: ProjectId,
-    source_revision: &SourceRevision,
-    now: Timestamp,
-    idle_policy: hull_runtime::lifecycle::IdlePolicy,
-    seats: Vec<hull_runtime::SeatLifecycleRecord>,
-) {
-    for seat in seats {
-        let _decision = runtime
-            .reconcile_seat_idle(
-                CommandId::new(),
-                project,
-                seat.seat,
-                source_revision.clone(),
-                now,
-                Some(seat.last_activity_utc),
-                idle_policy,
-                STARTUP_LIMIT,
-            )
-            .await;
-    }
-}
-
 /// Runs the Runtime headlessly and shuts down on interrupt or after the configured idle timeout.
 /// A zero idle timeout leaves idle shutdown disabled.
 ///
@@ -404,17 +370,6 @@ pub async fn run_foreground(
     let host_routes = super::load_host_routes(data_dir).await?;
     runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
     runtime.start_routine_scheduler()?;
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new("hull-cli/lifecycle")
-            .map_err(|error| CliError(error.to_string()))?,
-        ContentHash::sha256(b"hull-cli-lifecycle-v1"),
-    );
-    let idle_policy = hull_runtime::lifecycle::IdlePolicy {
-        enabled: idle_after_seconds.is_some_and(|seconds| seconds > 0),
-        idle_after: chrono::Duration::seconds(
-            i64::try_from(idle_after_seconds.unwrap_or_default()).unwrap_or(i64::MAX),
-        ),
-    };
     let mut wake_retry_after = HashMap::new();
     let idle_timeout = idle_after_seconds
         .filter(|seconds| *seconds > 0)
@@ -435,16 +390,7 @@ pub async fn run_foreground(
             Ok(false) => break Ok(()),
             Err(error) => break Err(error),
         }
-        match process_foreground_tick(
-            runtime,
-            project,
-            &host_routes,
-            &source_revision,
-            idle_policy,
-            &mut wake_retry_after,
-        )
-        .await
-        {
+        match process_foreground_tick(runtime, project, &host_routes, &mut wake_retry_after).await {
             Ok(true) => idle_since = tokio::time::Instant::now(),
             Ok(false) => {}
             Err(error) => break Err(error),

@@ -1,11 +1,8 @@
-mod idle;
 mod loaders;
-
-pub use idle::SeatIdleSnapshot;
 
 use self::loaders::{
     load_attempts, load_effects, load_obligations, load_recovery_attempts, load_recovery_runs,
-    load_runs, load_seats, load_unsettled_effect_runs,
+    load_runs, load_unsettled_effect_runs,
 };
 use super::{
     AttemptId, AttemptRecord, GenerationRetrySnapshot, ProjectId, RunContext, RunId, RunRecord,
@@ -190,13 +187,6 @@ impl Store {
             let obligations =
                 load_obligations(&transaction, &project_text, query_limit, max_records)?;
             let wakes = load_pending_wakes(&transaction, project, None, max_records)?;
-            let seats = load_seats(
-                &transaction,
-                project,
-                &project_text,
-                query_limit,
-                max_records,
-            )?;
             enforce_combined_limit(
                 max_records,
                 [
@@ -205,7 +195,6 @@ impl Store {
                     effects.len(),
                     obligations.len(),
                     wakes.len(),
-                    seats.len(),
                 ],
             )?;
             transaction.commit()?;
@@ -217,7 +206,6 @@ impl Store {
                 unsettled_effects: effects,
                 obligations,
                 wakes,
-                seats,
             })
         })
     }
@@ -382,10 +370,6 @@ fn ensure_project_exists(
     } else {
         Err(StoreError::ProjectNotFound)
     }
-}
-
-fn parse_unsigned(value: i64) -> Result<u64, StoreError> {
-    u64::try_from(value).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 fn check_projection_limit(count: usize, limit: usize) -> Result<(), StoreError> {

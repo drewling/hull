@@ -763,7 +763,6 @@ impl AppShell {
         let composer = cx.new(|cx| NewWorkComposer::new(data, shell, window, cx));
         self.new_work_subscription = Some(cx.observe(&composer, |shell, composer, cx| {
             let started = composer.update(cx, |composer, _| composer.take_started_work());
-            let queued_work = composer.update(cx, |composer, _| composer.take_queued_work());
             let queued_routine = composer.update(cx, |composer, _| composer.take_queued_routine());
             let routine_notice = composer.update(cx, |composer, _| composer.take_routine_notice());
             if let Some(notice) = routine_notice {
@@ -820,15 +819,6 @@ impl AppShell {
                 })
                 .detach();
                 cx.notify();
-            } else if let Some(queued) = queued_work {
-                shell.new_work_notice =
-                    Some(format!("Work queued for a seat in {}", queued.project_name));
-                shell.navigate_to_queued_seat(
-                    queued.project,
-                    queued.project_name,
-                    queued.owner,
-                    cx,
-                );
             } else if let Some(queued) = queued_routine {
                 shell.new_work_notice = Some(format!(
                     "Routine request queued for the lead in {}",

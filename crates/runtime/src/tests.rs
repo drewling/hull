@@ -34,8 +34,6 @@ mod project_file_tools;
 mod provider_impls;
 #[path = "tests/routine_cancellation.rs"]
 mod routine_cancellation;
-#[path = "tests/seat_control_lifecycle.rs"]
-mod seat_control_lifecycle;
 #[path = "tests/tool_effects.rs"]
 mod tool_effects;
 #[path = "tests/work_outcome.rs"]

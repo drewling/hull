@@ -151,7 +151,7 @@ impl Runtime {
         Ok(SeatMessageDelivery::Submitted { run })
     }
 
-    pub(super) async fn drain_queued_seat_messages(&self, key: crate::SeatControlKey) {
+    pub(super) async fn drain_queued_seat_messages(&self, key: crate::SeatKey) {
         loop {
             let changed = match self.inner.queued_seat_messages.lock() {
                 Ok(queues) => queues.get(&key).map(|queue| queue.changed.clone()),

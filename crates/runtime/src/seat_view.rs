@@ -1,12 +1,8 @@
 use hull_core::{
-    Actor, CommandId, ContentBlock, ControlHolderId, DeliveryGuardState, EventCursor,
-    ExecutionState, Message, ProjectId, QuiescenceState, Role, RunId, SeatControlOutcome, SeatId,
-    SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor, TranscriptPage, ViewAvailability,
+    CommandId, ContentBlock, EventCursor, Message, ProjectId, Role, RunId, SeatId,
+    SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor, TranscriptPage,
 };
-use hull_store::{
-    AcquireSeatControlInput, EnsureNativeSeatInput as StoreEnsureNativeSeatInput,
-    ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
-};
+use hull_store::EnsureNativeSeatInput as StoreEnsureNativeSeatInput;
 use std::collections::HashSet;
 
 use crate::{Runtime, RuntimeError};
@@ -176,163 +172,6 @@ impl Runtime {
         })
         .await
     }
-
-    /// Commits the durable paused guard and a pending takeover request. This does not acquire
-    /// human control; callers must explicitly call `acquire_seat_control` after drain.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot start or Store rejects the seat or control
-    /// revision.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn request_seat_control(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        seat: SeatId,
-        expected_control_revision: u64,
-        actor: Actor,
-        holder: ControlHolderId,
-    ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let input = RequestSeatControlInput {
-            project,
-            seat,
-            expected_control_revision,
-            actor,
-            holder,
-        };
-        self.store_call(move |store| store.request_seat_control(command_id, input))
-            .await?;
-        self.observe_control(
-            project,
-            seat,
-            expected_control_revision + 1,
-            DeliveryGuardState::Protected,
-            ExecutionState::Unknown,
-            QuiescenceState::Pending,
-            None,
-        )?;
-        Ok(())
-    }
-
-    /// Performs the explicit takeover acknowledgement. Store rechecks durable quiescence in the
-    /// same immediate transaction that records Acquired.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot start, the local runtime has not drained, or Store
-    /// rejects the request, control revision, or durable quiescence.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn acquire_seat_control(
-        &self,
-        command_id: CommandId,
-        request: CommandId,
-        project: ProjectId,
-        seat: SeatId,
-        expected_control_revision: u64,
-        actor: Actor,
-        holder: ControlHolderId,
-    ) -> Result<SeatControlStatus, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let runtime_quiescent = !self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| hull_store::StoreError::Poisoned)?
-            .values()
-            .any(|run| run.project == project);
-        if runtime_quiescent {
-            self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
-                .await?;
-        }
-        // Requesting control commits the paused Store guard first, so no new Generate can enter.
-        // Keep acquisition blocked while any locally admitted generation still owns its
-        // finalizer. Store independently checks durable runs, attempts and unsettled effects in
-        // the same acquisition transaction.
-        let input = AcquireSeatControlInput {
-            project,
-            seat,
-            request,
-            expected_control_revision,
-            actor,
-            holder,
-            runtime_quiescent,
-        };
-        let status = self
-            .acquire_seat_control_in_store(command_id, input)
-            .await?;
-        if status.outcome == SeatControlOutcome::Acquired {
-            self.observe_control(
-                project,
-                seat,
-                status.control_revision,
-                DeliveryGuardState::Protected,
-                ExecutionState::Idle,
-                QuiescenceState::Quiescent,
-                None,
-            )?;
-        } else {
-            self.observe_control(
-                project,
-                seat,
-                status.control_revision,
-                DeliveryGuardState::Protected,
-                ExecutionState::Unknown,
-                QuiescenceState::Blocked,
-                status.reason,
-            )?;
-        }
-        Ok(status)
-    }
-
-    async fn acquire_seat_control_in_store(
-        &self,
-        command_id: CommandId,
-        input: AcquireSeatControlInput,
-    ) -> Result<SeatControlStatus, RuntimeError> {
-        self.store_call(move |store| store.acquire_seat_control(command_id, input))
-            .await
-    }
-
-    /// Explicitly hands control back. The durable guard is released before this returns, so any
-    /// later automatic admission is serialized after the acknowledged handback. The request,
-    /// holder and revision identify the acquired session; Store verifies the original actor.
-    ///
-    /// # Errors
-    /// Returns an error if Store rejects the request, actor, holder or control revision.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn handback_seat_control(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        seat: SeatId,
-        request: CommandId,
-        expected_control_revision: u64,
-        holder: ControlHolderId,
-        actor: Actor,
-    ) -> Result<SeatControlStatus, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let input = ReleaseSeatControlInput {
-            project,
-            seat,
-            request,
-            expected_control_revision,
-            actor,
-            holder,
-        };
-        let status = self
-            .store_call(move |store| store.release_seat_control(command_id, input))
-            .await?;
-        self.observe_control(
-            project,
-            seat,
-            status.control_revision,
-            DeliveryGuardState::Open,
-            ExecutionState::Unknown,
-            QuiescenceState::Unknown,
-            None,
-        )?;
-        Ok(status)
-    }
 }
 
 impl Runtime {
@@ -467,8 +306,7 @@ impl Runtime {
 
     /// Reads the complete durable project seat view without waking seats.
     ///
-    /// Runtime-only control axes remain unknown unless Runtime can observe them directly. The
-    /// snapshot and its event cursor come from the same `SQLite` read transaction.
+    /// The snapshot and its event cursor come from the same `SQLite` read transaction.
     ///
     /// # Errors
     /// Returns a Store error when the project is unavailable or its complete roster exceeds the
@@ -479,78 +317,8 @@ impl Runtime {
         limit: usize,
     ) -> Result<SeatViewSnapshot, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let mut snapshot = self
-            .store_call(move |store| store.seat_view_snapshot(project, limit))
-            .await?;
-        let observations = self
-            .inner
-            .seat_control_observations
-            .lock()
-            .map_err(|_| hull_store::StoreError::Poisoned)?;
-        let active = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| hull_store::StoreError::Poisoned)?;
-        for seat in &mut snapshot.seats {
-            let current_revision = match seat.delivery.control_revision {
-                ViewAvailability::Available(revision) => Some(revision),
-                _ => None,
-            };
-            let observed = observations
-                .get(&(project, seat.seat))
-                .filter(|value| Some(value.0) == current_revision);
-            seat.delivery.effective_guard =
-                observed.map_or(DeliveryGuardState::Unknown, |value| value.1);
-            let locally_active = active
-                .values()
-                .any(|run| run.project == project && run.owner == seat.seat);
-            if locally_active {
-                seat.delivery.execution = ExecutionState::Active;
-                seat.delivery.quiescence = QuiescenceState::Pending;
-            } else if matches!(seat.current_run, ViewAvailability::Available(Some(_))) {
-                // A durable running row may outlive its worker or belong to another Runtime.
-                // Keep its existence in `current_run`, but do not present it as local execution.
-                seat.delivery.execution = ExecutionState::Unknown;
-                seat.delivery.quiescence =
-                    observed.map_or(QuiescenceState::Unknown, |value| value.3);
-                seat.delivery.reason = observed.and_then(|value| value.4);
-            } else {
-                seat.delivery.execution = observed.map_or(ExecutionState::Unknown, |value| {
-                    if value.2 == ExecutionState::Active {
-                        ExecutionState::Unknown
-                    } else {
-                        value.2
-                    }
-                });
-                seat.delivery.quiescence =
-                    observed.map_or(QuiescenceState::Unknown, |value| value.3);
-                seat.delivery.reason = observed.and_then(|value| value.4);
-            }
-        }
-        Ok(snapshot)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn observe_control(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        revision: u64,
-        guard: DeliveryGuardState,
-        execution: ExecutionState,
-        quiescence: QuiescenceState,
-        reason: Option<hull_core::SeatControlReason>,
-    ) -> Result<(), RuntimeError> {
-        self.inner
-            .seat_control_observations
-            .lock()
-            .map_err(|_| hull_store::StoreError::Poisoned)?
-            .insert(
-                (project, seat),
-                (revision, guard, execution, quiescence, reason),
-            );
-        Ok(())
+        self.store_call(move |store| store.seat_view_snapshot(project, limit))
+            .await
     }
 }
 

@@ -11,7 +11,7 @@ use std::{
 use hull_core::{
     AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, MissedRunPolicy,
     ProjectId, ProjectRelativePath, QueueItemId, Recurrence, RunContext, RunId, RunState, Scope,
-    SeatId, SeatLifecycleState, SourceRevision, TaskId, Timestamp, WakeId,
+    SeatId, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_runtime::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -52,7 +52,6 @@ struct ForegroundFixture {
     project: ProjectId,
     seat: SeatId,
     host_routes: HostProviderRoutes,
-    source_revision: SourceRevision,
     calls: Arc<AtomicUsize>,
 }
 
@@ -136,7 +135,6 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
         project,
         seat,
         host_routes,
-        source_revision,
         calls,
     }
 }
@@ -192,54 +190,10 @@ async fn create_due_routine(
         .expect("routine occurrence creates a wake")
 }
 
-async fn seed_lifecycle(
-    fixture: &ForegroundFixture,
-    idle_after: chrono::Duration,
-) -> hull_runtime::lifecycle::IdleDecision {
-    let now = fixture.runtime.scheduler_now().expect("read Runtime time");
-    fixture
-        .runtime
-        .reconcile_seat_idle(
-            CommandId::new(),
-            fixture.project,
-            fixture.seat,
-            fixture.source_revision.clone(),
-            now,
-            Some(now),
-            hull_runtime::lifecycle::IdlePolicy {
-                enabled: true,
-                idle_after,
-            },
-            16,
-        )
-        .await
-        .expect("seed lifecycle state")
-}
-
 #[tokio::test]
-async fn routine_wakes_dormant_seat() {
+async fn routine_wakes_idle_seat() {
     let directory = tempfile::tempdir().expect("temporary foreground data directory");
     let fixture = foreground_fixture(directory.path()).await;
-    assert_eq!(
-        seed_lifecycle(&fixture, chrono::Duration::zero()).await,
-        hull_runtime::lifecycle::IdleDecision::Dormant
-    );
-
-    let before = fixture
-        .runtime
-        .seat_view_snapshot(fixture.project, 16)
-        .await
-        .expect("read dormant seat");
-    assert_eq!(
-        before
-            .seats
-            .iter()
-            .find(|seat| seat.seat == fixture.seat)
-            .expect("routine target is present")
-            .lifecycle,
-        hull_core::ViewAvailability::Available(SeatLifecycleState::Dormant)
-    );
-
     let now = fixture.runtime.scheduler_now().expect("read Runtime time");
     let scheduled_at = Timestamp::from_utc(now.as_utc() - chrono::Duration::seconds(1));
     create_due_routine(
@@ -256,34 +210,12 @@ async fn routine_wakes_dormant_seat() {
         &fixture.runtime,
         fixture.project,
         &fixture.host_routes,
-        &fixture.source_revision,
-        hull_runtime::lifecycle::IdlePolicy {
-            enabled: true,
-            idle_after: chrono::Duration::minutes(5),
-        },
         &mut retry_after,
     )
     .await
     .expect("dispatch routine wake through foreground tick");
 
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
-    let after = fixture
-        .runtime
-        .seat_view_snapshot(fixture.project, 16)
-        .await
-        .expect("read awakened seat");
-    let lifecycle = &after
-        .seats
-        .iter()
-        .find(|seat| seat.seat == fixture.seat)
-        .expect("routine target remains present")
-        .lifecycle;
-    assert!(matches!(
-        lifecycle,
-        hull_core::ViewAvailability::Available(
-            SeatLifecycleState::Awake | SeatLifecycleState::IdlePending,
-        )
-    ));
     assert_eq!(
         fixture
             .runtime
@@ -304,14 +236,9 @@ async fn routine_wakes_dormant_seat() {
 }
 
 #[tokio::test]
-async fn foreground_tick_dispatches_routine_that_becomes_due_after_idle_check() {
+async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick() {
     let directory = tempfile::tempdir().expect("temporary foreground data directory");
     let fixture = foreground_fixture(directory.path()).await;
-    seed_lifecycle(&fixture, chrono::Duration::minutes(5)).await;
-    let idle_policy = hull_runtime::lifecycle::IdlePolicy {
-        enabled: true,
-        idle_after: chrono::Duration::minutes(5),
-    };
     let mut retry_after = HashMap::new();
 
     assert!(
@@ -319,8 +246,6 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_idle_check() 
             &fixture.runtime,
             fixture.project,
             &fixture.host_routes,
-            &fixture.source_revision,
-            idle_policy,
             &mut retry_after,
         )
         .await
@@ -349,8 +274,6 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_idle_check() 
             &fixture.runtime,
             fixture.project,
             &fixture.host_routes,
-            &fixture.source_revision,
-            idle_policy,
             &mut retry_after,
         )
         .await

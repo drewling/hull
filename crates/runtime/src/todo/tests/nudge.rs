@@ -279,47 +279,6 @@ async fn open_todo_nudge_includes_the_saved_blocker_reason() {
 }
 
 #[tokio::test]
-async fn pending_seat_control_prevents_an_open_todo_nudge_dispatch() {
-    let (_root, runtime, project, seat, task, provider, _active_item, _pending_item) =
-        run_unfinished_plan_fixture().await;
-    let calls_before_hold = provider.calls.load(Ordering::SeqCst);
-    let messages_before_hold = provider.observed_messages.lock().unwrap().clone();
-    runtime
-        .request_seat_control(
-            CommandId::new(),
-            project,
-            seat,
-            0,
-            hull_core::Actor::User,
-            hull_core::ControlHolderId::new(),
-        )
-        .await
-        .unwrap();
-
-    let result = generate_todo_run(
-        &runtime,
-        RouteId::from("todo-test-route"),
-        project,
-        seat,
-        task,
-        RunId::new(),
-    )
-    .await;
-    assert!(matches!(
-        result,
-        Err(RuntimeError::Store(StoreError::ControlBlocked))
-    ));
-    assert_eq!(provider.calls.load(Ordering::SeqCst), calls_before_hold);
-    assert_eq!(
-        *provider.observed_messages.lock().unwrap(),
-        messages_before_hold,
-        "pending seat control must prevent a follow-up request carrying the todo nudge"
-    );
-
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
     let (_root, runtime, project, seat, _task, provider, active_item, pending_item) =
         run_plan_fixture(true, None).await;

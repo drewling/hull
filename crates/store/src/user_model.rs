@@ -598,7 +598,7 @@ fn validate_revision_evidence(
             };
             let source: ModelSource = serde_json::from_str(&source_json)?;
             if source.status() != SourceStatus::Active || !source.permissions().use_for_model() {
-                return Err(super::StoreError::ControlBlocked);
+                return Err(super::StoreError::UserModelNotAuthorized);
             }
         }
     }

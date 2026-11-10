@@ -25,7 +25,7 @@ use hull_providers::{
 };
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WakeDispatchInput,
-    WakeDispatchOutcome, WorkExecutionInputV1, lifecycle::IdlePolicy,
+    WakeDispatchOutcome, WorkExecutionInputV1,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
@@ -74,26 +74,6 @@ async fn work_commands_report_queued_creation_and_status_from_binary() {
             name: "CLI acceptance seat".into(),
             role: "implementer".into(),
         })
-        .await
-        .unwrap();
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    runtime
-        .reconcile_seat_idle(
-            CommandId::new(),
-            project,
-            seat,
-            SourceRevision::new(
-                ProjectRelativePath::new("seats/acceptance.toml").unwrap(),
-                ContentHash::sha256(b"CLI acceptance seat configuration"),
-            ),
-            now,
-            Some(now),
-            IdlePolicy {
-                enabled: true,
-                idle_after: chrono::Duration::minutes(5),
-            },
-            100,
-        )
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -331,26 +311,6 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
             name: "Acceptance builder".into(),
             role: "implementer".into(),
         })
-        .await
-        .unwrap();
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    runtime
-        .reconcile_seat_idle(
-            CommandId::new(),
-            project,
-            seat,
-            SourceRevision::new(
-                ProjectRelativePath::new("seats/acceptance.toml").unwrap(),
-                ContentHash::sha256(b"acceptance seat configuration"),
-            ),
-            now,
-            Some(now),
-            IdlePolicy {
-                enabled: true,
-                idle_after: chrono::Duration::minutes(5),
-            },
-            100,
-        )
         .await
         .unwrap();
 
