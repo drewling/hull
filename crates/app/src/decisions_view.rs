@@ -109,6 +109,7 @@ pub(crate) struct DecisionsView {
     inbox_voice: voice::InboxVoice,
     _editor_key_interceptor: Subscription,
     history: Vec<String>,
+    history_error: Option<String>,
     history_for: Option<DecisionId>,
     history_task: Option<Task<()>>,
     notices: Notices,
@@ -338,6 +339,7 @@ impl DecisionsView {
             inbox_voice: voice::InboxVoice::default(),
             _editor_key_interceptor: editor_key_interceptor,
             history: Vec::new(),
+            history_error: None,
             history_for: None,
             history_task: None,
             notices: Notices::default(),
@@ -594,7 +596,10 @@ impl DecisionsView {
     }
 
     fn can_retry_selected(&self) -> bool {
-        self.state.can_retry_answer() || self.state.error.is_some() || self.notices.error.is_some()
+        self.state.can_retry_answer()
+            || self.state.error.is_some()
+            || self.notices.error.is_some()
+            || self.history_error.is_some()
     }
 
     pub(crate) fn open_decision(
@@ -627,6 +632,7 @@ impl DecisionsView {
             self.editor_decision = None;
             self.confirmation = None;
             self.history.clear();
+            self.history_error = None;
             self.history_for = None;
             self.notices.error = None;
             self.load_direct_decision(project, id, cx);
