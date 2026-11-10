@@ -11,7 +11,7 @@ use crate::{
     composer_pill::{
         Composer, ComposerEvent, ComposerRecoveryNotice, ComposerStatus, ModelChipState,
     },
-    theme::{META_SIZE, TITLE_SIZE, spacing},
+    theme::{CHAT_COLUMN_MAX_WIDTH, META_SIZE, TITLE_SIZE, spacing},
 };
 
 use super::{RuntimeSeatView, SeatView};
@@ -280,9 +280,83 @@ impl SeatView {
     }
 }
 
+impl SeatView {
+    fn render_chat_body(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let empty_hull = self.target.project.is_none()
+            && !self.composer_sending
+            && self.active_run().is_none()
+            && self.transcript.read(cx).is_empty();
+        let composer = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .child(self.composer.clone());
+        if empty_hull {
+            self.render_empty_hull(composer, cx)
+        } else {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(self.transcript.clone())
+                .child(composer)
+                .into_any_element()
+        }
+    }
+
+    fn render_empty_hull(&self, composer: gpui::Div, cx: &mut Context<Self>) -> gpui::AnyElement {
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .child("Start a conversation with Hull.")
+            .child(composer)
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                    .px(px(spacing::MD))
+                    .flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap(px(spacing::XS))
+                    .children(
+                        [
+                            ("hull-prompt-projects", "Summarize my projects"),
+                            ("hull-prompt-priorities", "What needs my attention?"),
+                            ("hull-prompt-next", "Help me plan what to do next"),
+                        ]
+                        .into_iter()
+                        .map(|(id, prompt)| {
+                            Button::new(id)
+                                .debug_selector(move || id.to_owned())
+                                .label(prompt)
+                                .small()
+                                .ghost()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.editor.update(cx, |editor, cx| {
+                                        editor.set_value(prompt, window, cx);
+                                        editor.focus_handle(cx).focus(window, cx);
+                                    });
+                                }))
+                        }),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_composer(window, cx);
+        let body = self.render_chat_body(cx);
         div()
             .key_context("SeatChat")
             .on_action(
@@ -331,17 +405,7 @@ impl Render for SeatView {
             .bg(cx.hull_theme().bg)
             .child(self.render_header(window, cx))
             .when_some(self.todo_view.clone(), gpui::ParentElement::child)
-            .child(self.transcript.clone())
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .px(px(spacing::MD))
-                    .py(px(spacing::SM))
-                    .child(self.composer.clone()),
-            )
+            .child(body)
     }
 }
 

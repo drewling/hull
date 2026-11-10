@@ -2,6 +2,53 @@ use super::*;
 
 struct EmptyHostHarness;
 
+#[gpui::test]
+async fn empty_hull_prompt_fills_draft_without_sending(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let directory = TempDir::new().unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let data = RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        hull_core::ProjectId::new(),
+        "Fixture",
+        directory.path().to_owned(),
+    );
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new(data.host_data(), target, None, window, cx).unwrap()
+    });
+    window
+        .condition(&view, |view, cx| view.transcript.read(cx).is_empty())
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let bounds = window.debug_bounds("hull-prompt-projects").unwrap();
+    window.simulate_click(bounds.center(), Modifiers::default());
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "Summarize my projects");
+        assert!(!view.composer_sending);
+        assert!(view.transcript.read(cx).is_empty());
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
 impl Render for EmptyHostHarness {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()

@@ -263,6 +263,7 @@ impl SeatView {
         let transcript = cx.new(|cx| {
             crate::transcript::TranscriptView::new(data.clone(), target, seat_name.clone(), cx)
         });
+        cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
         let todo_view = project_seat.as_ref().map(|(project, seat)| {
             cx.new(|cx| {
                 crate::seat_todo_view::SeatTodoView::new(

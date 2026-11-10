@@ -440,6 +440,13 @@ impl TranscriptPageLoadState {
 }
 
 impl TranscriptView {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.history_load_state == TranscriptHistoryLoadState::Loaded
+            && self.error.is_none()
+            && self.run_descriptors.is_empty()
+            && self.run.is_none()
+    }
+
     pub(crate) fn new(
         data: RuntimeHostData,
         target: SeatViewTarget,
