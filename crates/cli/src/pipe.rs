@@ -237,7 +237,7 @@ pub fn resolve_pipe_input(prompt: Option<&str>, stdin: &str) -> Result<String, C
 /// # Errors
 /// Returns an error when the event cannot be serialized as JSON.
 pub fn render_stream_event(event: &Value) -> Result<String, CliError> {
-    serde_json::to_string(event).map_err(json_error)
+    serde_json::to_string(event).map_err(|error| json_error(&error))
 }
 
 pub(super) async fn process_foreground_tick(
@@ -367,13 +367,13 @@ pub async fn run_foreground(
 /// Returns an error when serialization fails.
 pub fn render_output(value: &Value, json_output: bool) -> Result<String, CliError> {
     if json_output {
-        serde_json::to_string(value).map_err(json_error)
+        serde_json::to_string(value).map_err(|error| json_error(&error))
     } else if matches!(
         value["operation"].as_str(),
         Some("help" | "init_preview" | "seat_usage")
     ) {
         Ok(value["answer"].as_str().unwrap_or_default().to_owned())
     } else {
-        serde_json::to_string_pretty(value).map_err(json_error)
+        serde_json::to_string_pretty(value).map_err(|error| json_error(&error))
     }
 }

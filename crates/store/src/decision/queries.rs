@@ -135,9 +135,9 @@ impl Store {
     ///
     /// Returns an error for invalid context/cursors, unauthorized projects, or excessive limits.
     // Cursor values are owned page tokens at this Store boundary; the read transaction only borrows them.
-    #[allow(
+    #[expect(
         clippy::needless_pass_by_value,
-        reason = "The paging command owns its actor and cursor values while validating and reading one snapshot."
+        reason = "The Store query API accepts a one-shot owned pagination token."
     )]
     pub fn decision_inbox_page(
         &self,
@@ -217,9 +217,9 @@ impl Store {
     ///
     /// Returns an error for invalid context/cursors, an unauthorized project, or excessive limits.
     // Cursor values are owned page tokens at this Store boundary; the read transaction only borrows them.
-    #[allow(
+    #[expect(
         clippy::needless_pass_by_value,
-        reason = "The paging command owns its actor and cursor values while validating and reading one snapshot."
+        reason = "The Store query API accepts a one-shot owned pagination token."
     )]
     pub fn decision_history_page(
         &self,
@@ -324,9 +324,9 @@ impl Store {
     ///
     /// Returns an error for invalid context/cursors, unauthorized projects, or excessive limits.
     // Cursor values are owned page tokens at this Store boundary; the read transaction only borrows them.
-    #[allow(
+    #[expect(
         clippy::needless_pass_by_value,
-        reason = "The paging command owns its actor and cursor values while validating and reading one snapshot."
+        reason = "The Store query API accepts a one-shot owned pagination token."
     )]
     pub fn decision_outbox_page(
         &self,

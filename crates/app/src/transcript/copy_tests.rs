@@ -59,7 +59,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
     let run = RunId::new();
     let key = TranscriptMessageKey::Block { run, sequence: 1 };
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let mut view = TranscriptView::new(data, target, seat, window, cx);
+        let mut view = TranscriptView::new(data, target, &seat, window, cx);
         view.error = None;
         view.run = Some(run);
         view.rows = vec![TranscriptRow {
