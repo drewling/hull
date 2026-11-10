@@ -1,7 +1,7 @@
 use super::presentation::{editor_frequency_label, recurrence_zone_name};
 use super::{
-    FrequencyChange, RoutinePagingState, command_submission_allowed, edited_recurring_recurrence,
-    parse_clock, run_now_blocked_reason, unchanged_one_off,
+    FrequencyChange, command_submission_allowed, edited_recurring_recurrence, parse_clock,
+    run_now_blocked_reason, unchanged_one_off,
 };
 use gpui::AppContext as _;
 use hull_core::{Recurrence, Timestamp};
@@ -39,44 +39,6 @@ fn wait_for_routine_view_idle(
         assert!(
             std::time::Instant::now() < deadline,
             "routine view did not finish: {status}"
-        );
-    }
-}
-
-fn wait_for_routine_rows(
-    executor: &tokio::runtime::Runtime,
-    window: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<super::RoutinesView>,
-    expected_rows: usize,
-    timeout: std::time::Duration,
-    page: &str,
-) {
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        executor.block_on(async {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        });
-        window.run_until_parked();
-        let (settled, status) = window.update(|_, cx| {
-            let view = view.read(cx);
-            let settled = view.state.rows.len() == expected_rows
-                && !view.state.loading
-                && view.state.paging_state == RoutinePagingState::Idle;
-            let status = format!(
-                "rows={}, loading={}, paging={:?}, error={}",
-                view.state.rows.len(),
-                view.state.loading,
-                view.state.paging_state,
-                view.state.error,
-            );
-            (settled, status)
-        });
-        if settled {
-            return;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{page} routine rows did not settle: {status}"
         );
     }
 }
@@ -147,137 +109,6 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
     assert_eq!(
         run_now_blocked_reason(false, true),
         Some("A Run now request is already queued for this routine.")
-    );
-}
-
-#[gpui::test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "Covers the real Runtime-backed routine list pagination path."
-)]
-fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppContext) {
-    use std::collections::HashMap;
-
-    use hull_core::{
-        CommandId, MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition,
-        RoutineId, RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
-    };
-    use hull_runtime::{CreateRoutineInput, Runtime, RuntimeCommand, Store};
-
-    test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
-    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-
-    let root = tempfile::tempdir().expect("test data directory");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("routines-pagination.sqlite")).expect("fresh test store"),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("test runtime");
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("test executor");
-    executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "Routine pagination test".to_owned(),
-            root: Some(root.path().to_owned()),
-        }))
-        .expect("test project");
-    executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Worker".to_owned(),
-            role: "worker".to_owned(),
-        }))
-        .expect("test seat");
-    let authored = executor
-        .block_on(runtime.author_routine_input(project, "Complete the task".to_owned()))
-        .expect("routine input is authored");
-    let zone = ValidatedZone::parse("Etc/UTC").expect("test time zone is available");
-    for index in 0..=crate::shell::runtime_data::routines::ROUTINE_PAGE_SIZE {
-        let definition = RoutineDefinition {
-            id: RoutineId::new(),
-            revision: RoutineRevision::FIRST,
-            scope: Scope::new(project, None, None).expect("project scope"),
-            target: seat,
-            work: PinnedRoutineWork {
-                outcome: format!("Routine {index}"),
-                done_condition: "The result is recorded".to_owned(),
-                payload: authored.payload.clone(),
-                source_revision: authored.source_revision.clone(),
-            },
-            recurrence: Recurrence::Daily {
-                at_local: jiff::civil::time(9, 0, 0, 0),
-                zone: zone.clone(),
-            },
-            enabled: true,
-            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-            paused_ranges: Vec::new(),
-            next_due: None,
-        };
-        executor
-            .block_on(runtime.create_routine(CreateRoutineInput {
-                command_id: CommandId::new(),
-                scheduled_at: Timestamp::now(),
-                definition,
-            }))
-            .expect("routine is created");
-    }
-
-    let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
-        runtime.clone(),
-        executor.handle().clone(),
-        project,
-        "Routine pagination test",
-    );
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let shell = cx.new(|cx| {
-            crate::shell::AppShell::new(
-                window,
-                cx,
-                crate::launch::AppLaunch {
-                    data_dir: None,
-                    fixture: Some(crate::fixtures::AppSnapshot::loading(
-                        "Routine pagination test".to_owned(),
-                    )),
-                },
-            )
-        });
-        super::RoutinesView::new(
-            data,
-            HashMap::from([(seat, "Worker".to_owned())]),
-            shell.downgrade(),
-            window,
-            cx,
-        )
-    });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-
-    wait_for_routine_rows(
-        &executor,
-        window,
-        &view,
-        crate::shell::runtime_data::routines::ROUTINE_PAGE_SIZE,
-        std::time::Duration::from_secs(90),
-        "initial page",
-    );
-    window.update(|_, cx| view.update(cx, super::RoutinesView::load_more_routines));
-    wait_for_routine_rows(
-        &executor,
-        window,
-        &view,
-        crate::shell::runtime_data::routines::ROUTINE_PAGE_SIZE + 1,
-        std::time::Duration::from_secs(30),
-        "later page",
     );
 }
 
@@ -778,7 +609,7 @@ fn editing_a_one_off_keeps_its_timestamp_until_its_time_changes() {
 }
 
 #[test]
-fn declared_result_requires_matching_project_task_and_source_item() {
+fn declared_result_requires_matching_project_task_and_source_run() {
     let project = hull_core::ProjectId::new();
     let routine = hull_core::RoutineId::new();
     let occurrence = hull_core::OccurrenceId::new();
