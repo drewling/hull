@@ -20,8 +20,6 @@ use input::matches_start_work_press_enter;
 
 use std::collections::BTreeMap;
 
-use std::rc::Rc;
-
 use gpui::{
     Context, Entity, FocusHandle, Focusable, MouseButton, Render, StatefulInteractiveElement,
     Subscription, Window, div, prelude::*, px,
@@ -34,10 +32,12 @@ use hull_core::{DraftRevision, VoiceTargetId};
 use hull_core::{ProjectId, SeatId};
 use hull_runtime::{PROVIDER_CHECK_FAILED_MESSAGE, ProjectListItem, SeatModelUnavailableReason};
 
+#[cfg(target_os = "macos")]
+use crate::composer_pill::VoiceAction;
 use crate::{
     composer_pill::{
-        ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
-        ComposerPillProps, ModelChipState, NEW_WORK_EXAMPLES,
+        Composer, ComposerConfig, ComposerEvent, ComposerFocusMode, ComposerStatus as PillStatus,
+        ModelChipState, NEW_WORK_EXAMPLES,
     },
     keymap::KeymapState,
     runtime_data::{RuntimeProjectData, StartedRun, WorkStartPlan},
@@ -170,9 +170,8 @@ pub(crate) struct NewWorkComposer {
     editor: Entity<TextareaState>,
     window_handle: gpui::AnyWindowHandle,
     focus_group: FocusHandle,
-    schedule_focus: FocusHandle,
-    routine_focus: FocusHandle,
-    focus_handles: ComposerPillFocusHandles,
+    pill: Entity<Composer>,
+    _pill_subscription: Subscription,
     _editor_subscription: Subscription,
     status: ComposerStatus,
     model_picker: Entity<model_picker::ModelPicker>,
@@ -417,32 +416,37 @@ impl NewWorkComposer {
         let model_picker = model_picker::create(data.clone(), cx);
         model_picker.update(cx, |picker, _| picker.set_close_when_unavailable(true));
         cx.observe(&model_picker, |_, _, cx| cx.notify()).detach();
-        let model_focus = cx.focus_handle();
+        let pill = cx.new(|cx| {
+            Composer::new(
+                ComposerConfig {
+                    id_prefix: "new-work",
+                    title: Some("New work"),
+                    show_examples: true,
+                    input_size: TITLE_SIZE,
+                    send_label: "Send work",
+                    empty_send_label: "Send work unavailable: Write a task to start",
+                    max_width: COMPOSER_MAX_WIDTH,
+                    show_routine: true,
+                    show_schedule: true,
+                    retry_button: true,
+                    show_model_chip: true,
+                    provider_sign_in: true,
+                    reserve_model_status_line: true,
+                    focus_mode: ComposerFocusMode::Modal,
+                },
+                editor.clone(),
+                cx,
+            )
+        });
+        let pill_subscription = cx.subscribe_in(&pill, window, Self::on_pill_event);
         let mut composer = Self {
             data,
             shell,
             editor,
             window_handle: window.window_handle(),
             focus_group: cx.focus_handle(),
-            schedule_focus: cx.focus_handle(),
-            routine_focus: cx.focus_handle(),
-            focus_handles: ComposerPillFocusHandles {
-                close: cx.focus_handle(),
-                project: cx.focus_handle(),
-                seat: cx.focus_handle(),
-                model: model_focus.clone(),
-                provider_settings: model_focus,
-                model_chip_state: Rc::new(std::cell::Cell::new(ModelChipState::Ready)),
-                voice: cx.focus_handle(),
-                voice_cancel: cx.focus_handle(),
-                voice_stop: cx.focus_handle(),
-                voice_discard: cx.focus_handle(),
-                send: cx.focus_handle(),
-                examples: (0..NEW_WORK_EXAMPLES.len())
-                    .map(|_| cx.focus_handle())
-                    .collect(),
-                recovery_actions: Vec::new(),
-            },
+            pill,
+            _pill_subscription: pill_subscription,
             _editor_subscription: subscription,
             status: ComposerStatus::default(),
             model_picker,
@@ -595,98 +599,47 @@ impl NewWorkComposer {
             .update(cx, |picker, cx| picker.select(target, cx));
     }
 
-    fn render_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
-        #[cfg(target_os = "macos")]
-        let hold_to_talk_enabled = cx
-            .try_global::<crate::voice_preferences::VoicePreferences>()
-            .is_none_or(|preferences| preferences.hold_to_talk);
-        ComposerPillHandlers {
-            close: Some(Rc::new(cx.listener(|this, _, window, cx| {
-                this.close(window, cx);
-            }))),
-            examples: NEW_WORK_EXAMPLES
-                .iter()
-                .map(|example| {
-                    let ask = example.1.to_owned();
-                    Rc::new(cx.listener(move |this, _, window, cx| {
-                        this.fill_example(&ask, window, cx);
-                    })) as crate::composer_pill::Listener
-                })
-                .collect(),
-            project: Some(Rc::new(
-                cx.listener(|this, _, window, cx| this.next_project(window, cx)),
-            )),
-            seat: Some(Rc::new(cx.listener(|this, _, _, cx| this.cycle_seat(cx)))),
-            model_choice: Some(Rc::new(cx.listener(
-                |this: &mut NewWorkComposer, target: &hull_core::SeatModelTarget, _, cx| {
-                    this.select_model(target.clone(), cx);
-                },
-            ))),
-            model_menu_open: Some(Rc::new(cx.listener(|this, open: &bool, _, cx| {
-                this.set_model_menu_open(*open, cx);
-            }))),
-            open_provider_settings: Some(Rc::new(cx.listener(|_, _, window, cx| {
-                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
-            }))),
-            schedule: Some(Rc::new(
-                cx.listener(|this, _, _, cx| this.set_routine_intent(true, cx)),
-            )),
-            routine: Some(Rc::new(
-                cx.listener(|this, _, _, cx| this.set_routine_intent(false, cx)),
-            )),
-            send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
-            retry: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                let picker_has_error = this.model_picker.read(cx).error.is_some();
-                if picker_has_error {
-                    this.model_picker
+    fn on_pill_event(
+        &mut self,
+        _: &Entity<Composer>,
+        event: &ComposerEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ComposerEvent::Close => self.close(window, cx),
+            ComposerEvent::Example(index) => {
+                self.fill_example(NEW_WORK_EXAMPLES[*index].1, window, cx);
+            }
+            ComposerEvent::Project => self.next_project(window, cx),
+            ComposerEvent::Seat => self.cycle_seat(cx),
+            ComposerEvent::ModelChanged(target) => self.select_model(target.clone(), cx),
+            ComposerEvent::ModelMenuOpen(open) => self.set_model_menu_open(*open, cx),
+            ComposerEvent::Schedule => self.set_routine_intent(true, cx),
+            ComposerEvent::Routine => self.set_routine_intent(false, cx),
+            ComposerEvent::Send => self.begin_submit(cx),
+            ComposerEvent::Retry => {
+                if self.model_picker.read(cx).error.is_some() {
+                    self.model_picker
                         .update(cx, |picker, cx| picker.set_open(true, cx));
-                    return;
+                } else if let Some(input) = self.status.pending.clone() {
+                    self.submit(input, cx);
                 }
-                if let Some(input) = this.status.pending.clone() {
-                    this.submit(input, cx);
-                }
-            }))),
+            }
             #[cfg(target_os = "macos")]
-            voice_record: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                this.begin_voice_capture(cx);
-            }))),
-            #[cfg(target_os = "macos")]
-            voice_stop: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                this.stop_voice_capture(cx);
-            }))),
-            #[cfg(target_os = "macos")]
-            voice_cancel: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                this.cancel_voice_capture(cx);
-            }))),
-            #[cfg(target_os = "macos")]
-            voice_discard: Some(Rc::new(cx.listener(|this, _, window, cx| {
-                this.discard_voice_draft(window, cx);
-            }))),
-            #[cfg(not(target_os = "macos"))]
-            voice_record: None,
-            #[cfg(not(target_os = "macos"))]
-            voice_stop: None,
-            #[cfg(not(target_os = "macos"))]
-            voice_cancel: None,
-            #[cfg(not(target_os = "macos"))]
-            voice_discard: None,
-            #[cfg(target_os = "macos")]
-            voice_hold_press: hold_to_talk_enabled.then(|| voice::hold_press_handler(cx)),
-            #[cfg(target_os = "macos")]
-            voice_hold_release: Some(voice::hold_release_handler(cx)),
-            #[cfg(not(target_os = "macos"))]
-            voice_hold_press: None,
-            #[cfg(not(target_os = "macos"))]
-            voice_hold_release: None,
-            #[cfg(target_os = "macos")]
-            capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
-                this.handle_capture_key_down(event, window, cx);
-            }))),
-            key_down: None,
+            ComposerEvent::Voice(action) => match action {
+                VoiceAction::Record => self.begin_voice_capture(cx),
+                VoiceAction::Stop => self.stop_voice_capture(cx),
+                VoiceAction::Cancel => self.cancel_voice_capture(cx),
+                VoiceAction::Discard => self.discard_voice_draft(window, cx),
+                VoiceAction::HoldPress => self.hold_press(cx),
+                VoiceAction::HoldRelease => self.hold_button_release(cx),
+            },
+            _ => {}
         }
     }
 
-    fn composer_pill(&mut self, cx: &mut Context<Self>) -> ComposerPill {
+    fn sync_pill(&mut self, cx: &mut Context<Self>) {
         let seat = self.model_picker_seat();
         let preview_seat_name = seat
             .as_ref()
@@ -699,7 +652,6 @@ impl NewWorkComposer {
         self.model_picker
             .update(cx, |picker, cx| picker.set_target(data, seat, cx));
         let presentation = self.presentation();
-        let handlers = Self::render_handlers(cx);
         let model_picker = self.model_picker.read(cx);
         let model_chip_state = model_picker.chip_state();
         let selected_draft = self
@@ -717,28 +669,16 @@ impl NewWorkComposer {
             preview_seat_name.as_deref(),
         );
         let routine_selected = selected_draft.is_some_and(|draft| draft.routine_intent);
-        let pill = ComposerPill::new(ComposerPillProps {
-            id_prefix: "new-work".to_owned(),
-            title: Some("New work".to_owned()),
-            show_examples: true,
-            editor: self.editor.clone(),
+        let mut status = PillStatus {
             input_label: "Describe the work".to_owned(),
-            input_size: TITLE_SIZE,
-            send_label: "Send work".to_owned(),
-            empty_send_label: "Send work unavailable: Write a task to start".to_owned(),
             project: Some(presentation.project_name),
-            max_width: COMPOSER_MAX_WIDTH,
-            show_schedule: true,
-            show_routine: true,
-            routine_selected,
             seat: Some(presentation.seat_label),
-            show_model_chip: true,
+            routine_selected,
             model: model_picker.label(),
             model_chip_state,
             model_status_quiet: model_chip_state == ModelChipState::Unavailable
                 && !explicit_seat_selected,
             model_status,
-            reserve_model_status_line: true,
             model_choices: model_picker.choices(),
             model_menu_open: model_picker.open,
             model_menu: model_picker.menu.clone(),
@@ -747,7 +687,6 @@ impl NewWorkComposer {
                 .clone()
                 .or_else(|| model_picker.status.clone())
                 .or_else(|| model_picker.credential_notice.clone()),
-            recovery_notice: None,
             error: model_picker.error.clone().or(presentation.error),
             notice: self.status.routine_notice.clone(),
             send_disabled_reason: self.send_disabled_reason(
@@ -756,26 +695,17 @@ impl NewWorkComposer {
                 selected_draft,
                 presentation.send_disabled_reason,
             ),
-            stop_active: false,
-            stop_disabled: false,
             editor_disabled: self.status.submitting,
             progress: presentation.progress,
             sending: self.status.submitting,
-            schedule_focus: self.schedule_focus.clone(),
-            routine_focus: self.routine_focus.clone(),
-            focus_handles: self.focus_handles.clone(),
-            focus_mode: ComposerFocusMode::Modal,
-        })
-        .handlers(handlers);
-        #[cfg(target_os = "macos")]
-        let pill = {
-            let (state, status) = self.voice_control_presentation();
-            pill.voice_controls(state, status)
-                .recording_cancel_visibility(
-                    crate::voice_controls::RecordingCancelVisibility::Hidden,
-                )
+            ..PillStatus::default()
         };
-        pill
+        #[cfg(target_os = "macos")]
+        {
+            (status.voice_state, status.voice_status) = self.voice_control_presentation();
+            status.recording_cancel_hidden = true;
+        }
+        self.pill.update(cx, |pill, cx| pill.set_status(status, cx));
     }
 }
 
@@ -806,9 +736,15 @@ impl Render for NewWorkComposer {
             return div().into_any_element();
         }
         let theme = cx.hull_theme();
-        let (header, pill) = self.composer_pill(cx).split_title(window, cx);
+        self.sync_pill(cx);
+        let header = self.pill.update(cx, |pill, cx| pill.title_row(window, cx));
+        let pill = div().child(self.pill.clone());
+        #[cfg(target_os = "macos")]
+        let pill = pill.capture_key_down(cx.listener(|this, event, window, cx| {
+            this.handle_capture_key_down(event, window, cx);
+        }));
         let focus_group = self.focus_group.clone();
-        let close_focus = self.focus_handles.close.clone();
+        let close_focus = self.pill.read(cx).focus_handles().close.clone();
         let viewport = window.viewport_size();
         div()
             .absolute()
@@ -1344,12 +1280,12 @@ mod tests {
                 let composer = harness.read(cx).composer.clone();
                 let composer = composer.read(cx);
                 (
-                    composer.routine_focus.clone(),
-                    composer.schedule_focus.clone(),
-                    composer.focus_handles.project.clone(),
-                    composer.focus_handles.seat.clone(),
-                    composer.focus_handles.model.clone(),
-                    composer.focus_handles.voice.clone(),
+                    composer.pill.read(cx).focus_handles().routine.clone(),
+                    composer.pill.read(cx).focus_handles().schedule.clone(),
+                    composer.pill.read(cx).focus_handles().project.clone(),
+                    composer.pill.read(cx).focus_handles().seat.clone(),
+                    composer.pill.read(cx).focus_handles().model.clone(),
+                    composer.pill.read(cx).focus_handles().voice.clone(),
                 )
             });
 
@@ -1419,7 +1355,7 @@ mod tests {
             let composer = composer.read(cx);
             (
                 composer.editor.clone(),
-                composer.focus_handles.project.clone(),
+                composer.pill.read(cx).focus_handles().project.clone(),
             )
         });
 
@@ -1447,8 +1383,8 @@ mod tests {
             let composer = harness.read(cx).composer.clone();
             let composer = composer.read(cx);
             (
-                composer.routine_focus.clone(),
-                composer.schedule_focus.clone(),
+                composer.pill.read(cx).focus_handles().routine.clone(),
+                composer.pill.read(cx).focus_handles().schedule.clone(),
             )
         });
 
@@ -1527,7 +1463,7 @@ mod tests {
             let composer = composer.read(cx);
             (
                 composer.editor.read(cx).focus_handle(cx),
-                composer.focus_handles.close.clone(),
+                composer.pill.read(cx).focus_handles().close.clone(),
             )
         });
         window.simulate_input("hi");

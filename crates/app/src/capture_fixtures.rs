@@ -1,9 +1,6 @@
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot};
 
 #[cfg(feature = "offscreen-capture")]
-use std::{cell::Cell, cell::RefCell, rc::Rc};
-
-#[cfg(feature = "offscreen-capture")]
 use gpui::{Context, Entity, Focusable, Render, Window, div, prelude::*, px};
 
 #[cfg(feature = "offscreen-capture")]
@@ -11,12 +8,9 @@ use gpui_component::input::TextareaState;
 
 #[cfg(feature = "offscreen-capture")]
 use crate::{
-    composer_pill::{
-        ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
-        ComposerPillProps, ModelChipState,
-    },
+    composer_pill::{Composer, ComposerConfig, ComposerFocusMode, ComposerStatus, ModelChipState},
     theme::{ActiveHullTheme as _, COMPOSER_MAX_WIDTH, TITLE_SIZE},
-    voice_controls::{RecordingCancelVisibility, VoiceControlState},
+    voice_controls::VoiceControlState,
 };
 
 pub(crate) fn fixture_snapshot(screen: AppScreen) -> AppSnapshot {
@@ -80,90 +74,62 @@ fn realistic_fixture_seats() -> Vec<AppSeat> {
 
 #[cfg(feature = "offscreen-capture")]
 pub(crate) struct NewWorkRecordingFixture {
-    editor: Entity<TextareaState>,
-    focus_handles: ComposerPillFocusHandles,
+    composer: Entity<Composer>,
 }
 
 #[cfg(feature = "offscreen-capture")]
 impl NewWorkRecordingFixture {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Describe the work"));
-        let focus = cx.focus_handle();
-        let voice_stop = cx.focus_handle();
-        let focus_handles = ComposerPillFocusHandles {
-            close: focus.clone(),
-            project: focus.clone(),
-            seat: focus.clone(),
-            model: focus.clone(),
-            provider_settings: focus.clone(),
-            model_chip_state: Rc::new(Cell::new(ModelChipState::Ready)),
-            voice: focus.clone(),
-            voice_cancel: focus.clone(),
-            voice_stop,
-            voice_discard: focus.clone(),
-            send: focus.clone(),
-            examples: vec![focus.clone(); 3],
-            recovery_actions: Vec::new(),
-        };
         editor.read(cx).focus_handle(cx).focus(window, cx);
-        Self {
-            editor,
-            focus_handles,
-        }
+        let composer = cx.new(|cx| {
+            let mut composer = Composer::new(
+                ComposerConfig {
+                    id_prefix: "new-work-recording-capture",
+                    title: Some("New work"),
+                    show_examples: true,
+                    input_size: TITLE_SIZE,
+                    send_label: "Send work",
+                    empty_send_label: "Send work unavailable: Write a task to start",
+                    max_width: COMPOSER_MAX_WIDTH,
+                    show_routine: true,
+                    show_schedule: false,
+                    retry_button: false,
+                    show_model_chip: true,
+                    provider_sign_in: false,
+                    reserve_model_status_line: true,
+                    focus_mode: ComposerFocusMode::Modal,
+                },
+                editor,
+                cx,
+            );
+            composer.set_status(
+                ComposerStatus {
+                    input_label: "Describe the work".to_owned(),
+                    project: Some("Hull".to_owned()),
+                    seat: Some("Auto".to_owned()),
+                    model: "Auto".to_owned(),
+                    model_chip_state: ModelChipState::Ready,
+                    voice_state: VoiceControlState::Recording,
+                    voice_status: Some("Recording".to_owned()),
+                    recording_cancel_hidden: true,
+                    ..ComposerStatus::default()
+                },
+                cx,
+            );
+            composer
+        });
+        Self { composer }
     }
 }
 
 #[cfg(feature = "offscreen-capture")]
 impl Render for NewWorkRecordingFixture {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let focus = self.focus_handles.project.clone();
-        let pill = ComposerPill::new(ComposerPillProps {
-            id_prefix: "new-work-recording-capture".to_owned(),
-            title: Some("New work".to_owned()),
-            show_examples: true,
-            editor: self.editor.clone(),
-            input_label: "Describe the work".to_owned(),
-            input_size: TITLE_SIZE,
-            send_label: "Send work".to_owned(),
-            empty_send_label: "Send work unavailable: Write a task to start".to_owned(),
-            project: Some("Hull".to_owned()),
-            max_width: COMPOSER_MAX_WIDTH,
-            show_schedule: false,
-            show_routine: true,
-            routine_selected: false,
-            seat: Some("Auto".to_owned()),
-            show_model_chip: true,
-            model: "Auto".to_owned(),
-            model_chip_state: ModelChipState::Ready,
-            model_status_quiet: false,
-            model_status: None,
-            reserve_model_status_line: true,
-            model_choices: Vec::new(),
-            model_menu_open: false,
-            model_menu: Rc::new(RefCell::new(None)),
-            model_menu_status: None,
-            recovery_notice: None,
-            error: None,
-            notice: None,
-            send_disabled_reason: None,
-            stop_active: false,
-            stop_disabled: false,
-            editor_disabled: false,
-            progress: None,
-            sending: false,
-            schedule_focus: focus.clone(),
-            routine_focus: focus,
-            focus_handles: self.focus_handles.clone(),
-            focus_mode: ComposerFocusMode::Modal,
-        })
-        .handlers(ComposerPillHandlers {
-            voice_stop: Some(Rc::new(|_, _, _| {})),
-            ..ComposerPillHandlers::default()
-        })
-        .voice_controls(VoiceControlState::Recording, Some("Recording".to_owned()))
-        .voice_record_enabled(false)
-        .recording_cancel_visibility(RecordingCancelVisibility::Hidden);
+        let title = self
+            .composer
+            .update(cx, |composer, cx| composer.title_row(window, cx));
 
         div()
             .absolute()
@@ -186,7 +152,8 @@ impl Render for NewWorkRecordingFixture {
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx: &mut gpui::App| {
                         cx.stop_propagation();
                     })
-                    .child(pill),
+                    .children(title)
+                    .child(self.composer.clone()),
             )
     }
 }
