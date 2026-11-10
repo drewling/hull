@@ -5,10 +5,6 @@ use super::*;
 struct CompactProvider(Arc<AtomicUsize>);
 
 impl Provider for CompactProvider {
-    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn count_input_tokens(
         &self,
         _: ProviderRequest,

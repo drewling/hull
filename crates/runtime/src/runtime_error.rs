@@ -49,8 +49,6 @@ pub enum RuntimeError {
     ToolActivityAlreadyObserved,
     #[error("requested provider route is not configured")]
     UnknownRoute,
-    #[error("configured route or adapter does not satisfy required capabilities")]
-    UnsupportedCapability,
     #[error("provider route settings changed before generation admission")]
     ProviderRouteSettingsChanged,
     #[error("the saved seat model route is unavailable or no longer matches host configuration")]

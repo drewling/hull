@@ -3,10 +3,6 @@ use super::*;
 struct HistoryProvider(Arc<Mutex<Vec<Vec<Message>>>>);
 
 impl Provider for HistoryProvider {
-    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,

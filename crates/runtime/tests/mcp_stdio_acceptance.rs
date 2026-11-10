@@ -9,9 +9,8 @@ use hull_core::{
 };
 use hull_mcp::StdioServer;
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
-    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
-    RouteCapabilities, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use hull_runtime::{
     McpServerRegistration, ProviderRegistration, Runtime, RuntimeCommand, RuntimeError,
@@ -56,12 +55,6 @@ struct McpProvider {
 }
 
 impl Provider for McpProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -182,13 +175,6 @@ fn route_and_provider(provider: Arc<McpProvider>) -> (Route, ProviderRegistratio
         "https://example.invalid",
         "qa-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([Capability::Streaming]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     );
     (
         route,

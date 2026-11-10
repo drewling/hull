@@ -14,7 +14,7 @@ pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 
 use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};
 use hull_providers::{
-    Capability, CredentialRef, ProviderEffort, ProviderId, Route, RouteCapabilities, RouteId,
+    CredentialRef, ProviderEffort, ProviderId, Route, RouteId,
     adapters::{
         AnthropicAdapter, AnthropicOAuthError, AnthropicOAuthSessionManager, AuthError,
         CredentialSource, EnvCredentialSource, OpenAiAdapter, OpenAiSiwcError,
@@ -392,12 +392,6 @@ fn load_host_provider_routes_with_sources(
             entry.endpoint.clone(),
             entry.model.clone(),
             credential_ref,
-            RouteCapabilities {
-                required: [Capability::Streaming].into_iter().collect(),
-                available: [Capability::Streaming, Capability::ToolCalls]
-                    .into_iter()
-                    .collect(),
-            },
         );
         // Only validated local metadata establishes this condition. Generic provider failures
         // and expired access-token timestamps must not be reclassified as missing sign-in.

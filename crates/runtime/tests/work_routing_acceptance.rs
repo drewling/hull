@@ -18,9 +18,8 @@ use hull_core::{
     Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderEffort,
-    ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
-    Route, RouteCapabilities, RouteId,
+    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
+    ProviderRequest, ProviderStream, Route, RouteId,
 };
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WakeDispatchInput,
@@ -159,12 +158,6 @@ struct AcceptanceProvider(Arc<AtomicUsize>, CapturedRequests);
 struct AskUserProvider(Arc<AtomicUsize>);
 
 impl Provider for AskUserProvider {
-    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -215,10 +208,6 @@ impl Provider for AskUserProvider {
 }
 
 impl Provider for AcceptanceProvider {
-    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -245,10 +234,6 @@ fn route() -> Route {
         "https://example.invalid",
         "slice05-acceptance-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([Capability::Streaming]),
-            available: CapabilityAvailability::from_iter([Capability::Streaming]),
-        },
     )
 }
 

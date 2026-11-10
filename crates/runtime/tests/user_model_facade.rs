@@ -9,8 +9,8 @@ use hull_core::{
     UserModelId, UserModelRevisionId,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, Provider, ProviderEffort, ProviderError, ProviderEvent,
-    ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
+    ProviderRequest, ProviderStream, Route, RouteId,
 };
 use hull_runtime::{
     ManualAnswerLearningStatus, ProviderRegistration, RewriteUserModelInput, Runtime,
@@ -32,10 +32,6 @@ struct RewriteProvider {
 }
 
 impl Provider for RewriteProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn count_input_tokens(
         &self,
         _request: ProviderRequest,
@@ -79,10 +75,6 @@ fn rewrite_runtime(
             "https://example.invalid",
             "gpt-6-luna",
             None,
-            RouteCapabilities {
-                required: [Capability::Streaming].into_iter().collect(),
-                available: [Capability::Streaming].into_iter().collect(),
-            },
         )],
         vec![ProviderRegistration {
             id: ProviderId::from("rewrite-provider"),

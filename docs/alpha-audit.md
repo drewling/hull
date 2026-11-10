@@ -166,12 +166,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: delete the bare scope JSON path and its test, drop `serde(default)` where no old data can exist, and add a CI ban list for removed identifiers (`legacy_rootless`, `LEGACY_SEAT_SYSTEM_PROMPT`). About -100 LOC.
 - Depends on: none.
 
-**P1-06 Delete dead capability negotiation**, medium, delete, M
-- Merges: PRV-07.
-- Evidence: both adapters return `[Streaming, ToolCalls]` unconditionally (`anthropic.rs:160-164`, `openai.rs:161-165`), as does the only route builder (`provider_routes.rs:385-386`). The runtime checks this in `wake_runtime.rs:549-572`, `host_conversation.rs:194-207` and `manual_compaction.rs:242`, and those checks can never fail. There are 155 `Capability::` references in fixtures.
-- How: delete Capability, CapabilityRequirements, CapabilityAvailability, RouteCapabilities and the two Route fields. Add `supports_tools` to the catalog later only if needed. Rename `fallback.rs` to `route.rs`.
-- Depends on: none.
-
 **P1-07 Test-only files, seams and ticket names out of production**, medium, fix, M
 - Merges: RT-22, RT-23, TC-16, TC-18, TC-24, APP-20, PRV-11.
 - Evidence: `src/host_config_acceptance.rs` and `src/fallback_shutdown_regression.rs` are mounted with `#[path]` and supply most of the runtime's "53 prod unwraps". `lib.rs:447-448` has a duplicated `#[cfg(test)]` and test hook fields in RuntimeInner. `app_tool_flow.rs` (877 lines), `bootstrap/fixtures.rs` and `cli/pipe_foreground_tests.rs` (566 lines) are test-only but look like production. There are 144 `#[cfg(test)]` in app production files, 18 `*_for_test` fns, and 6 fault hooks in `project_event_subscription.rs:30-73`. RuntimeHostData has 5 cfg(test) fields. `PROJECT_PAGE_SIZE = if cfg!(test){2}` sits at `shell.rs:55`. Env names include `HULL_F5C_*`, `slice05-*`, F5b and Slice04. `tests/user_model_learning.rs` is an `#[ignore]` private-data eval. `openai_siwc.rs:33-35` reads `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN` in production, and `shared.rs:24,205` has a cfg(test) task_local.

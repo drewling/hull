@@ -3,10 +3,6 @@ use super::*;
 struct TruncatedReplyProvider;
 
 impl Provider for TruncatedReplyProvider {
-    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,

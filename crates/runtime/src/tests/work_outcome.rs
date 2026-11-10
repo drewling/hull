@@ -19,10 +19,6 @@ struct LandingRequestProbeConfig {
 }
 
 impl Provider for LandingRequestProbe {
-    fn capabilities(&self, route: &Route) -> CapabilityAvailability {
-        self.inner.capabilities(route)
-    }
-
     fn count_input_tokens(
         &self,
         request: ProviderRequest,
