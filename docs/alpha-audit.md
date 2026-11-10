@@ -128,11 +128,6 @@ Do these first. Most are small, and several stop real damage now.
 - How: stage 1 removes the two `#[path]` in core tests. Add `clippy.toml` with `allow-unwrap-in-tests` and `allow-expect-in-tests`. Stage 2 adds a 15-line `ResultExt::log_err()` (Zed util pattern), converts the non-entity `let _ =` calls, writes `.ok()` for GPUI entity updates, and deletes the non-macOS branches. Stage 3 sets `unwrap_used`, `expect_used` and `let_underscore_must_use` to warn, fixes them crate by crate, then flips to deny. Skip `indexing_slicing`. In `bounded_process.rs`, wrap the expected-ESRCH kills in one `kill_group_best_effort`.
 - Depends on: none.
 
-**P0-18 Remove project.yaml's missions root**, low, delete, S
-- Evidence: `missions/` and `.agents/` are gone, but `project.yaml` still names `missions: root: missions`. The owner has not confirmed OpenRig is done with the file.
-- How: once the owner confirms, delete the `missions:` block, or the file.
-- Depends on: owner sign-off.
-
 **P0-19 Reference captures for the UX bar**, low, doc, S
 - Evidence: GOAL.md names Claude Code desktop, ChatGPT desktop and t3code as the UX bar, but `docs/design/references/` holds only Mobbin captures. Tracked in issue 3007.
 - How: add captured references for the three apps and point `ia.md` at them.
