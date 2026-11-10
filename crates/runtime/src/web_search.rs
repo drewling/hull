@@ -18,6 +18,9 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 const CONFIG_FILE: &str = "web-search.json";
+const MAX_QUERY_BYTES: usize = 512;
+const MAX_RESULT_COUNT: usize = 20;
+const MAX_SNIPPET_BYTES: usize = 2_000;
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const NO_ROUTE_MESSAGE: &str = "Web search needs a model with built-in search, or an Exa or Tavily key (EXA_API_KEY / TAVILY_API_KEY).";
 const REQUEST_DEADLINE: Duration = Duration::from_secs(30);
@@ -29,7 +32,7 @@ fn tool_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "query": {"type": "string", "minLength": 1},
+            "query": {"type": "string", "minLength": 1, "maxLength": 512},
             "max_results": {"type": "integer"}
         },
         "required": ["query"],
@@ -130,6 +133,8 @@ struct SearchResult {
     url: String,
     snippet: String,
     provider: &'static str,
+    #[serde(skip)]
+    snippet_truncated: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -147,6 +152,16 @@ struct SearchOutput {
     attempts: Vec<SearchAttempt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<&'static str>,
+    /// Results the search returned beyond the requested count.
+    #[serde(skip_serializing_if = "is_zero")]
+    results_omitted: usize,
+    /// Returned snippets cut to the snippet size bound.
+    #[serde(skip_serializing_if = "is_zero")]
+    snippets_truncated: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 #[derive(Default)]
@@ -156,7 +171,14 @@ struct SearchState {
 }
 
 impl SearchState {
-    fn into_output(self, query: &str, no_route: bool) -> SearchOutput {
+    fn into_output(mut self, query: &str, no_route: bool, max_results: usize) -> SearchOutput {
+        let results_omitted = self.results.len().saturating_sub(max_results);
+        self.results.truncate(max_results);
+        let snippets_truncated = self
+            .results
+            .iter()
+            .filter(|result| result.snippet_truncated)
+            .count();
         let status = if !self.results.is_empty() {
             if self.attempts.is_empty() {
                 "success"
@@ -180,6 +202,8 @@ impl SearchState {
             results: self.results,
             attempts: self.attempts,
             message: (no_route && status == "unavailable").then_some(NO_ROUTE_MESSAGE),
+            results_omitted,
+            snippets_truncated,
         }
     }
 }
@@ -273,7 +297,7 @@ impl WebSearchTool {
         }
         let no_route =
             native_search.is_none() && self.providers.iter().all(|provider| provider.key.is_none());
-        Ok(state.into_output(query, no_route))
+        Ok(state.into_output(query, no_route, max_results))
     }
 
     async fn attempt_native_route(
@@ -312,7 +336,7 @@ impl WebSearchTool {
                         reason: "invalid_results",
                     });
                 }
-                state.results = normalized.into_iter().take(max_results).collect();
+                state.results = normalized;
                 if state.results.is_empty() {
                     state.attempts.push(SearchAttempt {
                         provider,
@@ -409,7 +433,6 @@ impl WebSearchTool {
                             provider.kind.label(),
                         )
                     })
-                    .take(max_results)
                     .collect())
             }
             ProviderKind::Tavily => {
@@ -426,7 +449,6 @@ impl WebSearchTool {
                             provider.kind.label(),
                         )
                     })
-                    .take(max_results)
                     .collect())
             }
         }
@@ -460,15 +482,19 @@ impl WebSearchTool {
             else {
                 return Ok(tool_error(
                     "invalid_arguments",
-                    "web_search requires a query and an optional result limit of at least 1.",
+                    "web_search requires a query and an optional result limit from 1 to 20.",
                 ));
             };
             let query = arguments.query.trim();
             let max_results = arguments.max_results.unwrap_or(8);
-            if query.is_empty() || max_results == 0 {
+            if query.is_empty()
+                || query.len() > MAX_QUERY_BYTES
+                || max_results == 0
+                || max_results > MAX_RESULT_COUNT
+            {
                 return Ok(tool_error(
                     "invalid_arguments",
-                    "web_search requires a nonempty query and a result limit of at least 1.",
+                    "web_search requires a nonempty query of at most 512 bytes and a result limit from 1 to 20.",
                 ));
             }
             if cancellation.is_cancelled() {
@@ -656,9 +682,18 @@ fn normalized_result(
     Some(SearchResult {
         title: title.trim().to_owned(),
         url: url.to_owned(),
-        snippet: snippet.to_owned(),
+        snippet: truncate_utf8(snippet, MAX_SNIPPET_BYTES),
         provider,
+        snippet_truncated: snippet.len() > MAX_SNIPPET_BYTES,
     })
+}
+
+fn truncate_utf8(value: &str, max_bytes: usize) -> String {
+    let mut end = value.len().min(max_bytes);
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value[..end].to_owned()
 }
 
 async fn bounded_body(

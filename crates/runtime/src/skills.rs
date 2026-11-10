@@ -16,6 +16,7 @@ use std::{
 use thiserror::Error;
 
 const MAX_DISCOVERED_DIRECTORIES: usize = 512;
+const MAX_SKILL_LIST_ENTRIES: usize = 50;
 const MAX_INDEX_BYTES: usize = 12 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -59,6 +60,8 @@ pub struct SkillListEntry {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillListPage {
     pub entries: Vec<SkillListEntry>,
+    /// Visible skills beyond the listing cap.
+    pub omitted: usize,
     pub discovery_incomplete: bool,
 }
 

@@ -1,17 +1,25 @@
 use std::fmt::Write as _;
 
-use super::{MAX_INDEX_BYTES, SkillDiagnosticKind, SkillListEntry, SkillListPage, SkillRegistry};
+use super::{
+    MAX_INDEX_BYTES, MAX_SKILL_LIST_ENTRIES, SkillDiagnosticKind, SkillListEntry, SkillListPage,
+    SkillRegistry,
+};
 
 impl SkillRegistry {
     /// Returns bounded metadata for skills that permit model invocation.
     #[must_use]
     pub fn list(&self) -> SkillListPage {
         let mut entries = Vec::new();
+        let mut omitted = 0;
         for entry in self
             .entries
             .iter()
             .filter(|entry| !entry.disable_model_invocation)
         {
+            if entries.len() == MAX_SKILL_LIST_ENTRIES {
+                omitted += 1;
+                continue;
+            }
             let description = entry
                 .description
                 .split_whitespace()
@@ -31,6 +39,7 @@ impl SkillRegistry {
 
         SkillListPage {
             entries,
+            omitted,
             discovery_incomplete,
         }
     }

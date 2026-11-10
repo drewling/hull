@@ -79,6 +79,9 @@ pub(super) fn list(
         };
         let _ = writeln!(text, "- {} [{scope}]: {}", entry.name, entry.description);
     }
+    if page.omitted > 0 {
+        let _ = writeln!(text, "[{} more skills omitted]", page.omitted);
+    }
     if page.discovery_incomplete {
         text.push_str(
             "Discovery is incomplete. Some skill sources could not be fully inspected, so additional skills may be missing; treat this listing as partial.\n",
@@ -172,7 +175,7 @@ mod tests {
     }
 
     #[test]
-    fn skill_listing_shows_visible_precedence() {
+    fn skill_listing_shows_visible_precedence_and_notes_omitted_skills() {
         let project = tempfile::tempdir().expect("temporary project root");
         let user = tempfile::tempdir().expect("temporary user root");
         let project = project.path();
@@ -201,6 +204,7 @@ mod tests {
         assert!(listing.contains("skill-00 [project]"));
         assert!(!listing.contains("skill-disabled"));
         assert!(!listing.contains("User definition is shadowed."));
+        assert!(listing.contains("[3 more skills omitted]"));
     }
 
     fn success_text(outcome: ToolOutcome) -> String {
