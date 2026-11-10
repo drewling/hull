@@ -65,7 +65,7 @@ UI building rules:
 
 ## Research before building
 
-Code references in `~/.openrig/workspace/reference`: zed, zeron, opencode, t3code, openbot, jcode and openrig. Use gpui-component where it fits. When unsure, read references and current docs, then write our own code. Learn only, never copy. Name sources in the PR.
+Code references in `~/.openrig/workspace/reference`: zed, zeron, opencode, t3code, openbot, jcode, openrig and openhuman. Use gpui-component where it fits. When unsure, read references and current docs, then write our own code. Learn only, never copy. Name sources in the PR.
 
 ## Principles
 
