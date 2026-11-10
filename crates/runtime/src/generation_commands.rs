@@ -1,8 +1,8 @@
 use super::{Runtime, RuntimeError, ToolDispatchMode};
 use crate::generation_payload;
 use hull_core::{
-    AttemptId, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, RunId, RunState,
-    Scope, SeatId, SourceRevision, TaskId,
+    AttemptId, CommandId, ContentHash, Message, ProjectRelativePath, RunId, Scope, SeatId,
+    SourceRevision, TaskId,
 };
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{CommitReceipt, WakeGenerateAdmission};
@@ -46,7 +46,6 @@ impl Runtime {
             messages,
             max_output_tokens,
             effort,
-            false,
             None,
             None,
             ToolDispatchMode::Enabled,
@@ -58,105 +57,6 @@ impl Runtime {
         )
         .await
         .map(|_| ())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn generate_routes(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        task: TaskId,
-        scope: Scope,
-        owner: SeatId,
-        routes: Vec<(AttemptId, RouteId)>,
-        route_source: SourceRevision,
-        messages: Vec<Message>,
-        max_output_tokens: Option<u32>,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        // Empty route plans are rejected before Store admission or provider setup. This inert
-        // route only supplies the common generation entry point's single-route argument.
-        let (attempt, route_id) = routes
-            .first()
-            .cloned()
-            .unwrap_or_else(|| (AttemptId::new(), RouteId::from("")));
-        self.generate(
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            owner,
-            route_id,
-            route_source,
-            messages,
-            max_output_tokens,
-            None,
-            false,
-            Some(routes),
-            None,
-            ToolDispatchMode::Enabled,
-            None,
-            None,
-            false,
-            None,
-            false,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn retry_interrupted(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        run: RunId,
-        attempt: AttemptId,
-        messages: Vec<Message>,
-        max_output_tokens: Option<u32>,
-        effort: Option<ProviderEffort>,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        let snapshot = self
-            .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
-            .await?;
-        let run_record = snapshot
-            .run
-            .as_ref()
-            .ok_or(RuntimeError::StartupReconciliationRequired)?;
-        let context = run_record.context.clone();
-        let route = if let Some(existing_attempt) = snapshot.requested_attempt.as_ref() {
-            existing_attempt.route.clone()
-        } else if run_record.state == RunState::Interrupted {
-            snapshot
-                .latest_attempt
-                .as_ref()
-                .map(|record| record.route.clone())
-                .ok_or(RuntimeError::StartupReconciliationRequired)?
-        } else {
-            return Err(RuntimeError::StartupReconciliationRequired);
-        };
-        self.generate(
-            command_id,
-            run,
-            attempt,
-            context.task,
-            context.scope,
-            context.owner,
-            RouteId::from(route.route.as_str()),
-            route.source_revision,
-            messages,
-            max_output_tokens,
-            effort,
-            true,
-            None,
-            None,
-            ToolDispatchMode::Enabled,
-            None,
-            None,
-            false,
-            None,
-            false,
-        )
-        .await
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -173,7 +73,6 @@ impl Runtime {
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
-        retry_interrupted: bool,
         route_plan: Option<Vec<(AttemptId, RouteId)>>,
         wake_admission: Option<WakeGenerateAdmission>,
         tool_dispatch: ToolDispatchMode,
@@ -197,7 +96,7 @@ impl Runtime {
             max_output_tokens,
             effort,
             decision_retry: None,
-            retry_interrupted,
+            retry_interrupted: false,
             route_plan,
             wake_admission,
             tool_dispatch,
@@ -230,7 +129,6 @@ impl Runtime {
             vec![input.message],
             execution.max_output_tokens,
             None,
-            false,
             None,
             None,
             ToolDispatchMode::Enabled,

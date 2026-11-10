@@ -47,10 +47,13 @@ fn unsettled_completion_effect_survives_rejected_cancellation_and_reopen() {
     drop(store);
 
     let reopened = Store::open(database).unwrap();
-    let recovery = reopened.recovery_snapshot(project).unwrap();
-    assert_eq!(recovery.effects.len(), 1);
-    assert_eq!(recovery.effects[0].effect, effect);
-    assert_eq!(recovery.effects[0].state, hull_store::EffectState::Unknown);
+    let recovery = reopened.startup_snapshot(project, 100).unwrap();
+    assert_eq!(recovery.unsettled_effects.len(), 1);
+    assert_eq!(recovery.unsettled_effects[0].effect, effect);
+    assert_eq!(
+        recovery.unsettled_effects[0].state,
+        hull_store::EffectState::Unknown
+    );
     reopened
         .settle_effect(
             CommandId::new(),

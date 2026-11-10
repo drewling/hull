@@ -11,29 +11,6 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 mod handoff;
 
 impl Store {
-    /// Resolves the project that owns one queue item without changing admission state.
-    ///
-    /// Runtime uses this lookup to reconcile a project before submitting a handoff command whose
-    /// input is queue-item scoped. The handoff transaction still revalidates the source scope.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::QueueItemNotFound`] when the item does not exist, or a database or
-    /// record-decoding error when the lookup cannot be completed.
-    pub fn project_for_queue_item(&self, item: QueueItemId) -> Result<ProjectId, StoreError> {
-        self.with_connection(|connection| {
-            let project_text: Option<String> = connection
-                .query_row(
-                    "SELECT t.project_id FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1",
-                    [item.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let project_text = project_text.ok_or(StoreError::QueueItemNotFound)?;
-            parse_id::<ProjectId>(&project_text)
-        })
-    }
-
     /// Changes the blocker on one active work obligation with queue-version compare-and-swap.
     ///
     /// # Errors
@@ -436,91 +413,6 @@ impl Store {
                     task,
                     revision,
                     artifact,
-                },
-            )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(cursor),
-            };
-            transaction.commit()?;
-            Ok(receipt)
-        })
-    }
-
-    /// Closes an active queue item as completed or cancelled without creating a successor.
-    ///
-    /// `HandedOff` is rejected here because only [`Store::handoff`] may create a successor.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the reason is `HandedOff`, the owner is invalid, the queue item is not
-    /// active, or persistence fails.
-    pub fn close_queue_item(
-        &self,
-        command_id: CommandId,
-        task: TaskId,
-        item: QueueItemId,
-        owner: SeatId,
-        reason: QueueItemCloseReason,
-    ) -> Result<CommitReceipt, StoreError> {
-        let state = match reason {
-            QueueItemCloseReason::Completed => "completed",
-            QueueItemCloseReason::Cancelled => "cancelled",
-            QueueItemCloseReason::HandedOff => return Err(StoreError::InvalidCloseSuccessor),
-        };
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let row: Option<(String, String, String, Option<String>)> = transaction
-                .query_row(
-                    "SELECT t.project_id,q.task_id,q.owner,q.blocked_reason FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1 AND q.state='pending' AND q.successor IS NULL",
-                    [item.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            let Some((project_text, task_text, owner_text, blocked_reason)) = row else {
-                let exists: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM queue_items WHERE id=?1)",
-                    [item.to_string()],
-                    |row| row.get(0),
-                )?;
-                return Err(if exists {
-                    StoreError::QueueItemNotActive
-                } else {
-                    StoreError::QueueItemNotFound
-                });
-            };
-            let project = parse_id::<ProjectId>(&project_text)?;
-            if parse_id::<TaskId>(&task_text)? != task {
-                return Err(StoreError::TaskNotFound);
-            }
-            if parse_id::<SeatId>(&owner_text)? != owner {
-                return Err(StoreError::WrongOwner);
-            }
-            if blocked_reason.is_some() {
-                return Err(StoreError::WorkBlocked);
-            }
-            let scope = task_event_scope(&transaction, task, project)?;
-            transaction.execute(
-                "UPDATE queue_items SET state=?2,version=version+1 WHERE id=?1 AND state='pending'",
-                params![item.to_string(), state],
-            )?;
-            let aggregate_version = next_aggregate_version(
-                &transaction,
-                "queue_item",
-                &item.to_string(),
-            )?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                AggregateId::QueueItem(item),
-                aggregate_version,
-                command_id,
-                Actor::Seat(owner),
-                DomainEvent::QueueItemClosed {
-                    task,
-                    item,
-                    reason,
-                    successor: None,
                 },
             )?;
             let receipt = CommitReceipt {

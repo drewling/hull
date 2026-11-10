@@ -154,10 +154,9 @@ Do these first. Most are small, and several stop real damage now.
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
-**P1-02 Delete public APIs and enum variants nothing uses**, medium, delete, S
-- Merges: ARCH-16, STORE-27, RT-14, PRV-09.
-- Evidence: `set_seat_working_directory` has zero references. `close_queue_item`, `handoff`, `recovery_snapshot`, `load_host_run_context`, `complete_project_mutation_snapshot`, `open_with_lock_wait` and `seat_usage_page` have no production caller. `call_events_mut` is test-only. Thirteen RuntimeCommand variants have no producer: AcceptWork, AttachWorkEvidence, CancelDecision, CreateMission, CreatePod, CreateSlice, GenerateRoutes, HandoffWork, RenamePod, RenameSeat, RetryInterrupted, SetObligationBlocked and SetSeatPod, behind a `#[allow(too_many_lines)]` match at `lib.rs:640`. Eleven providers items have no external use: the Keychain stores, `parse_retry_after`, SseDecoder/SseError, ProviderProtocolDiagnostic, SafeProviderHttpErrorMessage and the four Anthropic*Shape enums.
-- How: delete them, or make them `pub(crate)`. Keep `begin_host_run` for P2-05 and replace `seat_usage_page` in P2-21. Replace the RuntimeCommand enum with direct typed methods for the dozen commands that are used. Team mutations go only through the lead tools. Add a dead-pub CI script, not `unreachable_pub`, which does not flag re-exports.
+**P1-02 Delete public APIs and enum variants nothing uses (remainder)**, medium, delete, S
+- Evidence: four Store fns lost their only runtime producer and are exercised by tests only: `accept_work`, `attach_work_evidence`, `set_obligation_blocked`, `cancel_decision` (`scripts/dead-pub` lists them). `generate` still takes a `route_plan` and `generation_setup` still validates and walks it, but nothing builds a multi-route plan since `RuntimeCommand::GenerateRoutes` was deleted, so provider route fallback has no caller and no test.
+- How: delete the four Store fns with their tests in the units that own work tasks (P2-08) and decisions (P2-09), and delete the `route_plan` path or give it a producer when P2-21 decides seat model selection. Replace the remaining `RuntimeCommand` enum with direct typed methods.
 - Depends on: none.
 
 **P1-03 Remove the remaining legacy shims**, medium, delete, S
