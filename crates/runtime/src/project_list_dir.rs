@@ -11,6 +11,18 @@ const MAX_DEPTH: usize = 5;
 const DEFAULT_ENTRIES: usize = 500;
 const COLLAPSED_DIRS: [&str; 5] = [".git", "node_modules", "target", "dist", ".venv"];
 
+#[derive(Debug, Eq, PartialEq)]
+enum ListDirFailure {
+    Cancelled,
+    Failed,
+}
+
+impl From<()> for ListDirFailure {
+    fn from((): ()) -> Self {
+        Self::Failed
+    }
+}
+
 #[derive(Default)]
 struct Node {
     directory: bool,
@@ -42,13 +54,17 @@ pub(super) async fn list_dir(
         .map(str::to_owned);
     let depth = bounded_limit(args.get("depth"), 2).min(MAX_DEPTH);
     let limit = bounded_limit(args.get("max_entries"), DEFAULT_ENTRIES).max(1);
-    match tokio::task::spawn_blocking(move || list_dir_sync(&root, path.as_deref(), depth, limit))
-        .await
+    let scan_cancellation = cancellation.clone();
+    match tokio::task::spawn_blocking(move || {
+        list_dir_sync(&root, path.as_deref(), depth, limit, &scan_cancellation)
+    })
+    .await
     {
         Ok(Ok(text)) => ToolOutcome::Success {
             content: vec![ContentBlock::Text { text }],
         },
-        _ => ToolOutcome::Error {
+        Ok(Err(ListDirFailure::Cancelled)) => ToolOutcome::Cancelled,
+        Ok(Err(ListDirFailure::Failed)) | Err(_) => ToolOutcome::Error {
             code: "list_dir_failed".into(),
             message: "project directory could not be listed".into(),
         },
@@ -60,12 +76,13 @@ fn list_dir_sync(
     selected: Option<&str>,
     depth: usize,
     limit: usize,
-) -> Result<String, ()> {
+    cancellation: &CancellationToken,
+) -> Result<String, ListDirFailure> {
     let (canonical_root, base) = resolve_base(root, selected)?;
     let heading = selected
         .filter(|selected| !selected.is_empty() && *selected != ".")
         .unwrap_or(".");
-    let (entries, incomplete) = scan_directory(&canonical_root, &base, depth)?;
+    let (entries, incomplete) = scan_directory(&canonical_root, &base, depth, cancellation)?;
     let end = limit.min(entries.len());
     let truncated = entries.len() - end;
     let mut lines = entries[..end].to_vec();
@@ -99,7 +116,8 @@ fn scan_directory(
     canonical_root: &Path,
     base: &Path,
     depth: usize,
-) -> Result<(Vec<String>, bool), ()> {
+    cancellation: &CancellationToken,
+) -> Result<(Vec<String>, bool), ListDirFailure> {
     let mut tree = Node {
         directory: true,
         ..Node::default()
@@ -116,6 +134,9 @@ fn scan_directory(
         .filter_entry(|entry| !is_collapsed_name(entry));
     let mut incomplete = false;
     for entry in builder.build() {
+        if cancellation.is_cancelled() {
+            return Err(ListDirFailure::Cancelled);
+        }
         let Ok(entry) = entry else {
             incomplete = true;
             continue;
@@ -137,6 +158,9 @@ fn scan_directory(
         if is_directory && entry.depth() < depth {
             insert_collapsed_children(&mut tree, canonical_root, entry.path(), &relative);
         }
+    }
+    if cancellation.is_cancelled() {
+        return Err(ListDirFailure::Cancelled);
     }
     let mut entries = Vec::new();
     collect_children(&tree, 0, depth, &mut entries);
@@ -228,10 +252,20 @@ fn bounded_limit(value: Option<&serde_json::Value>, default: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::list_dir_sync as scan;
+    use super::{ListDirFailure, list_dir_sync as run_scan};
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+    use tokio_util::sync::CancellationToken;
+
+    fn scan(
+        root: &std::path::Path,
+        selected: Option<&str>,
+        depth: usize,
+        limit: usize,
+    ) -> Result<String, ListDirFailure> {
+        run_scan(root, selected, depth, limit, &CancellationToken::new())
+    }
 
     #[test]
     fn directory_tree_is_sorted_folders_first_and_collapses_large_ignored_folders() {
@@ -319,5 +353,18 @@ mod tests {
 
         assert_eq!(output.lines().count(), entries + 1);
         assert!(output.contains("entry-20000.txt"));
+    }
+
+    #[test]
+    fn directory_listing_worker_stops_when_cancelled() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("visible.txt"), "content").unwrap();
+        let cancellation = CancellationToken::new();
+        cancellation.cancel();
+
+        assert_eq!(
+            run_scan(temp.path(), None, 2, 500, &cancellation),
+            Err(ListDirFailure::Cancelled)
+        );
     }
 }
