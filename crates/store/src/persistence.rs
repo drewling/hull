@@ -100,42 +100,36 @@ fn open_hull_database(path: &Path) -> Result<(Connection, Option<String>), Store
     {
         return Ok((connection, None));
     }
-    connection
-        .close()
-        .map_err(|(_, error)| StoreError::Sqlite(error))?;
+    drop(connection);
     let backup = move_database_aside(path, schema_version)?;
     Ok((Connection::open(path)?, Some(backup)))
 }
 
-/// Renames the database to `<name>.v<version>.bak`, keeping only that one backup, and returns
-/// the backup's file name.
+/// Renames the database and its WAL and SHM files to `<name>.v<version>.<UTC time>.bak*`, so no
+/// backup is ever overwritten or deleted and uncheckpointed commits stay with their file.
+/// Returns the backup's file name.
 fn move_database_aside(path: &Path, schema_version: i64) -> Result<String, StoreError> {
-    let backup_prefix = format!("{}.v", path.as_os_str().to_string_lossy());
-    let backup = PathBuf::from(format!("{backup_prefix}{schema_version}.bak"));
+    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%3fZ");
+    let stem = format!(
+        "{}.v{schema_version}.{stamp}",
+        path.as_os_str().to_string_lossy()
+    );
+    let mut backup = PathBuf::from(format!("{stem}.bak"));
+    for attempt in 2.. {
+        if !backup.exists() {
+            break;
+        }
+        backup = PathBuf::from(format!("{stem}-{attempt}.bak"));
+    }
     std::fs::rename(path, &backup)?;
-    // The sidecars are only dropped once the main file is safely renamed; the clean close above
-    // already folded the WAL into it.
     for suffix in ["-wal", "-shm"] {
         let mut sidecar = path.as_os_str().to_os_string();
         sidecar.push(suffix);
-        match std::fs::remove_file(PathBuf::from(sidecar)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    for entry in std::fs::read_dir(parent)?.flatten() {
-        let stale = entry.path();
-        if stale != backup
-            && let Some(name) = stale.to_str()
-            && name.starts_with(&backup_prefix)
-            && name.ends_with(".bak")
-        {
-            std::fs::remove_file(stale)?;
+        let sidecar = PathBuf::from(sidecar);
+        if sidecar.exists() {
+            let mut target = backup.as_os_str().to_os_string();
+            target.push(suffix);
+            std::fs::rename(sidecar, target)?;
         }
     }
     Ok(backup
@@ -221,8 +215,8 @@ mod tests {
         drop(connection);
 
         let store = Store::open(&path).unwrap();
-        let backup_name = format!("hull.sqlite3.v{CURRENT_SCHEMA_VERSION}.bak");
-        assert_eq!(store.moved_aside_as(), Some(backup_name.as_str()));
+        let backup_name = store.moved_aside_as().unwrap().to_owned();
+        assert!(backup_name.starts_with(&format!("hull.sqlite3.v{CURRENT_SCHEMA_VERSION}.")));
         drop(store);
 
         let marker: String = Connection::open(directory.path().join(backup_name))
@@ -290,33 +284,61 @@ mod tests {
         assert!(reopened.is_ok());
     }
 
+    /// Leaves a Hull database at `older` whose newest commit lives only in the WAL.
+    fn leave_uncheckpointed_older_database(path: &Path, older: i64) {
+        let connection = Connection::open(path).unwrap();
+        connection
+            .execute_batch(
+                "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+                 CREATE TABLE preserved_data(value TEXT); INSERT INTO preserved_data VALUES('keep');",
+            )
+            .unwrap();
+        connection
+            .pragma_update(None, "application_id", HULL_APPLICATION_ID)
+            .unwrap();
+        connection
+            .pragma_update(None, "user_version", older)
+            .unwrap();
+        // Closing the last connection would checkpoint the WAL into the main file.
+        std::mem::forget(connection);
+    }
+
+    fn backups_in(directory: &Path) -> Vec<PathBuf> {
+        let mut backups: Vec<_> = std::fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "bak"))
+            .collect();
+        backups.sort();
+        backups
+    }
+
     #[test]
-    fn reopening_a_hull_database_at_an_older_schema_moves_it_aside_and_starts_fresh() {
+    fn reset_keeps_every_backup_with_its_wal() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("hull.sqlite3");
         let older = CURRENT_SCHEMA_VERSION - 1;
-        drop(Store::open(&path).unwrap());
+        leave_uncheckpointed_older_database(&path, older);
+
+        let store = Store::open(&path).unwrap();
+        let backups = backups_in(directory.path());
+        assert_eq!(backups.len(), 1);
+        assert_eq!(
+            store.moved_aside_as(),
+            backups[0].file_name().unwrap().to_str()
+        );
+        drop(store);
+        let kept: String = Connection::open(&backups[0])
+            .unwrap()
+            .query_row("SELECT value FROM preserved_data", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(kept, "keep");
+
         Connection::open(&path)
             .unwrap()
             .pragma_update(None, "user_version", older)
             .unwrap();
-        let stale_backup = directory.path().join("hull.sqlite3.v3.bak");
-        std::fs::write(&stale_backup, "old").unwrap();
-
-        let store = Store::open(&path).unwrap();
-        assert_eq!(
-            store.moved_aside_as(),
-            Some(format!("hull.sqlite3.v{older}.bak").as_str())
-        );
-        drop(store);
-
-        let backup = directory.path().join(format!("hull.sqlite3.v{older}.bak"));
-        let backup_version: i64 = Connection::open(&backup)
-            .unwrap()
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        assert_eq!(backup_version, older);
-        assert!(!stale_backup.exists());
-        assert_eq!(Store::open(&path).unwrap().moved_aside_as(), None);
+        drop(Store::open(&path).unwrap());
+        assert_eq!(backups_in(directory.path()).len(), 2);
     }
 }
