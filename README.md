@@ -89,7 +89,7 @@ After launch, open **Settings → Providers** and sign in to OpenAI or Anthropic
 Build the CLI separately. The commands below use the default app data directory. If you launched with `--data-dir ~/hull-scratch`, set `HULL_DATA_DIR=~/hull-scratch` before running them. Use `./target/release/hull` if you have not added it to `PATH`:
 
 ```sh
-cargo build --release -p hull-runtime --bin hull
+cargo build --release -p hull-cli
 ./target/release/hull auth status  # show local credential-reference metadata
 ./target/release/hull status
 ./target/release/hull -p "hi"

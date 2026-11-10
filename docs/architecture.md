@@ -6,12 +6,12 @@ Product intent lives in [GOAL.md](../GOAL.md).
 ## Crates
 
 ```
-hull-core  <-  hull-store, hull-providers, hull-mcp, hull-voice  <-  hull-runtime  <-  hull-app
+hull-core  <-  hull-store, hull-providers, hull-mcp, hull-voice  <-  hull-runtime  <-  hull-app, hull-cli
 ```
 
 The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforced by
-`scripts/check-deps`. The headless `hull` CLI is a binary inside `hull-runtime`
-(`crates/runtime/src/bin/hull.rs`). Each crate README says what it owns and where to start.
+`scripts/check-deps`. The headless `hull` CLI is the `hull-cli` crate
+(`crates/cli/src/main.rs`). Each crate README says what it owns and where to start.
 
 ## One store, one process
 

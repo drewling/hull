@@ -69,7 +69,7 @@ Each rule names its check. "ratchet" means a `scripts/check` count that may only
 
 ## Layering
 ```
-hull-core  <-  hull-store, hull-providers, hull-mcp, hull-voice  <-  hull-runtime  <-  hull-app
+hull-core  <-  hull-store, hull-providers, hull-mcp, hull-voice  <-  hull-runtime  <-  hull-app, hull-cli
 ```
 - Edges are enforced by `scripts/check-deps` (cargo metadata). gpui, tracing-subscriber, dotenvy,
   clap and anyhow are surface-only.
@@ -81,6 +81,8 @@ hull-core  <-  hull-store, hull-providers, hull-mcp, hull-voice  <-  hull-runtim
 - `hull-runtime`: the only API the app and CLI use. It exposes intent methods (send_to_seat,
   start_work, answer_decision, set_away) and DTOs; it picks run ids. It never `pub use`s store
   types (ratchet `runtime_reexports_store`, `app_store_types`).
+- `hull-cli`: the `hull` binary: clap grammar, one-shot `-p`, `run`, auth, startup env and tracing
+  init. Runtime public API only.
 - `hull-app`: views and entity models only. No orchestration loops, wake dispatch or retry policy.
 
 ## Naming

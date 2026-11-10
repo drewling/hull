@@ -1,6 +1,6 @@
 use super::*;
-use crate::{CompactContextInput, RuntimeCommand, ShutdownMode};
 use hull_core::{DomainEvent, EventCursor};
+use hull_runtime::{CompactContextInput, RuntimeCommand, ShutdownMode};
 
 #[tokio::test]
 async fn empty_cli_seat_send_creates_no_task() {
@@ -48,7 +48,7 @@ async fn empty_cli_seat_send_creates_no_task() {
 #[tokio::test]
 async fn cli_reports_when_another_hull_owns_the_store() {
     let directory = tempfile::tempdir().unwrap();
-    let store = hull_store::Store::open(directory.path().join("hull.sqlite")).unwrap();
+    let store = hull_runtime::Store::open(directory.path().join("hull.sqlite")).unwrap();
 
     let error = match open_runtime(directory.path()).await {
         Err(error) => error,
@@ -179,7 +179,7 @@ async fn manual_compaction_recovers_reopened_project_before_loading_source() {
             command_id: CommandId::new(),
             project,
             seat,
-            route: hull_providers::RouteId::from("scripted-route"),
+            route: hull_runtime::RouteId::from("scripted-route"),
             what_to_keep: None,
             effort: None,
             max_output_tokens: None,
@@ -189,7 +189,7 @@ async fn manual_compaction_recovers_reopened_project_before_loading_source() {
         .expect_err("a seat without completed history cannot be compacted");
     assert!(matches!(
         error,
-        crate::RuntimeError::Store(hull_store::StoreError::RunNotFound)
+        hull_runtime::RuntimeError::Store(hull_runtime::StoreError::RunNotFound)
     ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -430,7 +430,7 @@ async fn seat_send_error(
 async fn open_runtime_loads_host_provider_routes_without_credentials() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(
-        crate::host_provider_routes_path(directory.path()),
+        hull_runtime::host_provider_routes_path(directory.path()),
         r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
     )
     .unwrap();
@@ -452,14 +452,14 @@ async fn open_runtime_loads_host_provider_routes_without_credentials() {
 async fn pipe_start_ensures_native_seat_for_one_shot_delivery() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(
-        crate::host_provider_routes_path(directory.path()),
+        hull_runtime::host_provider_routes_path(directory.path()),
         r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
     )
     .unwrap();
     let (runtime, project) = open_runtime(directory.path()).await.unwrap();
 
     let seat = runtime
-        .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
+        .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
             request_id: CommandId::new(),
             project,
             candidate_seat: SeatId::new(),

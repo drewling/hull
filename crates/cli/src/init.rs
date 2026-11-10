@@ -26,9 +26,7 @@ pub(super) async fn dispatch(
         ));
     }
     if let Some(seat) = seat {
-        runtime
-            .store_call(move |store| store.project_seat(project, seat))
-            .await?;
+        runtime.project_seat(project, seat).await?;
     }
     let roster = runtime.project_roster(project, 1).await?;
     let root = roster.project.root.ok_or_else(|| {
@@ -91,7 +89,7 @@ fn inspect_target(root: &Path, target: &Path) -> Result<Option<String>, CliError
     }
     let relative = ProjectRelativePath::new("AGENTS.md")
         .map_err(|_| CliError("invalid instruction target".into()))?;
-    let file = crate::project_file_read::open_project_file(root, &relative).map_err(|_| {
+    let file = hull_runtime::open_project_file(root, &relative).map_err(|_| {
         CliError(format!(
             "cannot safely open {}; no instruction files were written",
             target.display()

@@ -31,6 +31,7 @@ mod seat_view;
 mod shell;
 mod shortcuts_view;
 mod sidebar;
+mod startup_env;
 mod theme;
 mod transcript;
 mod user_model_view;
@@ -50,6 +51,20 @@ use theme::TITLEBAR_LIGHT_POSITION;
 
 actions!(hull_app, [ShowAbout, Quit]);
 
+const DEFAULT_LOG_FILTER: &str = "hull_runtime=info,hull_providers=info,hull_mcp=info,hull_app::shell::runtime_data::bootstrap::work_start_error=info";
+
+// Diagnostics go to stderr; a valid RUST_LOG wins over the default filter.
+fn init_diagnostics() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_LOG_FILTER));
+    // A host that already installed a subscriber keeps it, so the result is ignored.
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE)
+        .try_init();
+}
+
 fn main() {
     let launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
         Ok(launch) => launch,
@@ -64,17 +79,15 @@ fn main() {
     };
     let skip_capture_dotenv = launch.data_dir.is_some()
         && std::env::var_os("HULL_CAPTURE_SKIP_DOTENV").is_some_and(|value| value == "1");
-    if !skip_capture_dotenv
-        && let Err(error) = unsafe { hull_runtime::startup_env::load_startup_dotenv() }
-    {
+    if !skip_capture_dotenv && let Err(error) = unsafe { startup_env::load_startup_dotenv() } {
         eprintln!("hull: {error}");
     }
     let panic_data_dir = launch
         .data_dir
         .clone()
-        .or_else(|| hull_runtime::cli::default_data_dir().ok());
+        .or_else(|| launch::owner_data_dir().ok());
     panic_log::install(panic_data_dir.as_deref());
-    hull_runtime::diagnostics::init();
+    init_diagnostics();
     // Fixture runs and scratch --data-dir runs (validated never to overlap owner data) are
     // capture runs, so HULL_APPEARANCE can grade dark mode on the release binary.
     #[cfg(any(test, feature = "offscreen-capture"))]

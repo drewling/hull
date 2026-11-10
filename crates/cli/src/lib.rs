@@ -1,12 +1,12 @@
 //! Headless command surface over the public Runtime facade.
 
-use crate::{ProviderRequestDefaults, SeatTurnLimit};
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
     ProjectRelativePath, Role, RunId, Scope, SeatId, SeatModelRoute, SeatModelTarget,
     SourceRevision, TaskId, Timestamp, ViewAvailability,
 };
-use hull_providers::ProviderEffort;
+use hull_runtime::ProviderEffort;
+use hull_runtime::{ProviderRequestDefaults, SeatTurnLimit, auth::AuthProvider};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
 use tokio_util::sync::CancellationToken;
 
 const ROSTER_LIMIT: usize = 500;
@@ -37,8 +37,8 @@ impl fmt::Display for CliError {
 
 impl Error for CliError {}
 
-impl From<crate::RuntimeError> for CliError {
-    fn from(error: crate::RuntimeError) -> Self {
+impl From<hull_runtime::RuntimeError> for CliError {
+    fn from(error: hull_runtime::RuntimeError) -> Self {
         Self(error.to_string())
     }
 }
@@ -53,6 +53,21 @@ pub struct CliRequest {
 pub enum PipeOutputFormat {
     Text,
     StreamJson,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AuthCommand {
+    Login {
+        provider: AuthProvider,
+        route: Option<String>,
+    },
+    Status {
+        check: bool,
+    },
+    Logout {
+        provider: AuthProvider,
+        route: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -103,10 +118,11 @@ pub enum CliCommand {
         response: Option<String>,
     },
     VoiceInstall,
+    Auth(AuthCommand),
 }
 
 mod args;
-pub use args::{is_usage_error, parse_args, usage};
+pub use args::{ParseError, parse_args};
 mod compact;
 mod help;
 pub use help::{is_help_request, open_help_runtime};
@@ -129,7 +145,6 @@ pub fn is_undo_request(text: &str) -> bool {
 mod headless_keychain;
 mod pipe;
 #[cfg(test)]
-#[path = "cli/pipe_foreground_tests.rs"]
 mod pipe_foreground_tests;
 mod seat_send;
 pub use headless_keychain::{HeadlessKeychainGuard, suppress_keychain_prompts};
@@ -177,8 +192,8 @@ pub async fn execute_with_cancellation(
     cancellation: CancellationToken,
 ) -> Result<Value, CliError> {
     match command {
-        CliCommand::VoiceInstall => Err(CliError(
-            "voice install must run through the standalone CLI entrypoint".into(),
+        CliCommand::VoiceInstall | CliCommand::Auth(_) => Err(CliError(
+            "voice install and auth must run through the standalone CLI entrypoint".into(),
         )),
         CliCommand::Pipe { .. } => Err(CliError(
             "pipe mode requires the foreground command runner".into(),
@@ -262,6 +277,14 @@ pub async fn execute_with_cancellation(
     }
 }
 
+async fn load_host_routes(data_dir: &Path) -> Result<hull_runtime::HostProviderRoutes, CliError> {
+    let data_dir = data_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || hull_runtime::load_host_provider_routes(&data_dir))
+        .await
+        .map_err(|error| CliError(format!("load host provider routes: {error}")))?
+        .map_err(|error| CliError(format!("load host provider routes: {error}")))
+}
+
 async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
     let snapshot = runtime.snapshot(project).await?;
     let seats = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
@@ -290,7 +313,7 @@ async fn undo(
 ) -> Result<Value, CliError> {
     let seat = parse_id::<SeatId>(seat, "seat")?;
     runtime
-        .store_call(move |store| store.project_seat(project, seat))
+        .project_seat(project, seat)
         .await
         .map_err(project_seat_cli_error)?;
     let result = runtime
@@ -307,7 +330,7 @@ async fn set_seat_turn_limit(
 ) -> Result<Value, CliError> {
     let seat = parse_id::<SeatId>(seat, "seat")?;
     runtime
-        .store_call(move |store| store.project_seat(project, seat))
+        .project_seat(project, seat)
         .await
         .map_err(project_seat_cli_error)?;
     if let Some(limit) = limit {
@@ -324,9 +347,9 @@ async fn set_seat_turn_limit(
     Ok(json!({ "seat": seat, "turn_limit": setting }))
 }
 
-fn project_seat_cli_error(error: crate::RuntimeError) -> CliError {
+fn project_seat_cli_error(error: hull_runtime::RuntimeError) -> CliError {
     match error {
-        crate::RuntimeError::Store(hull_store::StoreError::SeatNotFound) => {
+        hull_runtime::RuntimeError::Store(hull_runtime::StoreError::SeatNotFound) => {
             CliError("seat was not found in this project".into())
         }
         error => error.into(),
@@ -344,5 +367,4 @@ fn json_error(error: serde_json::Error) -> CliError {
 }
 
 #[cfg(test)]
-#[path = "cli/tests.rs"]
 mod tests;

@@ -1,7 +1,7 @@
 //! Local slash-help dispatch. Discovery never expands or executes a command.
 
 use super::{CliError, CommandId, Path, ProjectId, Runtime, RuntimeCommand, SeatId};
-use crate::commands::{CommandKind, CommandRegistry, CommandScope};
+use hull_runtime::commands::{CommandKind, CommandRegistry, CommandScope};
 use serde_json::{Value, json};
 use std::{env, fs};
 
@@ -26,8 +26,8 @@ pub async fn open_help_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), 
         let project = super::load_or_create_project_id(&data_dir)?;
         let root = env::current_dir()
             .map_err(|error| CliError(format!("read current directory: {error}")))?;
-        let store = hull_store::Store::open(data_dir.join("hull.sqlite")).map_err(|error| {
-            if matches!(error, hull_store::StoreError::CoordinatorAlreadyRunning) {
+        let store = hull_runtime::Store::open(data_dir.join("hull.sqlite")).map_err(|error| {
+            if matches!(error, hull_runtime::StoreError::CoordinatorAlreadyRunning) {
                 CliError(super::STORE_COORDINATOR_BUSY_MESSAGE.into())
             } else {
                 CliError(format!("open local Hull Store: {error}"))
@@ -40,7 +40,7 @@ pub async fn open_help_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), 
     let runtime = Runtime::new(store, artifacts, Vec::new(), Vec::new())?;
     match runtime.project_roster(project, 1).await {
         Ok(_) => {}
-        Err(crate::RuntimeError::Store(hull_store::StoreError::ProjectNotFound)) => {
+        Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => {
             runtime
                 .submit(RuntimeCommand::CreateProject {
                     command_id: CommandId::new(),
@@ -62,9 +62,7 @@ pub(super) async fn dispatch(
     text: &str,
 ) -> Result<Value, CliError> {
     if let Some(seat) = seat {
-        runtime
-            .store_call(move |store| store.project_seat(project, seat))
-            .await?;
+        runtime.project_seat(project, seat).await?;
     }
     let home = env::var_os("HOME").map(std::path::PathBuf::from);
     let registry = runtime.command_registry(project, home.as_deref()).await?;
@@ -135,8 +133,8 @@ fn project_help(registry: &CommandRegistry, project: ProjectId, seat: Option<Sea
         "source": diagnostic.source,
         "message": diagnostic.message,
         "kind": match diagnostic.kind {
-            crate::commands::CommandDiagnosticKind::Definition => "definition",
-            crate::commands::CommandDiagnosticKind::IncompleteDiscovery => "incomplete_discovery",
+            hull_runtime::commands::CommandDiagnosticKind::Definition => "definition",
+            hull_runtime::commands::CommandDiagnosticKind::IncompleteDiscovery => "incomplete_discovery",
         },
     })).collect::<Vec<_>>();
     let mut answer = String::from(

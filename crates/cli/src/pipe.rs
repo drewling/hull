@@ -59,13 +59,9 @@ pub async fn run_pipe_prompt(
         return super::help::dispatch(runtime, project, None, prompt).await;
     }
     runtime
-        .reconcile_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
+        .reconcile_startup(project, hull_runtime::DEFAULT_STARTUP_RECOVERY_LIMIT)
         .await?;
-    let data_dir = data_dir.to_path_buf();
-    let route_config = runtime
-        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
-        .await?
-        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
+    let route_config = super::load_host_routes(data_dir).await?;
     let default_route = route_config.default_route.as_ref().ok_or_else(|| {
         CliError(
             "No provider route is configured. Add one in Settings > Providers, then retry.".into(),
@@ -88,7 +84,7 @@ pub async fn run_pipe_prompt(
         ));
     }
     let seat = runtime
-        .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
+        .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
             request_id: CommandId::new(),
             project,
             candidate_seat: SeatId::new(),
@@ -285,31 +281,20 @@ pub fn render_stream_event(event: &Value) -> Result<String, CliError> {
     serde_json::to_string(event).map_err(json_error)
 }
 
-async fn load_foreground_host_routes(
-    runtime: &Runtime,
-    data_dir: &Path,
-) -> Result<crate::HostProviderRoutes, CliError> {
-    let data_dir = data_dir.to_path_buf();
-    runtime
-        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
-        .await?
-        .map_err(|error| CliError(format!("load host provider routes: {error}")))
-}
-
 pub(super) async fn process_foreground_tick(
     runtime: &Runtime,
     project: ProjectId,
-    host_routes: &crate::HostProviderRoutes,
+    host_routes: &hull_runtime::HostProviderRoutes,
     source_revision: &SourceRevision,
-    idle_policy: crate::lifecycle::IdlePolicy,
-    wake_retry_after: &mut HashMap<crate::WakeId, tokio::time::Instant>,
+    idle_policy: hull_runtime::lifecycle::IdlePolicy,
+    wake_retry_after: &mut HashMap<hull_core::WakeId, tokio::time::Instant>,
 ) -> Result<bool, CliError> {
     let now = runtime.scheduler_now()?;
     let mut after = None;
     let mut had_foreground_activity = false;
     loop {
         let page = runtime
-            .pending_wakes_due_page(project, now, after, hull_store::MAX_DUE_WAKE_PAGE_SIZE)
+            .pending_wakes_due_page(project, now, after, hull_runtime::MAX_DUE_WAKE_PAGE_SIZE)
             .await?;
         had_foreground_activity |= !page.wakes.is_empty();
         dispatch_due_foreground_wakes(runtime, project, host_routes, page.wakes, wake_retry_after)
@@ -332,9 +317,9 @@ pub(super) async fn process_foreground_tick(
 async fn dispatch_due_foreground_wakes(
     runtime: &Runtime,
     project: ProjectId,
-    host_routes: &crate::HostProviderRoutes,
-    due_wakes: Vec<hull_store::WakeIntent>,
-    wake_retry_after: &mut HashMap<crate::WakeId, tokio::time::Instant>,
+    host_routes: &hull_runtime::HostProviderRoutes,
+    due_wakes: Vec<hull_runtime::WakeIntent>,
+    wake_retry_after: &mut HashMap<hull_core::WakeId, tokio::time::Instant>,
 ) -> Result<(), CliError> {
     let retry_check = tokio::time::Instant::now();
     wake_retry_after.retain(|_, retry_after| *retry_after > retry_check);
@@ -349,7 +334,7 @@ async fn dispatch_due_foreground_wakes(
         }
         wake_retry_after.remove(&wake_id);
         if let Err(error) = runtime
-            .dispatch_wake(crate::WakeDispatchInput {
+            .dispatch_wake(hull_runtime::WakeDispatchInput {
                 project,
                 wake,
                 generate_command_id: CommandId::new(),
@@ -363,8 +348,9 @@ async fn dispatch_due_foreground_wakes(
             if error.is_revision_conflict()
                 || matches!(
                     &error,
-                    crate::RuntimeError::Store(
-                        hull_store::StoreError::WakeNotEligible | hull_store::StoreError::OwnerBusy
+                    hull_runtime::RuntimeError::Store(
+                        hull_runtime::StoreError::WakeNotEligible
+                            | hull_runtime::StoreError::OwnerBusy
                     )
                 )
             {
@@ -385,8 +371,8 @@ async fn reconcile_foreground_idle_seats(
     project: ProjectId,
     source_revision: &SourceRevision,
     now: Timestamp,
-    idle_policy: crate::lifecycle::IdlePolicy,
-    seats: Vec<hull_store::SeatLifecycleRecord>,
+    idle_policy: hull_runtime::lifecycle::IdlePolicy,
+    seats: Vec<hull_runtime::SeatLifecycleRecord>,
 ) {
     for seat in seats {
         let _decision = runtime
@@ -415,7 +401,7 @@ pub async fn run_foreground(
     data_dir: &Path,
     idle_after_seconds: Option<u64>,
 ) -> Result<(), CliError> {
-    let host_routes = load_foreground_host_routes(runtime, data_dir).await?;
+    let host_routes = super::load_host_routes(data_dir).await?;
     runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
     runtime.start_routine_scheduler()?;
     let source_revision = SourceRevision::new(
@@ -423,7 +409,7 @@ pub async fn run_foreground(
             .map_err(|error| CliError(error.to_string()))?,
         ContentHash::sha256(b"hull-cli-lifecycle-v1"),
     );
-    let idle_policy = crate::lifecycle::IdlePolicy {
+    let idle_policy = hull_runtime::lifecycle::IdlePolicy {
         enabled: idle_after_seconds.is_some_and(|seconds| seconds > 0),
         idle_after: chrono::Duration::seconds(
             i64::try_from(idle_after_seconds.unwrap_or_default()).unwrap_or(i64::MAX),

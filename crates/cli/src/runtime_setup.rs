@@ -75,19 +75,20 @@ async fn open_runtime_inner(
     })
     .await
     .map_err(|_| CliError("initialize CLI workspace: blocking worker failed".into()))??;
-    let opened = match crate::open_host_runtime(&runtime_data_dir, project, &launch_root).await {
-        Ok(opened) => opened,
-        Err(crate::OpenHostRuntimeError::Store(
-            hull_store::StoreError::CoordinatorAlreadyRunning,
-        )) if let Some(message) = coordinator_busy_message => {
-            return Err(CliError(message.to_owned()));
-        }
-        Err(error) => return Err(CliError(format!("open Hull Runtime: {error}"))),
-    };
+    let opened =
+        match hull_runtime::open_host_runtime(&runtime_data_dir, project, &launch_root).await {
+            Ok(opened) => opened,
+            Err(hull_runtime::OpenHostRuntimeError::Store(
+                hull_runtime::StoreError::CoordinatorAlreadyRunning,
+            )) if let Some(message) = coordinator_busy_message => {
+                return Err(CliError(message.to_owned()));
+            }
+            Err(error) => return Err(CliError(format!("open Hull Runtime: {error}"))),
+        };
     let runtime = opened.runtime;
     match runtime.project_roster(project, 1).await {
         Ok(_) => {}
-        Err(crate::RuntimeError::Store(hull_store::StoreError::ProjectNotFound)) => {
+        Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => {
             runtime
                 .submit(RuntimeCommand::CreateProject {
                     command_id: CommandId::new(),

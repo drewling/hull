@@ -20,7 +20,7 @@ case "${1:-}" in
 build)
   cd "$ROOT"
   CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=4 \
-    cargo build -j4 --release -p hull-runtime -p hull-app \
+    cargo build -j4 --release -p hull-cli -p hull-app \
       --features hull-app/offscreen-capture
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
   "$ROOT/scripts/sign-dev" "$BIN" "$CLI_BIN"

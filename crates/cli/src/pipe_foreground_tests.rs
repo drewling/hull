@@ -8,18 +8,18 @@ use std::{
     },
 };
 
-use crate::{
-    HostProviderRouteSettings, HostProviderRoutes, ProviderRegistration, Runtime, RuntimeCommand,
-    ShutdownMode, Store,
-};
 use hull_core::{
     AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, MissedRunPolicy,
     ProjectId, ProjectRelativePath, QueueItemId, Recurrence, RunContext, RunId, RunState, Scope,
     SeatId, SeatLifecycleState, SourceRevision, TaskId, Timestamp, WakeId,
 };
-use hull_providers::{
+use hull_runtime::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
     ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+};
+use hull_runtime::{
+    HostProviderRouteSettings, HostProviderRoutes, ProviderRegistration, Runtime, RuntimeCommand,
+    ShutdownMode, Store,
 };
 use tokio::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -156,7 +156,7 @@ async fn create_due_routine(
         .expect("author routine input");
     let routine = RoutineId::new();
     runtime
-        .create_routine(crate::CreateRoutineInput {
+        .create_routine(hull_runtime::CreateRoutineInput {
             command_id: CommandId::new(),
             scheduled_at,
             definition: RoutineDefinition {
@@ -195,7 +195,7 @@ async fn create_due_routine(
 async fn seed_lifecycle(
     fixture: &ForegroundFixture,
     idle_after: chrono::Duration,
-) -> crate::lifecycle::IdleDecision {
+) -> hull_runtime::lifecycle::IdleDecision {
     let now = fixture.runtime.scheduler_now().expect("read Runtime time");
     fixture
         .runtime
@@ -206,7 +206,7 @@ async fn seed_lifecycle(
             fixture.source_revision.clone(),
             now,
             Some(now),
-            crate::lifecycle::IdlePolicy {
+            hull_runtime::lifecycle::IdlePolicy {
                 enabled: true,
                 idle_after,
             },
@@ -222,7 +222,7 @@ async fn routine_wakes_dormant_seat() {
     let fixture = foreground_fixture(directory.path()).await;
     assert_eq!(
         seed_lifecycle(&fixture, chrono::Duration::zero()).await,
-        crate::lifecycle::IdleDecision::Dormant
+        hull_runtime::lifecycle::IdleDecision::Dormant
     );
 
     let before = fixture
@@ -257,7 +257,7 @@ async fn routine_wakes_dormant_seat() {
         fixture.project,
         &fixture.host_routes,
         &fixture.source_revision,
-        crate::lifecycle::IdlePolicy {
+        hull_runtime::lifecycle::IdlePolicy {
             enabled: true,
             idle_after: chrono::Duration::minutes(5),
         },
@@ -308,7 +308,7 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_idle_check() 
     let directory = tempfile::tempdir().expect("temporary foreground data directory");
     let fixture = foreground_fixture(directory.path()).await;
     seed_lifecycle(&fixture, chrono::Duration::minutes(5)).await;
-    let idle_policy = crate::lifecycle::IdlePolicy {
+    let idle_policy = hull_runtime::lifecycle::IdlePolicy {
         enabled: true,
         idle_after: chrono::Duration::minutes(5),
     };
@@ -429,7 +429,15 @@ async fn create_abandoned_foreground(directory: &Path) -> AbandonedForeground {
         .await
         .expect("create task");
 
-    seed_running_attempt(&runtime, project, seat, task, run, attempt).await;
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("release the Store before seeding");
+    drop(runtime);
+    let store = Store::open(directory.join("hull.sqlite")).expect("reopen test Store");
+    seed_running_attempt(&store, project, seat, task, run, attempt);
+    let runtime = Runtime::new(store, directory.join("artifacts"), Vec::new(), Vec::new())
+        .expect("construct test Runtime without providers");
 
     AbandonedForeground {
         runtime,
@@ -439,8 +447,8 @@ async fn create_abandoned_foreground(directory: &Path) -> AbandonedForeground {
     }
 }
 
-async fn seed_running_attempt(
-    runtime: &Runtime,
+fn seed_running_attempt(
+    store: &Store,
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
@@ -465,13 +473,9 @@ async fn seed_running_attempt(
         source_revision,
         credential_ref: None,
     };
-    runtime
-        .store_call(move |store| {
-            store.begin_run(context)?;
-            store.start_attempt(run, attempt, route, None)?;
-            Ok(())
-        })
-        .await
+    store.begin_run(context).expect("seed run");
+    store
+        .start_attempt(run, attempt, route, None)
         .expect("seed persisted running state without submitting Generate");
 }
 
@@ -500,7 +504,7 @@ async fn foreground_route_load_failure_is_reported_before_startup_reconciliation
     )
     .expect("construct test Runtime");
 
-    let error = crate::cli::run_foreground(
+    let error = crate::run_foreground(
         &runtime,
         hull_core::ProjectId::new(),
         directory.path(),
@@ -527,7 +531,7 @@ async fn foreground_startup_interrupts_an_abandoned_attempt_without_provider_dis
     let foreground_runtime = runtime.clone();
     let data_dir = directory.path().to_path_buf();
     let mut foreground = tokio::spawn(async move {
-        crate::cli::run_foreground(&foreground_runtime, project, &data_dir, None).await
+        crate::run_foreground(&foreground_runtime, project, &data_dir, None).await
     });
     let recovered =
         tokio::time::timeout(Duration::from_secs(5), async {

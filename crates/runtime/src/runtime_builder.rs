@@ -267,11 +267,7 @@ impl Runtime {
                 #[cfg(target_os = "macos")]
                 voice: super::voice::VoiceRuntime::new(&artifact_root),
                 #[cfg(test)]
-                #[cfg(test)]
-                #[cfg(test)]
                 wake_before_admission_hook: Mutex::new(None),
-                #[cfg(test)]
-                cli_task_created_hook: Mutex::new(None),
             }),
         })
     }

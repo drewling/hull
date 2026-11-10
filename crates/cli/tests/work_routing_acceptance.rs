@@ -9,6 +9,7 @@ use std::{
 };
 
 use futures_util::stream;
+use hull_cli::{self as cli, CliCommand, parse_args};
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, BlockedWorkContext, BlockedWorkItem, CommandId,
     ContentBlock, ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
@@ -24,9 +25,7 @@ use hull_providers::{
 };
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WakeDispatchInput,
-    WakeDispatchOutcome, WorkExecutionInputV1,
-    cli::{self, CliCommand, parse_args},
-    lifecycle::IdlePolicy,
+    WakeDispatchOutcome, WorkExecutionInputV1, lifecycle::IdlePolicy,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
