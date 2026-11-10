@@ -333,10 +333,11 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
 }
 
 fn seat_view_with_route(route: ViewAvailability<Option<String>>) -> RuntimeSeatView {
-    use hull_core::{ExecutionState, LastActivity, SeatAttention};
+    use hull_core::{ExecutionState, LastActivity, SeatAttention, UsageSubject, UsageTotals};
+    let seat = hull_core::SeatId::new();
     RuntimeSeatView {
         project: hull_core::ProjectId::new(),
-        seat: hull_core::SeatId::new(),
+        seat,
         pod: ViewAvailability::Unknown,
         display_name: "Seat".into(),
         execution: ExecutionState::Idle,
@@ -345,6 +346,6 @@ fn seat_view_with_route(route: ViewAvailability<Option<String>>) -> RuntimeSeatV
         current_run: ViewAvailability::Available(None),
         route_label: route,
         last_activity: LastActivity::Unknown,
-        usage: ViewAvailability::Unknown,
+        usage: UsageTotals::empty(UsageSubject::Seat(seat)),
     }
 }

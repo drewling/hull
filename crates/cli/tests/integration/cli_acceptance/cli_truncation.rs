@@ -86,11 +86,11 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
         .events_after(project, EventCursor::ZERO)
         .await
         .unwrap();
-    assert!(events.events.iter().any(|envelope| matches!(
-        &envelope.event,
-        hull_core::DomainEvent::UsageRecorded { usage, .. }
-            if usage.tokens.is_some_and(|tokens| tokens.output == 16)
-    )));
+    let usage = runtime
+        .usage_totals(project, hull_core::UsageBy::Seat)
+        .await
+        .unwrap();
+    assert!(usage.iter().any(|totals| totals.output_tokens == 16));
     assert!(!events.events.iter().any(|envelope| matches!(
         envelope.event,
         hull_core::DomainEvent::TranscriptCommitted { .. }

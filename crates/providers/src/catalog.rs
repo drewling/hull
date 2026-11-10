@@ -190,15 +190,13 @@ pub fn calculate_usage_cost(provider: &str, model: &str, usage: TokenUsage) -> O
         (None, None) => 0,
         (None, Some(_)) => return None,
     };
-    // Long-context tiers apply to the whole prompt. Anthropic reports cached tokens outside
-    // `input`; OpenAI already includes them.
-    let prompt_tokens = match provider {
-        "anthropic" => usage
-            .input
-            .checked_add(cache_read)?
-            .checked_add(cache_write)?,
-        _ => usage.input,
-    };
+    // `usage.input` is uncached input for every provider: adapters subtract cached tokens
+    // where the provider counts them inside its input figure. Long-context tiers apply to the
+    // whole prompt.
+    let prompt_tokens = usage
+        .input
+        .checked_add(cache_read)?
+        .checked_add(cache_write)?;
     if rates
         .max_input_tokens
         .is_some_and(|maximum| prompt_tokens > maximum)
@@ -206,15 +204,8 @@ pub fn calculate_usage_cost(provider: &str, model: &str, usage: TokenUsage) -> O
         return None;
     }
 
-    let uncached_input = match provider {
-        "anthropic" => usage.input,
-        _ => usage
-            .input
-            .checked_sub(cache_read.checked_add(cache_write)?)?,
-    };
-
     let mut total = 0_u128;
-    add_cost(&mut total, uncached_input, rates.input)?;
+    add_cost(&mut total, usage.input, rates.input)?;
     add_cost(&mut total, cache_read, rates.cache_read)?;
     add_cost(&mut total, usage.output, rates.output)?;
 
@@ -334,7 +325,7 @@ mod tests {
             "openai",
             "gpt-6-astra",
             usage(
-                100_000,
+                50_000,
                 100_000,
                 20_000,
                 30_000,
@@ -352,12 +343,12 @@ mod tests {
     #[test]
     fn openai_documented_usage_example_prices_nested_cache_write_buckets() {
         // OpenAI's Responses usage shape places cache writes in input_tokens_details.
-        // Example: 12k input, 4k cached, and 7k writes split across 30m and 12h.
+        // Example: 12k input, 4k cached, and 7k writes split across 30m and 12h, so 1k uncached.
         let cost = calculate_usage_cost(
             "openai",
             "gpt-6-astra",
             usage(
-                12_000,
+                1_000,
                 0,
                 4_000,
                 7_000,
@@ -378,7 +369,7 @@ mod tests {
             "openai",
             "gpt-6.1-sol",
             usage(
-                100_000,
+                50_000,
                 10_000,
                 20_000,
                 30_000,

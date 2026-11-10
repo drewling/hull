@@ -1,7 +1,7 @@
-use hull_core::{CacheWriteDetails, TokenUsage};
+use hull_core::{AttemptId, ResponseUsage, RunId, Scope, SeatId, TokenUsage};
 use hull_providers::ProviderRateLimitWindow;
 
-use super::{ProviderId, RouteId, Runtime, RuntimeError};
+use super::{ProviderId, RouteId, Runtime, RuntimeError, calculate_usage_cost};
 
 /// Current in-memory rate-limit view for one configured OAuth route.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,7 +22,47 @@ pub struct ProviderUsageWindow {
     pub resets_at_unix_seconds: Option<u64>,
 }
 
+/// Which provider response a usage row belongs to.
+#[derive(Clone, Copy)]
+pub(crate) struct ResponseSource<'a> {
+    pub run: RunId,
+    pub attempt: AttemptId,
+    pub seat: SeatId,
+    pub scope: Scope,
+    pub provider: &'a str,
+    pub model: &'a str,
+}
+
 impl Runtime {
+    /// Writes one provider response's usage. A failed write is logged, not fatal: usage is
+    /// bookkeeping and the turn's outcome must not depend on it. `None` means the provider
+    /// reported nothing, which is stored as zero tokens with an unknown cost.
+    pub(crate) async fn record_response_usage(
+        &self,
+        source: ResponseSource<'_>,
+        tokens: Option<TokenUsage>,
+    ) {
+        let cost_microusd = tokens
+            .and_then(|tokens| calculate_usage_cost(source.provider, source.model, tokens))
+            .map(|cost| cost.micros);
+        let usage = ResponseUsage {
+            run: source.run,
+            attempt: source.attempt,
+            seat: source.seat,
+            project: Some(source.scope.project()),
+            mission: source.scope.mission(),
+            model: source.model.to_owned(),
+            tokens: tokens.unwrap_or_default(),
+            cost_microusd,
+        };
+        if let Err(error) = self
+            .store_call(move |store| store.record_usage(&usage))
+            .await
+        {
+            tracing::warn!(error = %error, "could not record provider usage");
+        }
+    }
+
     /// Returns documented rate-limit headers observed on OAuth responses, with Unknown windows
     /// for configured OAuth routes that have not returned usable headers yet. Route configuration
     /// is non-secret metadata; this read never checks the Keychain or other credential storage.
@@ -90,81 +130,4 @@ impl Runtime {
         route_windows.retain(|observed| observed.kind != window.kind);
         route_windows.push(window);
     }
-}
-
-pub(crate) fn merge_usage(
-    current: Option<TokenUsage>,
-    next: Option<TokenUsage>,
-) -> Option<TokenUsage> {
-    match (current, next) {
-        (Some(current), Some(next)) => {
-            let cache_write_details = match (current.cache_write_details, next.cache_write_details)
-            {
-                (
-                    Some(CacheWriteDetails::Anthropic {
-                        cache_write_5m: current_short_bucket,
-                        cache_write_1h: current_long_bucket,
-                    }),
-                    Some(CacheWriteDetails::Anthropic {
-                        cache_write_5m: next_short_bucket,
-                        cache_write_1h: next_long_bucket,
-                    }),
-                ) => Some(CacheWriteDetails::Anthropic {
-                    cache_write_5m: merge_optional_count(current_short_bucket, next_short_bucket),
-                    cache_write_1h: merge_optional_count(current_long_bucket, next_long_bucket),
-                }),
-                (
-                    Some(CacheWriteDetails::OpenAi {
-                        cache_write_30m: current_short_bucket,
-                        cache_write_12h: current_long_bucket,
-                    }),
-                    Some(CacheWriteDetails::OpenAi {
-                        cache_write_30m: next_short_bucket,
-                        cache_write_12h: next_long_bucket,
-                    }),
-                ) => Some(CacheWriteDetails::OpenAi {
-                    cache_write_30m: merge_optional_count(current_short_bucket, next_short_bucket),
-                    cache_write_12h: merge_optional_count(current_long_bucket, next_long_bucket),
-                }),
-                (Some(details), None) if next.cache_write == Some(0) => Some(details),
-                (None, Some(details)) if current.cache_write == Some(0) => Some(details),
-                _ => None,
-            };
-            Some(TokenUsage {
-                input: current.input.saturating_add(next.input),
-                output: current.output.saturating_add(next.output),
-                cache_read: merge_optional_count(current.cache_read, next.cache_read),
-                cache_write: merge_optional_count(current.cache_write, next.cache_write),
-                cache_write_details,
-            })
-        }
-        (Some(current), None) => Some(current),
-        (None, Some(next)) => Some(next),
-        (None, None) => None,
-    }
-}
-
-pub(crate) fn usage_counts_overflow(
-    current: Option<&TokenUsage>,
-    next: Option<&TokenUsage>,
-) -> bool {
-    match (current, next) {
-        (Some(current), Some(next)) => {
-            current.input.checked_add(next.input).is_none()
-                || current.output.checked_add(next.output).is_none()
-                || current
-                    .cache_read
-                    .zip(next.cache_read)
-                    .is_some_and(|(left, right)| left.checked_add(right).is_none())
-                || current
-                    .cache_write
-                    .zip(next.cache_write)
-                    .is_some_and(|(left, right)| left.checked_add(right).is_none())
-        }
-        _ => false,
-    }
-}
-
-fn merge_optional_count(current: Option<u64>, next: Option<u64>) -> Option<u64> {
-    current?.checked_add(next?)
 }

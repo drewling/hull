@@ -5,14 +5,13 @@ use super::{
 };
 use hull_core::{
     ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatView, SeatViewSnapshot,
-    TranscriptCursor, TranscriptPage, TranscriptRecord, ViewAvailability,
+    TranscriptCursor, TranscriptPage, TranscriptRecord, UsageBy, UsageSubject, UsageTotals,
+    ViewAvailability,
 };
 
 mod queries;
 mod run_queries;
 mod start;
-mod usage;
-pub(crate) use usage::{UsageAccumulator, aggregate_usage};
 
 /// Run and optional pinned task-input artifact for one seat-history entry.
 ///
@@ -89,10 +88,10 @@ fn project_seat_view(
     project: ProjectId,
     seat: SeatId,
     display_name: String,
+    usage: UsageTotals,
 ) -> Result<SeatView, StoreError> {
     let (attention, current_run, current_task, route_label, execution, last_activity) =
         run_projection(transaction, project, seat)?;
-    let (usage, _) = aggregate_usage(transaction, project, seat, false)?;
     Ok(SeatView {
         project,
         seat,
@@ -104,7 +103,7 @@ fn project_seat_view(
         current_run,
         route_label,
         last_activity,
-        usage: ViewAvailability::Available(usage),
+        usage,
     })
 }
 
@@ -141,11 +140,17 @@ fn seat_view_snapshot_in_transaction(
     let rows = statement.query_map([project.to_string()], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;
+    let usage = crate::usage::usage_totals_in(transaction, project, UsageBy::Seat)?;
     let mut seats = Vec::with_capacity(seat_count);
     for row in rows {
         let (seat_text, name) = row?;
         let seat = parse_id::<SeatId>(&seat_text)?;
-        seats.push(project_seat_view(transaction, project, seat, name)?);
+        let totals = usage
+            .iter()
+            .find(|totals| totals.subject == UsageSubject::Seat(seat))
+            .copied()
+            .unwrap_or(UsageTotals::empty(UsageSubject::Seat(seat)));
+        seats.push(project_seat_view(transaction, project, seat, name, totals)?);
     }
     Ok(SeatViewSnapshot {
         project,

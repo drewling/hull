@@ -140,7 +140,10 @@ fn project_home_active_work_row(
         ProjectHomeSection::Ready(seats) => seats
             .iter()
             .find(|seat| seat.view.seat == seat_id)
-            .map(|seat| seat.view.display_name.clone()),
+            .map(|seat| match crate::format::usage_label(&seat.view.usage) {
+                Some(usage) => format!("{} ({usage})", seat.view.display_name),
+                None => seat.view.display_name.clone(),
+            }),
         ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
     });
     let meta = active_work_meta(&scope, &pending, &running);
