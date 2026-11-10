@@ -556,7 +556,6 @@ impl McpSession {
         let effect_id = call.effect_id;
         self.check_after_broker(effect_id, cancellation, deadline)?;
         let _dispatch_guard = on_dispatch();
-        let call_id = call.call.id();
         let request =
             CallToolRequestParams::new(call.call.name().to_owned()).with_arguments(arguments);
         let response = tokio::select! {
@@ -601,7 +600,7 @@ impl McpSession {
                     .collect(),
             }
         };
-        Ok(ToolResult::new(call_id, Some(effect_id), outcome))
+        Ok(ToolResult::new(call.call.id(), Some(effect_id), outcome))
     }
 
     fn check_after_broker(
