@@ -496,7 +496,7 @@ fn config_readers_reject_invalid_stream_idle_timeouts() {
 #[test]
 fn rejects_oversized_route_config_without_echoing_its_contents() {
     let directory = tempfile::tempdir().unwrap();
-    let mut contents = vec![b'x'; super::MAX_CONFIG_BYTES + 1];
+    let mut contents = vec![b'x'; crate::MAX_PROJECT_FILE_BYTES + 1];
     contents.extend_from_slice(b"private-config-marker");
     fs::write(host_provider_routes_path(directory.path()), contents).unwrap();
 
