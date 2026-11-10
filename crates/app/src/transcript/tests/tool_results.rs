@@ -102,17 +102,17 @@ fn ordinary_tool_result_details_redact_and_summarize_sensitive_output() {
         ToolCallId::new(),
         None,
         ToolOutcome::Denied {
-            reason: "configured hook refused this write".to_owned(),
+            reason:
+                "configured hook refused this write at https://private.example/status?token=secret"
+                    .to_owned(),
         },
     );
+    let denied_details = tool_result_details_text(Some(&denied));
     assert_eq!(
-        tool_denial_message(&denied).as_deref(),
-        Some("Tool denied: configured hook refused this write")
+        denied_details,
+        "Tool denied: configured hook refused this write at [URL redacted]"
     );
-    assert_eq!(
-        tool_result_details_text(Some(&denied)),
-        "Tool denied: configured hook refused this write"
-    );
+    assert!(!denied_details.contains("token=secret"));
 
     let invalid_json = ToolResult::new(
         ToolCallId::new(),

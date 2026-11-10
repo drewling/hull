@@ -24,8 +24,8 @@ pub(super) use tool_calls::decode_provider_tool_name;
 use tool_calls::render_tool_call_row;
 #[cfg(test)]
 pub(super) use tool_calls::{
-    hook_tool_result_details_text, tool_call_card_name, tool_denial_message,
-    tool_file_card_details, tool_name_display, tool_result_details_text,
+    hook_tool_result_details_text, tool_call_card_name, tool_file_card_details, tool_name_display,
+    tool_result_details_text,
 };
 
 pub(super) const MAX_HOOK_TOOL_RESULT_CHARS: usize = 1_200;
