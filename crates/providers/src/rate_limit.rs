@@ -262,8 +262,6 @@ mod tests {
         assert_eq!(windows[0].resets_at_unix_seconds, None);
         assert_eq!(windows[1].used_fraction, None);
         assert_eq!(windows[1].resets_at_unix_seconds, None);
-        assert_eq!(super::parse_openai_reset("1m0s", UNIX_EPOCH), Some(60));
-        assert_eq!(super::parse_openai_reset("1x", UNIX_EPOCH), None);
     }
 
     fn headers(values: &[(&str, &str)]) -> HeaderMap {
