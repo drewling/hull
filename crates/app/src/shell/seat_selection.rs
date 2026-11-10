@@ -14,7 +14,9 @@ impl AppShell {
                 .find(|seat| seat.seat.to_string() == id)
                 .cloned()
         });
-        let (Some(data), Some(seat)) = (self.runtime_data.clone(), seat) else {
+        let (Some(host), Some(data), Some(seat)) =
+            (self.host_runtime_data(), self.runtime_data.clone(), seat)
+        else {
             return;
         };
         let role = self
@@ -23,16 +25,16 @@ impl AppShell {
             .and_then(|home| home.role_for_seat(seat.project, seat.seat))
             .map(str::to_owned);
         let target = SeatViewTarget {
-            project: seat.project,
+            project: Some(seat.project),
             seat: seat.seat,
         };
         let same_target = self.seat_view_target == Some(target);
         self.seat_view_target = Some(target);
         let view = match self.seat_view.clone().filter(|_| same_target) {
             Some(view) => {
-                if view.read(cx).seat() != &seat {
+                if view.read(cx).seat() != Some(&seat) {
                     view.update(cx, |view, cx| {
-                        view.set_target(data, target, seat, window, cx)
+                        view.set_target(host, target, Some((data, seat)), window, cx)
                     });
                 }
                 view
@@ -42,7 +44,10 @@ impl AppShell {
                     shell.request_project_home_load(cx);
                 }));
                 let view = cx.new(|cx| {
-                    SeatViewEntity::new(data, Some(refresh_project_home), target, seat, window, cx)
+                    let mut view =
+                        SeatViewEntity::new(host, target, Some((data, seat)), window, cx);
+                    view.set_refresh_project_home(Some(refresh_project_home));
+                    view
                 });
                 self.seat_view = Some(view.clone());
                 view

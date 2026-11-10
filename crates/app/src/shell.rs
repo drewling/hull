@@ -31,7 +31,6 @@ use crate::{
     },
 };
 
-use crate::hull_conversation::HullConversationView;
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{
     NEEDS_YOU_PREVIEW_COUNT, ProjectCostSummary, ProjectHomeModel, ProjectHomeRow,
@@ -111,7 +110,7 @@ pub struct AppShell {
     inbox_subscription: Option<Subscription>,
     routines_view: Option<gpui::Entity<RoutinesView>>,
     routines_subscription: Option<gpui::Subscription>,
-    hull_conversation: Option<gpui::Entity<HullConversationView>>,
+    hull_conversation: Option<gpui::Entity<SeatViewEntity>>,
     hull_conversation_subscription: Option<Subscription>,
     hull_conversation_unread: bool,
     user_model_view: Option<gpui::Entity<UserModelView>>,
@@ -423,10 +422,7 @@ impl AppShell {
             }
             shell.sync_seat_view(window, cx);
             shell.sync_sidebar(cx);
-            let away = shell.away.read(cx).is_away();
-            if let Some(chat) = &shell.hull_conversation {
-                chat.update(cx, |chat, _| chat.set_away(away));
-            }
+            shell.ensure_hull_view(window, cx);
             if shell.destination == AppDestination::AwayBriefing {
                 let projects = shell.sidebar.read(cx).projects().to_vec();
                 shell
