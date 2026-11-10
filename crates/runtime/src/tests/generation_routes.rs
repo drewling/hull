@@ -16,7 +16,12 @@ fn max_tokens_failure_is_eligible_for_effect_free_route_fallback() {
 #[tokio::test]
 async fn provider_failure_is_persisted_without_a_transcript() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime_with(root.path(), Arc::new(FailingProvider));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider::new(vec![vec![Err(
+            ProviderError::Transient,
+        )]])),
+    );
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -80,7 +85,14 @@ async fn provider_failure_is_persisted_without_a_transcript() {
 #[tokio::test]
 async fn incomplete_provider_event_preserves_reported_usage_without_transcript() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime_with(root.path(), Arc::new(IncompleteProvider));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider::new(vec![with_usage(
+            vec![Ok(ProviderEvent::Incomplete)],
+            7,
+            3,
+        )])),
+    );
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -138,13 +150,8 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
 #[tokio::test]
 async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation() {
     let root = tempfile::tempdir().unwrap();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
-    let runtime = test_runtime_with(
-        root.path(),
-        Arc::new(ScriptedProvider {
-            calls: Some(provider_calls.clone()),
-        }),
-    );
+    let provider = Arc::new(ScriptedProvider::new(vec![durable_answer()]));
+    let runtime = test_runtime_with(root.path(), provider.clone());
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -169,7 +176,7 @@ async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation
         })
         .await;
     assert!(matches!(result, Err(RuntimeError::UnknownRoute)));
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(provider.request_count(), 0);
     let after = runtime.snapshot(project).await.unwrap().cursor;
     assert_eq!(after, before);
 }
@@ -177,13 +184,8 @@ async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation
 #[tokio::test]
 async fn refreshed_route_source_rejects_generation_before_dispatch_or_run_creation() {
     let root = tempfile::tempdir().unwrap();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
-    let runtime = test_runtime_with(
-        root.path(),
-        Arc::new(ScriptedProvider {
-            calls: Some(provider_calls.clone()),
-        }),
-    );
+    let provider = Arc::new(ScriptedProvider::new(vec![durable_answer()]));
+    let runtime = test_runtime_with(root.path(), provider.clone());
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -225,7 +227,7 @@ async fn refreshed_route_source_rejects_generation_before_dispatch_or_run_creati
         result,
         Err(RuntimeError::ProviderRouteSettingsChanged)
     ));
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(provider.request_count(), 0);
     let after = runtime.snapshot(project).await.unwrap().cursor;
     assert_eq!(after, before);
 }
