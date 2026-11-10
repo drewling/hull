@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_data::ProjectLoadError;
 use hull_core::{EventCursor, RunId, RunStopReason};
 use hull_runtime::{Runtime, ShutdownMode, Store};
 
@@ -72,9 +73,18 @@ fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(cx: &mut gpui
     }
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            assert!(view.loop_stop_retry.errors.contains(&decision));
+            assert!(view.loop_stop_retry.submission_errors.contains(&decision));
             assert_eq!(view.state.draft, "Keep my answer draft");
             assert!(view.state.pending_answer.is_none());
+            view.loop_stop_retry.links.remove(&decision);
+            view.loop_stop_retry.lookup_for = Some(decision);
+            view.finish_loop_stop_retry_lookup(decision, Err(ProjectLoadError::Busy), cx);
+            assert!(view.loop_stop_retry.lookup_errors.contains(&decision));
+            assert!(view.can_retry_stopped_run());
+            let retained = &view.loop_stop_retry.requests[&decision];
+            assert_eq!(retained.command_id, original.command_id);
+            assert_eq!(retained.attempt, original.attempt);
+            assert_eq!(retained.pin, original.pin);
             view.row_focus_handle.focus(window, cx);
         });
     });
