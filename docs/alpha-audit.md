@@ -159,16 +159,10 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: delete the four Store fns with their tests in the units that own work tasks (P2-08) and decisions (P2-09), and delete the `route_plan` path or give it a producer when P2-21 decides seat model selection. Replace the remaining `RuntimeCommand` enum with direct typed methods.
 - Depends on: none.
 
-**P1-03 Remove legacy shims, require a project root, and stop rootless projects from running in cwd**, high, delete, S
+**P1-03 Remove the remaining legacy shims**, medium, delete, S
 - Merges: ARCH-15, STORE-24, APP-18, APP-M01.
-- Evidence: `runtime_host.rs:210-212` returns `std::env::current_dir()` as the root of a rootless project, which is `/` when launched from Finder. `projects.root` is nullable (`current_schema.sql:116`) and `create_project` takes no root (`project_work.rs:235`). Also: `LEGACY_SEAT_SYSTEM_PROMPT` (`lib.rs:234`, matched at `generation_activation.rs:184`); `legacy_rootless_*` and `start_at_with_legacy_fallback` (`runtime_host.rs:24-58`, `project_home.rs:295,379`, `project_contexts.rs:74`); `manifest_hash` as an Option "for old imports" (`project_definition.rs:80`); the legacy bare scope JSON and its test (`core events.rs:29,493-498`); the v57 detection; 27 `serde(default)` on persisted-only types; "markerless legacy" provider defaults (`provider_connection.rs:294`); and the test `legacy_rootless_project_recovers_when_fallback_folder_returns`.
-- How: make `projects.root` and `manifest_hash` NOT NULL, require a root in create_project, delete every legacy path and its tests, and show only the missing-folder notice. Add a CI ban list for removed identifiers. About -600 LOC.
-- Depends on: none.
-
-**P1-06 Delete dead capability negotiation**, medium, delete, M
-- Merges: PRV-07.
-- Evidence: both adapters return `[Streaming, ToolCalls]` unconditionally (`anthropic.rs:160-164`, `openai.rs:161-165`), as does the only route builder (`provider_routes.rs:385-386`). The runtime checks this in `wake_runtime.rs:549-572`, `host_conversation.rs:194-207` and `manual_compaction.rs:242`, and those checks can never fail. There are 155 `Capability::` references in fixtures.
-- How: delete Capability, CapabilityRequirements, CapabilityAvailability, RouteCapabilities and the two Route fields. Add `supports_tools` to the catalog later only if needed. Rename `fallback.rs` to `route.rs`.
+- Evidence: the legacy bare `Scope` JSON shape and its test (`core events.rs:29,493-498`), and `serde(default)` on persisted-only types (51 uses).
+- How: delete the bare scope JSON path and its test, drop `serde(default)` where no old data can exist, and add a CI ban list for removed identifiers (`legacy_rootless`, `LEGACY_SEAT_SYSTEM_PROMPT`). About -100 LOC.
 - Depends on: none.
 
 **P1-07 Test-only files, seams and ticket names out of production**, medium, fix, M

@@ -18,7 +18,7 @@ pub(crate) fn create_host_project(host: &super::RuntimeHost) -> RuntimeProjectDa
             command_id: CommandId::new(),
             project,
             name: "Test project".into(),
-            root: Some(project_root),
+            root: project_root,
         },
     ))
     .expect("explicit test project creation");

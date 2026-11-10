@@ -57,7 +57,12 @@ fn setup() -> (
     let task = TaskId::new();
     let item = QueueItemId::new();
     store
-        .create_project(CommandId::new(), project, "Decision project")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Decision project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, requester, "Requester", "worker")
@@ -425,7 +430,12 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
     let foreign_project = ProjectId::new();
     let foreign_seat = SeatId::new();
     store
-        .create_project(CommandId::new(), foreign_project, "Foreign project")
+        .create_project(
+            CommandId::new(),
+            foreign_project,
+            "Foreign project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(
@@ -617,7 +627,12 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
     for index in 0..498 {
         let other = ProjectId::new();
         store
-            .create_project(CommandId::new(), other, &format!("Inbox scope {index}"))
+            .create_project(
+                CommandId::new(),
+                other,
+                &format!("Inbox scope {index}"),
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         projects.push(other);
     }
@@ -721,6 +736,7 @@ fn create_inbox_project_scope(
             CommandId::new(),
             project,
             &format!("Decision project {index}"),
+            std::path::Path::new("/project"),
         )
         .unwrap();
     store

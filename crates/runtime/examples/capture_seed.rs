@@ -33,7 +33,6 @@ enum CaptureFixture {
     ProjectHome,
     BusySeatSend,
     Sidebar,
-    RootlessProject,
     RevokedLead,
     AskUserResult,
     SavedSummary,
@@ -170,10 +169,6 @@ fn parse_args(
             CaptureFixture::BusySeatSend,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
-        Some("--rootless-project-fixture") => (
-            CaptureFixture::RootlessProject,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
         Some("--revoked-lead-fixture") => (
             CaptureFixture::RevokedLead,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -201,7 +196,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -212,14 +207,11 @@ async fn seed(
 ) -> Result<String, Box<dyn std::error::Error>> {
     let sidebar_fixture = matches!(
         fixture,
-        CaptureFixture::Sidebar
-            | CaptureFixture::ProjectHome
-            | CaptureFixture::RootlessProject
-            | CaptureFixture::RevokedLead
+        CaptureFixture::Sidebar | CaptureFixture::ProjectHome | CaptureFixture::RevokedLead
     );
     let todo_fixture = matches!(
         fixture,
-        CaptureFixture::Sidebar | CaptureFixture::RootlessProject | CaptureFixture::RevokedLead
+        CaptureFixture::Sidebar | CaptureFixture::RevokedLead
     );
     fs::create_dir_all(root)?;
     let project = ProjectId::new();
@@ -236,11 +228,7 @@ async fn seed(
             } else {
                 "Hull".into()
             },
-            root: if fixture == CaptureFixture::RootlessProject {
-                None
-            } else {
-                Some(root.to_path_buf())
-            },
+            root: root.to_path_buf(),
         })
         .await?;
 

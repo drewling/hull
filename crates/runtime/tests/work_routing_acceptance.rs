@@ -16,9 +16,8 @@ use hull_core::{
     WakeId,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
-    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
-    RouteCapabilities, RouteId,
+    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
+    ProviderRequest, ProviderStream, Route, RouteId,
 };
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WakeDispatchInput,
@@ -146,12 +145,6 @@ fn run_json_command(data_dir: &Path, args: &[&str]) -> (String, serde_json::Valu
 struct AskUserProvider(Arc<AtomicUsize>);
 
 impl Provider for AskUserProvider {
-    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,

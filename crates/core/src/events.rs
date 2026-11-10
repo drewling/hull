@@ -204,8 +204,7 @@ pub enum Actor {
 pub enum DomainEvent {
     ProjectCreated {
         name: String,
-        #[serde(default)]
-        root: Option<PathBuf>,
+        root: PathBuf,
     },
     PortableProjectDefinitionImported {
         source_hash: crate::ContentHash,

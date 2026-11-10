@@ -59,10 +59,20 @@ mod tests {
         let foreign_project = ProjectId::new();
         let seat = SeatId::new();
         store
-            .create_project(CommandId::new(), project, "Events")
+            .create_project(
+                CommandId::new(),
+                project,
+                "Events",
+                std::path::Path::new("/project"),
+            )
             .expect("project creates");
         store
-            .create_project(CommandId::new(), foreign_project, "Other events")
+            .create_project(
+                CommandId::new(),
+                foreign_project,
+                "Other events",
+                std::path::Path::new("/project"),
+            )
             .expect("foreign project creates");
         store
             .create_seat(CommandId::new(), project, seat, "Builder", "builder")

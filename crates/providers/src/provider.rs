@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 mod safe_message;
 pub use safe_message::SafeProviderHttpErrorMessage;
 
-use crate::{CapabilityAvailability, FailureKind, Route};
+use crate::{FailureKind, Route};
 
 /// Provider-neutral generation effort levels understood by the configured adapters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -483,15 +483,11 @@ impl fmt::Debug for ProviderError {
 
 /// Provider adapter boundary. Implementations are immutable and may be shared across routes.
 ///
-/// Route availability is the validated catalog snapshot used for routing. This method reports
-/// what this adapter can actually serve for that route. Runtime must require both values to
-/// satisfy the request and fail closed on disagreement. A provider must honor cancellation before
+/// A provider must honor cancellation before
 /// returning the stream with [`ProviderError::Cancelled`]. If cancellation occurs while streaming,
 /// it must stop promptly, emit at most one `Cancelled` error, and discard any incomplete tool-call
 /// fragments rather than emitting a complete proposal for them.
 pub trait Provider: Send + Sync {
-    fn capabilities(&self, route: &Route) -> CapabilityAvailability;
-
     /// Returns a stable attribution label when this route supports provider-native web search.
     fn native_web_search_provider(&self, _route: &Route) -> Option<&'static str> {
         None

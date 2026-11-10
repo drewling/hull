@@ -1,9 +1,9 @@
 //! Provider adapters and shared routing types.
 
 mod catalog;
-mod fallback;
 mod provider;
 mod rate_limit;
+mod route;
 mod sse;
 
 pub mod adapters;
@@ -11,11 +11,6 @@ pub mod adapters;
 pub use catalog::{
     DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, ModelInfo, PRICE_CATALOG_REVISION,
     calculate_usage_cost, model_info, model_info_for,
-};
-pub(crate) use fallback::parse_retry_after;
-pub use fallback::{
-    Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, FailureKind,
-    ProviderId, Route, RouteCapabilities, RouteId,
 };
 pub(crate) use provider::{
     AnthropicToolIdShape, AnthropicToolIndexShape, AnthropicToolNameMatch,
@@ -26,11 +21,13 @@ pub use provider::{
     ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult, ProviderStream,
     RateLimitWindowKind,
 };
+pub(crate) use route::parse_retry_after;
+pub use route::{CredentialRef, FailureKind, ProviderId, Route, RouteId};
 pub(crate) use sse::SseDecoder;
 
 #[cfg(test)]
 mod tests {
-    use super::{CredentialRef, ProviderId, Route, RouteCapabilities, RouteId};
+    use super::{CredentialRef, ProviderId, Route, RouteId};
 
     #[test]
     fn route_debug_redacts_configured_secrets() {
@@ -40,7 +37,6 @@ mod tests {
             "https://user:secret@example.com/v1?token=private",
             "model-a",
             Some(CredentialRef::from("credential-secret")),
-            RouteCapabilities::default(),
         );
 
         let diagnostic = format!("{candidate:?}");

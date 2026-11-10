@@ -11,7 +11,12 @@ fn setup(store: &Store) -> (ProjectId, RunId, SeatId, AttemptRouteSnapshot) {
     let seat = SeatId::new();
     let task = TaskId::new();
     store
-        .create_project(CommandId::new(), project, "Restart recovery")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Restart recovery",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")

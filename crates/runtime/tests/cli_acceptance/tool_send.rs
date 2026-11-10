@@ -3,12 +3,6 @@ use super::*;
 struct ToolSendProvider(AtomicUsize);
 
 impl Provider for ToolSendProvider {
-    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -79,16 +73,6 @@ fn tool_send_route() -> Route {
         "https://example.invalid",
         "cli-tool-send-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     )
 }
 
@@ -125,7 +109,7 @@ async fn plain_seat_send_completes_a_project_tool_call() {
             command_id: CommandId::new(),
             project,
             name: "Plain send tool call".into(),
-            root: Some(project_root),
+            root: project_root,
         })
         .await
         .unwrap();

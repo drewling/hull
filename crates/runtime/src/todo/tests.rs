@@ -6,11 +6,10 @@ use hull_core::{
     RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, TodoStatus, ToolCallId,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use std::{
-    collections::BTreeSet,
     io,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -318,12 +317,6 @@ fn todo_replace_response(
 }
 
 impl Provider for TodoToolProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -397,7 +390,7 @@ async fn create_todo_work(runtime: &Runtime, project: ProjectId, seat: SeatId, t
             command_id: CommandId::new(),
             project,
             name: "Todo test".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();
@@ -433,10 +426,6 @@ fn todo_runtime(root: &std::path::Path, provider: Arc<TodoToolProvider>) -> (Run
         "https://example.invalid",
         "fixture-model",
         None,
-        RouteCapabilities {
-            required: BTreeSet::from([Capability::Streaming]).into(),
-            available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
-        },
     );
     let runtime = Runtime::new(
         Store::open(root.join("store.sqlite")).unwrap(),

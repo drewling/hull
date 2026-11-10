@@ -13,7 +13,12 @@ fn large_event_does_not_truncate_later_briefing_activity() {
     let store = Store::open(&path).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "large event test")
+        .create_project(
+            CommandId::new(),
+            project,
+            "large event test",
+            "/project".as_ref(),
+        )
         .unwrap();
 
     let owner = SeatId::new();
@@ -129,7 +134,7 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
     let project = ProjectId::new();
     let owner = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "evidence")
+        .create_project(CommandId::new(), project, "evidence", "/project".as_ref())
         .unwrap();
     store
         .create_seat(CommandId::new(), project, owner, "owner", "worker")
@@ -200,7 +205,7 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
     let store = Store::open(directory.path().join("waiting.sqlite3")).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "waiting")
+        .create_project(CommandId::new(), project, "waiting", "/project".as_ref())
         .unwrap();
     let owner = SeatId::new();
     store

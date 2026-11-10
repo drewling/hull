@@ -41,7 +41,12 @@ fn fixture() -> Fixture {
     let store = Store::open(&database).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "M1 user model")
+        .create_project(
+            CommandId::new(),
+            project,
+            "M1 user model",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     let non_choice_event = store
         .events_after(project, EventCursor::new(0), 10)

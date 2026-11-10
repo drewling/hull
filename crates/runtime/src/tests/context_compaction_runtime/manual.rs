@@ -21,7 +21,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
             command_id: CommandId::new(),
             project,
             name: "manual-compaction".into(),
-            root: Some(root.path().to_path_buf()),
+            root: root.path().to_path_buf(),
         })
         .await
         .unwrap();

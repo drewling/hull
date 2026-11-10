@@ -19,10 +19,6 @@ struct LandingRequestProbeConfig {
 }
 
 impl Provider for LandingRequestProbe {
-    fn capabilities(&self, route: &Route) -> CapabilityAvailability {
-        self.inner.capabilities(route)
-    }
-
     fn count_input_tokens(
         &self,
         request: ProviderRequest,
@@ -252,7 +248,7 @@ async fn completion_fixture(
             command_id: CommandId::new(),
             project,
             name: "Completion tool".into(),
-            root: Some(root.path().to_path_buf()),
+            root: root.path().to_path_buf(),
         })
         .await
         .unwrap();
@@ -318,7 +314,7 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
             command_id: CommandId::new(),
             project,
             name: "Cancellation tool".into(),
-            root: Some(root.path().to_path_buf()),
+            root: root.path().to_path_buf(),
         })
         .await
         .unwrap();

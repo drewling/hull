@@ -12,7 +12,7 @@ pub enum RuntimeCommand {
         command_id: CommandId,
         project: ProjectId,
         name: String,
-        root: Option<PathBuf>,
+        root: PathBuf,
     },
     RenameProject {
         command_id: CommandId,

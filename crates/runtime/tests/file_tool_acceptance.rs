@@ -5,9 +5,8 @@ use hull_core::{
     TaskId, TokenUsage,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
-    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
-    RouteCapabilities, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration};
 use hull_store::Store;
@@ -29,12 +28,6 @@ struct FileToolProvider {
 }
 
 impl Provider for FileToolProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -243,16 +236,6 @@ fn file_route(route_id: &RouteId, provider_id: &ProviderId) -> Route {
         "https://example.invalid",
         "qa-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     )
 }
 
@@ -267,7 +250,7 @@ async fn create_file_project_and_task(
             command_id: CommandId::new(),
             project,
             name: "F5a2 acceptance project".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

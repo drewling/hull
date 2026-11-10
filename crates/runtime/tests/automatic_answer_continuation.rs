@@ -9,9 +9,8 @@ use hull_core::{
     TaskId, Timestamp, WakeId,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
-    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
-    RouteCapabilities, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use hull_runtime::{
     DecisionReadContext, ProviderRegistration, Runtime, RuntimeCommand, WakeDispatchInput,
@@ -38,10 +37,6 @@ struct ContinuationProvider {
 }
 
 impl Provider for ContinuationProvider {
-    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -89,10 +84,6 @@ fn build_runtime(
             "https://example.invalid",
             "automatic-answer-continuation-model",
             None,
-            RouteCapabilities {
-                required: CapabilityRequirements::from_iter([Capability::Streaming]),
-                available: CapabilityAvailability::from_iter([Capability::Streaming]),
-            },
         )],
         vec![ProviderRegistration {
             id: provider_id,
@@ -118,7 +109,7 @@ async fn seed_project_work(
             command_id: CommandId::new(),
             project,
             name: "Automatic continuation".into(),
-            root: None,
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

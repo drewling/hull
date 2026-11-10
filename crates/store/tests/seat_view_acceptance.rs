@@ -12,7 +12,12 @@ mod mission_usage;
 
 fn create_roster(store: &Store, project: ProjectId, seats: &[SeatId]) {
     store
-        .create_project(CommandId::new(), project, "Roster")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Roster",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     for seat in seats {
         store

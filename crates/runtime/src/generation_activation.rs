@@ -1,9 +1,8 @@
 use crate::{
-    ActiveRun, ActiveRunGuard, DEFAULT_SEAT_SYSTEM_PROMPT, LEGACY_SEAT_SYSTEM_PROMPT,
-    ProviderRegistration, Route, RunAdmitted, RunReservation, Runtime, RuntimeError,
-    ToolDispatchMode, UserModelRewriteDispatchPin,
-    generation_admission::PreparedGenerationAdmission, generation_payload::GenerateInnerInput,
-    generation_setup::PreparedGenerationRoutes,
+    ActiveRun, ActiveRunGuard, DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route,
+    RunAdmitted, RunReservation, Runtime, RuntimeError, ToolDispatchMode,
+    UserModelRewriteDispatchPin, generation_admission::PreparedGenerationAdmission,
+    generation_payload::GenerateInnerInput, generation_setup::PreparedGenerationRoutes,
 };
 use hull_core::{
     AttemptId, AttemptRouteSnapshot, ContentBlock, Message, MessageId, ProjectId, Role, RunContext,
@@ -172,7 +171,6 @@ fn default_system_message(transcript_history: &[Message]) -> (Message, bool) {
 #[must_use]
 pub fn is_default_seat_system_message(message: &Message) -> bool {
     is_single_text_system_message(message, DEFAULT_SEAT_SYSTEM_PROMPT)
-        || is_single_text_system_message(message, LEGACY_SEAT_SYSTEM_PROMPT)
 }
 
 fn is_single_text_system_message(message: &Message, expected_text: &str) -> bool {
@@ -307,18 +305,11 @@ mod tests {
     use super::{
         default_system_message, is_default_seat_system_message, transcript_without_builtin_prompt,
     };
-    use crate::{DEFAULT_SEAT_SYSTEM_PROMPT, LEGACY_SEAT_SYSTEM_PROMPT};
+    use crate::DEFAULT_SEAT_SYSTEM_PROMPT;
     use hull_core::{ContentBlock, Message, MessageId, Role};
 
     #[test]
     fn builtin_prompt_filter_preserves_mixed_system_and_user_messages() {
-        let legacy = Message::new(
-            MessageId::new(),
-            Role::System,
-            vec![ContentBlock::Text {
-                text: LEGACY_SEAT_SYSTEM_PROMPT.to_owned(),
-            }],
-        );
         let mixed_system = Message::new(
             MessageId::new(),
             Role::System,
@@ -335,7 +326,7 @@ mod tests {
             MessageId::new(),
             Role::User,
             vec![ContentBlock::Text {
-                text: LEGACY_SEAT_SYSTEM_PROMPT.to_owned(),
+                text: DEFAULT_SEAT_SYSTEM_PROMPT.to_owned(),
             }],
         );
 
@@ -347,12 +338,7 @@ mod tests {
                     .into(),
             }],
         );
-        let history = [
-            legacy.clone(),
-            mixed_system.clone(),
-            mixed_user.clone(),
-            warning,
-        ];
+        let history = [mixed_system.clone(), mixed_user.clone(), warning];
         let (current, persisted) = default_system_message(&history);
         let projected = transcript_without_builtin_prompt(&history);
 

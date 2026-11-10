@@ -87,7 +87,12 @@ mod tests {
 
     fn seed_project(store: &Store, project: ProjectId, seat: SeatId) {
         store
-            .create_project(CommandId::new(), project, "Event feed")
+            .create_project(
+                CommandId::new(),
+                project,
+                "Event feed",
+                std::path::Path::new("/project"),
+            )
             .expect("project creates");
         store
             .create_seat(CommandId::new(), project, seat, "Builder", "builder")

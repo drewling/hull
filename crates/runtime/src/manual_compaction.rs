@@ -10,7 +10,7 @@ use hull_core::{
     CommandId, Message, ProjectId, SeatId, TerminalReason, TokenUsage, UsageRecord, UsageRoute,
     UsageStatus,
 };
-use hull_providers::{Capability, Provider, ProviderEffort, RouteId};
+use hull_providers::{Provider, ProviderEffort, RouteId};
 use hull_store::ManualCompactionSource;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -239,20 +239,7 @@ impl Runtime {
         route_id: &RouteId,
     ) -> Result<(crate::Route, Arc<dyn Provider>), RuntimeError> {
         let (route, provider) = self.route_provider_snapshot(route_id)?;
-        if !route.available_capabilities.contains(Capability::Streaming)
-            || !route
-                .available_capabilities
-                .supports(&route.required_capabilities)
-        {
-            return Err(RuntimeError::UnsupportedCapability);
-        }
         let adapter = provider.adapter.clone();
-        let capabilities = adapter.capabilities(&route);
-        if !capabilities.contains(Capability::Streaming)
-            || !capabilities.supports(&route.required_capabilities)
-        {
-            return Err(RuntimeError::UnsupportedCapability);
-        }
         Ok((route, adapter))
     }
 }

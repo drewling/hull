@@ -23,7 +23,7 @@ fn send_test_fixture(
             command_id: CommandId::new(),
             project,
             name: "Seat view test project".into(),
-            root: Some(root.to_owned()),
+            root: root.to_owned(),
         }))
         .unwrap();
     executor
@@ -359,10 +359,6 @@ impl Drop for ActiveStreamDrop {
 }
 
 impl Provider for BlockingSeatProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -389,10 +385,6 @@ fn seat_stop_test_route() -> Route {
         "https://example.invalid",
         "fixture-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([Capability::Streaming]),
-            available: CapabilityAvailability::from_iter([Capability::Streaming]),
-        },
     )
 }
 
@@ -437,7 +429,7 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
             command_id: CommandId::new(),
             project,
             name: "Seat stop test".into(),
-            root: Some(directory.path().to_owned()),
+            root: directory.path().to_owned(),
         }))
         .unwrap();
     tokio_runtime

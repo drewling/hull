@@ -22,7 +22,12 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
     let attempt = AttemptId::new();
 
     store
-        .create_project(CommandId::new(), project, "Interrupted tool recovery")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Interrupted tool recovery",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Recovery seat", "worker")

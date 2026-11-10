@@ -3,9 +3,9 @@ use super::{
     shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
 use crate::{
-    Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass, ProviderEvent,
-    ProviderFuture, ProviderId, ProviderProtocolDiagnostic, ProviderRateLimitWindow,
-    ProviderRequest, ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route,
+    Provider, ProviderError, ProviderErrorClass, ProviderEvent, ProviderFuture, ProviderId,
+    ProviderProtocolDiagnostic, ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult,
+    ProviderStream, RateLimitWindowKind, Route,
 };
 use futures_util::StreamExt;
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage};
@@ -158,12 +158,6 @@ impl OpenAiAdapter {
 }
 
 impl Provider for OpenAiAdapter {
-    fn capabilities(&self, _route: &crate::Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn native_web_search_provider(&self, route: &Route) -> Option<&'static str> {
         (route.provider == self.provider_id
             && route.endpoint().trim_end_matches('/') == self.base_url

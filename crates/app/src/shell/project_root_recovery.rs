@@ -94,65 +94,9 @@ pub(super) fn project_root_recovery_notice(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> Option<AnyElement> {
-    match model.root_recovery_issue {
-        Some(issue) => project_root_recovery_issue_notice(model, issue, theme, shell),
-        None => legacy_rootless_project_notice(model, theme),
-    }
-}
-
-fn legacy_rootless_project_notice(model: &ProjectHomeModel, theme: &Theme) -> Option<AnyElement> {
-    let path = model
-        .legacy_rootless_fallback_path
-        .as_deref()?
-        .display()
-        .to_string();
-    Some(
-        div()
-            .id("legacy-rootless-project-notice")
-            .role(gpui::Role::Status)
-            .w_full()
-            .flex()
-            .items_start()
-            .gap(px(spacing::SM))
-            .child(
-                Icon::new(IconName::TriangleAlert)
-                    .size(px(ICON_SIZE))
-                    .text_color(theme.status_waiting),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XXS))
-                    .child(
-                        div()
-                            .text_size(px(BODY_SIZE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.status_waiting)
-                            .child("Legacy project folder"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Hull is using this project’s original startup folder because no folder is saved:"),
-                    )
-                    .child(
-                        div()
-                            .id("legacy-rootless-project-path")
-                            .min_w_0()
-                            .text_size(px(META_SIZE))
-                            .font_family("monospace")
-                            .truncate()
-                            .text_color(theme.text_muted)
-                            .child(path.clone())
-                            .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx)),
-                    ),
-            )
-            .into_any_element(),
-    )
+    model
+        .root_recovery_issue
+        .and_then(|issue| project_root_recovery_issue_notice(model, issue, theme, shell))
 }
 
 fn project_root_recovery_issue_notice(
@@ -366,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn rootless_project_notice_offers_a_separate_project_route() {
+    fn missing_folder_notice_offers_a_separate_project_route() {
         let copy = project_root_missing_path_helper();
 
         assert!(copy.contains("seat tools are unavailable"));
