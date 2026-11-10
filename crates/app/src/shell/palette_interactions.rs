@@ -224,8 +224,8 @@ mod tests {
 
     #[test]
     fn shared_discovery_command_keeps_palette_to_new_work_invocation() {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../missions/hull-v2/slices/01-skills-and-commands/fixtures");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/tests/fixtures/skills");
         let project = fixture.join("project");
         let user = fixture.join("user");
         let skills = SkillRegistry::discover(Some(&project), Some(&user));

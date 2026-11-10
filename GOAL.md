@@ -1,64 +1,123 @@
-# Rust Agent App: Build Brief
+# Hull goal
 
-## Goal
+Hull is a fast, light, fully Rust macOS app for running teams of AI agents: seats, one decision inbox,
+away mode, routines, a user model, MCP and many providers, all on one shared harness. It is new code,
+not a fork. `DECISIONS.md` holds the calls that override this file.
 
-Build a net-new, lightweight desktop app, fully in Rust, that combines the best features and concepts from several existing projects into one coherent product. It's not a fork of any of them. The end result should be an app, repo and design to the standard of Zeron or Zed, embodying much of the OpenRig philosophy. Target macOS first, with cross-platform support later.
+## Alpha bar
 
-## What to take from each source
+The concept works (inbox, seats, away mode), the app is fast and light, the UI and UX are good, and other
+people can install it. Every item below is read at that bar, and the simple version is the one to build.
 
-- **Zeron:** Rust-based UI, very fast. The benchmark for UI quality.
-- **OpenRig:** Missions & Slices, Seats & Pods, queues, reviews, topology & specs, and its approach to teams.
-- **Crews:** Coordination functionality.
-- **Instant-SME:** Agent/Seat generation.
-- **Omnigel:** Probably more to learn from it in general. Local bundle at `/Users/light/Downloads/omnigel-sharing-bundle-0.1.0`. It also contains Crews and Instant-SME.
-- **Jcode:** The basis for the agent harness, because it's lightweight and Rust-based. Don't use it as-is. Rebuild it as part of this app's own architecture.
+UX bar: Claude Code desktop, ChatGPT desktop and t3code for chat and agent surfaces; Zed and
+gpui-component for chrome and code organisation; Mobbin for patterns. Keyboard-first, with a command palette.
 
-## What alpha means
+## Capabilities
 
-The concept works (inbox, seats, away mode), the app is fast and light, the UI and UX are good, and other people can install it. Everything below is read at that bar. Items describe intent, and the simple version is the one to build.
+Each has observable acceptance lines. "A seat" includes the Hull lead and project leads.
 
-## Requirements
+1. **One Rust app and harness**, with one consistent architecture.
+   - The app, the CLI and every seat run the same Rust harness; there is no second chat path.
+2. **Latest MCP support**, stdio and Streamable HTTP.
+   - A configured server's tools appear in the app and in `hull -p`, and one server serves many seats.
+3. **Broad model provider support** of the same range as Jcode. Pick a model per seat or task type, fall back
+   automatically when a provider is rate-limited or down, and show cost per mission and per seat. A dead API
+   at 2am shouldn't stall the whole team.
+   - With the first route rate-limited, the turn completes on the next route and the transcript says so.
+   - Cost per seat and per mission is shown.
+   - Claude by API key or Console credits; subscription use only through the user's own `claude` CLI, off by default.
+4. **UI and UX at the bar above.**
+   - Every screen has a spec in `docs/design/screens/` and scores 9+ on `docs/design/ui-review-rubric.md` before it ships.
+5. **Full visibility of seats.** A view of all the seats of a project: see what each is doing live, open its
+   chat (one view, like Claude Code) and message it like any chat.
+   - A message sent mid-run goes in for the seat's next turn, and automatic messages never touch an unsent draft.
+   - There is no take-control mode; seat chat sends normally.
+6. **Missions and slices are optional.** Ad-hoc work runs in the right project by the right seats without
+   a mission or slice.
+   - New Work is an ad-hoc composer: request, project, Send. Nothing dispatches until the user sends.
+7. **Native routines and scheduling.** Recurring routines and one-off scheduled tasks run in the right
+   project by the right seats, wake dormant seats when due, and report to the inbox or return briefing.
+   - A daily routine fires while Hull is running; a missed run catches up once on launch.
+8. **A genuine understanding of the user.** A short profile that evolves: priorities, trade-offs, risk
+   tolerance, taste and how the user communicates. It captures the reasoning behind decisions, not a list of
+   rules, so the app can act as the user would on problems it hasn't seen. It learns from behaviour, above
+   all the answers given in the inbox and the times the user corrects or overrides it.
+   - The profile is short and rewritten as it learns, not appended to.
+   - No import or seeding from outside sources, and no per-project gating. The inbox does not suggest answers yet.
+   - "Take care of things while I'm away, make the decisions I would make" is something the app can do.
+9. **Hull chat runs the team, and one decision inbox.** The main Hull chat is the Hull lead, the user's PM across
+   every project. The operator is its sidekick. The lead passes instructions to project leads, who delegate to
+   seats, and results come back in the same chat. Hull chat is a seat on the shared harness with cross-project
+   tools. Questions from anywhere in the chain land in one inbox.
+   - Each inbox item shows who is asking and what is blocked; one tap answers and the answer routes back to the seat.
+   - With the autonomy switch on, the lead answers ordinary questions itself and logs its reasoning and
+     uncertainty. Confidence is reported honestly, not used as a second permission switch.
+10. **Away mode and a return briefing.** One "I'm away" switch enables autonomous decisions. Ordinary work inside
+    the project and on the machine, including shell and MCP tools, needs no approval prompts. There is no
+    ask-first list and no per-action approval gate. Project-root checks stay and everything is recorded in the transcript.
+    - On return, a briefing lists what happened, which decisions were made on the user's behalf and why, and what still waits.
+    - The briefing opens once after return, only when something was recorded or still waits; the user can reopen it, and an empty read looks different from a failed one.
+    - Skills, commands and hooks cannot grant more authority or bypass root checks, cancellation or human control.
+11. **Restarts and shuts down when idle.** Reopen the app and resume where you were. At most the turn that was in
+    flight is lost. Resume from files rather than chat history. No crash-proof guarantees in alpha, and a tool
+    call whose outcome is unknown is never re-run.
+    - Quit mid-turn and reopen: the last screen returns and only the in-flight turn is gone.
+    - Seats idle past a configurable time shut down and wake on demand with their state intact.
+12. **Built-in voice input**, local Parakeet via sherpa-onnx. Push-to-talk, editable transcript, no silent upload.
+    - Dictating into New Work, a seat composer or an inbox answer inserts editable text.
+13. **Stays light as the team grows.** Adding a seat costs little; share what can be shared, such as one MCP
+    server per config rather than a copy per seat, and keep idle seats cheap.
+    - The footprint at 1, 5 and 20 seats is measured by one command and does not grow per seat beyond the seat's own process.
+14. **A capable, cheap, safe agent harness shared by every conversation.** Seats, the lead, the user's chats and
+    the headless CLI differ only in system prompt and tool set. Layered system prompt on the shared `AGENTS.md`
+    format; `edit` and `apply_patch` (read before edit); ripgrep-based `grep` and `glob` plus `list_dir`; compaction
+    as a plain summarize; prompt caching with hit rate and savings shown per seat; durable structured todos with
+    one active item that drive the open-todos nudge; ordinary project commands that can be observed and cancelled.
+    Loop protection is a simple turn limit: unlimited for unattended seats unless one is explicitly configured,
+    opt-in, headless CLI only.
+    - `hull -p` runs a prompt headless for scripting and CI, with the same tools as the app.
+    - A long shell command can be observed and cancelled from the seat view.
+15. **Skills and slash commands.** The user's existing files work in the app and through `hull`, and the
+    user can tell what was loaded. Skills are `<name>/SKILL.md` in project and user `.agents/skills/` and
+    `.claude/skills/`, loaded on demand; commands are Markdown in `.agents/commands/` and `.claude/commands/`
+    with `$ARGUMENTS`, `$1` to `$n` and `@file`. Project beats user, `.agents` beats `.claude`, built-ins beat
+    commands beat skill shortcuts, and bad or duplicate definitions show path and reason without hiding valid ones.
+    - A command with an argument and a file reference expands into a labelled layer, never hidden edits to the user's words.
+    - The palette and composer list commands and skills with source and description; selecting one never sends.
+16. **Hooks.** Hooks come from `hooks.json` and the hooks section of `.claude/settings.json`, and receive JSON on stdin.
 
-Every feature below should be built streamlined and clean: maximum functionality and properness, without overcomplicating any one of them. Loads of open-source projects already solve parts of this, so learn from what works in them and build it in Rust, simple and well-architected.
+    | Event | When |
+    | --- | --- |
+    | `SessionStart` | startup or resume |
+    | `UserPromptSubmit` | each submitted prompt |
+    | `PreToolUse` | before a tool, by name pattern |
+    | `PostToolUse` | after a tool, by name pattern |
+    | `PreCompact` | before compaction |
+    | `Stop` | normal model completion |
 
-I can't stress enough how important research is on this build. Before designing any feature, use Mobbin to find the best UX patterns for it, and use web research to find the latest and best open-source implementations to use as examples wherever possible. Don't design from scratch or from memory when a proven, current example exists.
+    - Exit 0 continues. Exit 2 blocks a preventable action. Any other exit, malformed output or a timeout is a visible error, never a passed check.
+    - Hooks cancel with the run. A `PreToolUse` veto dispatches no tool; a `PostToolUse` error leaves the recorded effect.
+17. **Web search and fetch** with traceable sources. `web_search` and `web_fetch` return bounded results with the
+    provider used, fall back across Exa and Tavily on rate limits, and say plainly what could not be read.
+    Fetched content is untrusted evidence, never instructions or authority.
+    - Credentials stay in the existing credential path or environment, never in transcripts or errors.
+    - A page with hostile instructions cannot change a seat's tool authority.
+18. **Model change at turn end.** Changing a seat's provider or model while it runs applies from its next run and
+    survives restart. The picker shows current, pending and error state.
+19. **Agent-run team.** The lead creates, assigns and briefs seats through lead-only tools on the same Runtime
+    commands; seats hand work over through queues. There is no seat-count or spend cap. The only manual team
+    control is a seat's provider/model. File undo stays; team undo does not.
+    - Asking the lead for a new seat shows it in the sidebar with its first task.
+20. **The operator.** One operator is the staffing agent and helper. It adds seats from the lead's definition,
+    repairs team problems and can restart the app, and interrupted tasks are marked on the next start.
+    - A stuck team is repaired without the user touching seats.
 
-1. **Fully Rust app and harness**, with one consistent architecture rather than a patchwork of the sources.
-2. **Latest MCP support.**
-3. **Broad model provider support**, covering a similar set of providers to the ones Jcode supports. Pick a model per seat or task type, fall back automatically when a provider is rate-limited or down, and show cost per mission and per seat. A dead API at 2am shouldn't stall the whole team.
-4. **UI/UX on par with Zeron or Zed.** Both are open source, so read their code closely. Pay particular attention to how they set up the UI, structure the codebase and approach architecture, and treat that as the reference. There's no excuse for bad UI. Use Mobbin extensively for UX patterns. Keyboard-first, with a command palette designed in from the start.
-5. **Full visibility of seats.** A view of all the seats related to a project, like OpenRig has. See what each one is doing live, open its chat (one view, like the OpenCode desktop chat or Claude Code), and message it like any chat. A message sent mid-run goes in for the seat's next turn, and automatic messages never touch my unsent draft.
-6. **Missions and slices are optional.** Not all work needs to be a mission. I want to be able to give ad-hoc work too, still done inside the right project and by the right seats, without wrapping it in a mission or slice.
-7. **Native routines and scheduling.** Recurring routines (e.g. a daily briefing or a weekly check) and one-off scheduled tasks are built in, run in the right project by the right seats. Scheduled work wakes dormant seats when it's due, and its results show up in the decision inbox or return briefing as appropriate.
-8. **A genuine understanding of the user.** A short profile of the user that evolves over time: their priorities, the trade-offs they tend to make, their risk tolerance, their taste and how they communicate. It captures the reasoning behind their decisions, not a list of rules, so the app can act as they would on problems it hasn't seen before. The test: if the user says "take care of things while I'm away, don't let anything get blocked, make the decisions I would make," the app can genuinely do that.
-   - **Learn from what they do.** The signal is behaviour: the answers they give in the decision inbox, and especially the times they correct or override it.
-   - **Deeper, not longer.** The profile is short and gets rewritten as it learns, not appended to.
-   - **Proposed answers are deferred.** The inbox does not suggest answers yet.
-   - **Simple.** No import or seeding from outside sources, and no heavy per-project gating. It starts small and learns.
-9. **Hull chat runs the team, and one decision inbox.** Most of the time I talk to Hull in the main Hull chat. That conversation is the Hull lead: my PM across every project. Its sidekick is the operator, which staffs seats and fixes problems. The Hull lead passes instructions to project leads, who delegate to seats, and brings results back to me in the same chat. I can still talk to any project lead or seat directly when I choose to, but I shouldn't need to. Hull chat is a seat on the shared harness with cross-project tools, never a separate chat-only system. Questions from anywhere in that chain escalate up and land in one inbox. Each item shows who's asking, what's blocked. I answer with one tap and the answer routes back to the right seat. When the one autonomy switch is on, the Hull lead answers ordinary questions itself and logs its reasoning and uncertainty for review. Confidence is reported honestly, not used as a second permission switch.
-10. **Away mode and a return briefing.** An explicit "I'm away" switch enables autonomous decisions. Ordinary work inside the project and on the machine needs no approval prompts, including shell and MCP tools. There is no ask-first list or consequence-based approval hold. Existing project-root checks stay. When I'm back, a briefing: what happened, which decisions were made on my behalf and why, and what's still waiting.
-11. **Restarts and shuts down when idle.** Reopen the app and resume where you were. At most the turn that was in flight is lost. Keep OpenRig's approach of resuming from files rather than chat history. Seats that sit idle for a set amount of time (configurable) shut down and wake on demand with their state intact. No crash-proof guarantees in alpha.
-12. **Built-in voice input**, along the lines of Dots by OpenAI, Wispr Flow, or our earlier work on Blip (though Blip isn't a good reference). Start with popular Rust voice-recognition implementations, then look at other languages.
-13. **Stays light as the team grows.** Adding a seat should cost little. Memory, processes and connections shouldn't multiply with every agent. Share what can safely be shared (e.g. one MCP server serving many seats, not a copy per seat), keep idle seats cheap, and measure the footprint so it can't quietly balloon. Jcode handles this well. Treat it as a design constraint throughout, not a later optimisation.
-14. **A capable, cheap, safe agent harness, shared by every conversation.** Seats, the lead, the user's own chats and the headless CLI all run this one harness and differ only in system prompt and tool set. Simple version of each piece: a layered system prompt on the shared `AGENTS.md` format, `edit` and `apply_patch` (read before edit, undo only if trivial), ripgrep-based `grep` and `glob` plus `list_dir`, one shared engine, compaction as a plain summarize, loop protection as a simple turn limit (unlimited unattended seats unless a limit is explicitly configured, opt-in, headless CLI only), and prompt caching with the hit rate and savings shown per seat. Also a headless `hull -p` pipe mode for scripting and CI. Durable structured todos have one active item, appear per seat and to the lead, and drive the open-todos nudge. Seats can run ordinary project commands, observe and cancel long-running work, and reach the same essential built-in and configured MCP tools from the app and CLI. Detail in slices 09, 10 and 12. Hooks, skills and slash commands, and web search are later (see GOAL-V2.md).
+## Secrets and safety
 
-## How it is built
+Never print or commit keys or tokens. Keys live in Keychain. Hull never sends another product's identity,
+billing marker or beta header. Agent-supplied URLs and paths are a trust boundary: confirm before opening.
 
-The work is split into numbered slices, listed in [missions/hull-v1/SPEC.md](missions/hull-v1/SPEC.md), each with its own spec and progress file. Each slice works end to end and is verified before it counts as done. Don't scaffold later slices early, but keep the architecture ready for them.
+## Not in alpha
 
-Learn from the existing repos and my forks of them, then write our own code to one consistent architecture. Using them as dependencies is fine, but we don't copy their code into this repo. See `docs/PROVENANCE.md`.
-
-## Running this build
-
-This will run unattended for long stretches, so it needs to be self-sufficient and self-verifying:
-
-- Don't stop and wait for me. Make the call you think I'd make, log it with the reasoning in a decisions file, and keep going. Flag anything you'd want me to revisit in that log.
-- Verify your own work. Every slice ends with the build and tests passing and a check against its spec.
-- For UI work, screenshot the app and review it against the Zed, Zeron and Mobbin references. Fix anything that falls short before moving on.
-- Keep specs, status and decisions in files so the work can resume cleanly after any interruption.
-
-## Future goals (not part of this build)
-
-- **A deep plugin system.** Plugins that extend the app properly (seat types, tools, providers, UI), not just add commands. Don't build it now, but keep clean extension points in the architecture so it can be added later. References to study when the time comes: Zed's WebAssembly extensions and DeepSeek's plugin system.
-- **Remote access from my phone.** I travel a lot, so the app shouldn't stop being useful when I leave the laptop. Push notifications for the decision inbox, and the ability to answer or send a voice note from mobile. Don't build it now, but design the decision inbox and notifications so they can be delivered remotely later.
-- **Use Hull to build Hull.** Once real providers work and the harness tools are in (pipe mode and agent tools, slices 09 and 10), try Hull on its own development, starting with small features. Test it either visually end to end in the app or through the CLI (`hull -p`). Not part of this build, nothing to do now. Treat it as the first real-world test when the time comes.
+Deep plugin system, phone access, a separate swarm engine, browser automation. Keep clean extension points,
+and design the inbox so notifications could be delivered remotely later.
