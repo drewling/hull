@@ -228,7 +228,7 @@ fn project_seats_for_task(
         match &seat.current_task {
             ViewAvailability::Available(Some(current)) if current.id == task => {
                 if (recorded && matches!(&seat.current_run, ViewAvailability::Available(Some(_))))
-                    || (!recorded && seat.delivery.execution == ExecutionState::Active)
+                    || (!recorded && seat.execution == ExecutionState::Running)
                 {
                     active_seats.push(seat.seat);
                 } else if recorded {
@@ -238,14 +238,7 @@ fn project_seats_for_task(
                         ViewAvailability::Unsupported => unsupported = true,
                         ViewAvailability::Available(None | Some(_)) => {}
                     }
-                } else if matches!(&seat.current_run, ViewAvailability::Available(Some(_)))
-                    || matches!(
-                        seat.delivery.execution,
-                        ExecutionState::Unknown | ExecutionState::Stopping
-                    )
-                {
-                    // Without a positive local active observation, absence is not proof
-                    // that execution stopped, even if no durable run row is available.
+                } else if matches!(&seat.current_run, ViewAvailability::Available(Some(_))) {
                     unknown = true;
                 }
             }
@@ -253,7 +246,7 @@ fn project_seats_for_task(
             ViewAvailability::Unavailable => unavailable = true,
             ViewAvailability::Unsupported => unsupported = true,
             ViewAvailability::Available(None)
-                if !recorded && seat.delivery.execution == ExecutionState::Active =>
+                if !recorded && seat.execution == ExecutionState::Running =>
             {
                 unknown = true;
             }

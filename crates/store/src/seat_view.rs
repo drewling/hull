@@ -1,17 +1,13 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, AttemptRouteSnapshot, CommandId, CommitReceipt,
-    ControlHolderId, Deserialize, DomainEvent, EventCursor, OptionalExtension, ProjectId, RunId,
-    Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
-    TransactionBehavior, append_event, lifecycle, params, parse_id, parse_seat_lifecycle_state,
-    parse_timestamp,
+    Actor, AggregateId, ArtifactRef, AttemptRouteSnapshot, CommandId, Deserialize, DomainEvent,
+    EventCursor, OptionalExtension, ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError,
+    TaskId, Timestamp, Transaction, TransactionBehavior, append_event, params, parse_id,
 };
 use hull_core::{
-    DeliveryGuardState, ExecutionState, LastActivity, QuiescenceState, SeatAttention,
-    SeatControlOutcome, SeatControlReason, SeatDeliveryControl, SeatTaskSummary, SeatView,
-    SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, ViewAvailability,
+    ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatView, SeatViewSnapshot,
+    TranscriptCursor, TranscriptPage, TranscriptRecord, ViewAvailability,
 };
 
-mod control;
 mod queries;
 mod run_queries;
 mod start;
@@ -44,49 +40,6 @@ pub struct EnsureNativeSeatInput {
     pub explicitly_selected: Option<SeatId>,
 }
 
-type SeatControlSessionRow = (String, i64, String, String, String);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct RequestSeatControlInput {
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub expected_control_revision: u64,
-    pub actor: Actor,
-    pub holder: ControlHolderId,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct AcquireSeatControlInput {
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub request: CommandId,
-    pub expected_control_revision: u64,
-    pub actor: Actor,
-    pub holder: ControlHolderId,
-    /// Runtime-observed drain state captured after the durable guard was paused. Store still
-    /// checks persisted runs/effects in this transaction; this additional bit prevents a local
-    /// provider/tool finalizer from being mistaken for quiescence after its durable row settles.
-    pub runtime_quiescent: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ReleaseSeatControlInput {
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub request: CommandId,
-    pub expected_control_revision: u64,
-    pub actor: Actor,
-    pub holder: ControlHolderId,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SeatControlStatus {
-    pub request: CommandId,
-    pub outcome: SeatControlOutcome,
-    pub control_revision: u64,
-    pub reason: Option<SeatControlReason>,
-}
-
 pub(super) fn validate_project_seat(
     transaction: &Transaction<'_>,
     project: ProjectId,
@@ -111,22 +64,6 @@ pub(super) fn validate_project_seat(
     Ok(())
 }
 
-pub(super) fn current_control_revision(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<u64, StoreError> {
-    let revision: Option<i64> = transaction
-        .query_row(
-            "SELECT control_revision FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
-            params![project.to_string(), seat.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    u64::try_from(revision.unwrap_or(0))
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-}
-
 fn current_event_cursor(
     transaction: &Transaction<'_>,
     project: ProjectId,
@@ -141,121 +78,6 @@ fn current_event_cursor(
     )?))
 }
 
-pub(super) fn ensure_delivery_paused(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<(), StoreError> {
-    let policy: Option<String> = transaction
-        .query_row(
-            "SELECT desired_policy FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
-            params![project.to_string(), seat.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    if policy.as_deref() == Some("paused") {
-        Ok(())
-    } else {
-        Err(StoreError::InvalidTransition)
-    }
-}
-
-pub(super) fn ensure_automatic_admission(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<(), StoreError> {
-    let paused: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2 AND desired_policy='paused')",
-        params![project.to_string(), seat.to_string()],
-        |row| row.get(0),
-    )?;
-    let acquired: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2 AND outcome='acquired')",
-        params![project.to_string(), seat.to_string()],
-        |row| row.get(0),
-    )?;
-    if paused || acquired {
-        return Err(StoreError::ControlBlocked);
-    }
-    Ok(())
-}
-
-// The caller's transaction and project/seat IDs are the complete blocker-check context.
-fn store_quiescence_blocker(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<Option<SeatControlReason>, StoreError> {
-    let active_run: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state='running')",
-        params![project.to_string(), seat.to_string()],
-        |row| row.get(0),
-    )?;
-    if active_run {
-        return Ok(Some(SeatControlReason::ExecutionInFlight));
-    }
-    let active_attempt: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id
-         WHERE r.project_id=?1 AND r.owner_seat=?2 AND a.state='running')",
-        params![project.to_string(), seat.to_string()],
-        |row| row.get(0),
-    )?;
-    if active_attempt {
-        return Ok(Some(SeatControlReason::ExecutionInFlight));
-    }
-    let unsettled_effect: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id
-         WHERE r.project_id=?1 AND r.owner_seat=?2 AND e.state IN ('intent','dispatched','unknown'))",
-        params![project.to_string(), seat.to_string()],
-        |row| row.get(0),
-    )?;
-    if unsettled_effect {
-        return Ok(Some(SeatControlReason::UncancellableOperation));
-    }
-    Ok(None)
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "Keep each seat-control event field explicit at the transaction boundary."
-)]
-fn append_control_event(
-    transaction: &Transaction<'_>,
-    command_id: CommandId,
-    project: ProjectId,
-    seat: SeatId,
-    request: CommandId,
-    control_revision: u64,
-    holder: Option<ControlHolderId>,
-    outcome: SeatControlOutcome,
-    reason: Option<SeatControlReason>,
-    actor: Actor,
-) -> Result<CommitReceipt, StoreError> {
-    let scope = Scope::new(project, None, None)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let cursor = append_event(
-        transaction,
-        &scope,
-        AggregateId::SeatDeliveryControl(seat),
-        control_revision,
-        command_id,
-        actor,
-        DomainEvent::SeatControlChanged {
-            seat,
-            request,
-            control_revision,
-            holder,
-            outcome,
-            reason,
-        },
-    )?;
-    Ok(CommitReceipt {
-        last_cursor: Some(cursor),
-    })
-}
-
 pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
     timestamp
         .as_utc()
@@ -268,56 +90,21 @@ fn project_seat_view(
     seat: SeatId,
     display_name: String,
 ) -> Result<SeatView, StoreError> {
-    let lifecycle: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT state,last_activity_utc FROM seat_lifecycle WHERE project_id=?1 AND seat_id=?2",
-            params![project.to_string(), seat.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let (lifecycle, last_activity) = if let Some((state, last_activity)) = lifecycle {
-        (
-            ViewAvailability::Available(parse_seat_lifecycle_state(&state)?),
-            LastActivity::At(parse_timestamp(&last_activity)?),
-        )
-    } else {
-        let has_runs: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2)",
-            params![project.to_string(), seat.to_string()],
-            |row| row.get(0),
-        )?;
-        (
-            ViewAvailability::Unknown,
-            if has_runs {
-                LastActivity::Unknown
-            } else {
-                LastActivity::NeverActive
-            },
-        )
-    };
-    let (attention, current_run, current_task, route_label) =
+    let (attention, current_run, current_task, route_label, execution, last_activity) =
         run_projection(transaction, project, seat)?;
     let (usage, _) = aggregate_usage(transaction, project, seat, false)?;
-    let control_revision = current_control_revision(transaction, project, seat)?;
     Ok(SeatView {
         project,
         seat,
         pod: ViewAvailability::Unsupported,
         display_name,
-        lifecycle,
+        execution,
         attention,
         current_task,
         current_run,
         route_label,
         last_activity,
         usage: ViewAvailability::Available(usage),
-        delivery: SeatDeliveryControl {
-            effective_guard: DeliveryGuardState::Unknown,
-            execution: ExecutionState::Unknown,
-            quiescence: QuiescenceState::Unknown,
-            control_revision: ViewAvailability::Available(control_revision),
-            reason: None,
-        },
     })
 }
 
@@ -424,11 +211,6 @@ fn create_native_assistant(
             timestamp_text(created_at)
         ],
     )?;
-    lifecycle::initialize_seat_lifecycle(transaction, project, seat, created_at)?;
-    transaction.execute(
-        "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,'automatic',0)",
-        params![project.to_string(), seat.to_string()],
-    )?;
     let scope = Scope::new(project, None, None)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     append_event(
@@ -452,7 +234,15 @@ type RunProjection = (
     ViewAvailability<Option<RunId>>,
     ViewAvailability<Option<SeatTaskSummary>>,
     ViewAvailability<Option<String>>,
+    ExecutionState,
+    LastActivity,
 );
+
+/// Last activity is when the newest run began: run IDs are UUIDv7 and carry their creation time.
+fn run_started_at(run: &str) -> Result<LastActivity, StoreError> {
+    Ok(Timestamp::from_uuid_v7(parse_id::<RunId>(run)?.as_uuid())
+        .map_or(LastActivity::Unknown, LastActivity::At))
+}
 
 fn run_projection(
     transaction: &Transaction<'_>,
@@ -476,6 +266,11 @@ fn run_projection(
     for row in rows {
         runs.push(row?);
     }
+    let execution = if runs.is_empty() {
+        ExecutionState::Idle
+    } else {
+        ExecutionState::Running
+    };
     if runs.len() > 1 {
         return Ok((
             SeatAttention::NeedsAttention {
@@ -484,6 +279,8 @@ fn run_projection(
             ViewAvailability::Unknown,
             ViewAvailability::Unknown,
             ViewAvailability::Unknown,
+            execution,
+            run_started_at(&runs[0].0)?,
         ));
     }
     if let Some((run_text, task_text, _)) = runs.first() {
@@ -514,8 +311,19 @@ fn run_projection(
             route_label.map_or(ViewAvailability::Unknown, |label| {
                 ViewAvailability::Available(Some(label))
             }),
+            execution,
+            run_started_at(run_text)?,
         ));
     }
+    idle_projection(transaction, project, seat)
+}
+
+/// Projection for a seat with no running run: attention comes from its newest run.
+fn idle_projection(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<RunProjection, StoreError> {
     let mut statement = transaction.prepare(
         "SELECT id,task_id,state FROM runs WHERE project_id=?1 AND owner_seat=?2 ORDER BY id DESC LIMIT 1",
     )?;
@@ -542,10 +350,16 @@ fn run_projection(
             },
             _ => SeatAttention::None,
         });
+    let last_activity = match &latest {
+        Some((run, _, _)) => run_started_at(run)?,
+        None => LastActivity::NeverActive,
+    };
     Ok((
         attention,
         ViewAvailability::Available(None),
         ViewAvailability::Available(None),
         ViewAvailability::Available(None),
+        ExecutionState::Idle,
+        last_activity,
     ))
 }

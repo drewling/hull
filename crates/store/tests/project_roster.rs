@@ -33,15 +33,6 @@ fn project_and_seat_roster_persists_events_after_reopen() {
     assert_eq!(initial.seats[0].name, "Builder");
     assert_eq!(initial.seats[0].role, "implementer");
     assert!(initial.seats[0].created_at <= hull_core::Timestamp::now());
-    let startup = store.startup_snapshot(project, 10).unwrap();
-    assert_eq!(startup.seats.len(), 1);
-    assert_eq!(startup.seats[0].seat, seat);
-    assert_eq!(startup.seats[0].state, hull_core::SeatLifecycleState::Awake);
-    assert_eq!(
-        startup.seats[0].last_activity_utc,
-        initial.seats[0].created_at
-    );
-    assert_eq!(startup.seats[0].revision, 1);
     drop(store);
 
     let reopened = Store::open(&database).unwrap();

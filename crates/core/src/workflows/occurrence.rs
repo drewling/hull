@@ -122,7 +122,6 @@ pub enum OccurrenceFailureReason {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HoldReason {
-    HumanControl,
     ActiveOccurrence,
     ResolutionError,
 }
@@ -575,31 +574,6 @@ mod tests {
         );
         invalid.task = Some(crate::TaskId::new());
         assert_eq!(invalid.validate(), Err(OccurrenceError::ResolutionBlocked));
-    }
-
-    #[test]
-    fn human_control_hold_preserves_existing_work_links() {
-        let (routine, revision) = routine_revision();
-        let at = Timestamp::now();
-        let mut occurrence = scheduled_occurrence(
-            NominalScheduledOccurrenceKey::OneOff {
-                routine,
-                revision,
-                at,
-            },
-            OccurrenceResolution::Resolved {
-                scheduled_for: at,
-                offset_seconds: 0,
-            },
-            OccurrenceDisposition::Held {
-                reason: HoldReason::HumanControl,
-            },
-        );
-        occurrence.task = Some(TaskId::new());
-        occurrence.obligation = Some(QueueItemId::new());
-        occurrence.wake = Some(WakeId::new());
-        occurrence.run = Some(RunId::new());
-        assert!(occurrence.validate().is_ok());
     }
 
     #[test]

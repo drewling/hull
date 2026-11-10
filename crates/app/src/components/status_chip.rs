@@ -21,7 +21,6 @@ pub(crate) fn status_chip(
         AppSeatStatus::Idle => "Seat is idle.",
         AppSeatStatus::Failed => "The seat's latest run failed.",
         AppSeatStatus::Stale => "This seat hasn't checked in recently.",
-        AppSeatStatus::Human => "You have control of this seat.",
         AppSeatStatus::Unknown => "Seat status is unavailable.",
     };
     let mark_color = theme.status_mark_color(status, theme.increase_contrast);

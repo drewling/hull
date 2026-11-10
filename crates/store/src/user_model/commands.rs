@@ -72,7 +72,7 @@ impl super::super::Store {
                 return Err(super::StoreError::RevisionConflict);
             }
             if !controls.learn_enabled() || !input.source.permissions().learn() {
-                return Err(super::StoreError::ControlBlocked);
+                return Err(super::StoreError::UserModelNotAuthorized);
             }
 
             let stored_source: Option<String> = transaction
@@ -93,7 +93,7 @@ impl super::super::Store {
                 || stored_source_value.parser_version() != input.source.parser_version()
                 || stored_source_value.permissions() != input.source.permissions()
             {
-                return Err(super::StoreError::ControlBlocked);
+                return Err(super::StoreError::UserModelNotAuthorized);
             }
 
             let superseded_json: Option<String> = transaction
@@ -210,7 +210,7 @@ impl super::super::Store {
                 return Err(super::StoreError::RevisionConflict);
             }
             if !controls.learn_enabled() || !input.source.permissions().learn() {
-                return Err(super::StoreError::ControlBlocked);
+                return Err(super::StoreError::UserModelNotAuthorized);
             }
             validate_evidence_provenance(&transaction, &input)?;
 
