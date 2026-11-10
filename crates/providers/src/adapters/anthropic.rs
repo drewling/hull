@@ -41,9 +41,19 @@ const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 pub(super) const MAX_DIAGNOSTIC_EVENT_TYPES: usize = 12;
 const DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS: u32 = 16_384;
-const OAUTH_BETA_HEADERS: &str = "claude-code-20250219,oauth-2025-04-20";
-const CLAUDE_AGENT_SDK_SYSTEM_IDENTITY: &str =
-    "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
+const OAUTH_BETA_HEADERS: &str = "oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,effort-2025-11-24";
+/// Request shape learned from jcode (crates/jcode-provider-anthropic/src/lib.rs).
+const SUBSCRIPTION_BILLING_HEADER: &str =
+    "x-anthropic-billing-header: cc_version=2.1.280; cc_entrypoint=sdk-cli; cch=33f85;";
+
+/// Subscription requests lead with the billing marker as the first system block.
+fn prepend_subscription_billing_header(body: &mut Value) {
+    let block = json!({"type":"text", "text": SUBSCRIPTION_BILLING_HEADER});
+    match body.get_mut("system").and_then(Value::as_array_mut) {
+        Some(system) => system.insert(0, block),
+        None => body["system"] = json!([block]),
+    }
+}
 
 impl AnthropicAdapter {
     /// Creates an adapter with an injected credential source and a transport base URL.
@@ -234,7 +244,7 @@ impl Provider for AnthropicAdapter {
                 "tool_choice": {"type": "tool", "name": "web_search"}
             });
             if oauth {
-                body["system"] = json!([{"type":"text", "text": CLAUDE_AGENT_SDK_SYSTEM_IDENTITY}]);
+                prepend_subscription_billing_header(&mut body);
             }
             let request = client
                 .post(Self::endpoint_url(&base_url, "messages", oauth))
@@ -335,20 +345,9 @@ impl Provider for AnthropicAdapter {
                 let body = body.as_object_mut().ok_or(ProviderError::InvalidRequest)?;
                 body.remove("max_tokens");
                 body.remove("stream");
-                if oauth {
-                    body.entry("system")
-                        .and_modify(|system| {
-                            if let Some(system) = system.as_array_mut() {
-                                system.insert(
-                                    0,
-                                    json!({"type":"text", "text":CLAUDE_AGENT_SDK_SYSTEM_IDENTITY}),
-                                );
-                            }
-                        })
-                        .or_insert_with(
-                            || json!([{"type":"text", "text":CLAUDE_AGENT_SDK_SYSTEM_IDENTITY}]),
-                        );
-                }
+            }
+            if oauth {
+                prepend_subscription_billing_header(&mut body);
             }
 
             let request = client
@@ -440,12 +439,7 @@ impl Provider for AnthropicAdapter {
             let max_output_tokens = effective_max_output_tokens(&request);
             let mut body = request_body(&request)?;
             if oauth {
-                let identity = json!({"type":"text", "text":CLAUDE_AGENT_SDK_SYSTEM_IDENTITY});
-                if let Some(system) = body.get_mut("system").and_then(Value::as_array_mut) {
-                    system.insert(0, identity);
-                } else {
-                    body["system"] = json!([identity]);
-                }
+                prepend_subscription_billing_header(&mut body);
             }
             let response = {
                 let mut send = client
