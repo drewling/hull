@@ -115,7 +115,7 @@ async fn fetch_pins_connections_to_the_validated_dns_addresses() {
 #[tokio::test]
 async fn fetch_applies_fixture_content_type_and_http_error_outcomes() {
     let unsupported: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../missions/hull-v2/slices/03-web-search/fixtures/non-text-content-type.json"
+        "../../tests/fixtures/web/non-text-content-type.json"
     ))
     .unwrap();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -165,7 +165,7 @@ async fn fetch_applies_fixture_content_type_and_http_error_outcomes() {
 #[tokio::test]
 async fn fetch_stops_a_public_to_loopback_redirect_before_the_second_request() {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../missions/hull-v2/slices/03-web-search/fixtures/redirect-private-301.json"
+        "../../tests/fixtures/web/redirect-private-301.json"
     ))
     .unwrap();
     let fixture_target = fixture["requests"][0]["response"]["headers"]["location"]
