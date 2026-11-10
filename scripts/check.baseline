@@ -16,7 +16,7 @@ clippy:unwrap_used 387
 command_id_new 282
 const_max 136
 dead_pub_fn 8
-docs_md_lines 3065
+docs_md_lines 3122
 docs_unlisted_md 13
 fake_provider 51
 files_over_600 56
@@ -25,7 +25,6 @@ foreign_identity 4
 generation_counter 23
 legacy 94
 mod_rs 1
-model_literals 0
 path_attr 137
 process_code 19
 runtime_reexports_store 1
