@@ -5,7 +5,7 @@ use hull_core::{ContentHash, ProjectId};
 #[cfg(test)]
 use std::sync::atomic::Ordering;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -214,64 +214,31 @@ impl Runtime {
             .await
             .map_err(OpenHostRuntimeError::Runtime)?
             .map_err(OpenHostRuntimeError::McpConfig)?;
-        let mut sessions = Vec::with_capacity(servers.len());
-        let mut session_keys = HashSet::new();
-        for registration in servers {
-            if !session_keys.insert(registration.key.clone()) {
-                let _ = crate::close_mcp_sessions(&sessions).await;
-                return Err(OpenHostRuntimeError::Runtime(RuntimeError::McpSetup));
-            }
-            let key = registration.key;
-            let connection = match registration.transport {
-                crate::McpTransportConfig::Stdio(server) => {
-                    crate::McpSession::connect_stdio(
-                        key,
-                        server,
-                        crate::project_shell_environment(std::env::vars_os()),
-                        tokio_util::sync::CancellationToken::new(),
-                    )
-                    .await
-                }
-                crate::McpTransportConfig::StreamableHttp { endpoint, headers } => {
-                    crate::McpSession::connect_http(
-                        key,
-                        endpoint,
-                        headers,
-                        tokio_util::sync::CancellationToken::new(),
-                    )
-                    .await
-                }
-            };
-            let session = if let Ok(session) = connection {
-                std::sync::Arc::new(session)
-            } else {
-                let _ = crate::close_mcp_sessions(&sessions).await;
-                return Err(OpenHostRuntimeError::Runtime(RuntimeError::McpSetup));
-            };
-            let Ok(catalog) = session.discover_tools().await else {
-                let _ = session.close().await;
-                let _ = crate::close_mcp_sessions(&sessions).await;
-                return Err(OpenHostRuntimeError::Runtime(RuntimeError::McpSetup));
-            };
-            for schema in catalog.tools {
+        let connected = crate::tools::connect_mcp_servers(servers)
+            .await
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::McpSetup))?;
+        let sessions: Vec<_> = connected
+            .iter()
+            .map(|entry| entry.session.clone())
+            .collect();
+        for entry in connected {
+            for schema in entry.catalog.tools {
                 let registration = ToolRegistration::mcp(
                     project,
-                    session.clone(),
-                    catalog.revision.clone(),
+                    entry.session.clone(),
+                    entry.catalog.revision.clone(),
                     schema,
                 );
                 let name = registration.schema().name.clone();
                 if self.inner.tools.contains_key(&(None, name.clone())) || tools.contains_key(&name)
                 {
-                    let _ = session.close().await;
-                    let _ = crate::close_mcp_sessions(&sessions).await;
+                    crate::tools::close_logged(&sessions).await;
                     return Err(OpenHostRuntimeError::Runtime(
                         RuntimeError::InvalidToolRegistration,
                     ));
                 }
                 tools.insert(name, registration);
             }
-            sessions.push(session);
         }
         Ok(sessions)
     }

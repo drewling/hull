@@ -343,12 +343,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: one RunContext with a tagged `RunTarget`. Replace ViewAvailability with Option or Result (ToolOutcome::Unknown is gone). Change Timestamp to `jiff::Timestamp` and remove chrono one crate at a time, checking with cargo-tree.
 - Depends on: none.
 
-**P2-34 MCP: concurrent calls, a small session key, simpler checks, catalog freshness, one connect helper**, high, fix, S
-- Merges: MCP-02, MCP-03, MCP-04, MCP-05, RT-19.
-- Evidence: one `Mutex<Service>` is held across `call_tool_once` (`lib.rs:209`, `516-548`) together with `max_concurrent_requests=1` (`:365`), so one slow tool blocks every seat. SessionKey has 6 fields, including a constant authorization hash (`project_mcp_config.rs:80-81`), plus TransportIdentity and EndpointMismatch. Cancel, closed and deadline are checked four times (`lib.rs:504-547`). Images are inlined as base64 text, and `list_changed` is ignored (`:385`, `:560-570`). The connect loop is duplicated (`runtime_builder.rs:103-165`, `host_config/project_context.rs:240-310`) with 11 `let _ = close`.
-- How: store `peer: Peer<RoleClient>` for calls and keep the Mutex only for close. Snapshot the catalog revision under the RwLock so StaleCatalog still holds. Key on `{ project, server, config_revision }`. Use one `interrupted()` check before and after the broker. Add a small ClientHandler that sets a dirty flag on list_changed, and map images to a placeholder. Write one `connect_mcp_servers` that returns `McpSetupError{server, cause}` and logs close errors. Net about -150 LOC.
-- Depends on: none.
-
 #### 2c. Tests
 
 **P2-36 One scripted fake provider (part b)**, high, rewrite, S

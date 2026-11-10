@@ -8,7 +8,7 @@ use hull_core::{
     ContentHash, McpCall, ProjectId, RunContext, RunId, Scope, SeatId, TaskId, Timestamp, ToolCall,
     ToolCallId,
 };
-use hull_mcp::{McpSession, SessionKey, StdioServer, TransportIdentity};
+use hull_mcp::{McpSession, SessionKey, StdioServer};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -22,19 +22,11 @@ fn temp_root() -> PathBuf {
     path
 }
 
-fn session_key(root: &Path, project: ProjectId, endpoint: TransportIdentity) -> SessionKey {
-    SessionKey::new(
-        project,
-        root,
-        endpoint,
-        ContentHash::sha256(b"fixture-credential-reference"),
-        ContentHash::sha256(b"fixture-credential-revision"),
-        ContentHash::sha256(b"fixture-authorization-context"),
-    )
-    .unwrap()
+fn session_key(project: ProjectId) -> SessionKey {
+    SessionKey::new(project, "fixture", ContentHash::sha256(b"fixture-revision"))
 }
 
-fn make_call(project: ProjectId, catalog: ContentHash, schema: ContentHash) -> McpCall {
+fn make_call(project: ProjectId, catalog: ContentHash, schema: ContentHash, text: &str) -> McpCall {
     let scope = Scope::new(project, None, None).unwrap();
     let context = RunContext::new(
         RunId::new(),
@@ -45,12 +37,7 @@ fn make_call(project: ProjectId, catalog: ContentHash, schema: ContentHash) -> M
     );
     McpCall::new(
         context,
-        ToolCall::new(
-            ToolCallId::new(),
-            "echo",
-            json!({"text": "hello from Hull"}),
-        )
-        .unwrap(),
+        ToolCall::new(ToolCallId::new(), "echo", json!({ "text": text })).unwrap(),
         catalog,
         schema,
         Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(30)),
@@ -110,9 +97,8 @@ async fn stdio_connects_and_invokes_one_tool() {
             ),
         ],
     };
-    let endpoint = TransportIdentity::stdio(&server);
     let session = McpSession::connect_stdio(
-        session_key(&root, project, endpoint),
+        session_key(project),
         server,
         std::env::vars_os().collect(),
         CancellationToken::new(),
@@ -123,7 +109,7 @@ async fn stdio_connects_and_invokes_one_tool() {
     let catalog = session.discover_tools().await.unwrap();
     assert_eq!(catalog.tools.len(), 1);
     let schema = tool_schema(&catalog.tools, "echo");
-    let call = make_call(project, catalog.revision, schema);
+    let call = make_call(project, catalog.revision, schema, "hello from Hull");
     let result = session
         .invoke_with_dispatch_hook(&call, &CancellationToken::new(), || ())
         .await
@@ -167,9 +153,8 @@ async fn stdio_server_is_found_by_bare_name_through_the_inherited_path() {
         working_directory: root.clone(),
         environment: Vec::new(),
     };
-    let endpoint = TransportIdentity::stdio(&server);
     let session = McpSession::connect_stdio(
-        session_key(&root, project, endpoint),
+        session_key(project),
         server,
         vec![("PATH".into(), bin.into_os_string())],
         CancellationToken::new(),
@@ -217,11 +202,7 @@ async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying
     let endpoint = format!("http://127.0.0.1:{port}/mcp");
     let project = ProjectId::new();
     let session = McpSession::connect_http(
-        session_key(
-            &root,
-            project,
-            TransportIdentity::streamable_http(&endpoint),
-        ),
+        session_key(project),
         endpoint,
         hull_mcp::HttpHeaders::default(),
         CancellationToken::new(),
@@ -231,11 +212,60 @@ async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying
     let catalog = session.discover_tools().await.unwrap();
     let schema = tool_schema(&catalog.tools, "echo");
 
-    let call = make_call(project, catalog.revision, schema);
+    let call = make_call(project, catalog.revision, schema, "hello from Hull");
     let outcome = session
         .invoke_with_dispatch_hook(&call, &CancellationToken::new(), || ())
         .await;
 
     assert!(outcome.is_err());
     assert_eq!(log_lines(&initialize_log), 1);
+}
+
+#[tokio::test]
+async fn two_calls_to_a_slow_tool_run_at_the_same_time() {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let root = temp_root();
+    let mut child = tokio::process::Command::new("python3")
+        .arg(fixture())
+        .arg("http")
+        .env("MCP_CALL_LOG", root.join("calls.jsonl"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let ready = tokio::time::timeout(Duration::from_secs(60), lines.next_line())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let port: u16 = ready.strip_prefix("READY ").unwrap().parse().unwrap();
+    let project = ProjectId::new();
+    let session = McpSession::connect_http(
+        session_key(project),
+        format!("http://127.0.0.1:{port}/mcp"),
+        hull_mcp::HttpHeaders::default(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let catalog = session.discover_tools().await.unwrap();
+    let schema = tool_schema(&catalog.tools, "echo");
+    let call = make_call(project, catalog.revision, schema, "stall");
+    let never = CancellationToken::new();
+
+    let started = std::time::Instant::now();
+    let (first, second) = tokio::join!(
+        session.invoke_with_dispatch_hook(&call, &never, || ()),
+        session.invoke_with_dispatch_hook(&call, &never, || ()),
+    );
+
+    first.unwrap();
+    second.unwrap();
+    // The fixture stalls each call for 0.5s, so serial calls would take a full second.
+    assert!(started.elapsed() < Duration::from_millis(900));
 }
