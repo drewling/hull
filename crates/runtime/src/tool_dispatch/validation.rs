@@ -88,6 +88,7 @@ pub(super) fn validate_tool_backend(
     | ToolBackend::ProjectSetWorkingDirectory { project, .. }
     | ToolBackend::ProjectDelegateWork { project }
     | ToolBackend::ProjectHandoffWork { project }
+    | ToolBackend::ProjectSendMessage { project }
     | ToolBackend::ProjectCompleteWork { project }
     | ToolBackend::ProjectCancelWork { project }
     | ToolBackend::ProjectListSeats { project }
@@ -148,6 +149,7 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectSetWorkingDirectory { .. }
         | ToolBackend::ProjectDelegateWork { .. }
         | ToolBackend::ProjectHandoffWork { .. }
+        | ToolBackend::ProjectSendMessage { .. }
         | ToolBackend::ProjectCompleteWork { .. }
         | ToolBackend::ProjectCancelWork { .. }
         | ToolBackend::ProjectListSeats { .. }

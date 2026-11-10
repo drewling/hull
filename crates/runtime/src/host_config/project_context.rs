@@ -114,6 +114,8 @@ impl Runtime {
                 OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration)
             })?;
         contexts.insert(project, context);
+        drop(contexts);
+        self.deliver_pending_messages(project);
         Ok(())
     }
 

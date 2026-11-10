@@ -334,7 +334,7 @@ async fn run_first_child(root: &Path, ids: Identity) {
 
 async fn pipe_prompt_reconciles_after_kill(runtime: &Runtime, root: &Path, project: ProjectId) {
     let artifact_root = root.join("artifacts");
-    let pipe_error = hull_runtime::cli::run_pipe_prompt(
+    let pipe_error = hull_cli::run_pipe_prompt(
         runtime,
         project,
         root,

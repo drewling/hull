@@ -1,9 +1,9 @@
-use crate::{Runtime, ShutdownMode, Store};
+use hull_runtime::{Runtime, ShutdownMode, Store};
 
 #[tokio::test]
 async fn work_list_continues_beyond_one_run_lookup_batch() {
     let directory = tempfile::tempdir().expect("temporary CLI data directory");
-    let (runtime, project) = crate::cli::open_runtime(directory.path())
+    let (runtime, project) = crate::open_runtime(directory.path())
         .await
         .expect("open CLI Runtime");
     let mut expected = std::collections::BTreeSet::new();
@@ -67,7 +67,7 @@ async fn missing_host_route_keeps_work_unstarted() {
     )
     .expect("construct test Runtime");
 
-    let route = super::configured_work_route(&runtime, directory.path())
+    let route = super::configured_work_route(directory.path())
         .await
         .expect("missing provider route is valid");
     assert!(route.is_none(), "work should remain queued without a route");

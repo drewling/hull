@@ -17,14 +17,13 @@ fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
     .unwrap();
 }
 
-#[path = "tests/cli_task_input.rs"]
-mod cli_task_input;
 #[path = "tests/context_compaction_runtime.rs"]
 mod context_compaction_runtime;
 #[path = "tests/generation_routes.rs"]
 mod generation_routes;
 #[path = "tests/hooks_acceptance.rs"]
 mod hooks_acceptance;
+mod messaging;
 #[path = "tests/project_file_tools.rs"]
 mod project_file_tools;
 #[path = "tests/provider_impls.rs"]

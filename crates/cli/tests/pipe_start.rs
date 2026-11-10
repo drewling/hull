@@ -1,5 +1,6 @@
 use hull_core::{CommandId, ProjectId};
-use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, cli};
+use hull_cli as cli;
+use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
 

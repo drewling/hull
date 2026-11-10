@@ -385,12 +385,6 @@ impl Runtime {
                 })
             })
             .await?;
-        #[cfg(test)]
-        if let Ok(mut hook) = self.inner.cli_task_created_hook.lock()
-            && let Some(hook) = hook.take()
-        {
-            hook(task);
-        }
         Ok(receipt)
     }
 

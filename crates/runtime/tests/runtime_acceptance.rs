@@ -6,10 +6,6 @@ mod away_bridge;
 mod decision_continuation;
 #[path = "file_tool_acceptance.rs"]
 mod file_tool_acceptance;
-#[path = "pipe_process.rs"]
-mod pipe_process;
-#[path = "pipe_start.rs"]
-mod pipe_start;
 #[path = "project_roster_acceptance.rs"]
 mod project_roster_acceptance;
 #[path = "seat_view_facade.rs"]

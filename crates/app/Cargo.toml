@@ -17,6 +17,7 @@ chrono.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 url.workspace = true
 hull-core = { path = "../core" }
 hull-runtime = { path = "../runtime" }
@@ -29,7 +30,6 @@ gpui = { package = "gpui-pre", version = "=0.3.9", features = ["test-support"] }
 gpui-component = { version = "=0.8.0", default-features = false, features = ["test-support"] }
 tempfile.workspace = true
 tokio-util.workspace = true
-tracing-subscriber.workspace = true
 
 [features]
 # Plays an offscreen scenario in-process against a hidden window and writes PNGs read back from

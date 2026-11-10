@@ -1,6 +1,6 @@
 //! One-shot CLI output, including local operations that never admit a model turn.
 
-use hull_runtime::cli;
+use hull_cli as cli;
 use std::{
     io::{self, IsTerminal, Read},
     path::Path,

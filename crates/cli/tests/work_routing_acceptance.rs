@@ -9,6 +9,7 @@ use std::{
 };
 
 use futures_util::stream;
+use hull_cli::{self as cli, CliCommand, parse_args};
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
     DecisionResponsePayload, DecisionValue, Message, MessageId, ProjectId, ProjectRelativePath,
@@ -22,7 +23,6 @@ use hull_providers::{
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WakeDispatchInput,
     WakeDispatchOutcome, WorkExecutionInputV1,
-    cli::{self, CliCommand, parse_args},
 };
 use hull_store::{AnswerDecisionInput, CreateWorkInput, DecisionInboxFilter, Store};
 use tempfile::TempDir;
