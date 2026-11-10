@@ -73,17 +73,15 @@ pub struct ProjectRoster {
     pub has_more: bool,
 }
 
-/// Continuation bounded to seats whose creation events existed on the first page.
+/// Continuation after the last seat of the previous page.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSeatCursor {
     pub project: ProjectId,
-    /// Highest project event cursor observed on the first page.
-    pub high_water: i64,
     pub created_at: String,
     pub seat: SeatId,
 }
 
-/// One page from the roster frozen at the first page's project event high-water.
+/// One page of the project roster.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSeatPage {
     pub seats: Vec<SeatRecord>,

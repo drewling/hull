@@ -2,10 +2,10 @@
 
 use crate::{Runtime, RuntimeError};
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, DomainEvent, EventCursor, Message, ProjectId,
-    ProjectRelativePath, Role, RunId, ToolOutcome, TranscriptRecord,
+    ArtifactRef, ContentBlock, ContentHash, Message, ProjectId, ProjectRelativePath, Role, RunId,
+    ToolOutcome,
 };
-use hull_store::ChatHistorySource;
+use hull_store::ChatHistory;
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
@@ -16,109 +16,36 @@ use std::{
 impl Runtime {
     pub(super) async fn load_completed_chat_history(
         &self,
-        project: hull_core::ProjectId,
-        seat: hull_core::SeatId,
-        current_task: hull_core::TaskId,
-    ) -> Result<Vec<Message>, RuntimeError> {
-        let sources = self
-            .store_call(move |store| {
-                store.completed_chat_history_sources(project, seat, current_task)
-            })
-            .await?;
-        self.filter_cleared_context_history(project, seat, sources, Vec::new())
-            .await
-    }
-
-    pub(super) async fn filter_cleared_context_history(
-        &self,
         project: ProjectId,
         seat: hull_core::SeatId,
-        sources: Vec<ChatHistorySource>,
-        fallback_transcripts: Vec<TranscriptRecord>,
+        current_task: Option<hull_core::TaskId>,
     ) -> Result<Vec<Message>, RuntimeError> {
-        let (runs, boundary) = self
-            .store_call(move |store| {
-                let runs = store
-                    .seat_transcript_run_sources(project, seat)?
-                    .into_iter()
-                    .map(|source| source.run)
-                    .collect::<Vec<_>>();
-                let mut cursor = EventCursor::ZERO;
-                let mut boundary = None;
-                loop {
-                    let page = store.events_after(project, cursor, 10_000)?;
-                    let full_page = page.events.len() == 10_000;
-                    cursor = page.next_cursor;
-                    boundary = page
-                        .events
-                        .into_iter()
-                        .rev()
-                        .find_map(|envelope| match envelope.event {
-                            DomainEvent::TranscriptContextCleared {
-                                seat: event_seat,
-                                run,
-                                sequence,
-                            } if event_seat == seat => Some((run, sequence)),
-                            _ => None,
-                        })
-                        .or(boundary);
-                    if !full_page {
-                        break;
-                    }
-                }
-                Ok((runs, boundary))
-            })
+        let entries = self
+            .store_call(move |store| store.completed_chat_history(project, seat, current_task))
             .await?;
-        let boundary = boundary
-            .map(|boundary| {
-                runs.iter()
-                    .position(|run| *run == boundary.0)
-                    .map(|index| (boundary, index))
-                    .ok_or(hull_store::StoreError::MalformedRecord)
-            })
-            .transpose()?;
+        self.chat_history_messages(project, entries).await
+    }
+
+    pub(super) async fn chat_history_messages(
+        &self,
+        project: ProjectId,
+        entries: Vec<ChatHistory>,
+    ) -> Result<Vec<Message>, RuntimeError> {
         let artifact_root = self.inner.artifact_root.clone();
         self.blocking_call(move || {
-            let is_after_boundary = |run_index: usize, sequence: Option<u64>| {
-                boundary.is_none_or(|((_, boundary_sequence), boundary_index)| {
-                    run_index > boundary_index
-                        || sequence.is_some_and(|sequence| {
-                            run_index == boundary_index && sequence > boundary_sequence
-                        })
-                })
-            };
             let mut history = Vec::new();
-            for source in sources {
-                let input_run_index = runs
-                    .iter()
-                    .position(|run| *run == source.input_run())
-                    .ok_or(hull_store::StoreError::MalformedRecord)?;
-                if is_after_boundary(input_run_index, None) {
-                    let input = crate::workflows::read_work_execution_input(
-                        &artifact_root,
-                        project,
-                        source.input(),
-                    )?;
-                    history.extend(input.messages);
+            for (input, transcripts) in entries {
+                if let Some(input) = input {
+                    history.extend(
+                        crate::workflows::read_work_execution_input(
+                            &artifact_root,
+                            project,
+                            &input,
+                        )?
+                        .messages,
+                    );
                 }
-                for transcript in source.transcripts() {
-                    let transcript_run_index = runs
-                        .iter()
-                        .position(|run| *run == transcript.run)
-                        .ok_or(hull_store::StoreError::MalformedRecord)?;
-                    if is_after_boundary(transcript_run_index, Some(transcript.sequence)) {
-                        history.push(transcript.message.clone());
-                    }
-                }
-            }
-            for transcript in fallback_transcripts {
-                let transcript_run_index = runs
-                    .iter()
-                    .position(|run| *run == transcript.run)
-                    .ok_or(hull_store::StoreError::MalformedRecord)?;
-                if is_after_boundary(transcript_run_index, Some(transcript.sequence)) {
-                    history.push(transcript.message);
-                }
+                history.extend(transcripts.into_iter().map(|transcript| transcript.message));
             }
             let hook_call_ids = crate::hook_runtime::hook_audit_call_ids(&history);
             Ok(unique_messages_by_id(

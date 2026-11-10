@@ -13,7 +13,6 @@ impl RuntimeProjectData {
         if seat.project != self.project {
             return Err("Select a seat in this project before clearing context.".to_owned());
         }
-        let command = CommandId::new();
         let project = self.project;
         let seat_id = seat.seat;
         let guard = self.tracker.begin_operation().ok_or_else(|| {
@@ -24,15 +23,15 @@ impl RuntimeProjectData {
             .spawn(async move {
                 let _guard = guard;
                 runtime
-                    .clear_transcript_context(project, seat_id, command)
+                    .clear_transcript_context(project, seat_id)
                     .await
                     .map_err(|error| match error {
                         RuntimeError::ContextClearWhileRunActive => error.to_string(),
-                        error => format!("Context could not be cleared for {command}: {error}"),
+                        error => format!("Context could not be cleared: {error}"),
                     })
             })
             .await
-            .map_err(|_| format!("Hull stopped before returning the clear result for {command}."))?
+            .map_err(|_| "Hull stopped before returning the clear result.".to_owned())?
     }
 
     pub(super) async fn compact_seat_context(

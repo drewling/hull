@@ -104,10 +104,9 @@ impl Runtime {
         &self,
         project: ProjectId,
         seat: SeatId,
-        command_id: CommandId,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.clear_transcript_context(project, seat, command_id))
+        self.store_call(move |store| store.clear_transcript_context(project, seat))
             .await
             .map_err(|error| match error {
                 RuntimeError::Store(hull_store::StoreError::InvalidTransition) => {
