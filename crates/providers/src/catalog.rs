@@ -196,9 +196,18 @@ pub fn calculate_usage_cost(provider: &str, model: &str, usage: TokenUsage) -> O
         (None, None) => 0,
         (None, Some(_)) => return None,
     };
+    // Long-context tiers apply to the whole prompt. Anthropic reports cached tokens outside
+    // `input`; OpenAI already includes them.
+    let prompt_tokens = match provider {
+        "anthropic" => usage
+            .input
+            .checked_add(cache_read)?
+            .checked_add(cache_write)?,
+        _ => usage.input,
+    };
     if rates
         .max_input_tokens
-        .is_some_and(|maximum| usage.input > maximum)
+        .is_some_and(|maximum| prompt_tokens > maximum)
     {
         return None;
     }
@@ -221,13 +230,8 @@ pub fn calculate_usage_cost(provider: &str, model: &str, usage: TokenUsage) -> O
         if short.checked_add(long)? != cache_write {
             return None;
         }
-        let (short_rate, long_rate) = match provider {
-            "anthropic" => (rates.cache_write_short, rates.cache_write_long),
-            "openai" => (rates.cache_write_short, rates.cache_write_long),
-            _ => return None,
-        };
-        add_cost(&mut total, short, short_rate)?;
-        add_cost(&mut total, long, long_rate)?;
+        add_cost(&mut total, short, rates.cache_write_short)?;
+        add_cost(&mut total, long, rates.cache_write_long)?;
     } else if usage
         .cache_write_details
         .is_some_and(cache_write_details_nonzero)
@@ -481,6 +485,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(haiku.micros, 60_000);
+        // Cached tokens count toward Haiku's 100K long-context threshold.
+        assert!(
+            calculate_usage_cost(
+                "anthropic",
+                super::DEFAULT_ANTHROPIC_MODEL,
+                usage(20_000, 10_000, 150_000, 0, None),
+            )
+            .is_none()
+        );
         let luna = calculate_usage_cost(
             "openai",
             super::DEFAULT_OPENAI_MODEL,

@@ -30,9 +30,15 @@ scripts/check-links || fail=1
 
 # ---- counted metrics ----------------------------------------------------------
 not_test=(--glob '!**/tests/**' --glob '!**/tests.rs' --glob '!**/*_tests.rs' --glob '!**/test_support.rs')
-# Model ids live in the catalog; everything else asks it (tests may name models freely).
-if rg -n '"(gpt-[0-9]|claude-(haiku|sonnet|opus|fable|mythos)-[0-9])' crates --glob '*.rs' \
-  --glob '!crates/providers/src/catalog.rs' "${not_test[@]}"; then
+# Model ids live in the catalog; everything else asks it. Tests may name models freely, so
+# files stop at a trailing inline `#[cfg(test)] mod x {` block, like prod_lines below.
+model_re='"(gpt-[0-9]|claude-(haiku|sonnet|opus|fable|mythos)-[0-9])'
+model_hits=$(git ls-files 'crates/*.rs' | grep -vE '^crates/providers/src/catalog\.rs$|/tests/|(^|/|_)tests\.rs$|/test_support\.rs$' \
+  | while read -r file; do
+    awk -v re="$model_re" '/^#\[cfg\(test\)\]$/ { if ((getline next_line) > 0 && next_line ~ /^(pub(\(crate\))? )?mod [a-z_0-9]+ *\{/) exit; if (next_line ~ re) print FILENAME ": " next_line; next } $0 ~ re { print FILENAME ":" FNR ": " $0 }' "$file"
+  done)
+if [ -n "$model_hits" ]; then
+  echo "$model_hits"
   hard "model id literal outside crates/providers/src/catalog.rs; look the model up in the catalog"
 fi
 count() {
