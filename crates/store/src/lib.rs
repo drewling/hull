@@ -25,6 +25,7 @@ mod effect_outbox;
 mod events;
 mod execution;
 mod generation_admission;
+mod generation_retry;
 mod host_conversation;
 mod manual_context_compaction;
 mod mission_usage;
@@ -39,13 +40,13 @@ mod project_paths;
 mod project_reads;
 mod project_tree;
 mod project_work;
+mod restart_interrupt;
 mod routine;
 mod run_state;
 mod seat_model;
 mod seat_turn;
 mod seat_view;
 mod seat_working_directory;
-mod startup_snapshot;
 mod team_composition;
 mod todo;
 mod tool_activity;
@@ -94,10 +95,9 @@ pub use project_mutation::{
     atomic_replace_project_file,
 };
 pub(crate) use run_state::{
-    attempt_state_text, is_queue_less_execution_task, load_run_context, load_unsettled_effects,
-    parse_attempt_state, parse_effect_state, parse_run_state, run_state_text,
-    validate_completed_outcome_attempt_owner, validate_run_attempt_owner, validate_run_owner,
-    validate_run_recovery_owner, validate_run_terminal_owner,
+    attempt_state_text, is_queue_less_execution_task, load_run_context, parse_attempt_state,
+    parse_run_state, run_state_text, validate_completed_outcome_attempt_owner,
+    validate_run_attempt_owner, validate_run_owner, validate_run_terminal_owner,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -415,15 +415,6 @@ pub struct Store {
     inner: Arc<StoreInner>,
 }
 
-/// Progress from one bounded pass settling abandoned effects for project startup recovery.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct EffectSettlementProgress {
-    /// Number of effect rows examined in this pass.
-    pub scanned: usize,
-    /// Unsettled effects remaining for running project runs when the pass finished.
-    pub remaining: usize,
-}
-
 struct StoreInner {
     connection: Mutex<Connection>,
     moved_aside_as: Option<String>,
@@ -519,17 +510,6 @@ pub enum EffectState {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct StartupSnapshot {
-    pub project: ProjectId,
-    pub cursor: EventCursor,
-    pub runs: Vec<RunRecord>,
-    pub attempts: Vec<AttemptRecord>,
-    pub unsettled_effects: Vec<EffectRecord>,
-    pub obligations: Vec<QueueItemSnapshot>,
-    pub wakes: Vec<WakeIntent>,
-}
-
 /// Retry-only state needed to distinguish a new generation from a replay or interrupted run.
 ///
 /// Unlike [`StartupSnapshot`], this reads only the requested run, the requested attempt if it
@@ -539,23 +519,6 @@ pub struct GenerationRetrySnapshot {
     pub run: Option<RunRecord>,
     pub requested_attempt: Option<AttemptRecord>,
     pub latest_attempt: Option<AttemptRecord>,
-}
-
-/// Complete startup-recovery inputs collected from one SQLite read transaction.
-///
-/// Runs and attempts contain only active recovery candidates. Every run and attempt row is still
-/// parsed while scanning, so malformed persisted state fails the complete read rather than being
-/// hidden by filtering. Unsettled intents, dispatches, and unknown effect states are represented by
-/// their run IDs so recovery does not interrupt those runs. A terminal `ToolOutcome::Unknown` is
-/// stored as a settled outcome and remains in effect history for same-run replay protection, but
-/// does not block recovery or new project work. Pending mutation snapshots are summarized
-/// separately so Runtime can fail closed before changing run state.
-#[derive(Clone, Debug)]
-pub struct StartupRecoverySnapshot {
-    pub runs: Vec<RunRecord>,
-    pub attempts: Vec<AttemptRecord>,
-    pub unsettled_effect_runs: std::collections::HashSet<RunId>,
-    pub pending_project_mutation_snapshots: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

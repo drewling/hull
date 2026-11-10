@@ -22,7 +22,6 @@ const ROSTER_LIMIT: usize = 500;
 const PROJECT_LIST_LIMIT: usize = 500;
 const TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
-const STARTUP_LIMIT: usize = 10_000;
 const STORE_COORDINATOR_BUSY_MESSAGE: &str =
     "another Hull is using this store\nclose the other Hull or run with another --data-dir";
 

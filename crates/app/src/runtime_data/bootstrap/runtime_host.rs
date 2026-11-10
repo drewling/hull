@@ -1,8 +1,8 @@
+use super::ProjectRuntimeContexts;
 use super::{
     Arc, HostProviderRouteSettings, Mutex, PathBuf, ProjectId, ReadTracker, Runtime,
     RuntimeHostData, RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
 };
-use super::{ProjectRecoveryIssue, ProjectRuntimeContexts};
 use std::{
     fs,
     path::Path,
@@ -88,12 +88,7 @@ impl RuntimeHost {
                     runtime.clone(),
                     wake_routes,
                 ));
-                recover_selected_project(
-                    &tokio,
-                    &runtime,
-                    &project_contexts,
-                    selected_project.as_ref(),
-                );
+                recover_selected_project(&tokio, &runtime, selected_project.as_ref());
                 let data = RuntimeHostData {
                     runtime: runtime.clone(),
                     project_contexts: project_contexts.clone(),
@@ -287,7 +282,6 @@ fn initialize_runtime(
 fn recover_selected_project(
     tokio: &tokio::runtime::Runtime,
     runtime: &Runtime,
-    project_contexts: &ProjectRuntimeContexts,
     selected_project: Option<&(ProjectId, String)>,
 ) {
     let Some((project, _)) = selected_project else {
@@ -295,12 +289,7 @@ fn recover_selected_project(
     };
     let project = *project;
     tokio.block_on(async {
-        if let Err(error) = runtime.reconcile_startup(project, 10_000).await {
-            project_contexts
-                .record_reconciliation(project, Some(ProjectRecoveryIssue::StartupRecoveryPaused))
-                .await;
-            tracing::warn!(%project, %error, "startup recovery is paused; project remains readable");
-        } else if let Err(error) = runtime.ensure_default_project_lead(project).await {
+        if let Err(error) = runtime.ensure_default_project_lead(project).await {
             tracing::warn!(%project, %error, "lead team management is unavailable; ordinary project work remains available");
         }
     });
@@ -383,94 +372,5 @@ mod tests {
         assert!(message.contains("Keep the data folder unchanged"));
         assert!(!message.contains("/private/data/path"));
         assert!(!message.contains("Hull is already open"));
-    }
-
-    #[test]
-    fn next_host_start_settles_interrupted_work_in_the_saved_project() {
-        use hull_core::{
-            AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, ProjectRelativePath,
-            QueueItemId, RunContext, RunId, Scope, SourceRevision, TaskId,
-        };
-
-        let directory = tempfile::tempdir().unwrap();
-        let data_dir = directory.path().join("data");
-        fs::create_dir_all(&data_dir).unwrap();
-
-        let project = ProjectId::new();
-        let owner = hull_core::SeatId::new();
-        let task = TaskId::new();
-        let run = RunId::new();
-        let attempt = AttemptId::new();
-        let source_revision = SourceRevision::new(
-            ProjectRelativePath::new("instructions.md").unwrap(),
-            ContentHash::sha256(b"instructions"),
-        );
-
-        let store = hull_runtime::Store::open(data_dir.join("hull.sqlite")).unwrap();
-        store
-            .create_project(
-                CommandId::new(),
-                project,
-                "Restart recovery project",
-                std::path::Path::new("/project"),
-            )
-            .unwrap();
-        store
-            .create_seat(CommandId::new(), project, owner, "Restart worker", "worker")
-            .unwrap();
-        store
-            .create_task(
-                CommandId::new(),
-                project,
-                task,
-                "Interrupted work",
-                QueueItemId::new(),
-                owner,
-            )
-            .unwrap();
-        store
-            .begin_run(RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                owner,
-                vec![source_revision.clone()],
-            ))
-            .unwrap();
-        store
-            .start_attempt(
-                run,
-                attempt,
-                AttemptRouteSnapshot {
-                    provider: "fixture".into(),
-                    route: "fixture-route".into(),
-                    model: "fixture-model".into(),
-                    source_revision,
-                    credential_ref: None,
-                },
-                None,
-            )
-            .unwrap();
-        drop(store);
-        fs::write(data_dir.join("project-id"), project.to_string()).unwrap();
-
-        let mut host = RuntimeHost::start_at(data_dir).expect("the next app host starts");
-        let snapshot = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(host.data.runtime.startup_snapshot(project, 100))
-            .unwrap();
-
-        assert!(snapshot.runs.iter().any(|record| {
-            record.context.run == run && record.state == hull_core::RunState::Interrupted
-        }));
-        assert!(snapshot.attempts.iter().any(|record| {
-            record.run == run
-                && record.attempt == attempt
-                && record.state == hull_core::AttemptState::Interrupted
-        }));
-
-        host.shutdown_and_join();
     }
 }

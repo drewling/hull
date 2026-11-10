@@ -433,9 +433,7 @@ fn project_root_sidebar_copy(
             "Project folder unavailable",
             "Select the project above to open Project Home for recovery steps.",
         ),
-        ProjectRecoveryIssue::ContextUnavailable | ProjectRecoveryIssue::StartupRecoveryPaused => {
-            return None;
-        }
+        ProjectRecoveryIssue::ContextUnavailable => return None,
     };
     Some(copy)
 }

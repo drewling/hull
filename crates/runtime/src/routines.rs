@@ -280,8 +280,6 @@ impl Runtime {
             + Send
             + 'static,
     {
-        self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
-            .await?;
         self.store_call(move |store| action(&store, project)).await
     }
 

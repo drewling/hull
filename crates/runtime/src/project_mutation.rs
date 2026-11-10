@@ -4,8 +4,29 @@ use hull_store::{ProjectFileWriteError, ProjectMutationAfterImage, atomic_replac
 use std::{
     io::{Cursor, Read, Seek},
     path::PathBuf,
+    sync::Arc,
 };
 use tokio_util::sync::CancellationToken;
+
+impl Runtime {
+    pub(crate) async fn project_write_admission_gate(
+        &self,
+        project: ProjectId,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let gate = {
+            let mut gates = self.inner.project_write_admission_gates.lock().await;
+            gates.retain(|_, gate| gate.strong_count() > 0);
+            if let Some(gate) = gates.get(&project).and_then(std::sync::Weak::upgrade) {
+                gate
+            } else {
+                let gate = Arc::new(tokio::sync::Mutex::new(()));
+                gates.insert(project, Arc::downgrade(&gate));
+                gate
+            }
+        };
+        gate.lock_owned().await
+    }
+}
 
 /// Dispatch-authored identity for one tool round that may mutate project files.
 ///
