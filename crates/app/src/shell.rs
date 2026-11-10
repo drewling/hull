@@ -545,6 +545,12 @@ impl AppShell {
                         shell.runtime_startup_error = None;
                         shell.runtime_data = host.selected_project_data();
                         let provider_data = host.data();
+                        if let Some(backup) = host.data_reset() {
+                            let notice = format!(
+                                "Hull started with fresh data. Your old data is kept in the data folder as {backup}."
+                            );
+                            shell.new_work_notice = Some(notice);
+                        }
                         shell.runtime_host = Some(host);
                         if let Some(view) = &shell.shortcuts_view {
                             view.update(cx, |view, cx| {
