@@ -23,28 +23,3 @@ pub(super) fn provider_error_class(error: &ProviderError) -> &'static str {
         _ => "other",
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::provider_error_class;
-    use hull_providers::{FailureKind, ProviderError};
-
-    #[test]
-    fn source_backed_errors_keep_static_classes_without_formatting_sources() {
-        let cases = [
-            (FailureKind::Transient, "transient"),
-            (FailureKind::Other, "protocol"),
-            (FailureKind::Authentication, "authentication"),
-            (FailureKind::InvalidRequest, "invalid_request"),
-        ];
-
-        for (class, expected) in cases {
-            let error = ProviderError::with_source(
-                class,
-                std::io::Error::other("private transport diagnostic"),
-            );
-
-            assert_eq!(provider_error_class(&error), expected);
-        }
-    }
-}

@@ -126,7 +126,6 @@ pub(crate) async fn send_cancellable(
 pub(crate) async fn checked_response(
     response: Response,
     cancellation: &CancellationToken,
-    map_error: impl FnOnce(u16, ProviderError, &[u8]) -> ProviderError,
 ) -> Result<Response, ProviderError> {
     let status = response.status();
     if status.is_success() {
@@ -155,16 +154,11 @@ pub(crate) async fn checked_response(
         status if status.is_server_error() => ProviderError::Transient,
         _ => ProviderError::Protocol,
     };
-    Err(map_error(status.as_u16(), source, &body))
-}
-
-/// Wraps a status-mapped error with the provider's own scrubbed explanation of the failure.
-pub(crate) fn map_http_error(status: u16, source: ProviderError, body: &[u8]) -> ProviderError {
-    ProviderError::HttpResponse {
-        status,
-        message: provider_message(body),
+    Err(ProviderError::HttpResponse {
+        status: status.as_u16(),
+        message: provider_message(&body),
         source: Box::new(source),
-    }
+    })
 }
 
 /// The provider's `error.message`, cut to 300 characters, with credentials and URL query strings

@@ -240,9 +240,10 @@ pub enum ProviderError {
 }
 
 fn message_suffix(message: &Option<String>) -> String {
-    message
-        .as_deref()
-        .map_or_else(String::new, |message| format!(": {message}"))
+    message.as_deref().map_or_else(
+        || ". Check your provider connection, then try again.".to_owned(),
+        |message| format!(": {message}"),
+    )
 }
 
 const fn caused_message(kind: FailureKind) -> &'static str {

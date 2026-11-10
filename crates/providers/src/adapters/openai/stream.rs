@@ -86,7 +86,16 @@ impl OpenAiStreamState {
                 }
                 Err(error) => {
                     self.done = true;
-                    self.log_protocol_error(&error, "sse_framing");
+                    if matches!(
+                        error,
+                        ProviderError::Protocol
+                            | ProviderError::Caused {
+                                kind: FailureKind::Other,
+                                ..
+                            }
+                    ) {
+                        self.log_protocol_error("sse_framing");
+                    }
                     self.pending.push_back(Err(error));
                 }
             }
@@ -163,34 +172,32 @@ impl OpenAiStreamState {
             Ok(())
         })();
 
-        if let Err(error) = &result {
-            self.log_protocol_error(error, event_type.unwrap_or("other"));
+        if matches!(
+            result,
+            Err(ProviderError::Protocol
+                | ProviderError::Caused {
+                    kind: FailureKind::Other,
+                    ..
+                })
+        ) {
+            self.log_protocol_error(event_type.unwrap_or("other"));
         }
         result
     }
 
     fn protocol_error(&self, event_type: &str) -> ProviderError {
-        self.log_protocol_error(&ProviderError::Protocol, event_type);
+        self.log_protocol_error(event_type);
         ProviderError::Protocol
     }
 
-    fn log_protocol_error(&self, error: &ProviderError, event_type: &str) {
-        if matches!(
-            error,
-            ProviderError::Protocol
-                | ProviderError::Caused {
-                    kind: FailureKind::Other,
-                    ..
-                }
-        ) {
-            tracing::debug!(
-                event_type,
-                http_status = self.http_status,
-                completed = self.completed,
-                open_tool_blocks = self.tools.len(),
-                "openai stream protocol error"
-            );
-        }
+    fn log_protocol_error(&self, event_type: &str) {
+        tracing::debug!(
+            event_type = safe_event_type(event_type),
+            http_status = self.http_status,
+            completed = self.completed,
+            open_tool_blocks = self.tools.len(),
+            "openai stream protocol error"
+        );
     }
 
     fn output_item_added(&mut self, event: &Value) -> Result<(), ProviderError> {
@@ -303,6 +310,25 @@ impl OpenAiStreamState {
             arguments,
         }));
         Ok(())
+    }
+}
+
+fn safe_event_type(value: &str) -> &'static str {
+    match value {
+        "response.created" => "response.created",
+        "response.in_progress" => "response.in_progress",
+        "response.output_item.added" => "response.output_item.added",
+        "response.output_item.done" => "response.output_item.done",
+        "response.output_text.delta" => "response.output_text.delta",
+        "response.function_call_arguments.delta" => "response.function_call_arguments.delta",
+        "response.function_call_arguments.done" => "response.function_call_arguments.done",
+        "response.completed" => "response.completed",
+        "response.incomplete" => "response.incomplete",
+        "response.failed" => "response.failed",
+        "error" => "error",
+        "stream_end" => "stream_end",
+        "sse_framing" => "sse_framing",
+        _ => "other",
     }
 }
 

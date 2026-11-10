@@ -18,7 +18,7 @@ pub(super) struct AnthropicStreamState {
     tools: BTreeMap<u32, ActiveTool>,
     ignored_blocks: HashSet<u32>,
     tool_names: BTreeMap<String, String>,
-    hit_max_tokens: bool,
+    stop_reason: Option<&'static str>,
     stop_seen: bool,
     http_status: u16,
     max_output_tokens: u32,
@@ -47,7 +47,7 @@ impl AnthropicStreamState {
             ignored_blocks: HashSet::new(),
             tool_names,
             max_output_tokens,
-            hit_max_tokens: false,
+            stop_reason: None,
             stop_seen: false,
             http_status,
             usage: TokenUsage::default(),
@@ -111,7 +111,11 @@ impl AnthropicStreamState {
         if let Some(stop_reason) = event.pointer("/delta/stop_reason").and_then(Value::as_str)
             && event_type == "message_delta"
         {
-            self.hit_max_tokens = stop_reason == "max_tokens";
+            self.stop_reason = Some(if stop_reason == "max_tokens" {
+                "max_tokens"
+            } else {
+                "other"
+            });
         }
         let result = self.consume_typed_event(event_type, &event);
         if matches!(
@@ -183,7 +187,7 @@ impl AnthropicStreamState {
             }
             "message_stop" => {
                 self.stop_seen = true;
-                if self.hit_max_tokens {
+                if self.stop_reason == Some("max_tokens") {
                     self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
                     return Err(ProviderError::MaxTokens {
                         max_output_tokens: self.max_output_tokens,

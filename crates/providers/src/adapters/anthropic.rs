@@ -195,9 +195,7 @@ impl AnthropicAdapter {
             request.header("x-api-key", secret.expose())
         };
         let response = super::shared::send_cancellable(request.json(&body), cancellation).await?;
-        let response =
-            super::shared::checked_response(response, cancellation, super::shared::map_http_error)
-                .await?;
+        let response = super::shared::checked_response(response, cancellation).await?;
         Ok((response, oauth))
     }
 
