@@ -18,8 +18,11 @@ impl Store {
     ///
     /// Returns an error for stale ownership, invalid decision data,
     /// or persistence failure.
-    #[allow(
+    #[expect(
         clippy::needless_pass_by_value,
+        reason = "The Store command boundary accepts one owned request for atomic validation and persistence."
+    )]
+    #[allow(
         clippy::too_many_lines,
         reason = "The command checks and its domain events settle in one atomic transaction."
     )]
@@ -129,7 +132,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for invalid request state, project/work scope, actor/owner, or persistence.
-    #[allow(clippy::needless_pass_by_value)]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "A decision command is submitted as one owned request at the Store boundary."
+    )]
     pub fn create_decision(&self, input: CreateDecisionInput) -> Result<(), StoreError> {
         super::create::create_decision(self, &input)
     }
@@ -139,7 +145,6 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for stale run or owner authority, invalid decision state, or persistence.
-    #[allow(clippy::needless_pass_by_value)]
     pub fn create_decision_for_run(
         &self,
         input: super::CreateDecisionForRunInput,
@@ -247,8 +252,11 @@ impl Store {
     ///
     /// Returns an error for stale state, unauthorized actors, invalid answers, or a changed blocker pin.
     // Keep answer, blocker update, wake intent, and event in one transaction boundary.
-    #[allow(
+    #[expect(
         clippy::needless_pass_by_value,
+        reason = "The answer command is validated and committed as one owned transaction request."
+    )]
+    #[allow(
         clippy::too_many_lines,
         reason = "Answer authorization, decision state, event, and wake must settle in one transaction."
     )]

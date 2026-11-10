@@ -158,7 +158,6 @@ impl Store {
     /// # Errors
     /// Returns an error if validation, caller ID uniqueness, revision checks, or any transactional
     /// write fails. All writes are rolled back together on failure.
-    #[allow(clippy::needless_pass_by_value)] // Commands are immutable owned retry payloads.
     #[allow(clippy::too_many_lines)] // The Immediate transaction is intentionally kept as one atomic unit.
     pub fn run_routine_now(
         &self,
@@ -245,8 +244,11 @@ impl Store {
     /// # Errors
     /// Returns an error if the due/revision CAS is stale, the occurrence is not a resolved scheduled
     /// run, an active occurrence already exists, or any linked write fails. All writes roll back.
-    #[allow(clippy::needless_pass_by_value)] // Commands are immutable owned retry payloads.
     #[allow(clippy::too_many_lines)] // Due CAS, linked work, and history share one Immediate transaction.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Occurrence admission is a one-shot owned Store command committed atomically."
+    )]
     pub fn admit_scheduled_occurrence(
         &self,
         input: AdmitScheduledOccurrenceInput,

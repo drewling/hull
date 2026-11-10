@@ -51,7 +51,6 @@ impl Store {
     /// # Errors
     /// Returns an error when authorization, journal integrity, or bounds fail.
     #[allow(
-        clippy::needless_pass_by_value,
         clippy::too_many_lines,
         reason = "The owned query input defines the authorization and cursor boundary for one briefing read."
     )]

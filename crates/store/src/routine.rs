@@ -288,7 +288,6 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if validation or persistence fails.
-    #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
     pub fn create_routine(&self, input: CreateRoutineInput) -> Result<(), StoreError> {
         self.create_routine_inner(input, RoutineCreationAuthority::User)
     }
@@ -321,7 +320,10 @@ impl Store {
         self.create_routine_inner(input, RoutineCreationAuthority::Seat { run, seat })
     }
 
-    #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Routine creation authority and request are consumed together as one Store operation."
+    )]
     fn create_routine_inner(
         &self,
         input: CreateRoutineInput,
@@ -396,7 +398,10 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if validation, revision checks, or persistence fails.
-    #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Routine edits are submitted as one owned, revision-checked Store command."
+    )]
     pub fn edit_routine(&self, input: EditRoutineInput) -> Result<(), StoreError> {
         validate_routine_definition(&input.definition)?;
         self.with_connection(|connection| {
@@ -466,7 +471,10 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the routine is missing, the revision is stale, or persistence fails.
-    #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Pause changes are submitted as one owned Store command."
+    )]
     pub fn set_routine_paused(&self, input: SetRoutinePausedInput) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -554,7 +562,10 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the routine is missing, the revision is stale, or persistence fails.
-    #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Routine deletion is submitted as one owned Store command."
+    )]
     pub fn delete_routine(&self, input: DeleteRoutineInput) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -604,7 +615,10 @@ impl Store {
     /// # Errors
     /// Returns an error when the routine is missing, belongs to another seat, the run is not owned
     /// by that seat, the revision changed, or persistence fails.
-    #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Owned-routine deletion is submitted as one authorized Store command."
+    )]
     pub fn delete_own_routine(&self, input: DeleteOwnRoutineInput) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
