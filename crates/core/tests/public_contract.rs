@@ -35,7 +35,7 @@ fn away_briefing_details_default_when_absent() {
     assert_eq!(decoded.summary, None);
     assert_eq!(decoded.detail, None);
     assert_eq!(decoded.reason, None);
-    assert!(decoded.tool_activity.is_empty());
+    assert_eq!(decoded.tool_activity, Vec::new());
 }
 
 #[test]
