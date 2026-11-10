@@ -427,7 +427,6 @@ struct RuntimeInner {
     store_workers: Arc<store_workers::StoreWorkerPool>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
     queued_seat_messages: Mutex<HashMap<SeatControlKey, QueuedSeatMessages>>,
-    issued_control_leases: Mutex<HashMap<CommandId, crate::seat_view::ControlLease>>,
     seat_control_observations: Mutex<HashMap<SeatControlKey, SeatControlObservation>>,
     reservations: Mutex<HashSet<RunId>>,
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
@@ -705,12 +704,139 @@ impl Runtime {
                 .await
                 .map(|_| ())
             }
-            command @ RuntimeCommand::Generate { .. } => {
-                self.submit_generate(command).await.map(|_| ())
-            }
-            command @ RuntimeCommand::GenerateRoutes { .. } => {
-                self.submit_generate_routes(command).await.map(|_| ())
-            }
+            RuntimeCommand::SetObligationBlocked {
+                command_id,
+                task,
+                item,
+                expected_queue_version,
+                seat,
+                reason,
+            } => self
+                .store_call(move |store| {
+                    store.set_obligation_blocked(
+                        command_id,
+                        task,
+                        item,
+                        expected_queue_version,
+                        seat,
+                        reason,
+                    )
+                })
+                .await
+                .map(|_| ()),
+            RuntimeCommand::AttachWorkEvidence {
+                command_id,
+                project,
+                task,
+                item,
+                expected_work_revision,
+                seat,
+                artifact,
+            } => self
+                .attach_work_evidence(
+                    command_id,
+                    project,
+                    task,
+                    item,
+                    expected_work_revision,
+                    seat,
+                    artifact,
+                )
+                .await
+                .map(|_| ()),
+            RuntimeCommand::CompleteWorkWithEvidence {
+                command_id,
+                project,
+                task,
+                item,
+                expected_work_revision,
+                seat,
+                evidence,
+            } => self
+                .complete_work_with_evidence(
+                    command_id,
+                    project,
+                    task,
+                    item,
+                    expected_work_revision,
+                    seat,
+                    evidence,
+                )
+                .await
+                .map(|_| ()),
+            RuntimeCommand::AcceptWork {
+                command_id,
+                task,
+                actor,
+                expected_work_revision,
+                evidence,
+            } => self
+                .store_call(move |store| {
+                    store.accept_work(command_id, task, actor, expected_work_revision, evidence)
+                })
+                .await
+                .map(|_| ()),
+            RuntimeCommand::Generate {
+                command_id,
+                run,
+                attempt,
+                task,
+                scope,
+                owner,
+                route,
+                route_source,
+                messages,
+                max_output_tokens,
+                effort,
+            } => self
+                .generate(
+                    command_id,
+                    run,
+                    attempt,
+                    task,
+                    scope,
+                    owner,
+                    route,
+                    route_source,
+                    messages,
+                    max_output_tokens,
+                    effort,
+                    false,
+                    None,
+                    None,
+                    ToolDispatchMode::Enabled,
+                    None,
+                    None,
+                    false,
+                    None,
+                    false,
+                )
+                .await
+                .map(|_| ()),
+            RuntimeCommand::GenerateRoutes {
+                command_id,
+                run,
+                task,
+                scope,
+                owner,
+                routes,
+                route_source,
+                messages,
+                max_output_tokens,
+            } => self
+                .generate_routes(
+                    command_id,
+                    run,
+                    task,
+                    scope,
+                    owner,
+                    routes,
+                    route_source,
+                    messages,
+                    max_output_tokens,
+                )
+                .await
+                .map(|_| ()),
             RuntimeCommand::RetryInterrupted {
                 command_id,
                 project,

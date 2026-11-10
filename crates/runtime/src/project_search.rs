@@ -19,18 +19,6 @@ const DEFAULT_RESULTS: usize = 250;
 const MAX_LINE_CHARS: usize = 500;
 const MAX_DISCLOSED_OVERSIZED_PATHS: usize = 5;
 
-#[derive(Debug, Eq, PartialEq)]
-enum ScanFailure {
-    Cancelled,
-    Failed,
-}
-
-impl From<()> for ScanFailure {
-    fn from((): ()) -> Self {
-        Self::Failed
-    }
-}
-
 pub(super) async fn grep(
     project: ProjectId,
     root: PathBuf,
@@ -75,7 +63,6 @@ pub(super) async fn grep(
         .unwrap_or("files_with_matches")
         .to_owned();
     let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
-    let scan_cancellation = cancellation.clone();
     let result = tokio::task::spawn_blocking(move || {
         grep_sync(
             &root,
@@ -86,14 +73,12 @@ pub(super) async fn grep(
             context_lines,
             &mode,
             limit,
-            &scan_cancellation,
         )
     })
     .await;
     match result {
         Ok(Ok(text)) => success(text),
-        Ok(Err(ScanFailure::Cancelled)) => ToolOutcome::Cancelled,
-        Ok(Err(ScanFailure::Failed)) | Err(_) => {
+        Ok(Err(())) | Err(_) => {
             tool_error("search_failed", "project search could not be completed")
         }
     }
@@ -125,23 +110,13 @@ pub(super) async fn glob(
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
     let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
-    let scan_cancellation = cancellation.clone();
     match tokio::task::spawn_blocking(move || {
-        glob_sync(
-            &root,
-            path_arg.as_deref(),
-            &pattern,
-            limit,
-            &scan_cancellation,
-        )
+        glob_sync(&root, path_arg.as_deref(), &pattern, limit)
     })
     .await
     {
         Ok(Ok(text)) => success(text),
-        Ok(Err(ScanFailure::Cancelled)) => ToolOutcome::Cancelled,
-        Ok(Err(ScanFailure::Failed)) | Err(_) => {
-            tool_error("glob_failed", "project glob could not be completed")
-        }
+        _ => tool_error("glob_failed", "project glob could not be completed"),
     }
 }
 
@@ -159,8 +134,7 @@ fn grep_sync(
     context_lines: usize,
     mode: &str,
     limit: usize,
-    cancellation: &CancellationToken,
-) -> Result<String, ScanFailure> {
+) -> Result<String, ()> {
     let (canonical_root, base) = resolve_base(root, path)?;
     let matcher = RegexMatcherBuilder::new()
         .case_insensitive(case_insensitive)
@@ -178,9 +152,6 @@ fn grep_sync(
     let mut incomplete = false;
     let walker = walker(&base);
     for entry in walker.build() {
-        if cancellation.is_cancelled() {
-            return Err(ScanFailure::Cancelled);
-        }
         let Ok(entry) = entry else {
             incomplete = true;
             continue;
@@ -271,9 +242,6 @@ fn grep_sync(
             }
             _ => push_bounded(&mut output, shown_path, limit, &mut omitted),
         }
-    }
-    if cancellation.is_cancelled() {
-        return Err(ScanFailure::Cancelled);
     }
     if omitted > 0 {
         output.push(format!("[{omitted} results omitted]"));

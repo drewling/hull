@@ -31,13 +31,15 @@ struct ProjectMcpFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectMcpServer {
-    #[serde(rename = "type")]
+    #[serde(default, rename = "type")]
     transport: Option<String>,
+    #[serde(default)]
     command: Option<String>,
     #[serde(default)]
     args: Vec<String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
+    #[serde(default)]
     url: Option<String>,
     #[serde(default)]
     headers: BTreeMap<String, String>,

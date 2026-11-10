@@ -53,10 +53,8 @@ async fn run_plan_fixture(
         "fixture-model",
         None,
         RouteCapabilities {
-            required: [Capability::Streaming].into_iter().collect(),
-            available: [Capability::Streaming, Capability::ToolCalls]
-                .into_iter()
-                .collect(),
+            required: BTreeSet::from([Capability::Streaming]).into(),
+            available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
         },
     );
     let mut provider = todo_provider(
@@ -287,7 +285,8 @@ async fn pending_seat_control_prevents_an_open_todo_nudge_dispatch() {
     let calls_before_hold = provider.calls.load(Ordering::SeqCst);
     let messages_before_hold = provider.observed_messages.lock().unwrap().clone();
     runtime
-        .set_human_control_lease(
+        .request_seat_control(
+            CommandId::new(),
             project,
             seat,
             0,

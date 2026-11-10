@@ -69,6 +69,12 @@ pub enum Capability {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CapabilityRequirements(BTreeSet<Capability>);
 
+impl From<BTreeSet<Capability>> for CapabilityRequirements {
+    fn from(capabilities: BTreeSet<Capability>) -> Self {
+        Self(capabilities)
+    }
+}
+
 impl CapabilityRequirements {
     #[must_use]
     pub fn contains(&self, capability: Capability) -> bool {
@@ -78,6 +84,12 @@ impl CapabilityRequirements {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CapabilityAvailability(BTreeSet<Capability>);
+
+impl From<BTreeSet<Capability>> for CapabilityAvailability {
+    fn from(capabilities: BTreeSet<Capability>) -> Self {
+        Self(capabilities)
+    }
+}
 
 impl CapabilityAvailability {
     #[must_use]

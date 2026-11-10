@@ -25,7 +25,7 @@ pub struct ToolCall {
     id: ToolCallId,
     name: String,
     arguments: JsonValue,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     provider_call_id: Option<ProviderCallId>,
 }
 
@@ -34,6 +34,7 @@ struct ToolCallRepr {
     id: ToolCallId,
     name: String,
     arguments: JsonValue,
+    #[serde(default)]
     provider_call_id: Option<ProviderCallId>,
 }
 
@@ -122,7 +123,7 @@ pub enum ToolOutcome {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolResult {
     call_id: ToolCallId,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     effect_id: Option<EffectId>,
     outcome: ToolOutcome,
 }
@@ -162,7 +163,7 @@ pub struct Message {
     id: MessageId,
     role: Role,
     content: Vec<ContentBlock>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     covered_up_to: Option<MessageId>,
 }
 

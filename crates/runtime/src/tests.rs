@@ -6,9 +6,12 @@ use hull_core::{
 use hull_providers::{
     CapabilityAvailability, ProviderFuture, ProviderId, RouteCapabilities, RouteId,
 };
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize},
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize},
+    },
 };
 
 fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
@@ -652,12 +655,10 @@ fn test_route_and_provider(
     tool_calls_available: bool,
 ) -> (Route, ProviderRegistration) {
     let provider_id = ProviderId::from("scripted");
-    let available: CapabilityAvailability = if tool_calls_available {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
+    let available = if tool_calls_available {
+        BTreeSet::from([Capability::Streaming, Capability::ToolCalls])
     } else {
-        [Capability::Streaming].into_iter().collect()
+        BTreeSet::from([Capability::Streaming])
     };
     let route = Route::new(
         RouteId::from("scripted-route"),
@@ -666,8 +667,8 @@ fn test_route_and_provider(
         "test-model",
         None,
         RouteCapabilities {
-            required: [Capability::Streaming].into_iter().collect(),
-            available,
+            required: BTreeSet::from([Capability::Streaming]).into(),
+            available: available.into(),
         },
     );
     let provider = ProviderRegistration {

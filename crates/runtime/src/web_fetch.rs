@@ -75,10 +75,7 @@ impl AddressResolver for SystemResolver {
             lookup_host((host, port))
                 .await
                 .map(Iterator::collect::<Vec<_>>)
-                .map_err(|_| FetchFailure {
-                    code: "address_unavailable",
-                    message: "The target address could not be resolved.".to_owned(),
-                })
+                .map_err(|_| FetchFailure::address_unavailable())
         })
     }
 }
@@ -165,10 +162,7 @@ async fn fetch_with_deadline(
     tokio::select! {
         () = cancellation.cancelled() => Err(FetchFailure::cancelled()),
         result = tokio::time::timeout(deadline, fetch(url, resolver, cancellation)) => {
-            result.unwrap_or(Err(FetchFailure {
-                code: "deadline_exceeded",
-                message: "Page retrieval exceeded its time limit.".to_owned(),
-            }))
+            result.unwrap_or(Err(FetchFailure::deadline()))
         }
     }
 }
@@ -252,10 +246,7 @@ where
         let status = response.status();
         if !is_redirect(status) {
             if !status.is_success() {
-                return Err(FetchFailure {
-                    code: "http_error",
-                    message: "The page returned an unsuccessful HTTP status.".to_owned(),
-                });
+                return Err(FetchFailure::http_status());
             }
             return Ok(FetchedPage {
                 final_url: current,
@@ -263,10 +254,7 @@ where
             });
         }
         if redirect_count >= MAX_REDIRECTS {
-            return Err(FetchFailure {
-                code: "redirect_limit",
-                message: "The page exceeded the redirect limit.".to_owned(),
-            });
+            return Err(FetchFailure::redirect_limit());
         }
         let next = redirect_target(&current, &response)?;
         let addresses = resolver.resolve(&next).await?;
@@ -288,10 +276,7 @@ async fn send_get(
         () = cancellation.cancelled() => Err(FetchFailure::cancelled()),
         response = client.get(url.clone())
             .header(reqwest::header::ACCEPT, "text/html, application/xhtml+xml, text/plain")
-            .send() => response.map_err(|_| FetchFailure {
-                code: "request_failed",
-                message: "The page could not be retrieved.".to_owned(),
-            }),
+            .send() => response.map_err(|_| FetchFailure::request_failed()),
     }
 }
 
@@ -322,10 +307,7 @@ async fn read_body(
         .trim()
         .to_ascii_lowercase();
     if !is_supported_content_type(&content_type) {
-        return Err(FetchFailure {
-            code: "unsupported_content_type",
-            message: "The page is not HTML or plain text.".to_owned(),
-        });
+        return Err(FetchFailure::unsupported_content_type());
     }
     let mut stream = response.bytes_stream();
     let mut body = Vec::new();
@@ -334,10 +316,7 @@ async fn read_body(
         () = cancellation.cancelled() => return Err(FetchFailure::cancelled()),
         chunk = stream.next() => chunk,
     } {
-        let chunk = chunk.map_err(|_| FetchFailure {
-            code: "body_failed",
-            message: "The page response could not be read.".to_owned(),
-        })?;
+        let chunk = chunk.map_err(|_| FetchFailure::body_failed())?;
         let remaining = MAX_BODY_BYTES.saturating_sub(body.len());
         let take = remaining.min(chunk.len());
         body.extend_from_slice(&chunk[..take]);
@@ -422,10 +401,7 @@ fn request_client(url: &Url, addresses: &[SocketAddr]) -> Result<reqwest::Client
         .no_proxy()
         .resolve_to_addrs(host, addresses)
         .build()
-        .map_err(|_| FetchFailure {
-            code: "client_unavailable",
-            message: "A safe page request could not be created.".to_owned(),
-        })
+        .map_err(|_| FetchFailure::client_failed())
 }
 
 fn parse_url(input: &str) -> Option<Url> {
@@ -524,10 +500,58 @@ impl FetchFailure {
             message: "The requested URL is invalid.".to_owned(),
         }
     }
+    fn address_unavailable() -> Self {
+        Self {
+            code: "address_unavailable",
+            message: "The target address could not be resolved.".to_owned(),
+        }
+    }
+    fn request_failed() -> Self {
+        Self {
+            code: "request_failed",
+            message: "The page could not be retrieved.".to_owned(),
+        }
+    }
+    fn body_failed() -> Self {
+        Self {
+            code: "body_failed",
+            message: "The page response could not be read.".to_owned(),
+        }
+    }
+    fn client_failed() -> Self {
+        Self {
+            code: "client_unavailable",
+            message: "A safe page request could not be created.".to_owned(),
+        }
+    }
+    fn unsupported_content_type() -> Self {
+        Self {
+            code: "unsupported_content_type",
+            message: "The page is not HTML or plain text.".to_owned(),
+        }
+    }
+    fn http_status() -> Self {
+        Self {
+            code: "http_error",
+            message: "The page returned an unsuccessful HTTP status.".to_owned(),
+        }
+    }
     fn invalid_redirect() -> Self {
         Self {
             code: "invalid_redirect",
             message: "The page returned an invalid redirect.".to_owned(),
+        }
+    }
+    fn redirect_limit() -> Self {
+        Self {
+            code: "redirect_limit",
+            message: "The page exceeded the redirect limit.".to_owned(),
+        }
+    }
+    fn deadline() -> Self {
+        Self {
+            code: "deadline_exceeded",
+            message: "Page retrieval exceeded its time limit.".to_owned(),
         }
     }
     fn cancelled() -> Self {

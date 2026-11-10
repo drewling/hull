@@ -208,15 +208,9 @@ async fn fetch_stops_a_public_to_loopback_redirect_before_the_second_request() {
                     response = reqwest::Client::builder()
                         .redirect(reqwest::redirect::Policy::none())
                         .build()
-                        .map_err(|_| FetchFailure {
-                            code: "client_unavailable",
-                            message: "A safe page request could not be created.".to_owned(),
-                        })?
+                        .map_err(|_| FetchFailure::client_failed())?
                         .get(local_url)
-                        .send() => response.map_err(|_| FetchFailure {
-                            code: "request_failed",
-                            message: "The page could not be retrieved.".to_owned(),
-                        }),
+                        .send() => response.map_err(|_| FetchFailure::request_failed()),
                 }
             })
         };

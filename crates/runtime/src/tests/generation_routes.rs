@@ -67,8 +67,8 @@ async fn text_only_max_tokens_failure_falls_back_without_committing_partial_outp
             "test-model",
             None,
             RouteCapabilities {
-                required: [Capability::Streaming].into_iter().collect(),
-                available: [Capability::Streaming].into_iter().collect(),
+                required: BTreeSet::from([Capability::Streaming]).into(),
+                available: BTreeSet::from([Capability::Streaming]).into(),
             },
         )
     };
