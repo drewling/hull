@@ -11,12 +11,12 @@ clippy:let_underscore_must_use 307
 clippy:panic 3
 clippy:struct_excessive_bools 24
 clippy:too_many_arguments 220
-clippy:too_many_lines 458
+clippy:too_many_lines 457
 clippy:unwrap_used 387
 command_id_new 282
-const_max 136
+const_max 135
 dead_pub_fn 8
-docs_md_lines 2184
+docs_md_lines 2183
 docs_unlisted_md 0
 fake_provider 51
 files_over_600 56
