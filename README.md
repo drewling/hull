@@ -133,7 +133,7 @@ Read [AGENTS.md](AGENTS.md) first. It covers how work flows, building, tests and
 | [`crates/runtime`](crates/runtime) | The headless runtime every surface talks to, plus the `hull` command line |
 | [`crates/core`](crates/core) | Shared domain types: ids, events, messages, user model, usage |
 | [`crates/store`](crates/store) | SQLite storage for decisions, runs, routines, presence and the user model |
-| [`crates/providers`](crates/providers) | OpenAI and Anthropic adapters, sign-in and routing |
+| [`crates/providers`](crates/providers) | OpenAI and Anthropic adapters, OpenAI sign-in and routing |
 | [`crates/mcp`](crates/mcp) | MCP client sessions, scoped to a project |
 | [`crates/voice`](crates/voice) | Local voice transcription adapter |
 

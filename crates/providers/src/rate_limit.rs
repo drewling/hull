@@ -1,6 +1,5 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use chrono::DateTime;
 use reqwest::header::HeaderMap;
 
 use crate::{ProviderRateLimitWindow, RateLimitWindowKind};
@@ -38,43 +37,6 @@ pub(crate) fn openai_windows(headers: &HeaderMap, now: SystemTime) -> Vec<Provid
             },
         ],
         parse_openai_reset,
-    )
-}
-
-pub(crate) fn anthropic_windows(
-    headers: &HeaderMap,
-    now: SystemTime,
-) -> Vec<ProviderRateLimitWindow> {
-    windows(
-        headers,
-        now,
-        &[
-            WindowHeaders {
-                kind: RateLimitWindowKind::Requests,
-                limit: "anthropic-ratelimit-requests-limit",
-                remaining: "anthropic-ratelimit-requests-remaining",
-                reset: "anthropic-ratelimit-requests-reset",
-            },
-            WindowHeaders {
-                kind: RateLimitWindowKind::Tokens,
-                limit: "anthropic-ratelimit-tokens-limit",
-                remaining: "anthropic-ratelimit-tokens-remaining",
-                reset: "anthropic-ratelimit-tokens-reset",
-            },
-            WindowHeaders {
-                kind: RateLimitWindowKind::InputTokens,
-                limit: "anthropic-ratelimit-input-tokens-limit",
-                remaining: "anthropic-ratelimit-input-tokens-remaining",
-                reset: "anthropic-ratelimit-input-tokens-reset",
-            },
-            WindowHeaders {
-                kind: RateLimitWindowKind::OutputTokens,
-                limit: "anthropic-ratelimit-output-tokens-limit",
-                remaining: "anthropic-ratelimit-output-tokens-remaining",
-                reset: "anthropic-ratelimit-output-tokens-reset",
-            },
-        ],
-        parse_anthropic_reset,
     )
 }
 
@@ -167,11 +129,6 @@ fn parse_openai_reset(value: &str, now: SystemTime) -> Option<u64> {
     unix_seconds(now.checked_add(duration)?)
 }
 
-fn parse_anthropic_reset(value: &str, _now: SystemTime) -> Option<u64> {
-    let timestamp = DateTime::parse_from_rfc3339(value).ok()?.timestamp();
-    u64::try_from(timestamp).ok()
-}
-
 fn unix_seconds(time: SystemTime) -> Option<u64> {
     time.duration_since(UNIX_EPOCH)
         .ok()
@@ -180,7 +137,7 @@ fn unix_seconds(time: SystemTime) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{anthropic_windows, openai_windows};
+    use super::openai_windows;
     use crate::RateLimitWindowKind;
     use reqwest::header::{HeaderMap, HeaderValue};
     use std::time::{Duration, UNIX_EPOCH};
@@ -209,43 +166,6 @@ mod tests {
         assert_eq!(windows[2].kind, RateLimitWindowKind::ProjectTokens);
         assert_eq!(windows[2].used_fraction, Some(0.5));
         assert_eq!(windows[2].resets_at_unix_seconds, Some(13));
-    }
-
-    #[test]
-    fn anthropic_headers_produce_request_and_separate_token_windows() {
-        let headers = headers(&[
-            ("anthropic-ratelimit-requests-limit", "50"),
-            ("anthropic-ratelimit-requests-remaining", "10"),
-            ("anthropic-ratelimit-requests-reset", "2026-10-24T10:00:00Z"),
-            ("anthropic-ratelimit-tokens-limit", "1500"),
-            ("anthropic-ratelimit-tokens-remaining", "500"),
-            ("anthropic-ratelimit-tokens-reset", "2026-10-24T10:01:00Z"),
-            ("anthropic-ratelimit-input-tokens-limit", "1000"),
-            ("anthropic-ratelimit-input-tokens-remaining", "600"),
-            ("anthropic-ratelimit-output-tokens-limit", "300"),
-            ("anthropic-ratelimit-output-tokens-remaining", "300"),
-        ]);
-
-        let windows = anthropic_windows(&headers, UNIX_EPOCH);
-
-        assert_eq!(windows[0].used_fraction, Some(0.8));
-        assert_eq!(
-            windows[0].resets_at_unix_seconds,
-            Some(
-                u64::try_from(
-                    chrono::DateTime::parse_from_rfc3339("2026-10-24T10:00:00Z")
-                        .unwrap()
-                        .timestamp(),
-                )
-                .unwrap()
-            )
-        );
-        assert_eq!(windows[1].kind, RateLimitWindowKind::Tokens);
-        assert_eq!(windows[1].used_fraction, Some(2.0 / 3.0));
-        assert_eq!(windows[2].kind, RateLimitWindowKind::InputTokens);
-        assert_eq!(windows[2].used_fraction, Some(0.4));
-        assert_eq!(windows[3].kind, RateLimitWindowKind::OutputTokens);
-        assert_eq!(windows[3].used_fraction, Some(0.0));
     }
 
     #[test]

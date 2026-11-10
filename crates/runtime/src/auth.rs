@@ -5,7 +5,7 @@
 
 use hull_providers::{
     CredentialRef,
-    adapters::{AnthropicOAuthSessionManager, OpenAiSiwcSessionManager, RevocationOutcome},
+    adapters::{OpenAiSiwcSessionManager, RevocationOutcome},
 };
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -32,8 +32,6 @@ static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 pub enum AuthProvider {
     #[serde(rename = "openai")]
     OpenAi,
-    #[serde(rename = "anthropic")]
-    Anthropic,
 }
 
 impl AuthProvider {
@@ -44,7 +42,6 @@ impl AuthProvider {
     fn parse(value: &str) -> Result<Self, AuthError> {
         match value {
             "openai" => Ok(Self::OpenAi),
-            "anthropic" => Ok(Self::Anthropic),
             _ => Err(AuthError::UnsupportedProvider(value.to_owned())),
         }
     }
@@ -52,7 +49,6 @@ impl AuthProvider {
     const fn key(self) -> &'static str {
         match self {
             Self::OpenAi => "openai",
-            Self::Anthropic => "anthropic",
         }
     }
 }
@@ -161,9 +157,9 @@ pub enum AuthError {
         "Usage: hull auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status [--check]"
     )]
     Usage,
-    #[error("missing provider for `hull auth {command}`; choose `openai` or `anthropic`")]
+    #[error("missing provider for `hull auth {command}`; choose `openai`")]
     MissingProvider { command: &'static str },
-    #[error("unsupported provider '{0}'; choose 'openai' or 'anthropic'")]
+    #[error("unsupported provider '{0}'; choose 'openai'")]
     UnsupportedProvider(String),
     #[error("provider authentication failed; check Keychain access and try again")]
     Provider,
@@ -548,30 +544,6 @@ pub async fn login(
                 }
             })?
         }
-        AuthProvider::Anthropic => {
-            let sessions = Arc::new(
-                AnthropicOAuthSessionManager::new_with_lock_root(
-                    data_dir.join("oauth-refresh-locks"),
-                )
-                .map_err(|_| AuthError::Provider)?,
-            );
-            let reference = existing
-                .clone()
-                .unwrap_or_else(|| CredentialRef::from(route_profile));
-            let attempt = sessions
-                .begin_sign_in(reference.clone())
-                .await
-                .map_err(|_| AuthError::Provider)?;
-            open_browser(attempt.authorization_url().as_str()).await?;
-            sessions.complete_sign_in(attempt).await.map_err(|error| {
-                if error.is_user_cancelled() {
-                    AuthError::SignInCancelled
-                } else {
-                    AuthError::Provider
-                }
-            })?;
-            reference
-        }
     };
     set_credential_if_unchanged_async(
         data_dir,
@@ -607,18 +579,6 @@ pub async fn observe_oauth_profile_credentials(
             let result = match provider {
                 AuthProvider::OpenAi => {
                     let manager = OpenAiSiwcSessionManager::new_with_lock_root(
-                        data_dir.join("oauth-refresh-locks"),
-                    );
-                    match manager {
-                        Ok(manager) => manager
-                            .session_expires_at(&reference)
-                            .await
-                            .map_err(|error| error.is_keychain_denied()),
-                        Err(_) => Err(false),
-                    }
-                }
-                AuthProvider::Anthropic => {
-                    let manager = AnthropicOAuthSessionManager::new_with_lock_root(
                         data_dir.join("oauth-refresh-locks"),
                     );
                     match manager {
@@ -712,15 +672,6 @@ pub async fn logout(
                     if outcome == RevocationOutcome::NotConfirmed {
                         return Err(AuthError::RevocationUnconfirmed);
                     }
-                }
-                AuthProvider::Anthropic => {
-                    AnthropicOAuthSessionManager::new_with_lock_root(
-                        sign_out_data_dir.join("oauth-refresh-locks"),
-                    )
-                    .map_err(|_| AuthError::Provider)?
-                    .sign_out(&reference)
-                    .await
-                    .map_err(|_| AuthError::Provider)?;
                 }
             }
             Ok(())

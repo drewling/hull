@@ -7,44 +7,6 @@ use super::{
     set_credential_async, set_credential_if_unchanged, spawn_logout_operation,
 };
 use hull_providers::CredentialRef;
-use std::fs;
-
-#[tokio::test]
-async fn route_retry_selects_saved_profile_without_repeating_sign_in() {
-    let directory = tempfile::tempdir().unwrap();
-    let data_dir = directory.path().join("data");
-    fs::create_dir_all(&data_dir).unwrap();
-    crate::initialize_host_provider_routes(&data_dir).unwrap();
-    assert_eq!(
-        crate::load_host_provider_routes(&data_dir)
-            .unwrap()
-            .default_route,
-        Some(crate::RouteId::from("openai_siwc"))
-    );
-
-    let route_id = crate::RouteId::from("anthropic_subscription_oauth");
-    set_credential(
-        &data_dir,
-        AuthProvider::Anthropic,
-        route_id.as_str(),
-        &CredentialRef::from("synthetic-route-retry-reference"),
-    )
-    .unwrap();
-
-    let runtime = crate::Runtime::new_with_tools(
-        crate::Store::open(directory.path().join("store.sqlite")).unwrap(),
-        directory.path().join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-
-    let settings = runtime.retry_provider_routes(&data_dir, &route_id).unwrap();
-    assert_eq!(settings.default_route, Some(route_id));
-
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
 
 #[test]
 fn auth_parser_explains_usage_and_missing_provider() {
@@ -58,20 +20,20 @@ fn auth_parser_explains_usage_and_missing_provider() {
     let missing = parse_args(&["auth".into(), "login".into()]).unwrap_err();
     assert_eq!(
         missing.to_string(),
-        "missing provider for `hull auth login`; choose `openai` or `anthropic`"
+        "missing provider for `hull auth login`; choose `openai`"
     );
     assert!(crate::cli::is_usage_error(&missing.to_string()));
 
     let missing_logout = parse_args(&["auth".into(), "logout".into()]).unwrap_err();
     assert_eq!(
         missing_logout.to_string(),
-        "missing provider for `hull auth logout`; choose `openai` or `anthropic`"
+        "missing provider for `hull auth logout`; choose `openai`"
     );
 
     let unsupported = parse_args(&["auth".into(), "login".into(), "unknown".into()]).unwrap_err();
     assert_eq!(
         unsupported.to_string(),
-        "unsupported provider 'unknown'; choose 'openai' or 'anthropic'"
+        "unsupported provider 'unknown'; choose 'openai'"
     );
     assert!(!crate::cli::is_usage_error(&unsupported.to_string()));
 }
@@ -97,7 +59,7 @@ async fn cancelling_logout_waiter_does_not_skip_metadata_cleanup() {
     let reference = CredentialRef::from("logout-cancellation-reference");
     set_credential(
         directory.path(),
-        AuthProvider::Anthropic,
+        AuthProvider::OpenAi,
         "route-a",
         &reference,
     )
@@ -107,7 +69,7 @@ async fn cancelling_logout_waiter_does_not_skip_metadata_cleanup() {
     let (finish_tx, finish_rx) = tokio::sync::oneshot::channel();
     let task = spawn_logout_operation(
         directory.path().to_owned(),
-        AuthProvider::Anthropic,
+        AuthProvider::OpenAi,
         "route-a".to_owned(),
         move |actual_reference| async move {
             assert_eq!(actual_reference, reference);
@@ -123,7 +85,7 @@ async fn cancelling_logout_waiter_does_not_skip_metadata_cleanup() {
 
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         loop {
-            if credential_for_async(directory.path(), AuthProvider::Anthropic, "route-a")
+            if credential_for_async(directory.path(), AuthProvider::OpenAi, "route-a")
                 .await
                 .unwrap()
                 .is_none()
@@ -143,7 +105,7 @@ async fn logout_provider_error_preserves_mapping_for_retry() {
     let reference = CredentialRef::from("logout-partial-reference");
     set_credential(
         directory.path(),
-        AuthProvider::Anthropic,
+        AuthProvider::OpenAi,
         "route-a",
         &reference,
     )
@@ -151,7 +113,7 @@ async fn logout_provider_error_preserves_mapping_for_retry() {
 
     let result = spawn_logout_operation(
         directory.path().to_owned(),
-        AuthProvider::Anthropic,
+        AuthProvider::OpenAi,
         "route-a".to_owned(),
         |_| async { Err(AuthError::Provider) },
     )
@@ -160,7 +122,7 @@ async fn logout_provider_error_preserves_mapping_for_retry() {
 
     assert!(matches!(result, Err(AuthError::LogoutIncomplete)));
     assert_eq!(
-        route_credential_reference(directory.path(), AuthProvider::Anthropic, "route-a").unwrap(),
+        route_credential_reference(directory.path(), AuthProvider::OpenAi, "route-a").unwrap(),
         Some(reference)
     );
 }
@@ -238,7 +200,7 @@ fn credential_lookup_failures_keep_safe_distinctions() {
 fn observation_serialization_excludes_credentials_and_marks_expired_access_only() {
     let observation = OAuthProfileCredentialObservation {
         route_id: "route-a".to_owned(),
-        provider: AuthProvider::Anthropic,
+        provider: AuthProvider::OpenAi,
         observed_at_unix_seconds: 20,
         state: session_state(19, 20),
     };
@@ -267,16 +229,17 @@ fn auth_command_parser_handles_login_status_logout_and_route_selection() {
         parse_args(&[
             "auth".into(),
             "login".into(),
-            "anthropic".into(),
+            "openai".into(),
             "--route".into(),
-            "claude-main".into(),
+            "main".into(),
         ])
         .unwrap(),
         AuthCommand::Login {
-            provider: AuthProvider::Anthropic,
-            route: Some("claude-main".into()),
+            provider: AuthProvider::OpenAi,
+            route: Some("main".into()),
         }
     );
+    assert!(parse_args(&["auth".into(), "login".into(), "anthropic".into()]).is_err());
     assert_eq!(
         parse_args(&["auth".into(), "status".into()]).unwrap(),
         AuthCommand::Status { check: false }
@@ -328,9 +291,6 @@ fn auth_metadata_keeps_opaque_refs_per_route_profile() {
         "opaque-client-ref"
     );
     assert!(
-        route_credential_reference(directory.path(), AuthProvider::Anthropic, "route-a").is_err()
-    );
-    assert!(
         route_credential_reference(directory.path(), AuthProvider::OpenAi, "route-b")
             .unwrap()
             .is_none()
@@ -353,7 +313,7 @@ fn stale_oauth_completion_cannot_replace_a_newer_route_reference() {
     set_credential(directory.path(), AuthProvider::OpenAi, "route-a", &first).unwrap();
     set_credential(
         directory.path(),
-        AuthProvider::Anthropic,
+        AuthProvider::OpenAi,
         "route-b",
         &other_profile,
     )
@@ -376,7 +336,7 @@ fn stale_oauth_completion_cannot_replace_a_newer_route_reference() {
         Some(&first)
     );
     assert_eq!(
-        route_credential_reference(directory.path(), AuthProvider::Anthropic, "route-b")
+        route_credential_reference(directory.path(), AuthProvider::OpenAi, "route-b")
             .unwrap()
             .as_ref(),
         Some(&other_profile)

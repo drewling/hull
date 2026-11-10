@@ -132,12 +132,6 @@ Do these first. Most are small, and several stop real damage now.
 - How: rename the old file to `hull.sqlite3.v<N>.bak` (keep one) and show a single notice in the app. After the alpha tag, add an AGENTS.md rule that a schema bump must copy `user_profile` and `routines` across with plain SQL. About 40 LOC.
 - Depends on: P0-01.
 
-**P0-03 Anthropic subscription requests impersonate Claude Agent SDK and Claude Code**, blocker, fix, S
-- Merges: PRV-01, DOC-01.
-- Evidence: `providers/src/adapters/anthropic.rs:45-47` defines the beta header `claude-code-20250219,oauth-2025-04-20` and the system string "You are a Claude agent, built on Anthropic's Claude Agent SDK.", injected at `:248`, `:355`, `:454` and asserted in `anthropic_oauth_tests.rs:389-395`. The client ID and scope `user:sessions:claude_code` are at `anthropic_oauth.rs:16,20`. This contradicts DECISIONS.md:16 ("never sends their identity") and PROVENANCE.md:25 and :39. PROVENANCE.md:43 says the identity was added as a 429 probe whose live outcome is still pending.
-- How: this is an owner decision (see Q1). Recommended: remove the identity and the beta header, and support Claude through an API key or Console credits. Drop the unused scopes. Record the outcome as one true DECISIONS line and inject anything that remains in a single helper (P2-28).
-- Depends on: owner decision.
-
 **P0-04 Licence and third-party notices, and stop release.yml publishing until then**, blocker, doc, S
 - Merges: DOC-02.
 - Evidence: there is no LICENSE file. README.md:157-159 and DECISIONS.md:48 say "REVISIT before any public release". GOAL.md:18 says "other people can install it". `.github/workflows/release.yml` already publishes on any `v*` tag. Licence notes are hand-kept in PROVENANCE.md:5-19 and CONVENTIONS.md:27-29.
@@ -237,8 +231,8 @@ Do these first. Most are small, and several stop real damage now.
 **P0-20 Replace ADRs and stale READMEs with one architecture.md**, medium, doc, M
 - Merges: DOC-07, DOC-08, DOC-09, DOC-10, ARCH-22, ARCH-M3, RT-26, STORE-29, APP-27.
 - Evidence: there are 7 ADRs, even though DECISIONS.md:44 says "No ADRs", and AGENTS.md:20 still calls them authoritative. ADR-0003 requires receipts, idempotency and an "unknown" effect state, with acceptance "planned, not implemented". The store README asserts seat-control custody and "Staged installation", which does not exist. Dead links: `runtime/README` points to `src/terminal.rs` and `cli/mission_history.rs`, and `app/README` points to `decisions_view/proposal_actions.rs`. `runtime/README:46` describes held-message writes that are gone. App README says list_state is "Routines only", but 17 files use it. PROVENANCE and CONVENTIONS are dated research logs, and `docs/research` and `docs/qa` hold historical evidence with machine paths.
-- How: write `docs/architecture.md` (at most 100 lines): the crate graph, one SQLite store and process, the invariants from section 2 with the test that guards each, GPUI as a viewport, the ADR-0007 budgets marked as targets, and a GOAL item to modules to LOC budget table. Delete `docs/adr/`, PROVENANCE (after P0-03), CONVENTIONS, `docs/research` and `docs/qa`, and put the footprint command in the doc comment of `examples/footprint.rs`. Cut each crate README to 15 lines or fewer. Change AGENTS.md:20. Add a relative-link check in CI.
-- Depends on: P0-03.
+- How: write `docs/architecture.md` (at most 100 lines): the crate graph, one SQLite store and process, the invariants from section 2 with the test that guards each, GPUI as a viewport, the ADR-0007 budgets marked as targets, and a GOAL item to modules to LOC budget table. Delete `docs/adr/`, PROVENANCE, CONVENTIONS, `docs/research` and `docs/qa`, and put the footprint command in the doc comment of `examples/footprint.rs`. Cut each crate README to 15 lines or fewer. Change AGENTS.md:20. Add a relative-link check in CI.
+- Depends on: none.
 
 **P0-21 Design docs: short target specs and one rubric**, high, doc, M
 - Merges: UX-24, UX-25, DOC-17, DOC-18.
@@ -500,12 +494,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: PRV-03, PRV-06, PRV-08, PRV-12.
 - Evidence: three Anthropic methods repeat credential, header, identity and error handling (`anthropic.rs:209-276`, `318-392`, `424-490`). `safe_message.rs` and the OpenAI `safe_*` allowlists (`openai.rs:901-978`) drop `error.message`, so a low credit balance never reaches the user. There are diagnostic Shape enums. `openai.rs` is 982 lines with stream state at `:563-980`. Providers code is about 63% tests.
 - How: `authorized_post` and `map_http_error` in `anthropic.rs`. Add one `provider_message(body)`: error.message truncated to about 300 chars, with `sk-`, `Bearer`, `key=` and URL query strings scrubbed. Collapse ProviderErrorClass into FailureKind and turn diagnostics into `tracing::debug!`. Move OpenAI stream state to `openai/stream.rs`. Each PR deletes the tests for what it removes, and wire-level tests stay. About -450 LOC.
-- Depends on: P0-03.
+- Depends on: none.
 
-**P2-30 Provider config and auth: shared helpers, one config file, providers owns resolution**, medium, simplify, M
+**P2-30 Provider config and auth: one config file, providers owns resolution**, medium, simplify, M
 - Merges: PRV-02, RT-20, ARCH-23.
-- Evidence: two OAuth stacks, `anthropic_oauth.rs` (664) and `openai_siwc.rs` (902), duplicate the error enum, Keychain store, refresh, sign-in and sign-out, with 1.66K test LOC. Runtime holds about 2.9K LOC of config and auth: `provider_connection.rs` (998, a lock file, CAS replace, a TEMP_SEQUENCE counter, "markerless legacy"), `provider_routes.rs` (549), `route_config.rs`, `auth.rs` (838), `seat_credentials.rs` and `startup_env.rs`. Keychain logic sits in both crates. The CLI and the app can both write routes.
-- How: `adapters/oauth/common.rs` (about 300 LOC) holds PKCE and state, a generic JSON-in-Keychain store, `locked_refresh` and one OAuthError. Keep two thin managers, with SIWC keeping registration, id_token and revocation. Do not build a hook framework. Use one providers config written with tempfile and rename, re-read and merged per key before each write. hull-providers exposes `resolve(route) -> Arc<dyn Provider>`, and the runtime keeps seat-to-route selection. About -1.5K LOC net.
+- Evidence: `openai_siwc.rs` (902) is the only OAuth stack. Runtime holds about 2.9K LOC of config and auth: `provider_connection.rs` (998, a lock file, CAS replace, a TEMP_SEQUENCE counter, "markerless legacy"), `provider_routes.rs` (549), `route_config.rs`, `auth.rs` (838), `seat_credentials.rs` and `startup_env.rs`. Keychain logic sits in both crates. The CLI and the app can both write routes.
+- How: Use one providers config written with tempfile and rename, re-read and merged per key before each write. hull-providers exposes `resolve(route) -> Arc<dyn Provider>`, and the runtime keeps seat-to-route selection. About -1.5K LOC net.
 - Depends on: P2-31.
 
 **P2-31 Move the CLI into its own crate and trim subcommands**, high, split, M
@@ -791,7 +785,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **Legal and distribution**
 - [ ] LICENSE committed. THIRD_PARTY_NOTICES generated by cargo-about and bundled in the .app. Parakeet NOTICE written by `hull voice install` (P0-04).
-- [ ] The Anthropic request shape decided, and the code and DECISIONS agree (P0-03).
 - [ ] `cargo deny check` (advisories and licences) passes in the release job (P0-16).
 
 **Build, signing, notarisation**
@@ -845,7 +838,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | Keep the Anthropic subscription OAuth request shape (Claude Agent SDK identity, claude-code beta header), or support Claude only by API key or Console credits? | Drop the identity and beta header. Ship API key and Console. Revisit subscription support only with explicit written terms. Record one DECISIONS line either way. |
 | Q2 | Which licence? | A permissive licence (MIT or Apache-2.0) fits the "others install it" alpha and the GPL look-only policy for references. Block release.yml until it is chosen. |
 | Q3 | Get a paid Apple Developer ID for notarisation now? | Yes. Without it there is no alpha other people can install. |
 | Q4 | Approve the gate bundle (PR nextest, ratchet script, staged lint denies, cargo-deny at release). After that, collapse staging and dev to main only? | Approve the bundle now. Keep staging and dev until PR test time is measured under about 15 minutes, then collapse. A merge queue is not available on a private personal repo, so manual owner merge is the gate. |

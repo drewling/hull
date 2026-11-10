@@ -1,4 +1,4 @@
-//! Loopback redirect listener shared by the `OpenAI` and Anthropic sign-in flows.
+//! Loopback redirect listener used by the `OpenAI` sign-in flow.
 
 use std::time::Duration;
 use tokio::{

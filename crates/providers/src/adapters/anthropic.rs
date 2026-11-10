@@ -1,12 +1,11 @@
 use super::{
-    AnthropicOAuthSessionManager, AuthError, CredentialSource,
-    anthropic_oauth::{API_BASE_URL, HULL_USER_AGENT},
+    AuthError, CredentialSource,
     shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass,
-    ProviderFuture, ProviderId, ProviderRequest, ProviderSearchResult, ProviderStream,
-    RateLimitWindowKind, Route, SafeProviderHttpErrorMessage,
+    ProviderFuture, ProviderId, ProviderRequest, ProviderSearchResult, ProviderStream, Route,
+    SafeProviderHttpErrorMessage,
 };
 use hull_core::{ContentBlock, Role, ToolOutcome};
 use reqwest::Client;
@@ -14,7 +13,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -29,22 +28,15 @@ pub struct AnthropicAdapter {
     client: Result<Client, ProviderError>,
     provider_id: ProviderId,
     base_url: String,
-    credentials: AnthropicCredentials,
-}
-
-#[derive(Clone)]
-enum AnthropicCredentials {
-    ApiKey(Arc<dyn CredentialSource>),
-    Subscription(Arc<AnthropicOAuthSessionManager>),
+    credentials: Arc<dyn CredentialSource>,
 }
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 pub(super) const MAX_DIAGNOSTIC_EVENT_TYPES: usize = 12;
 const DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS: u32 = 16_384;
-const OAUTH_BETA_HEADERS: &str = "claude-code-20250219,oauth-2025-04-20";
-const CLAUDE_AGENT_SDK_SYSTEM_IDENTITY: &str =
-    "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
+pub(super) const API_BASE_URL: &str = "https://api.anthropic.com";
+const HULL_USER_AGENT: &str = concat!("Hull/", env!("CARGO_PKG_VERSION"));
 
 impl AnthropicAdapter {
     /// Creates an adapter with an injected credential source and a transport base URL.
@@ -56,37 +48,21 @@ impl AnthropicAdapter {
         base_url: impl Into<String>,
         credentials: Arc<dyn CredentialSource>,
     ) -> Self {
-        Self::with_optional_oauth_timeouts(
+        Self::new_with_timeouts(
             provider_id,
             base_url,
-            AnthropicCredentials::ApiKey(credentials),
+            credentials,
             DEFAULT_CONNECT_TIMEOUT,
             Some(DEFAULT_IDLE_TIMEOUT),
         )
     }
 
-    /// Creates an API-key adapter with configured connection and optional read-idle timeouts.
+    /// Creates an adapter with configured connection and optional read-idle timeouts.
     #[must_use]
     pub fn new_with_timeouts(
         provider_id: ProviderId,
         base_url: impl Into<String>,
         credentials: Arc<dyn CredentialSource>,
-        connect_timeout: Duration,
-        idle_timeout: Option<Duration>,
-    ) -> Self {
-        Self::with_optional_oauth_timeouts(
-            provider_id,
-            base_url,
-            AnthropicCredentials::ApiKey(credentials),
-            connect_timeout,
-            idle_timeout,
-        )
-    }
-
-    fn with_optional_oauth_timeouts(
-        provider_id: ProviderId,
-        base_url: impl Into<String>,
-        credentials: AnthropicCredentials,
         connect_timeout: Duration,
         idle_timeout: Option<Duration>,
     ) -> Self {
@@ -109,49 +85,12 @@ impl AnthropicAdapter {
         }
     }
 
-    /// Creates a subscription OAuth adapter with configured connection and optional read-idle timeouts.
-    #[must_use]
-    pub fn with_subscription_oauth_and_timeouts(
-        provider_id: ProviderId,
-        sessions: Arc<AnthropicOAuthSessionManager>,
-        connect_timeout: Duration,
-        idle_timeout: Option<Duration>,
-    ) -> Self {
-        Self::with_optional_oauth_timeouts(
-            provider_id,
-            API_BASE_URL,
-            AnthropicCredentials::Subscription(sessions),
-            connect_timeout,
-            idle_timeout,
-        )
-    }
-
-    #[cfg(test)]
-    pub(super) fn with_subscription_oauth_base_url(
-        provider_id: ProviderId,
-        base_url: impl Into<String>,
-        sessions: Arc<AnthropicOAuthSessionManager>,
-    ) -> Self {
-        Self::with_optional_oauth_timeouts(
-            provider_id,
-            base_url,
-            AnthropicCredentials::Subscription(sessions),
-            DEFAULT_CONNECT_TIMEOUT,
-            Some(DEFAULT_IDLE_TIMEOUT),
-        )
-    }
-
-    fn endpoint_url(base_url: &str, path: &str, oauth: bool) -> String {
+    fn endpoint_url(base_url: &str, path: &str) -> String {
         let base_url = base_url.trim_end_matches('/');
-        let url = if base_url.ends_with("/v1") {
+        if base_url.ends_with("/v1") {
             format!("{base_url}/{path}")
         } else {
             format!("{base_url}/v1/{path}")
-        };
-        if oauth {
-            format!("{url}?beta=true")
-        } else {
-            url
         }
     }
 }
@@ -210,29 +149,10 @@ impl Provider for AnthropicAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let (secret, oauth) = match credentials {
-                AnthropicCredentials::ApiKey(source) => (
-                    source
-                        .resolve(credential_ref)
-                        .map_err(AuthError::into_provider_error)?,
-                    false,
-                ),
-                AnthropicCredentials::Subscription(sessions) => (
-                    sessions
-                        .valid_access_token(credential_ref)
-                        .await
-                        .map_err(|source| {
-                            let class = if source.is_keychain_denied() {
-                                ProviderErrorClass::KeychainAccessDenied
-                            } else {
-                                ProviderErrorClass::Authentication
-                            };
-                            ProviderError::with_source(class, source)
-                        })?,
-                    true,
-                ),
-            };
-            let mut body = json!({
+            let secret = credentials
+                .resolve(credential_ref)
+                .map_err(AuthError::into_provider_error)?;
+            let body = json!({
                 "model": route.model,
                 "max_tokens": 256,
                 "messages": [{"role": "user", "content": format!("Search the web once for sources matching this query. For each source, return its short cited text as a snippet, without a general answer: {query}")}],
@@ -244,20 +164,11 @@ impl Provider for AnthropicAdapter {
                 }],
                 "tool_choice": {"type": "tool", "name": "web_search"}
             });
-            if oauth {
-                body["system"] = json!([{"type":"text", "text": CLAUDE_AGENT_SDK_SYSTEM_IDENTITY}]);
-            }
             let request = client
-                .post(Self::endpoint_url(&base_url, "messages", oauth))
+                .post(Self::endpoint_url(&base_url, "messages"))
                 .header("anthropic-version", "2023-06-01")
                 .header("content-type", "application/json");
-            let request = if oauth {
-                request
-                    .header("authorization", format!("Bearer {}", secret.expose()))
-                    .header("anthropic-beta", OAUTH_BETA_HEADERS)
-            } else {
-                request.header("x-api-key", secret.expose())
-            };
+            let request = request.header("x-api-key", secret.expose());
             let response =
                 super::shared::send_cancellable(request.json(&body), &cancellation).await?;
             let response =
@@ -273,27 +184,6 @@ impl Provider for AnthropicAdapter {
             let value = super::shared::response_json_bounded(response, &cancellation).await?;
             Ok(parse_anthropic_native_results(&value, max_results))
         })
-    }
-
-    fn oauth_rate_limit_window_kinds(
-        &self,
-        route: &crate::Route,
-    ) -> Option<Vec<RateLimitWindowKind>> {
-        matches!(&self.credentials, AnthropicCredentials::Subscription(_))
-            .then_some(
-                [
-                    RateLimitWindowKind::Requests,
-                    RateLimitWindowKind::Tokens,
-                    RateLimitWindowKind::InputTokens,
-                    RateLimitWindowKind::OutputTokens,
-                ]
-                .into(),
-            )
-            .filter(|_| {
-                route.provider == self.provider_id
-                    && route.endpoint().trim_end_matches('/') == self.base_url
-                    && route.credential.is_some()
-            })
     }
 
     fn count_input_tokens(
@@ -319,64 +209,21 @@ impl Provider for AnthropicAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let (secret, oauth) = match credentials {
-                AnthropicCredentials::ApiKey(source) => (
-                    source
-                        .resolve(credential_ref)
-                        .map_err(AuthError::into_provider_error)?,
-                    false,
-                ),
-                AnthropicCredentials::Subscription(sessions) => (
-                    sessions
-                        .valid_access_token(credential_ref)
-                        .await
-                        .map_err(|source| {
-                            let class = if source.is_keychain_denied() {
-                                ProviderErrorClass::KeychainAccessDenied
-                            } else {
-                                ProviderErrorClass::Authentication
-                            };
-                            ProviderError::with_source(class, source)
-                        })?,
-                    true,
-                ),
-            };
+            let secret = credentials
+                .resolve(credential_ref)
+                .map_err(AuthError::into_provider_error)?;
             let mut body = request_body(&request)?;
             {
                 let body = body.as_object_mut().ok_or(ProviderError::InvalidRequest)?;
                 body.remove("max_tokens");
                 body.remove("stream");
-                if oauth {
-                    body.entry("system")
-                        .and_modify(|system| {
-                            if let Some(system) = system.as_array_mut() {
-                                system.insert(
-                                    0,
-                                    json!({"type":"text", "text":CLAUDE_AGENT_SDK_SYSTEM_IDENTITY}),
-                                );
-                            }
-                        })
-                        .or_insert_with(
-                            || json!([{"type":"text", "text":CLAUDE_AGENT_SDK_SYSTEM_IDENTITY}]),
-                        );
-                }
             }
 
             let request = client
-                .post(Self::endpoint_url(
-                    &base_url,
-                    "messages/count_tokens",
-                    oauth,
-                ))
+                .post(Self::endpoint_url(&base_url, "messages/count_tokens"))
                 .header("anthropic-version", "2023-06-01")
                 .header("content-type", "application/json");
-            let request = if oauth {
-                request
-                    .header("authorization", format!("Bearer {}", secret.expose()))
-                    .header("anthropic-beta", OAUTH_BETA_HEADERS)
-            } else {
-                request.header("x-api-key", secret.expose())
-            };
+            let request = request.header("x-api-key", secret.expose());
             let response =
                 super::shared::send_cancellable(request.json(&body), &cancellation).await?;
             let response =
@@ -425,50 +272,18 @@ impl Provider for AnthropicAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let (secret, oauth) = match credentials {
-                AnthropicCredentials::ApiKey(source) => (
-                    source
-                        .resolve(credential_ref)
-                        .map_err(AuthError::into_provider_error)?,
-                    false,
-                ),
-                AnthropicCredentials::Subscription(sessions) => (
-                    sessions
-                        .valid_access_token(credential_ref)
-                        .await
-                        .map_err(|source| {
-                            let class = if source.is_keychain_denied() {
-                                ProviderErrorClass::KeychainAccessDenied
-                            } else {
-                                ProviderErrorClass::Authentication
-                            };
-                            ProviderError::with_source(class, source)
-                        })?,
-                    true,
-                ),
-            };
-            let url = Self::endpoint_url(route.endpoint(), "messages", oauth);
+            let secret = credentials
+                .resolve(credential_ref)
+                .map_err(AuthError::into_provider_error)?;
+            let url = Self::endpoint_url(route.endpoint(), "messages");
             let max_output_tokens = effective_max_output_tokens(&request);
-            let mut body = request_body(&request)?;
-            if oauth {
-                let identity = json!({"type":"text", "text":CLAUDE_AGENT_SDK_SYSTEM_IDENTITY});
-                if let Some(system) = body.get_mut("system").and_then(Value::as_array_mut) {
-                    system.insert(0, identity);
-                } else {
-                    body["system"] = json!([identity]);
-                }
-            }
+            let body = request_body(&request)?;
             let response = {
                 let mut send = client
                     .post(url)
                     .header("anthropic-version", "2023-06-01")
                     .header("content-type", "application/json");
-                send = if oauth {
-                    send.header("authorization", format!("Bearer {}", secret.expose()))
-                        .header("anthropic-beta", OAUTH_BETA_HEADERS)
-                } else {
-                    send.header("x-api-key", secret.expose())
-                };
+                send = send.header("x-api-key", secret.expose());
                 let request = send.json(&body);
                 super::shared::send_cancellable(request, &cancellation).await?
             };
@@ -483,17 +298,11 @@ impl Provider for AnthropicAdapter {
                 })
                 .await?;
             let http_status = response.status().as_u16();
-            let rate_limits = if oauth {
-                crate::rate_limit::anthropic_windows(response.headers(), SystemTime::now())
-            } else {
-                Vec::new()
-            };
             let state = AnthropicStreamState::new(
                 response,
                 cancellation,
                 tool_names,
                 http_status,
-                rate_limits,
                 max_output_tokens,
             );
             let stream =

@@ -14,7 +14,7 @@ use crate::{
 use hull_runtime::{
     ProviderConnectionError, ProviderConnectionOption, ProviderReconnectOutcome,
     auth::{
-        AuthError, AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
+        AuthError, CredentialLookupUnavailable, CredentialUninspectable,
         OAuthCredentialObservationState, OAuthProfileCredentialObservation,
     },
 };
@@ -259,35 +259,27 @@ impl ProviderProfiles {
                     .child("No provider sign-ins are set up. Add a provider route to Hull's config, then reopen Settings."),
             );
         } else {
-            let mut groups = Vec::new();
-            for provider in [AuthProvider::OpenAi, AuthProvider::Anthropic] {
-                let rows = self
-                    .rows
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, row)| row.option.provider == provider)
-                    .map(|(index, row)| render_profile_row(index, row, theme, cx))
-                    .collect::<Vec<_>>();
-                if !rows.is_empty() {
-                    groups.push(
+            let rows = self
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| render_profile_row(index, row, theme, cx))
+                .collect::<Vec<_>>();
+            content = content.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(
                         div()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .pt(px(spacing::SM))
-                                    .text_size(px(LABEL_SIZE))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_muted)
-                                    .child(provider_label(provider)),
-                            )
-                            .child(div().border_1().border_color(theme.border).children(rows))
-                            .into_any_element(),
-                    );
-                }
-            }
-            content = content.children(groups);
+                            .pt(px(spacing::SM))
+                            .text_size(px(LABEL_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text_muted)
+                            .child("OpenAI / ChatGPT"),
+                    )
+                    .child(div().border_1().border_color(theme.border).children(rows)),
+            );
         }
         settings_section(
             "Providers",
@@ -776,13 +768,6 @@ fn profile_action_kind(
         }
     } else {
         ProfileActionKind::Disabled
-    }
-}
-
-fn provider_label(provider: AuthProvider) -> &'static str {
-    match provider {
-        AuthProvider::OpenAi => "OpenAI / ChatGPT",
-        AuthProvider::Anthropic => "Anthropic",
     }
 }
 

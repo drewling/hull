@@ -599,22 +599,15 @@ fn profiles_for_connection(
     if host_provider_routes_path(data_dir).exists() {
         return configured_oauth_profiles(data_dir);
     }
-    Ok(vec![
-        crate::OAuthRouteProfile {
-            provider: AuthProvider::OpenAi,
-            route_id: "openai_siwc".to_owned(),
-        },
-        crate::OAuthRouteProfile {
-            provider: AuthProvider::Anthropic,
-            route_id: "anthropic_subscription_oauth".to_owned(),
-        },
-    ])
+    Ok(vec![crate::OAuthRouteProfile {
+        provider: AuthProvider::OpenAi,
+        route_id: "openai_siwc".to_owned(),
+    }])
 }
 
 fn provider_name(provider: AuthProvider) -> &'static str {
     match provider {
         AuthProvider::OpenAi => "OpenAI",
-        AuthProvider::Anthropic => "Anthropic",
     }
 }
 
@@ -844,60 +837,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reconnect_preserves_generated_defaults_and_explicit_selection() {
+    fn reconnect_preserves_explicit_selection() {
         let directory = tempfile::tempdir().unwrap();
         crate::initialize_host_provider_routes(directory.path()).unwrap();
         let path = host_provider_routes_path(directory.path());
         let original = fs::read(&path).unwrap();
         assert!(is_generated_for(&original, directory.path()));
 
-        let anthropic = RouteId::from("anthropic_subscription_oauth");
-        assert!(
-            set_default_after_connect(directory.path(), &anthropic, AuthProvider::Anthropic, true,)
-                .unwrap()
-        );
-        assert_eq!(
-            load_host_provider_routes(directory.path())
-                .unwrap()
-                .default_route,
-            Some(anthropic.clone())
-        );
-
-        let generated = fs::read(&path).unwrap();
-        mark_generated_default_state(directory.path(), &generated).unwrap();
-        let openai = RouteId::from("openai_siwc");
-        assert!(
-            !set_default_after_connect(directory.path(), &openai, AuthProvider::OpenAi, false,)
-                .unwrap()
-        );
-        assert_eq!(
-            load_host_provider_routes(directory.path())
-                .unwrap()
-                .default_route,
-            Some(anthropic.clone())
-        );
-
-        let mut edited: serde_json::Value =
-            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        edited["default_route"] = serde_json::Value::String("openai_siwc".to_owned());
+        let mut edited: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        edited["routes"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "claude_api_key",
+                "provider_id": "anthropic-api-key",
+                "provider": "anthropic",
+                "endpoint": "https://api.anthropic.com",
+                "model": "claude-haiku-5-5"
+            }));
+        edited["default_route"] = serde_json::Value::String("claude_api_key".to_owned());
         let edited_bytes = serde_json::to_vec_pretty(&edited).unwrap();
         fs::write(&path, &edited_bytes).unwrap();
         assert!(!is_generated_for(&edited_bytes, directory.path()));
 
+        let openai = RouteId::from("openai_siwc");
         assert!(
-            !set_default_after_connect(
-                directory.path(),
-                &anthropic,
-                AuthProvider::Anthropic,
-                true,
-            )
-            .unwrap()
+            !set_default_after_connect(directory.path(), &openai, AuthProvider::OpenAi, true)
+                .unwrap()
         );
         assert_eq!(
             load_host_provider_routes(directory.path())
                 .unwrap()
                 .default_route,
-            Some(openai.clone())
+            Some(RouteId::from("claude_api_key"))
         );
     }
 
@@ -907,20 +879,14 @@ mod tests {
         let path = host_provider_routes_path(directory.path());
         assert!(!path.exists());
 
-        let anthropic = RouteId::from("anthropic_subscription_oauth");
+        let openai = RouteId::from("openai_siwc");
         assert!(
-            set_default_after_connect(directory.path(), &anthropic, AuthProvider::Anthropic, true,)
+            set_default_after_connect(directory.path(), &openai, AuthProvider::OpenAi, true)
                 .unwrap()
         );
 
         let routes = load_host_provider_routes(directory.path()).unwrap();
-        assert_eq!(routes.default_route, Some(anthropic));
-        assert!(
-            routes
-                .routes
-                .iter()
-                .any(|route| route.id.as_str() == "anthropic_subscription_oauth")
-        );
+        assert_eq!(routes.default_route, Some(openai));
     }
 
     #[test]
@@ -954,8 +920,17 @@ mod tests {
         let mut config: serde_json::Value =
             serde_json::from_slice(&fs::read(host_provider_routes_path(&data_dir)).unwrap())
                 .unwrap();
-        config["default_route"] =
-            serde_json::Value::String("anthropic_subscription_oauth".to_owned());
+        config["routes"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "claude_api_key",
+                "provider_id": "anthropic-api-key",
+                "provider": "anthropic",
+                "endpoint": "https://api.anthropic.com",
+                "model": "claude-haiku-5-5"
+            }));
+        config["default_route"] = serde_json::Value::String("claude_api_key".to_owned());
         fs::write(
             host_provider_routes_path(&data_dir),
             serde_json::to_vec_pretty(&config).unwrap(),

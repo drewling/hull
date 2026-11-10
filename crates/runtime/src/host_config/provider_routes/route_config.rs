@@ -65,9 +65,6 @@ impl RouteFile {
                 (ProviderKind::Openai, RouteAuth::OpenaiSiwc) => {
                     is_openai_endpoint(&route.endpoint)
                 }
-                (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth) => {
-                    is_anthropic_endpoint(&route.endpoint)
-                }
                 _ => false,
             };
             if !endpoint_matches {
@@ -149,7 +146,6 @@ pub(super) fn configured_stream_idle_timeout(
 pub(super) enum RouteAuth {
     ApiKey,
     OpenaiSiwc,
-    AnthropicSubscriptionOauth,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -257,8 +253,4 @@ pub(crate) fn valid_endpoint(value: &str) -> bool {
 
 fn is_openai_endpoint(value: &str) -> bool {
     value.trim_end_matches('/') == "https://api.openai.com/v1"
-}
-
-fn is_anthropic_endpoint(value: &str) -> bool {
-    value.trim_end_matches('/') == "https://api.anthropic.com"
 }

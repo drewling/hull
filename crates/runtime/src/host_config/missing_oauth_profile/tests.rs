@@ -7,20 +7,12 @@ use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 async fn missing_oauth_metadata_fails_before_credentials_or_network() {
-    for (provider, auth, endpoint, model) in [
-        (
-            "openai",
-            "openai_siwc",
-            "https://api.openai.com/v1",
-            "gpt-6",
-        ),
-        (
-            "anthropic",
-            "anthropic_subscription_oauth",
-            "https://api.anthropic.com",
-            "claude-haiku-5-5",
-        ),
-    ] {
+    for (provider, auth, endpoint, model) in [(
+        "openai",
+        "openai_siwc",
+        "https://api.openai.com/v1",
+        "gpt-6",
+    )] {
         let directory = tempfile::tempdir().unwrap();
         fs::write(
             host_provider_routes_path(directory.path()),

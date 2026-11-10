@@ -16,9 +16,8 @@ use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};
 use hull_providers::{
     Capability, CredentialRef, ProviderEffort, ProviderId, Route, RouteCapabilities, RouteId,
     adapters::{
-        AnthropicAdapter, AnthropicOAuthError, AnthropicOAuthSessionManager, AuthError,
-        CredentialSource, EnvCredentialSource, OpenAiAdapter, OpenAiSiwcError,
-        OpenAiSiwcSessionManager, Secret,
+        AnthropicAdapter, AuthError, CredentialSource, EnvCredentialSource, OpenAiAdapter,
+        OpenAiSiwcError, OpenAiSiwcSessionManager, Secret,
     },
 };
 use std::{
@@ -59,18 +58,6 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
       "endpoint": "https://api.openai.com/v1",
       "model": "gpt-6-luna",
       "auth": "openai_siwc",
-      "effort": "low",
-      "max_output_tokens": 8192,
-      "connect_timeout_seconds": 10,
-      "stream_idle_timeout_seconds": 600
-    },
-    {
-      "id": "anthropic_subscription_oauth",
-      "provider_id": "anthropic-subscription",
-      "provider": "anthropic",
-      "endpoint": "https://api.anthropic.com",
-      "model": "claude-haiku-5-5",
-      "auth": "anthropic_subscription_oauth",
       "effort": "low",
       "max_output_tokens": 8192,
       "connect_timeout_seconds": 10,
@@ -166,8 +153,6 @@ pub enum HostProviderConfigError {
     AuthMetadata(#[source] auth::AuthError),
     #[error("provider route configuration is invalid")]
     OpenAiSession(#[source] OpenAiSiwcError),
-    #[error("provider route configuration is invalid")]
-    AnthropicSession(#[source] AnthropicOAuthError),
     #[error("provider route configuration could not be fingerprinted")]
     Fingerprint,
     #[error("provider route configuration could not be refreshed in Runtime")]
@@ -186,8 +171,8 @@ pub struct OAuthRouteProfile {
 /// The file format is `{"default_route":"route-id","routes":[{"id":"route-id",
 /// "provider_id":"openai-primary","provider":"openai","endpoint":
 /// "https://api.openai.com/v1","model":"model-name","auth":"api_key"}]}`. The optional
-/// `auth` is `api_key` (the legacy default), `openai_siwc`, or
-/// `anthropic_subscription_oauth`. The `openrouter` provider supports only `api_key`, uses the
+/// `auth` is `api_key` (the legacy default), or
+/// `openai_siwc`. The `openrouter` provider supports only `api_key`, uses the
 /// `OpenRouter` Responses API endpoint, and reads its key only from `OPENROUTER_API_KEY`. Model IDs
 /// may use `OpenRouter`'s namespaced form such as `nvidia/model-name:free`. OAuth modes are
 /// provider-specific and require a Hull-managed Keychain profile bound to the route. API keys
@@ -278,7 +263,6 @@ fn load_host_provider_routes_with_sources(
         let auth_mode = entry.auth.unwrap_or(RouteAuth::ApiKey);
         let oauth_provider = match auth_mode {
             RouteAuth::OpenaiSiwc => Some(AuthProvider::OpenAi),
-            RouteAuth::AnthropicSubscriptionOauth => Some(AuthProvider::Anthropic),
             RouteAuth::ApiKey => None,
         };
         let (credential_ref, adapter): (Option<CredentialRef>, Arc<dyn hull_providers::Provider>) =
@@ -331,38 +315,6 @@ fn load_host_provider_routes_with_sources(
                             ))
                         }
                         _ => Arc::new(OpenAiAdapter::new_with_timeouts(
-                            provider_id.clone(),
-                            entry.endpoint.clone(),
-                            Arc::new(UnavailableCredentials),
-                            connect_timeout,
-                            stream_idle_timeout,
-                        )),
-                    };
-                    (credential, adapter)
-                }
-                (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth) => {
-                    let credential = auth::route_credential_reference(
-                        data_dir,
-                        AuthProvider::Anthropic,
-                        &entry.id,
-                    )
-                    .map_err(HostProviderConfigError::AuthMetadata)?;
-                    let adapter: Arc<dyn hull_providers::Provider> = match credential {
-                        Some(_) => {
-                            let sessions = Arc::new(
-                                AnthropicOAuthSessionManager::new_with_lock_root(
-                                    data_dir.join("oauth-refresh-locks"),
-                                )
-                                .map_err(HostProviderConfigError::AnthropicSession)?,
-                            );
-                            Arc::new(AnthropicAdapter::with_subscription_oauth_and_timeouts(
-                                provider_id.clone(),
-                                sessions,
-                                connect_timeout,
-                                stream_idle_timeout,
-                            ))
-                        }
-                        None => Arc::new(AnthropicAdapter::new_with_timeouts(
                             provider_id.clone(),
                             entry.endpoint.clone(),
                             Arc::new(UnavailableCredentials),
@@ -458,12 +410,6 @@ pub fn configured_oauth_profiles(
                     provider: AuthProvider::OpenAi,
                     route_id: route.id,
                 }),
-                (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth) => {
-                    Some(OAuthRouteProfile {
-                        provider: AuthProvider::Anthropic,
-                        route_id: route.id,
-                    })
-                }
                 _ => None,
             },
         )

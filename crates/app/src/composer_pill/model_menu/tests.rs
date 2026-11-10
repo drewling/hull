@@ -210,10 +210,10 @@ fn model_chip_loading_and_unavailable_states_preserve_sign_in_accessibility(
         view.update(cx, |this, cx| {
             this.provider_settings_opened = false;
             this.props.recovery_notice = Some(ComposerRecoveryNotice {
-                message: "Sign in to Anthropic to use this provider.".to_owned(),
-                action_label: "Sign in to Anthropic".to_owned(),
+                message: "Sign in to OpenAI to use this provider.".to_owned(),
+                action_label: "Sign in to OpenAI".to_owned(),
                 actions: vec![ComposerRecoveryAction {
-                    label: "Sign in to Anthropic".to_owned(),
+                    label: "Sign in to OpenAI".to_owned(),
                     listener: Rc::new(|_, _, _| {}),
                 }],
                 busy: false,

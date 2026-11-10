@@ -2,7 +2,7 @@ use super::{MAX_DIAGNOSTIC_EVENT_TYPES, safe_anthropic_error_type};
 use crate::{
     AnthropicToolIdShape, AnthropicToolIndexShape, AnthropicToolNameMatch,
     AnthropicToolUseStartDiagnostic, ProviderError, ProviderErrorClass, ProviderEvent,
-    ProviderProtocolDiagnostic, ProviderRateLimitWindow,
+    ProviderProtocolDiagnostic,
 };
 use hull_core::{ProviderCallId, TokenUsage};
 use reqwest::Response;
@@ -40,17 +40,12 @@ impl AnthropicStreamState {
         cancellation: CancellationToken,
         tool_names: BTreeMap<String, String>,
         http_status: u16,
-        rate_limits: Vec<ProviderRateLimitWindow>,
         max_output_tokens: u32,
     ) -> Self {
-        let pending = rate_limits
-            .into_iter()
-            .map(|window| Ok(ProviderEvent::RateLimitWindow(window)))
-            .collect();
         Self {
             events: crate::adapters::shared::SseResponseStream::new(response, cancellation.clone()),
             cancellation,
-            pending,
+            pending: VecDeque::new(),
             tools: BTreeMap::new(),
             ignored_blocks: HashSet::new(),
             tool_names,

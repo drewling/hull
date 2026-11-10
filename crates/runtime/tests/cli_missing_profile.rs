@@ -6,20 +6,12 @@ use std::path::PathBuf;
 
 #[tokio::test]
 async fn cli_send_reports_missing_oauth_profile_without_partial_answer() {
-    for (provider, auth, endpoint, model) in [
-        (
-            "openai",
-            "openai_siwc",
-            "https://api.openai.com/v1",
-            "gpt-6",
-        ),
-        (
-            "anthropic",
-            "anthropic_subscription_oauth",
-            "https://api.anthropic.com",
-            "claude-haiku-5-5",
-        ),
-    ] {
+    for (provider, auth, endpoint, model) in [(
+        "openai",
+        "openai_siwc",
+        "https://api.openai.com/v1",
+        "gpt-6",
+    )] {
         let fixture = create_fixture(provider, auth, endpoint, model).await;
         assert_send_remains_saved(&fixture);
     }

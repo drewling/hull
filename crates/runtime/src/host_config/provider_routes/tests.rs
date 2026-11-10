@@ -361,7 +361,7 @@ fn initializes_default_oauth_routes_and_never_overwrites_existing_config() {
     let contents = fs::read(&path).unwrap();
     let config: serde_json::Value = serde_json::from_slice(&contents).unwrap();
     assert_eq!(config["default_route"], "openai_siwc");
-    assert_eq!(config["routes"].as_array().unwrap().len(), 2);
+    assert_eq!(config["routes"].as_array().unwrap().len(), 1);
     assert_eq!(config["routes"][0]["endpoint"], "https://api.openai.com/v1");
     assert_eq!(config["routes"][0]["model"], "gpt-6-luna");
     assert_eq!(config["routes"][0]["auth"], "openai_siwc");
@@ -369,15 +369,8 @@ fn initializes_default_oauth_routes_and_never_overwrites_existing_config() {
     assert_eq!(config["routes"][0]["max_output_tokens"], 8192);
     assert_eq!(config["routes"][0]["connect_timeout_seconds"], 10);
     assert_eq!(config["routes"][0]["stream_idle_timeout_seconds"], 600);
-    assert_eq!(config["routes"][1]["endpoint"], "https://api.anthropic.com");
-    assert_eq!(config["routes"][1]["model"], "claude-haiku-5-5");
-    assert_eq!(config["routes"][1]["auth"], "anthropic_subscription_oauth");
-    assert_eq!(config["routes"][1]["effort"], "low");
-    assert_eq!(config["routes"][1]["max_output_tokens"], 8192);
-    assert_eq!(config["routes"][1]["connect_timeout_seconds"], 10);
-    assert_eq!(config["routes"][1]["stream_idle_timeout_seconds"], 600);
     let profiles = configured_oauth_profiles(&data_dir).unwrap();
-    assert_eq!(profiles.len(), 2);
+    assert_eq!(profiles.len(), 1);
 
     fs::write(&path, b"operator-owned config").unwrap();
     initialize_host_provider_routes(&data_dir).unwrap();

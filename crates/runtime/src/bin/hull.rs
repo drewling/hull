@@ -294,7 +294,7 @@ async fn execute_auth_status(
     check: bool,
 ) -> Result<serde_json::Value, String> {
     let mut statuses = Vec::with_capacity(profiles.len().max(2));
-    for provider in [AuthProvider::OpenAi, AuthProvider::Anthropic] {
+    for provider in [AuthProvider::OpenAi] {
         let provider_profiles = profiles
             .iter()
             .filter(|profile| profile.provider == provider)
@@ -397,7 +397,6 @@ fn select_profile<'a>(
 fn provider_name(provider: AuthProvider) -> &'static str {
     match provider {
         AuthProvider::OpenAi => "openai",
-        AuthProvider::Anthropic => "anthropic",
     }
 }
 

@@ -531,28 +531,28 @@ mod tests {
 
     #[test]
     fn missing_credentials_signs_in_to_the_selected_route_only() {
-        let route = RouteId::from("anthropic_subscription_oauth");
+        let route = RouteId::from("openai_siwc");
         let options = vec![
             option("openai_siwc", "OpenAI"),
-            option("anthropic_subscription_oauth", "Anthropic"),
+            option("openai_work", "OpenAI"),
         ];
         let feedback = from_status(
             &ProviderRecoveryStatus::CredentialsMissing {
                 route_id: route.clone(),
-                provider: AuthProvider::Anthropic,
-                provider_name: "Anthropic",
+                provider: AuthProvider::OpenAi,
+                provider_name: "OpenAI",
             },
             &options,
             None,
         )
         .expect("missing credentials have recovery guidance");
 
-        assert_eq!(feedback.message, "Sign in to Anthropic to start work.");
+        assert_eq!(feedback.message, "Sign in to OpenAI to start work.");
         assert_eq!(
             feedback.actions,
             vec![Action::Connect {
                 route_id: route,
-                provider_name: "Anthropic",
+                provider_name: "OpenAI",
             }]
         );
         assert!(feedback.blocks_send);
@@ -562,9 +562,9 @@ mod tests {
     fn missing_credentials_for_removed_profile_offers_settings_refresh() {
         let feedback = from_status(
             &ProviderRecoveryStatus::CredentialsMissing {
-                route_id: RouteId::from("anthropic_subscription_oauth"),
-                provider: AuthProvider::Anthropic,
-                provider_name: "Anthropic",
+                route_id: RouteId::from("openai_siwc"),
+                provider: AuthProvider::OpenAi,
+                provider_name: "OpenAI",
             },
             &[],
             None,
@@ -618,7 +618,7 @@ mod tests {
 
     #[test]
     fn unavailable_route_shows_safe_reason_and_does_not_hide_configured_choices() {
-        let options = vec![option("anthropic_subscription_oauth", "Anthropic")];
+        let options = vec![option("openai_siwc", "OpenAI")];
         let feedback = from_status(
             &ProviderRecoveryStatus::Unavailable {
                 reason: "The selected provider route is unavailable. Refresh provider settings and try again.",
@@ -680,21 +680,21 @@ mod tests {
 
     #[test]
     fn connecting_an_explicit_alternate_never_claims_it_became_selected() {
-        let options = vec![option("anthropic_subscription_oauth", "Anthropic")];
+        let options = vec![option("openai_siwc", "OpenAI")];
         let feedback = connect_outcome(
             ProviderConnectOutcome::ConnectedButNotSelected {
-                connected_route: RouteId::from("anthropic_subscription_oauth"),
+                connected_route: RouteId::from("openai_siwc"),
                 selected_route: Some(RouteId::from("openai_siwc")),
             },
             &options,
-            "Anthropic",
+            "OpenAI",
         );
 
         assert_eq!(
             feedback.message,
-            "Anthropic connected. Your current route is unchanged."
+            "OpenAI connected. Your current route is unchanged."
         );
-        assert_eq!(feedback.action_label, "Use Anthropic");
+        assert_eq!(feedback.action_label, "Use OpenAI");
         assert!(matches!(
             feedback.actions.as_slice(),
             [Action::UseRoute { .. }]
@@ -704,9 +704,9 @@ mod tests {
 
     #[test]
     fn concurrent_route_change_reports_authoritative_selection_and_keeps_recovery_action() {
-        let requested_route = RouteId::from("anthropic_subscription_oauth");
+        let requested_route = RouteId::from("openai_siwc");
         let selected_route = RouteId::from("openai_siwc");
-        let options = vec![option("anthropic_subscription_oauth", "Anthropic")];
+        let options = vec![option("openai_siwc", "OpenAI")];
         let current_status = ProviderRecoveryStatus::Configured {
             route_id: selected_route,
             provider_name: "OpenAI",
@@ -718,13 +718,13 @@ mod tests {
                 selected_route: Some(RouteId::from("openai_siwc")),
             },
             &options,
-            "Anthropic",
+            "OpenAI",
             &current_status,
         );
 
         assert!(feedback.message.contains("OpenAI is currently selected"));
-        assert!(feedback.message.contains("Anthropic was not selected"));
-        assert_eq!(feedback.action_label, "Use Anthropic");
+        assert!(feedback.message.contains("OpenAI was not selected"));
+        assert_eq!(feedback.action_label, "Use OpenAI");
         assert!(matches!(
             feedback.actions.as_slice(),
             [Action::UseRoute { route_id, .. }] if *route_id == requested_route
@@ -736,11 +736,11 @@ mod tests {
     fn concurrent_route_change_with_no_default_does_not_claim_selection() {
         let feedback = selection_outcome(
             ProviderRouteSelectionOutcome::SelectionChanged {
-                requested_route: RouteId::from("anthropic_subscription_oauth"),
+                requested_route: RouteId::from("openai_siwc"),
                 selected_route: None,
             },
             &[],
-            "Anthropic",
+            "OpenAI",
             &ProviderRecoveryStatus::NoRoute,
         );
 
@@ -749,8 +749,8 @@ mod tests {
                 .message
                 .contains("No provider route is currently selected")
         );
-        assert!(feedback.message.contains("Anthropic was not selected"));
-        assert_eq!(feedback.action_label, "Use Anthropic");
+        assert!(feedback.message.contains("OpenAI was not selected"));
+        assert_eq!(feedback.action_label, "Use OpenAI");
         assert!(feedback.blocks_send);
     }
 
@@ -758,21 +758,17 @@ mod tests {
     fn saved_selection_with_failed_refresh_offers_refresh_not_false_success() {
         let feedback = selection_outcome(
             ProviderRouteSelectionOutcome::SavedButRefreshFailed {
-                route_id: RouteId::from("anthropic_subscription_oauth"),
+                route_id: RouteId::from("openai_siwc"),
                 reason: "The route was saved, but Hull could not refresh. Refresh settings and try again.",
             },
             &[],
-            "Anthropic",
+            "OpenAI",
             &ProviderRecoveryStatus::Unavailable {
                 reason: PROVIDER_CHECK_FAILED_MESSAGE,
             },
         );
 
-        assert!(
-            feedback
-                .message
-                .contains("Anthropic was saved as the default")
-        );
+        assert!(feedback.message.contains("OpenAI was saved as the default"));
         assert!(
             feedback
                 .message
@@ -809,19 +805,19 @@ mod tests {
     fn successful_login_with_failed_runtime_refresh_offers_refresh_not_relogin() {
         let feedback = connect_outcome(
             ProviderConnectOutcome::ConnectedButRefreshFailed {
-                connected_route: RouteId::from("anthropic_subscription_oauth"),
+                connected_route: RouteId::from("openai_siwc"),
                 reason: "Provider sign-in completed, but Hull could not refresh. Refresh settings and retry.",
             },
             &[],
-            "Anthropic",
+            "OpenAI",
         );
 
-        assert!(feedback.message.contains("Anthropic connected"));
+        assert!(feedback.message.contains("OpenAI connected"));
         assert!(feedback.message.contains("Provider sign-in completed"));
         assert_eq!(feedback.action_label, "Refresh settings");
         assert!(matches!(
             feedback.actions.as_slice(),
-            [Action::Refresh { provider_name }] if *provider_name == "Anthropic"
+            [Action::Refresh { provider_name }] if *provider_name == "OpenAI"
         ));
         assert!(feedback.blocks_send);
     }

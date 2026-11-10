@@ -1,7 +1,6 @@
 //! Vendor API implementations behind Hull's provider contract.
 
 mod anthropic;
-mod anthropic_oauth;
 mod credentials;
 mod keychain;
 mod oauth_callback;
@@ -21,10 +20,6 @@ fn unix_now() -> u64 {
 mod tests;
 
 pub use anthropic::AnthropicAdapter;
-pub use anthropic_oauth::{
-    AnthropicOAuthError, AnthropicOAuthSessionManager, AnthropicOAuthSignInAttempt,
-    KeychainAnthropicOAuthStore,
-};
 pub use credentials::{AuthError, CredentialSource, EnvCredentialSource, Secret};
 
 pub use openai::OpenAiAdapter;

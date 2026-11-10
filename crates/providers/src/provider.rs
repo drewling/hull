@@ -54,8 +54,6 @@ pub enum RateLimitWindowKind {
     Requests,
     Tokens,
     ProjectTokens,
-    InputTokens,
-    OutputTokens,
 }
 
 impl RateLimitWindowKind {
@@ -66,8 +64,6 @@ impl RateLimitWindowKind {
             Self::Requests => "request rate limit",
             Self::Tokens => "token rate limit",
             Self::ProjectTokens => "project token rate limit",
-            Self::InputTokens => "input token rate limit",
-            Self::OutputTokens => "output token rate limit",
         }
     }
 }

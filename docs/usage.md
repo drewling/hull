@@ -176,7 +176,7 @@ Unattended Runtime work is **unlimited by default**. To opt a seat into a cap, r
 
 The CLI and desktop app use the same Hull data by default. On macOS, the default data directory is `~/Library/Application Support/Hull`. Set `HULL_DATA_DIR` to use another directory for CLI commands. The desktop app does not read that environment variable. If you launched the app with `--data-dir PATH`, set `HULL_DATA_DIR=PATH` for the CLI to use that same scratch data.
 
-- `hull auth login openai` or `hull auth login anthropic` starts sign-in for a configured provider. Add `--route ID` when that provider has more than one route. `hull auth logout PROVIDER [--route ID]` signs out of a route.
+- `hull auth login openai` starts Sign in with ChatGPT for a configured route. Add `--route ID` when that provider has more than one route. `hull auth logout PROVIDER [--route ID]` signs out of a route.
 - `hull auth status` reports local credential-reference metadata. `hull auth status --check` reads the saved OAuth session from macOS Keychain and may trigger a Keychain authorization prompt. Neither command sends a model request or verifies provider connectivity.
 - `hull -p PROMPT` runs one prompt through the default provider route, prints the response, and saves the run and transcript in Hull's data. This can create a CLI seat. Add `-v` to include tool calls, or `--output-format stream-json` for structured streaming events. For example: `hull -p "hi"`.
 - `hull run` starts the headless runtime. Press Ctrl-C in that terminal to stop it. `--idle-after-seconds N` sets an optional idle stop.
