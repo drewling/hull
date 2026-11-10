@@ -48,13 +48,11 @@ struct Cli {
     disable_version_flag = true
 )]
 struct PipeArgs {
-    #[arg(long, hide = true)]
-    json: bool,
     /// Include tool calls in the output.
     #[arg(short = 'v')]
     verbose: bool,
     /// Output format; only `stream-json` is supported.
-    #[arg(long)]
+    #[arg(long, value_parser = ["stream-json"])]
     output_format: Option<String>,
     /// Prompt; piped stdin is added as context.
     prompt: Option<String>,
@@ -228,7 +226,7 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, ParseError> {
     let words = args.iter().map(String::as_str);
     if args.first().map(String::as_str) == Some("-p") {
         let pipe = PipeArgs::try_parse_from(words).map_err(|error| clap_failure(&error))?;
-        return pipe_request(pipe);
+        return Ok(pipe_request(pipe));
     }
     let cli = Cli::try_parse_from(std::iter::once("hull").chain(words))
         .map_err(|error| clap_failure(&error))?;
@@ -247,26 +245,19 @@ fn clap_failure(error: &clap::Error) -> ParseError {
     }
 }
 
-fn pipe_request(pipe: PipeArgs) -> Result<CliRequest, ParseError> {
-    let invalid = |message: &str| ParseError::Invalid(CliError(message.to_owned()));
-    if pipe.json {
-        return Err(invalid(
-            "pipe mode uses --output-format stream-json instead of --json",
-        ));
-    }
-    let output_format = match pipe.output_format.as_deref() {
-        None => PipeOutputFormat::Text,
-        Some("stream-json") => PipeOutputFormat::StreamJson,
-        Some(_) => return Err(invalid("output format must be stream-json")),
-    };
-    Ok(CliRequest {
+fn pipe_request(pipe: PipeArgs) -> CliRequest {
+    CliRequest {
         json: false,
         command: CliCommand::Pipe {
             prompt: pipe.prompt,
-            output_format,
+            output_format: if pipe.output_format.is_some() {
+                PipeOutputFormat::StreamJson
+            } else {
+                PipeOutputFormat::Text
+            },
             verbose: pipe.verbose,
         },
-    })
+    }
 }
 
 fn command_request(command: Command) -> Result<CliCommand, ParseError> {

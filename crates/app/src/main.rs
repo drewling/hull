@@ -52,42 +52,6 @@ actions!(hull_app, [ShowAbout, Quit]);
 
 const DEFAULT_LOG_FILTER: &str = "hull_runtime=info,hull_providers=info,hull_mcp=info,hull_app::shell::runtime_data::bootstrap::work_start_error=info";
 
-// Loads dev credentials from the repository's `.env`; inherited values win. A missing or
-// malformed `.env` is skipped because the app then runs on its saved sign-in.
-// ponytail: the release build still looks for the repository next to the executable (audit P1-08).
-unsafe fn load_dev_dotenv() {
-    const ALLOWED: [&str; 3] = ["OPENROUTER_API_KEY", "EXA_API_KEY", "TAVILY_API_KEY"];
-    let is_repository = |path: &std::path::Path| {
-        path.join("Cargo.toml").is_file() && path.join("crates/runtime/Cargo.toml").is_file()
-    };
-    let from_executable = std::env::current_exe()
-        .ok()
-        .and_then(|path| path.canonicalize().ok())
-        .and_then(|path| {
-            path.ancestors()
-                .find(|dir| is_repository(dir))
-                .map(ToOwned::to_owned)
-        });
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let Some(root) = from_executable.or_else(|| {
-        manifest
-            .ancestors()
-            .find(|dir| is_repository(dir))
-            .map(ToOwned::to_owned)
-    }) else {
-        return;
-    };
-    let Ok(file) = std::fs::File::open(root.join(".env")) else {
-        return;
-    };
-    for (key, value) in dotenvy::from_read_iter(file).map_while(Result::ok) {
-        if ALLOWED.contains(&key.as_str()) && std::env::var_os(&key).is_none() {
-            // SAFETY: the caller guarantees no other thread touches the environment yet.
-            unsafe { std::env::set_var(key, value) };
-        }
-    }
-}
-
 // Diagnostics go to stderr; a valid RUST_LOG wins over the default filter.
 fn init_diagnostics() {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -112,12 +76,6 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let skip_capture_dotenv = launch.data_dir.is_some()
-        && std::env::var_os("HULL_CAPTURE_SKIP_DOTENV").is_some_and(|value| value == "1");
-    if !skip_capture_dotenv {
-        // SAFETY: runs first in main, before any thread can read the environment.
-        unsafe { load_dev_dotenv() };
-    }
     let panic_data_dir = launch
         .data_dir
         .clone()

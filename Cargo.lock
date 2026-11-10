@@ -3494,7 +3494,6 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "chrono",
- "dotenvy",
  "futures-util",
  "gpui-component",
  "gpui-kit",

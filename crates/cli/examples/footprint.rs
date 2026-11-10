@@ -3,7 +3,7 @@
 //! Idle RSS is sampled after the app has remained up for ten seconds.
 //!
 //! Build the release app with `cargo build --locked --release -p hull-app`, then run:
-//! `HULL_CAPTURE_SKIP_DOTENV=1 HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1 cargo run --locked -p hull-cli --example footprint -- --app-bin "${CARGO_TARGET_DIR:-$HOME/.hull-target}/release/hull-app"`.
+//! `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1 cargo run --locked -p hull-cli --example footprint -- --app-bin "${CARGO_TARGET_DIR:-$HOME/.hull-target}/release/hull-app"`.
 //! Five samples each at 1 and 10 durable seats; no provider work is started.
 
 #[cfg(not(target_os = "macos"))]
@@ -148,12 +148,7 @@ fn measure(
         .arg(stdout_path)
         .args(["-e"])
         .arg(stderr_path)
-        .args([
-            "--",
-            "/usr/bin/env",
-            "HULL_CAPTURE_SKIP_DOTENV=1",
-            "HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1",
-        ])
+        .args(["--", "/usr/bin/env", "HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1"])
         .arg(format!("HOME={}", std::env::var("HOME")?))
         .arg(app)
         .arg("--data-dir")

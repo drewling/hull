@@ -242,7 +242,7 @@ fn is_route_fallback_error(error: &RuntimeError) -> bool {
 #[cfg(test)]
 mod fallback_shutdown_regression;
 
-pub const DEFAULT_STARTUP_RECOVERY_LIMIT: usize = 10_000;
+const DEFAULT_STARTUP_RECOVERY_LIMIT: usize = 10_000;
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 
 /// Host-constructed read scope for local-user decision pages.

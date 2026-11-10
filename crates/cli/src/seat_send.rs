@@ -67,7 +67,7 @@ pub(super) async fn send(
     }
     if compact.is_some() {
         runtime
-            .reconcile_startup(project, hull_runtime::DEFAULT_STARTUP_RECOVERY_LIMIT)
+            .reconcile_startup(project, crate::STARTUP_LIMIT)
             .await?;
     }
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
@@ -152,12 +152,6 @@ pub(super) async fn send(
                 return Err(CliError(
                     "explicit route override did not resolve a source revision".into(),
                 ));
-            }
-            if !route_is_registered(runtime, &route)? {
-                return Err(CliError(format!(
-                    "route {} is unavailable; no task was created",
-                    route.as_str()
-                )));
             }
         } else {
             let selection = runtime.seat_model_selection(project, seat_id).await?;
@@ -279,9 +273,10 @@ async fn select_model(
 
     let seat = parse_id::<SeatId>(seat_id, "seat")?;
     let selection = runtime.seat_model_selection(project, seat).await?;
-    let source_revision = runtime
-        .host_route_source()
-        .map_err(|error| CliError(format!("route preflight failed: {error}")))?
+    let source_revision = selection
+        .route_settings
+        .as_ref()
+        .and_then(|settings| settings.route_source.clone())
         .ok_or_else(|| {
             CliError("provider route settings are unavailable; no model change was made".into())
         })?;
@@ -292,12 +287,6 @@ async fn select_model(
             ))
         })?,
     );
-    let route = hull_runtime::RouteId::from(route_id);
-    if !route_is_registered(runtime, &route)? {
-        return Err(CliError(format!(
-            "configured route {route_id} was not found or is unavailable; no model change was made"
-        )));
-    }
 
     let updated_selection = runtime
         .request_seat_model_change(
@@ -310,7 +299,7 @@ async fn select_model(
         .await
         .map_err(|error| match error {
             hull_runtime::RuntimeError::SeatModelRouteUnavailable => CliError(format!(
-                "configured route {route_id} became unavailable; no model change was made"
+                "configured route {route_id} was not found or is unavailable; no model change was made"
             )),
             error => CliError(format!("model change failed: {error}")),
         })?;
@@ -321,12 +310,6 @@ async fn select_model(
         "message": "Model selection saved for the next turn.",
         "selection": updated_selection,
     }))
-}
-
-fn route_is_registered(runtime: &Runtime, route: &hull_runtime::RouteId) -> Result<bool, CliError> {
-    runtime
-        .is_route_registered(route)
-        .map_err(|error| CliError(format!("route preflight failed: {error}")))
 }
 
 fn generation_cli_error(error: hull_runtime::RuntimeError, task: TaskId, seat: SeatId) -> CliError {

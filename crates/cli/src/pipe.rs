@@ -57,9 +57,7 @@ pub async fn run_pipe_prompt(
     if super::is_help_request(prompt) {
         return super::help::dispatch(runtime, project, None, prompt).await;
     }
-    runtime
-        .reconcile_startup(project, hull_runtime::DEFAULT_STARTUP_RECOVERY_LIMIT)
-        .await?;
+    runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
     let route_config = super::load_host_routes(data_dir).await?;
     let default_route = route_config.default_route.as_ref().ok_or_else(|| {
         CliError(
