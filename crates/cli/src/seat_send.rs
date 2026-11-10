@@ -7,7 +7,7 @@ use super::{
     TaskId, parse_id, undo,
 };
 use serde_json::{Value, json};
-use std::{env, fs};
+use std::env;
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) async fn send(
@@ -49,9 +49,9 @@ pub(super) async fn send(
     {
         return select_model(runtime, project, seat_id, text).await;
     }
-    let clear =
-        crate::commands::parse_clear_command(text).map_err(|error| CliError(error.to_string()))?;
-    let compact = crate::commands::parse_compact_command(text)
+    let clear = hull_runtime::commands::parse_clear_command(text)
+        .map_err(|error| CliError(error.to_string()))?;
+    let compact = hull_runtime::commands::parse_compact_command(text)
         .map_err(|error| CliError(error.to_string()))?;
     let message = if compact.is_none() && !clear {
         Some(message_for_send(runtime, project, text).await?)
@@ -77,14 +77,8 @@ pub(super) async fn send(
     let route_config = if explicit_route_override || compact.is_some() {
         let data_dir = artifact_root
             .parent()
-            .ok_or_else(|| CliError("artifact directory has no data directory".into()))?
-            .to_path_buf();
-        Some(
-            runtime
-                .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
-                .await?
-                .map_err(|error| CliError(format!("load host provider routes: {error}")))?,
-        )
+            .ok_or_else(|| CliError("artifact directory has no data directory".into()))?;
+        Some(super::load_host_routes(data_dir).await?)
     } else {
         None
     };
@@ -103,7 +97,7 @@ pub(super) async fn send(
                 "{operation_name} needs a default route in provider-routes.json or --route ID"
             ))
         })?;
-    let route = hull_providers::RouteId::from(route_id.as_str());
+    let route = hull_runtime::RouteId::from(route_id.as_str());
     let defaults = route_config
         .as_ref()
         .into_iter()
@@ -123,14 +117,12 @@ pub(super) async fn send(
             CliError("explicit route override requires provider route configuration".into())
         })?;
         Some(if let Some(source_path) = source_path.as_ref() {
-            let source_display = source_path.display().to_string();
-            let source_path_buf = source_path.to_path_buf();
-            let source = runtime
-                .blocking_call(move || Ok(fs::read(source_path_buf)))
-                .await?
-                .map_err(|error| {
-                    CliError(format!("read route source {source_display}: {error}"))
-                })?;
+            let source = tokio::fs::read(source_path).await.map_err(|error| {
+                CliError(format!(
+                    "read route source {}: {error}",
+                    source_path.display()
+                ))
+            })?;
             let source_relative = source_path
                 .to_str()
                 .ok_or_else(|| CliError("route source path must be UTF-8".into()))?;
@@ -156,10 +148,10 @@ pub(super) async fn send(
                     "explicit route override did not resolve a source revision".into(),
                 ));
             }
-            let registry = runtime
-                .route_registry_snapshot()
+            let registered = runtime
+                .is_route_registered(&route)
                 .map_err(|error| CliError(format!("route preflight failed: {error}")))?;
-            if !route_is_registered(&registry, &route) {
+            if !registered {
                 return Err(CliError(format!(
                     "route {} is unavailable; no task was created",
                     route.as_str()
@@ -174,7 +166,7 @@ pub(super) async fn send(
             };
             if !matches!(
                 selected_status,
-                Some(crate::SeatModelRouteStatus::Configured { .. })
+                Some(hull_runtime::SeatModelRouteStatus::Configured { .. })
             ) {
                 return Err(CliError(
                     "the seat's selected route is unavailable; no task was created".into(),
@@ -185,7 +177,7 @@ pub(super) async fn send(
     if let Some(compact) = compact {
         return super::compact::dispatch(
             runtime,
-            crate::CompactContextInput {
+            hull_runtime::CompactContextInput {
                 command_id: command,
                 project,
                 seat: seat_id,
@@ -285,11 +277,8 @@ async fn select_model(
 
     let seat = parse_id::<SeatId>(seat_id, "seat")?;
     let selection = runtime.seat_model_selection(project, seat).await?;
-    let registry = runtime
-        .route_registry_snapshot()
-        .map_err(|error| CliError(format!("route preflight failed: {error}")))?;
-    let source_revision = registry
-        .host_settings
+    let source_revision = selection
+        .route_settings
         .as_ref()
         .and_then(|settings| settings.route_source.clone())
         .ok_or_else(|| {
@@ -302,12 +291,6 @@ async fn select_model(
             ))
         })?,
     );
-    let route = hull_providers::RouteId::from(route_id);
-    if !route_is_registered(&registry, &route) {
-        return Err(CliError(format!(
-            "configured route {route_id} was not found or is unavailable; no model change was made"
-        )));
-    }
 
     let updated_selection = runtime
         .request_seat_model_change(
@@ -319,8 +302,8 @@ async fn select_model(
         )
         .await
         .map_err(|error| match error {
-            crate::RuntimeError::SeatModelRouteUnavailable => CliError(format!(
-                "configured route {route_id} became unavailable; no model change was made"
+            hull_runtime::RuntimeError::SeatModelRouteUnavailable => CliError(format!(
+                "configured route {route_id} was not found or is unavailable; no model change was made"
             )),
             error => CliError(format!("model change failed: {error}")),
         })?;
@@ -333,25 +316,18 @@ async fn select_model(
     }))
 }
 
-fn route_is_registered(registry: &crate::RouteRegistry, route: &hull_providers::RouteId) -> bool {
-    registry
-        .routes
-        .get(route)
-        .is_some_and(|configured| registry.providers.contains_key(&configured.provider))
-}
-
-fn generation_cli_error(error: crate::RuntimeError, task: TaskId, seat: SeatId) -> CliError {
+fn generation_cli_error(error: hull_runtime::RuntimeError, task: TaskId, seat: SeatId) -> CliError {
     match error {
-        crate::RuntimeError::SeatModelRouteUnavailable
-        | crate::RuntimeError::ProviderRouteSettingsChanged => CliError(format!(
+        hull_runtime::RuntimeError::SeatModelRouteUnavailable
+        | hull_runtime::RuntimeError::ProviderRouteSettingsChanged => CliError(format!(
             "task {task} was created with the full request saved. Its route changed or became unavailable before generation admission, so no provider request was sent. Correct the route, then resubmit the message with `seat {seat} send`."
         )),
-        crate::RuntimeError::ProviderRoutePreflight(
-            hull_providers::ProviderError::MissingOAuthProfile,
+        hull_runtime::RuntimeError::ProviderRoutePreflight(
+            hull_runtime::ProviderError::MissingOAuthProfile,
         ) => CliError(format!(
             "task {task} was created with the full request saved, but there is no saved sign-in profile for this OAuth route. No provider request was sent. Sign in with `hull auth login`, then resubmit the message with `seat {seat} send`."
         )),
-        crate::RuntimeError::ToolRoundLimit => CliError(format!(
+        hull_runtime::RuntimeError::ToolRoundLimit => CliError(format!(
             "task {task} was stopped at the configured unattended turn limit after its tools-off landing call. Review the saved run transcript and the decision in `hull inbox`, then provide guidance in a new turn for seat {seat}; do not resubmit the original request."
         )),
         error => CliError(format!(
@@ -406,7 +382,7 @@ pub(super) async fn message_for_send(
             invocation
         }
         Ok(None) => return Err(CliError("slash command could not be parsed".to_owned())),
-        Err(crate::commands::CommandError::NotFound) => {
+        Err(hull_runtime::commands::CommandError::NotFound) => {
             if let Some(name) = trimmed_text
                 .strip_prefix('/')
                 .and_then(|command| command.split_whitespace().next())
@@ -418,7 +394,7 @@ pub(super) async fn message_for_send(
         }
         Err(error) => return Err(CliError(error.to_string())),
     };
-    if invocation.entry.kind == crate::commands::CommandKind::BuiltIn {
+    if invocation.entry.kind == hull_runtime::commands::CommandKind::BuiltIn {
         return Err(CliError(format!(
             "built-in command /{} is not supported by seat send; use /help for available CLI operations",
             invocation.entry.name
@@ -427,7 +403,7 @@ pub(super) async fn message_for_send(
     let expanded = registry
         .expand(&invocation, registry.project_root())
         .map_err(|error| match error {
-            crate::commands::CommandError::MissingArgument(index) => CliError(format!(
+            hull_runtime::commands::CommandError::MissingArgument(index) => CliError(format!(
                 "command /{} is missing required positional argument ${index}; supply values through ${index} after the command",
                 invocation.entry.name
             )),
@@ -448,12 +424,12 @@ pub(super) async fn message_for_send(
 }
 
 fn matching_command_diagnostic<'a>(
-    registry: &'a crate::commands::CommandRegistry,
+    registry: &'a hull_runtime::commands::CommandRegistry,
     name: &str,
     source: Option<&Path>,
-) -> Option<&'a crate::commands::CommandDiagnostic> {
+) -> Option<&'a hull_runtime::commands::CommandDiagnostic> {
     registry.diagnostics().iter().find(|diagnostic| {
-        diagnostic.kind == crate::commands::CommandDiagnosticKind::Definition
+        diagnostic.kind == hull_runtime::commands::CommandDiagnosticKind::Definition
             && diagnostic
                 .source
                 .parent()
@@ -470,7 +446,7 @@ fn matching_command_diagnostic<'a>(
 
 fn command_diagnostic_error(
     name: &str,
-    diagnostic: &crate::commands::CommandDiagnostic,
+    diagnostic: &hull_runtime::commands::CommandDiagnostic,
 ) -> CliError {
     CliError(format!(
         "command /{name} is unavailable: {}: {}",
@@ -514,9 +490,12 @@ mod tests {
     fn route_change_error_identifies_saved_task_and_confirms_no_request_was_sent() {
         let task = TaskId::new();
         let seat = super::super::SeatId::new();
-        let message =
-            generation_cli_error(crate::RuntimeError::SeatModelRouteUnavailable, task, seat)
-                .to_string();
+        let message = generation_cli_error(
+            hull_runtime::RuntimeError::SeatModelRouteUnavailable,
+            task,
+            seat,
+        )
+        .to_string();
 
         assert!(message.contains(&task.to_string()));
         assert!(message.contains("full request saved"));
@@ -529,7 +508,7 @@ mod tests {
     fn generic_store_conflict_does_not_claim_provider_was_not_called() {
         let task = TaskId::new();
         let message = generation_cli_error(
-            crate::RuntimeError::Store(hull_store::StoreError::RevisionConflict),
+            hull_runtime::RuntimeError::Store(hull_runtime::StoreError::RevisionConflict),
             task,
             super::super::SeatId::new(),
         )
@@ -547,8 +526,8 @@ mod tests {
         let task = TaskId::new();
         let seat = super::super::SeatId::new();
         for error in [
-            crate::RuntimeError::Provider(hull_providers::ProviderError::Authentication),
-            crate::RuntimeError::Provider(hull_providers::ProviderError::MissingOAuthProfile),
+            hull_runtime::RuntimeError::Provider(hull_runtime::ProviderError::Authentication),
+            hull_runtime::RuntimeError::Provider(hull_runtime::ProviderError::MissingOAuthProfile),
         ] {
             let message = generation_cli_error(error, task, seat).to_string();
 
@@ -562,8 +541,8 @@ mod tests {
     fn turn_limit_reports_the_saved_stop_instead_of_an_unknown_outcome() {
         let task = TaskId::new();
         let seat = super::super::SeatId::new();
-        let message =
-            generation_cli_error(crate::RuntimeError::ToolRoundLimit, task, seat).to_string();
+        let message = generation_cli_error(hull_runtime::RuntimeError::ToolRoundLimit, task, seat)
+            .to_string();
 
         assert!(message.contains(&task.to_string()));
         assert!(message.contains("configured unattended turn limit"));
@@ -576,7 +555,7 @@ mod tests {
     #[test]
     fn provider_error_detail_is_included_in_cli_error() {
         let message = generation_cli_error(
-            crate::RuntimeError::Provider(hull_providers::ProviderError::MaxTokens {
+            hull_runtime::RuntimeError::Provider(hull_runtime::ProviderError::MaxTokens {
                 max_output_tokens: 19,
             }),
             TaskId::new(),

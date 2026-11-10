@@ -15,7 +15,7 @@ struct OpenFailure {
 }
 
 #[cfg(unix)]
-pub(crate) fn open(root: &Path, relative: &ProjectRelativePath) -> Result<File, RuntimeError> {
+pub fn open(root: &Path, relative: &ProjectRelativePath) -> Result<File, RuntimeError> {
     open_inner(root, relative).map_err(|failure| failure.error)
 }
 
@@ -102,7 +102,7 @@ fn open_inner(root: &Path, relative: &ProjectRelativePath) -> Result<File, OpenF
 }
 
 #[cfg(not(unix))]
-pub(crate) fn open(_root: &Path, _relative: &ProjectRelativePath) -> Result<File, RuntimeError> {
+pub fn open(_root: &Path, _relative: &ProjectRelativePath) -> Result<File, RuntimeError> {
     // Fail closed rather than claim descriptor-relative containment on unsupported platforms.
     Err(RuntimeError::ArtifactWrite)
 }

@@ -37,7 +37,6 @@ Hull does what GOAL asks for. It does it with roughly twice the code it needs. M
 | Crate / area | Today | Alpha target | What mainly changes |
 |---|---:|---:|---|
 | hull-runtime | 69,630 | ~22,000 | Delete the effect ledger, reconciliation, idle machine and seat control. Use one Tool trait and one turn loop. Move the CLI and voice out. |
-| hull-cli (new) | in runtime | ~3,500 | Mechanical move of `cli/`, `bin/`, auth arguments, dotenv and tracing init |
 | hull-store | 35,137 | ~10,000 | Go from 41 tables to about 19 plain tables, with no fat event journal, CommandId or revision CAS |
 | hull-app | 71,739 | ~42,000 | Thin Workspace shell, GPUI actions, a global theme, gpui-component widgets, no cursor or epoch machinery |
 | hull-providers | 9,515 | ~7,000 | Shared OAuth helpers, one model catalog, plain error messages, plus one OpenAI-compatible adapter |
@@ -173,8 +172,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P1-08 Capture and fixture machinery out of production render paths**, high, delete, M
 - Merges: APP-07, TC-17, APP-26.
-- Evidence: there are 74 `offscreen-capture` cfg sites in 13 files. Env reads sit in render paths: `HULL_CAPTURE_PROJECT_HOME_STATE` (`project_home_rendering.rs:805-826`), `HULL_AWAY_CAPTURE`, `HULL_USER_MODEL_CAPTURE_ERROR` (under `debug_assertions`) and `HULL_VOICE_CAPTURE`. `voice_controls/fixture.rs` sniffs argv. There is a `theme.rs:355-375` CAPTURE_MODE static and `main.rs:62-80 HULL_CAPTURE_SKIP_DOTENV`. The dotenv loader falls back to `CARGO_MANIFEST_DIR` in release builds. Capture is load-bearing for UI review (commit `79b64a354`).
-- How: step 1 adds `hull seed --data-dir <scratch> --scenario <name>` (or uses the `capture_seed` example) and switches the capture scripts to it, proving parity. Step 2 deletes `capture_fixtures.rs`, `away_capture.rs`, `bootstrap/fixtures.rs`, `voice_controls/fixture.rs`, CAPTURE_MODE and the branches. All scenario reads move into `offscreen_capture.rs`, which produces one CaptureScenario passed in at construction. Gate dotenv with `cfg(any(debug_assertions, feature="dev-env"))` and drop the manifest-dir fallback. About -900 LOC.
+- Evidence: there are 74 `offscreen-capture` cfg sites in 13 files. Env reads sit in render paths: `HULL_CAPTURE_PROJECT_HOME_STATE` (`project_home_rendering.rs:805-826`), `HULL_AWAY_CAPTURE`, `HULL_USER_MODEL_CAPTURE_ERROR` (under `debug_assertions`) and `HULL_VOICE_CAPTURE`. `voice_controls/fixture.rs` sniffs argv. There is a `theme.rs:355-375` CAPTURE_MODE static. The CLI's dotenv loader (`crates/cli/src/startup_env.rs`) falls back to `CARGO_MANIFEST_DIR` in release builds. Capture is load-bearing for UI review (commit `79b64a354`).
+- How: step 1 adds `hull seed --data-dir <scratch> --scenario <name>` (or uses the `capture_seed` example) and switches the capture scripts to it, proving parity. Step 2 deletes `capture_fixtures.rs`, `away_capture.rs`, `bootstrap/fixtures.rs`, `voice_controls/fixture.rs`, CAPTURE_MODE and the branches. All scenario reads move into `offscreen_capture.rs`, which produces one CaptureScenario passed in at construction. Gate the CLI dotenv loader with `cfg(any(debug_assertions, feature="dev-env"))` and drop the manifest-dir fallback. About -900 LOC.
 - Depends on: none.
 
 **P1-09 Hold the runtime host in a gpui Global**, low, simplify, S
@@ -354,13 +353,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: PRV-02, RT-20, ARCH-23.
 - Evidence: two OAuth stacks, `anthropic_oauth.rs` (664) and `openai_siwc.rs` (902), duplicate the error enum, Keychain store, refresh, sign-in and sign-out, with 1.66K test LOC. Runtime holds about 2.9K LOC of config and auth: `provider_connection.rs` (998, a lock file, CAS replace, a TEMP_SEQUENCE counter, "markerless legacy"), `provider_routes.rs` (549), `route_config.rs`, `auth.rs` (838), `seat_credentials.rs` and `startup_env.rs`. Keychain logic sits in both crates. The CLI and the app can both write routes.
 - How: `adapters/oauth/common.rs` (about 300 LOC) holds PKCE and state, a generic JSON-in-Keychain store, `locked_refresh` and one OAuthError. Keep two thin managers, with SIWC keeping registration, id_token and revocation. Do not build a hook framework. Use one providers config written with tempfile and rename, re-read and merged per key before each write. hull-providers exposes `resolve(route) -> Arc<dyn Provider>`, and the runtime keeps seat-to-route selection. About -1.5K LOC net.
-- Depends on: P2-31.
-
-**P2-31 Move the CLI into its own crate and trim subcommands**, high, split, M
-- Merges: ARCH-08, RT-28.
-- Evidence: runtime declares `[[bin]] hull`. `cli/` is about 4.5K LOC plus 624 for bin. `auth.rs` parses CLI arguments. Runtime depends on tracing-subscriber and dotenvy. `args.rs` (322) and `help.rs` (176) are hand-written. `seat_send.rs:136-150` re-hashes route files.
-- How: create `crates/cli` (hull-cli, bin `hull`) and move `cli/`, `bin/`, auth argument parsing, startup_env and tracing init into it. Grep `scripts/` and the docs for each subcommand, keep every one that is referenced, and fold the rest into `hull -p` flags. Use clap derive. Runtime is about -5.5K LOC and cli about 3K.
-- Depends on: none. Do it early in Phase 2.
+- Depends on: none.
 
 **P2-32 Voice: a plain transcribe function behind a feature, and a trimmed fork**, medium, simplify, M
 - Merges: RT-21, VOI-01, VOI-02, APP-17, UX-17, APP-M06.
@@ -668,7 +661,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] A routine wakes a dormant seat, and the result lands in the inbox or briefing (P2-11).
 - [ ] Per-seat and per-mission cost and cache hit rate are visible for the default models (P2-21).
 - [ ] Fallback works across at least two vendors plus one OpenAI-compatible route (P2-35).
-- [ ] `hull -p` pipe mode works headless (P2-31). Voice dictation works with the `voice` feature on (P2-32).
+- [ ] `hull -p` pipe mode works headless. Voice dictation works with the `voice` feature on (P2-32).
 - [ ] The manual pre-release `smoke.sh` passes against a real model (P4-03).
 
 **Docs and repo hygiene**

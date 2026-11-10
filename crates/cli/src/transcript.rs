@@ -82,7 +82,7 @@ pub(super) async fn transcript(
             "through_high_water_sequence": cursor.high_water_sequence(),
         })
     });
-    let messages = crate::transcript_blocks_without_repeated_hook_configuration_diagnostics(
+    let messages = hull_runtime::transcript_blocks_without_repeated_hook_configuration_diagnostics(
         std::iter::empty::<&hull_core::Message>(),
         scan.blocks,
     );
@@ -131,7 +131,7 @@ fn transcript_start_sequence(
 }
 
 struct TranscriptScan {
-    blocks: Vec<crate::TranscriptMessageBlock>,
+    blocks: Vec<hull_runtime::TranscriptMessageBlock>,
     next_cursor: Option<TranscriptCursor>,
     snapshot_cursor: Option<EventCursor>,
     high_water_sequence: Option<u64>,
@@ -146,10 +146,10 @@ enum TranscriptPageError {
     Unavailable,
 }
 
-fn classify_transcript_page_error(error: &crate::RuntimeError) -> TranscriptPageError {
+fn classify_transcript_page_error(error: &hull_runtime::RuntimeError) -> TranscriptPageError {
     match error {
-        crate::RuntimeError::Store(error)
-            if error.is_kind(&hull_store::StoreError::InvalidTranscriptCursor) =>
+        hull_runtime::RuntimeError::Store(error)
+            if error.is_kind(&hull_runtime::StoreError::InvalidTranscriptCursor) =>
         {
             TranscriptPageError::InvalidCursor
         }
@@ -165,7 +165,7 @@ async fn collect_transcript_pages<F, Fut>(
 ) -> Result<TranscriptScan, CliError>
 where
     F: FnMut(Option<TranscriptCursor>) -> Fut,
-    Fut: Future<Output = Result<crate::TranscriptContentPage, TranscriptPageError>>,
+    Fut: Future<Output = Result<hull_runtime::TranscriptContentPage, TranscriptPageError>>,
 {
     let mut cursor = initial_cursor;
     let mut blocks = Vec::new();
@@ -309,8 +309,8 @@ mod tests {
     use super::*;
     use hull_core::{ContentBlock, Message, MessageId, Role};
 
-    fn transcript_block(sequence: u64) -> crate::TranscriptMessageBlock {
-        crate::TranscriptMessageBlock {
+    fn transcript_block(sequence: u64) -> hull_runtime::TranscriptMessageBlock {
+        hull_runtime::TranscriptMessageBlock {
             sequence,
             message: Message::new(
                 MessageId::new(),
@@ -341,7 +341,7 @@ mod tests {
                         (index > 0).then_some(index)
                     );
                     let sequence = index + 1;
-                    Ok(crate::TranscriptContentPage {
+                    Ok(hull_runtime::TranscriptContentPage {
                         project,
                         run,
                         snapshot_cursor,
@@ -394,7 +394,7 @@ mod tests {
                         cancellation.cancel();
                         return std::future::pending().await;
                     }
-                    Ok(crate::TranscriptContentPage {
+                    Ok(hull_runtime::TranscriptContentPage {
                         project,
                         run,
                         snapshot_cursor,

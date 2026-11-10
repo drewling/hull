@@ -6,12 +6,12 @@ Product intent lives in [GOAL.md](../GOAL.md).
 ## Crates
 
 ```
-hull-core  <-  hull-store, hull-providers, hull-mcp, hull-voice  <-  hull-runtime  <-  hull-app
+hull-core  <-  hull-store, hull-providers, hull-mcp, hull-voice  <-  hull-runtime  <-  hull-app, hull-cli
 ```
 
 The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforced by
-`scripts/check-deps`. The headless `hull` CLI is a binary inside `hull-runtime`
-(`crates/runtime/src/bin/hull.rs`). Each crate README says what it owns and where to start.
+`scripts/check-deps`. The headless `hull` CLI is the `hull-cli` crate
+(`crates/cli/src/main.rs`). Each crate README says what it owns and where to start.
 
 ## One store, one process
 
@@ -50,7 +50,7 @@ a missing measurement is not a pass, and a miss means investigate, not relabel.
 | Local command and selection feedback | p95 100 ms, p99 200 ms |
 | Extra UI RSS over Runtime | median 64 MiB at 1 idle seat, 128 MiB at 20 active; peak 256 MiB at 100-seat render stress |
 
-Startup and idle RSS at 1 and 10 seats: `crates/runtime/examples/footprint.rs` (the command is in
+Startup and idle RSS at 1 and 10 seats: `crates/cli/examples/footprint.rs` (the command is in
 its doc comment).
 
 ## GOAL item to modules
@@ -68,5 +68,5 @@ Numbers are the requirement numbers in GOAL.md.
 | 10 Away, briefing | `core/away.rs`, `store/away.rs`, `store/briefing/` |
 | 11 Restart, idle shutdown | `store/restart_interrupt.rs`, `runtime/lifecycle.rs` |
 | 12 Voice | `voice`, `app/voice_capture/`, `core/voice.rs` |
-| 13 Light footprint | `runtime/examples/footprint.rs`, `mcp` session keys |
+| 13 Light footprint | `cli/examples/footprint.rs`, `mcp` session keys |
 | 14 Harness and tools | `runtime/generation_*.rs`, `runtime/tool_dispatch/`, `runtime/project_*.rs`, `runtime/cli/`, `runtime/todo/` |

@@ -47,7 +47,7 @@ impl AuthProvider {
     ///
     /// # Errors
     /// Returns `UnsupportedProvider` for all other names.
-    fn parse(value: &str) -> Result<Self, AuthError> {
+    pub fn parse(value: &str) -> Result<Self, AuthError> {
         match value {
             "openai" => Ok(Self::OpenAi),
             "anthropic" => Ok(Self::Anthropic),
@@ -110,85 +110,8 @@ pub struct OAuthProfileCredentialObservation {
     pub state: OAuthCredentialObservationState,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AuthCommand {
-    Login {
-        provider: AuthProvider,
-        route: Option<String>,
-        import_claude_code: bool,
-    },
-    Status {
-        check: bool,
-    },
-    Logout {
-        provider: AuthProvider,
-        route: Option<String>,
-    },
-}
-
-/// Parses only the `hull auth` command family. Provider selection is exact and never infers
-/// credentials from a shell environment variable.
-///
-/// # Errors
-/// Returns an error when the command does not match the supported auth grammar.
-pub fn parse_args(args: &[String]) -> Result<AuthCommand, AuthError> {
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        ["auth", "status"] => Ok(AuthCommand::Status { check: false }),
-        ["auth", "status", "--check"] => Ok(AuthCommand::Status { check: true }),
-        ["auth", "login"] => Err(AuthError::MissingProvider { command: "login" }),
-        ["auth", "login", provider] => Ok(AuthCommand::Login {
-            provider: AuthProvider::parse(provider)?,
-            route: None,
-            import_claude_code: false,
-        }),
-        ["auth", "login", provider, "--route", route] => Ok(AuthCommand::Login {
-            provider: AuthProvider::parse(provider)?,
-            route: Some((*route).to_owned()),
-            import_claude_code: false,
-        }),
-        ["auth", "login", "anthropic", "--import-claude-code"] => Ok(AuthCommand::Login {
-            provider: AuthProvider::Anthropic,
-            route: None,
-            import_claude_code: true,
-        }),
-        [
-            "auth",
-            "login",
-            "anthropic",
-            "--import-claude-code",
-            "--route",
-            route,
-        ] => Ok(AuthCommand::Login {
-            provider: AuthProvider::Anthropic,
-            route: Some((*route).to_owned()),
-            import_claude_code: true,
-        }),
-        ["auth", "logout"] => Err(AuthError::MissingProvider { command: "logout" }),
-        ["auth", "logout", provider] => Ok(AuthCommand::Logout {
-            provider: AuthProvider::parse(provider)?,
-            route: None,
-        }),
-        ["auth", "logout", provider, "--route", route] => Ok(AuthCommand::Logout {
-            provider: AuthProvider::parse(provider)?,
-            route: Some((*route).to_owned()),
-        }),
-        _ => Err(AuthError::Usage),
-    }
-}
-
 #[derive(Debug, Error)]
 pub enum AuthError {
-    #[error(
-        "Usage: hull auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status [--check]"
-    )]
-    Usage,
-    #[error("missing provider for `hull auth {command}`; choose `openai` or `anthropic`")]
-    MissingProvider { command: &'static str },
     #[error("unsupported provider '{0}'; choose 'openai' or 'anthropic'")]
     UnsupportedProvider(String),
     #[error("provider authentication failed; check Keychain access and try again")]

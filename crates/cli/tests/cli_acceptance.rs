@@ -15,6 +15,7 @@ use std::{
 };
 
 use futures_util::stream;
+use hull_cli::{self as cli, parse_args};
 use hull_core::{
     CommandId, ContentBlock, EventCursor, Message, ProjectId, ProviderCallId, Role, SeatId,
 };
@@ -22,10 +23,7 @@ use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
     ProviderStream, Route, RouteId,
 };
-use hull_runtime::{
-    ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration,
-    cli::{self, parse_args},
-};
+use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration};
 use hull_store::Store;
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;

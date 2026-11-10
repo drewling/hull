@@ -8,15 +8,15 @@ use std::{
     },
 };
 
-use crate::{
-    HostProviderRouteSettings, HostProviderRoutes, ProviderRegistration, Runtime, RuntimeCommand,
-    ShutdownMode, Store,
-};
 use hull_core::{
     CommandId, ContentHash, MissedRunPolicy, ProjectId, ProjectRelativePath, Recurrence, Scope,
     SeatId, SourceRevision, Timestamp, WakeId,
 };
-use hull_providers::{
+use hull_runtime::{
+    HostProviderRouteSettings, HostProviderRoutes, ProviderRegistration, Runtime, RuntimeCommand,
+    ShutdownMode, Store,
+};
+use hull_runtime::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
     ProviderStream, Route, RouteId,
 };
@@ -144,7 +144,7 @@ async fn create_due_routine(
         .expect("author routine input");
     let routine = RoutineId::new();
     runtime
-        .create_routine(crate::CreateRoutineInput {
+        .create_routine(hull_runtime::CreateRoutineInput {
             command_id: CommandId::new(),
             scheduled_at,
             definition: RoutineDefinition {
@@ -315,7 +315,7 @@ async fn foreground_route_load_failure_is_reported_before_lifecycle_startup() {
     )
     .expect("construct test Runtime");
 
-    let error = crate::cli::run_foreground(
+    let error = crate::run_foreground(
         &runtime,
         hull_core::ProjectId::new(),
         directory.path(),
