@@ -412,7 +412,7 @@ impl AppShell {
         &mut self,
         event: &gpui::KeyUpEvent,
         window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
         if consume_palette_enter_key_up(
             event.keystroke.key.eq_ignore_ascii_case("enter"),
@@ -420,7 +420,6 @@ impl AppShell {
         ) {
             window.prevent_default();
             cx.stop_propagation();
-            return;
         }
     }
 
