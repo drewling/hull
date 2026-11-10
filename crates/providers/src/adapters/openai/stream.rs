@@ -155,6 +155,13 @@ impl OpenAiStreamState {
                                     .and_then(Value::as_u64),
                             });
                     }
+                    // OpenAI counts cached tokens inside `input_tokens`; report uncached input.
+                    let cached = self
+                        .usage
+                        .cache_read
+                        .unwrap_or_default()
+                        .saturating_add(self.usage.cache_write.unwrap_or_default());
+                    self.usage.input = self.usage.input.saturating_sub(cached);
                     self.completed = true;
                     self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
                     if event_type == Some("response.incomplete") {

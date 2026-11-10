@@ -1,5 +1,4 @@
 use super::*;
-use hull_core::{SeatUsage, UsageStatus};
 
 #[test]
 fn snoozed_decisions_are_removed_from_the_shared_needs_you_projection() {
@@ -34,89 +33,46 @@ fn snoozed_decisions_are_removed_from_the_shared_needs_you_projection() {
 }
 
 #[test]
-fn mission_usage_summary_distinguishes_unknown_from_reported_zero() {
-    let unknown = mission_usage(
-        UsageStatus::ProviderReported,
-        UsageCoverage::Unknown,
-        UsageCoverage::Unknown,
-        Vec::new(),
-        None,
-    );
-    let unknown_summary = mission_usage_summary(&unknown);
+fn mission_usage_line_reads_unknown_price_as_tokens_only_never_zero() {
+    let mission = hull_core::UsageSubject::Mission(hull_core::MissionId::new());
     assert_eq!(
-        unknown_summary,
-        MissionUsageSummary {
-            cost_line: "Cost unknown".to_owned(),
-            token_line: "Tokens unknown".to_owned(),
-        }
+        mission_usage_line(&hull_core::UsageTotals::empty(mission)),
+        "No usage yet"
     );
+    let mut unpriced = hull_core::UsageTotals::empty(mission);
+    unpriced.input_tokens = 40;
+    unpriced.cache_read_tokens = 60;
+    unpriced.responses = 1;
     assert_eq!(
-        unknown_summary.compact_line(),
-        "Cost unknown · Tokens unknown"
-    );
-
-    let zero = mission_usage(
-        UsageStatus::ProviderReported,
-        UsageCoverage::Complete,
-        UsageCoverage::Complete,
-        vec![cost(0, "USD")],
-        Some(hull_core::TokenUsage::default()),
-    );
-    assert_eq!(
-        mission_usage_summary(&zero),
-        MissionUsageSummary {
-            cost_line: "Cost $0.00 USD".to_owned(),
-            token_line: "Tokens 0".to_owned(),
-        }
-    );
-
-    let tokens_only_partial = mission_usage(
-        UsageStatus::ProviderReported,
-        UsageCoverage::Partial,
-        UsageCoverage::Complete,
-        Vec::new(),
-        Some(hull_core::TokenUsage::default()),
-    );
-    assert_eq!(
-        mission_usage_summary(&tokens_only_partial),
-        MissionUsageSummary {
-            cost_line: "Cost unknown".to_owned(),
-            token_line: "Tokens 0".to_owned(),
-        }
+        mission_usage_line(&unpriced),
+        "Tokens only · 60% cached · 100 tokens"
     );
 }
 
 #[test]
-fn project_cost_sums_by_currency_and_preserves_partial_coverage() {
+fn project_cost_sums_seats_and_stays_partial_when_a_response_had_no_price() {
     let snapshot = snapshot(
         ProjectId::new(),
         hull_core::EventCursor::ZERO,
-        vec![
-            usage(UsageCoverage::Partial, vec![cost(1_200_000, "USD")]),
-            usage(
-                UsageCoverage::Complete,
-                vec![cost(300_000, "USD"), cost(900_000, "EUR")],
-            ),
-        ],
+        vec![usage(1_200_000, 2, 2), usage(300_000, 1, 0)],
     );
-    let summary = ProjectCostSummary::from_snapshot(&snapshot);
-    assert_eq!(summary.coverage, ProjectCostCoverage::Partial);
+    let summary = ProjectCostSummary::from_snapshot(&snapshot).expect("snapshot is available");
     assert_eq!(
-        summary.amounts,
-        vec![cost(900_000, "EUR"), cost(1_500_000, "USD")]
+        (
+            summary.cost_microusd,
+            summary.responses,
+            summary.priced_responses
+        ),
+        (1_500_000, 3, 2)
     );
-}
-
-#[test]
-fn unknown_usage_never_becomes_a_zero_cost() {
-    let snapshot = snapshot(
-        ProjectId::new(),
-        hull_core::EventCursor::ZERO,
-        vec![usage(UsageCoverage::Unknown, Vec::new())],
+    assert_eq!(
+        crate::format::cost_label(
+            summary.cost_microusd,
+            summary.responses,
+            summary.priced_responses
+        ),
+        Some("At least $1.50".to_owned())
     );
-    let summary = ProjectCostSummary::from_snapshot(&snapshot);
-    assert_eq!(summary.coverage, ProjectCostCoverage::Unknown);
-    assert_eq!(summary.amounts, Vec::<CostAmount>::new());
 }
 
 #[test]
@@ -202,7 +158,7 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
 fn snapshot(
     project: ProjectId,
     cursor: hull_core::EventCursor,
-    usages: Vec<ViewAvailability<SeatUsage>>,
+    usages: Vec<hull_core::UsageTotals>,
 ) -> SeatViewSnapshot {
     use hull_core::{ExecutionState, LastActivity, SeatAttention, ViewAvailability};
     SeatViewSnapshot {
@@ -230,42 +186,12 @@ fn snapshot(
     }
 }
 
-fn usage(coverage: UsageCoverage, costs: Vec<CostAmount>) -> ViewAvailability<SeatUsage> {
-    ViewAvailability::Available(SeatUsage {
-        status: UsageStatus::ProviderReported,
-        token_coverage: UsageCoverage::Unknown,
-        tokens: None,
-        total_tokens: None,
-        cost_coverage: coverage,
-        costs,
-        catalog_revisions: Vec::new(),
-    })
-}
-
-fn cost(micros: u64, currency: &str) -> CostAmount {
-    CostAmount {
-        micros,
-        currency: hull_core::CurrencyCode::new(currency).unwrap(),
-    }
-}
-
-fn mission_usage(
-    status: UsageStatus,
-    cost_coverage: UsageCoverage,
-    token_coverage: UsageCoverage,
-    costs: Vec<CostAmount>,
-    tokens: Option<hull_core::TokenUsage>,
-) -> SeatUsage {
-    SeatUsage {
-        status,
-        token_coverage,
-        total_tokens: tokens
-            .as_ref()
-            .and_then(|tokens| tokens.input.checked_add(tokens.output)),
-        tokens,
-        cost_coverage,
-        costs,
-        catalog_revisions: Vec::new(),
+fn usage(cost_microusd: u64, responses: u64, priced_responses: u64) -> hull_core::UsageTotals {
+    hull_core::UsageTotals {
+        cost_microusd,
+        responses,
+        priced_responses,
+        ..hull_core::UsageTotals::empty(hull_core::UsageSubject::Seat(SeatId::new()))
     }
 }
 

@@ -1,6 +1,5 @@
 use crate::{
-    CostAmount, EventCursor, Message, PodId, ProjectId, RunId, SeatId, TaskId, Timestamp,
-    TokenUsage, UsageStatus,
+    EventCursor, Message, PodId, ProjectId, RunId, SeatId, TaskId, Timestamp, UsageTotals,
 };
 use serde::{Deserialize, Serialize};
 
@@ -45,39 +44,6 @@ pub struct SeatTaskSummary {
     pub title: String,
 }
 
-/// Completeness of one usage dimension across all included attempts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UsageCoverage {
-    Complete,
-    Partial,
-    Unknown,
-}
-
-/// Seat-level usage aggregate. `tokens` and `costs` are known subtotals, not assumed-complete
-/// totals. Their coverage fields describe whether any included attempt lacks that dimension.
-/// `total_tokens` is the provider-aware total for the token subtotal when cache-token semantics
-/// are known: Anthropic cache read/write buckets are added to its uncached input, while `OpenAI`
-/// cache buckets remain included in its reported input.
-/// Cache read/write totals are present only when every included token report provides that field;
-/// `Some(0)` is a reported zero and `None` means not reported or incomplete. The optional
-/// cache-write bucket detail is aggregated only when every token record has compatible
-/// provider-specific detail. Costs remain separated by currency. Catalog revisions are the sorted
-/// distinct set of revisions represented by included usage records. `status` is the least certain
-/// status among included records; an empty history uses `Unknown` coverage and status.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SeatUsage {
-    pub status: UsageStatus,
-    pub token_coverage: UsageCoverage,
-    pub tokens: Option<TokenUsage>,
-    /// Provider-aware input-plus-output total, or `None` when the total is ambiguous.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub total_tokens: Option<u64>,
-    pub cost_coverage: UsageCoverage,
-    pub costs: Vec<CostAmount>,
-    pub catalog_revisions: Vec<String>,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionState {
@@ -97,7 +63,7 @@ pub struct SeatView {
     pub current_run: ViewAvailability<Option<RunId>>,
     pub route_label: ViewAvailability<Option<String>>,
     pub last_activity: LastActivity,
-    pub usage: ViewAvailability<SeatUsage>,
+    pub usage: UsageTotals,
 }
 
 /// Complete project seat projection and the durable event cursor from one coherent snapshot.

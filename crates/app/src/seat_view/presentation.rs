@@ -5,7 +5,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
-use hull_core::{SeatUsage, UsageCoverage, ViewAvailability};
+use hull_core::ViewAvailability;
 
 use crate::{
     composer_pill::{
@@ -82,7 +82,7 @@ impl SeatView {
         let metadata = [
             self.role.as_deref().map(header_role),
             model_label(&self.seat).map(str::to_owned),
-            cost_label(&self.seat.usage),
+            crate::format::usage_label(&self.seat.usage),
         ]
         .into_iter()
         .flatten()
@@ -375,33 +375,6 @@ fn model_label(seat: &RuntimeSeatView) -> Option<&str> {
         ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => Some(label),
         _ => None,
     }
-}
-
-fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
-    let ViewAvailability::Available(usage) = availability else {
-        return None;
-    };
-    if usage.costs.is_empty() || usage.cost_coverage == UsageCoverage::Unknown {
-        return None;
-    }
-    let amounts = usage
-        .costs
-        .iter()
-        .map(|amount| {
-            format!(
-                "{} {}.{:06}",
-                amount.currency.as_str(),
-                amount.micros / 1_000_000,
-                amount.micros % 1_000_000
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" · ");
-    Some(match usage.cost_coverage {
-        UsageCoverage::Complete => format!("Cost {amounts}"),
-        UsageCoverage::Partial => format!("At least {amounts}"),
-        UsageCoverage::Unknown => return None,
-    })
 }
 
 #[cfg(test)]
