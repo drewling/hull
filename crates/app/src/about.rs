@@ -1,20 +1,16 @@
+use crate::theme::ActiveHullTheme as _;
 use std::sync::Arc;
 
-use crate::theme::{META_SIZE, TITLE_SIZE, Theme};
-use gpui::{
-    Context, FontWeight, Image, ImageFormat, Render, Window, WindowAppearance, div, img,
-    prelude::*, px,
-};
+use crate::theme::{META_SIZE, TITLE_SIZE};
+use gpui::{Context, FontWeight, Image, ImageFormat, Render, Window, div, img, prelude::*, px};
 
 pub(crate) struct AboutWindow {
-    theme: Theme,
     icon: Arc<Image>,
 }
 
 impl AboutWindow {
-    pub(crate) fn new(appearance: WindowAppearance) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            theme: Theme::for_appearance(appearance, false),
             icon: Arc::new(Image::from_bytes(
                 ImageFormat::Png,
                 include_bytes!("../../../assets/icon/about.png").to_vec(),
@@ -24,10 +20,10 @@ impl AboutWindow {
 }
 
 impl Render for AboutWindow {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .bg(self.theme.bg)
+            .bg(cx.hull_theme().bg)
             .flex()
             .flex_col()
             .items_center()
@@ -38,20 +34,20 @@ impl Render for AboutWindow {
                 div()
                     .text_size(px(TITLE_SIZE + 7.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(self.theme.text)
+                    .text_color(cx.hull_theme().text)
                     .child("Hull"),
             )
             .child(
                 div()
                     .text_size(px(META_SIZE))
-                    .text_color(self.theme.text_muted)
+                    .text_color(cx.hull_theme().text_muted)
                     .child("Coordinate AI agent teams in one native workspace."),
             )
             .child(
                 div()
                     .mt_2()
                     .text_size(px(META_SIZE))
-                    .text_color(self.theme.text_faint)
+                    .text_color(cx.hull_theme().text_faint)
                     .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
             )
     }

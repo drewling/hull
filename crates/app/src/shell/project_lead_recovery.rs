@@ -1,12 +1,14 @@
 use super::*;
 use crate::project_home::{ProjectHomeSection, ProjectLeadRestoreState};
+use crate::theme::ActiveHullTheme as _;
 use hull_runtime::ProjectLeadState;
 
 pub(super) fn project_lead_recovery(
     model: &ProjectHomeModel,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
 ) -> Option<AnyElement> {
+    let theme = cx.hull_theme();
     match &model.lead_designation {
         ProjectHomeSection::Ready(designation)
             if designation.state == ProjectLeadState::Revoked => {}
@@ -24,7 +26,7 @@ pub(super) fn project_lead_recovery(
                 "Default lead status unavailable",
                 "Hull couldn’t confirm whether this project’s default lead is active.",
                 Some(retry),
-                theme,
+                cx,
             ));
         }
         ProjectHomeSection::Ready(_) | ProjectHomeSection::Loading => return None,
@@ -65,7 +67,7 @@ pub(super) fn project_lead_recovery(
         "Default lead unavailable",
         body,
         Some(restore),
-        theme,
+        cx,
     ))
 }
 
@@ -73,8 +75,9 @@ fn recovery_card(
     title: &'static str,
     body: impl IntoElement,
     action: Option<AnyElement>,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> AnyElement {
+    let theme = cx.hull_theme();
     let mut content = div()
         .flex()
         .flex_col()

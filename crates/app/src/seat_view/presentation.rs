@@ -1,3 +1,4 @@
+use crate::theme::ActiveHullTheme as _;
 use std::rc::Rc;
 
 use gpui::{ClipboardItem, Context, Focusable, Render, Window, div, prelude::*, px};
@@ -131,7 +132,7 @@ impl SeatView {
             .collect();
     }
 
-    fn render_seat_overflow(&self, window: &Window) -> impl IntoElement {
+    fn render_seat_overflow(&self, window: &Window, cx: &gpui::App) -> impl IntoElement {
         let seat_id = self.target.seat.to_string();
         let overflow = Button::new("seat-overflow")
             .accessibility_id("seat-overflow")
@@ -148,12 +149,7 @@ impl SeatView {
                     }
                 }))
             });
-        crate::theme::focus_ring(
-            div().child(overflow),
-            &self.overflow_focus,
-            window,
-            &self.theme,
-        )
+        crate::theme::focus_ring(div().child(overflow), &self.overflow_focus, window, cx)
     }
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -177,11 +173,11 @@ impl SeatView {
             .child(crate::components::status_chip(
                 seat_status,
                 format!("seat-view-status-{}", self.target.seat),
-                &self.theme,
+                cx,
             ))
             .into_any_element();
         let stop_action = self.stop_action(cx);
-        let overflow = self.render_seat_overflow(window);
+        let overflow = self.render_seat_overflow(window, cx);
 
         div()
             .w_full()
@@ -191,7 +187,7 @@ impl SeatView {
             .flex_col()
             .gap(px(spacing::XS))
             .border_b_1()
-            .border_color(self.theme.border)
+            .border_color(cx.hull_theme().border)
             .child(
                 div()
                     .w_full()
@@ -206,7 +202,7 @@ impl SeatView {
                             .text_ellipsis()
                             .text_size(px(TITLE_SIZE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(self.theme.text)
+                            .text_color(cx.hull_theme().text)
                             .child(title),
                     )
                     .child(status)
@@ -219,7 +215,7 @@ impl SeatView {
                     .overflow_hidden()
                     .text_ellipsis()
                     .text_size(px(META_SIZE))
-                    .text_color(self.theme.text_muted)
+                    .text_color(cx.hull_theme().text_muted)
                     .child(metadata),
             )
     }
@@ -346,7 +342,6 @@ impl SeatView {
             }),
             progress: None,
             sending: self.composer_sending,
-            theme: self.theme,
             schedule_focus: self.schedule_focus.clone(),
             routine_focus: self.schedule_focus.clone(),
             focus_handles: self.composer_focus_handles.clone(),
@@ -381,7 +376,7 @@ impl Render for SeatView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(self.theme.bg)
+            .bg(cx.hull_theme().bg)
             .child(self.render_header(window, cx))
             .child(self.todo_view.clone())
             .child(self.transcript.clone())

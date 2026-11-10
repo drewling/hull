@@ -5,7 +5,7 @@ use super::*;
     clippy::too_many_lines,
     reason = "One HTTP error scenario checks status mapping, source classification, and redaction together."
 )]
-async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
+async fn status_errors_are_mapped_and_surface_the_scrubbed_provider_message() {
     for (status_line, status_code, wire_error_type, retry_after, expected) in [
         (
             "401 Unauthorized",
@@ -109,8 +109,7 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
         }
         assert_eq!(error.failure_kind(), expected.failure_kind());
         let rendered = format!("{error:?} {error}");
-        assert!(rendered.contains(wire_error_type));
-        assert!(rendered.contains("messages.0.content.0.type: extra inputs are not permitted"));
+        assert!(rendered.contains("messages.0.content.0.type: Extra inputs are not permitted;"));
         assert!(!rendered.contains("test-key"));
         assert!(!rendered.contains("sk-ant-secret"));
         assert!(!rendered.contains("api_key"));
@@ -125,7 +124,7 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
 }
 
 #[tokio::test]
-async fn openai_http_auth_rejection_preserves_status_without_exposing_response_body() {
+async fn openai_http_auth_rejection_preserves_status_and_the_provider_message() {
     let body = serde_json::json!({
         "error": { "message": "private provider response" }
     })
@@ -157,7 +156,6 @@ async fn openai_http_auth_rejection_preserves_status_without_exposing_response_b
         &error,
         ProviderError::HttpResponse {
             status: 401,
-            error_type: "authentication_error",
             source,
             ..
         } if matches!(source.as_ref(), &ProviderError::Authentication)
@@ -165,7 +163,7 @@ async fn openai_http_auth_rejection_preserves_status_without_exposing_response_b
     assert_eq!(error.failure_kind(), crate::FailureKind::Authentication);
     let rendered = format!("{error:?} {error}");
     assert!(!rendered.contains("test-key"));
-    assert!(!rendered.contains("private provider response"));
+    assert!(rendered.contains("private provider response"));
 }
 
 #[tokio::test]

@@ -8,7 +8,6 @@ impl DecisionsView {
         links: &[hull_core::ReviewLink],
         project: ProjectId,
         decision: DecisionId,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         div()
@@ -45,11 +44,11 @@ impl DecisionsView {
                     | hull_core::ReviewLink::Artifact { .. } => IconName::Folder,
                 });
                 let row_content =
-                    Self::render_review_link_row_content(kind, label, target, action_icon, theme);
+                    Self::render_review_link_row_content(kind, label, target, action_icon, cx);
 
                 let row = if can_activate {
                     let click_link = link.clone();
-                    let row = HullRow::new(("review-link", index), theme)
+                    let row = HullRow::new(("review-link", index))
                         .focusable()
                         .accessibility_label(accessibility_label)
                         .tooltip(tooltip)
@@ -85,7 +84,7 @@ impl DecisionsView {
                     .flex_col()
                     .gap(px(spacing::XS))
                     .child(row);
-                if let Some(status) = Self::render_review_link_status(is_pending, notice, theme) {
+                if let Some(status) = Self::render_review_link_status(is_pending, notice, cx) {
                     item = item.child(status);
                 }
 
@@ -99,7 +98,6 @@ impl DecisionsView {
                         pending.decision,
                         &pending.link,
                         index,
-                        theme,
                         cx,
                     ));
                 }
@@ -112,8 +110,9 @@ impl DecisionsView {
         label: String,
         target: String,
         action_icon: Option<IconName>,
-        theme: &Theme,
+        cx: &gpui::App,
     ) -> gpui::Div {
+        let theme = cx.hull_theme();
         let kind = div()
             .w(px(INBOX_REVIEW_LINK_KIND_WIDTH))
             .flex_shrink_0()
@@ -163,8 +162,9 @@ impl DecisionsView {
     fn render_review_link_status(
         is_pending: bool,
         notice: Option<ReviewLinkNoticeKind>,
-        theme: &Theme,
+        cx: &gpui::App,
     ) -> Option<gpui::Div> {
+        let theme = cx.hull_theme();
         let message = if is_pending {
             "Checking this link…"
         } else {
@@ -185,9 +185,9 @@ impl DecisionsView {
         decision: DecisionId,
         link: &hull_core::ReviewLink,
         index: usize,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let theme = cx.hull_theme();
         let hull_core::ReviewLink::Url { target, .. } = link else {
             return div();
         };
@@ -528,7 +528,7 @@ mod review_link_display_tests {
         use hull_runtime::{Runtime, RuntimeCommand, Store};
 
         test_cx.executor().allow_parking();
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
 
         let root = tempfile::tempdir().expect("test data directory");
         let project = ProjectId::new();

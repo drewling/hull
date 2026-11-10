@@ -40,7 +40,7 @@ use self::presentation::{
 use crate::{
     runtime_data::{ProjectLoadError, RuntimeProjectData, StartedRun},
     seat_view::SeatViewTarget,
-    theme::{CHAT_COLUMN_MAX_WIDTH, Theme},
+    theme::CHAT_COLUMN_MAX_WIDTH,
 };
 
 const LIST_OVERDRAW: f32 = 180.0;
@@ -54,7 +54,6 @@ pub(crate) struct TranscriptView {
     data: RuntimeProjectData,
     target: SeatViewTarget,
     seat_name: String,
-    theme: Theme,
     run: Option<RunId>,
     history_lookup_allowed: bool,
     run_descriptors: Vec<SeatTranscriptRun>,
@@ -445,7 +444,7 @@ impl TranscriptView {
         data: RuntimeProjectData,
         target: SeatViewTarget,
         seat: RuntimeSeatView,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let selection_matches = selection_matches(data.project(), target, &seat);
@@ -455,10 +454,6 @@ impl TranscriptView {
             data,
             target,
             seat_name: seat.display_name.clone(),
-            theme: Theme::for_appearance(
-                crate::theme::effective_appearance(window.appearance()),
-                crate::shell::current_increase_contrast(),
-            ),
             run,
             history_lookup_allowed,
             run_descriptors: Vec::new(),
@@ -564,11 +559,6 @@ impl TranscriptView {
         self.tool_activity_task = None;
         self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
         self.load_history(cx);
-        cx.notify();
-    }
-
-    pub(crate) fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
-        self.theme = *theme;
         cx.notify();
     }
 

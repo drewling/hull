@@ -21,7 +21,7 @@ fn test_controller() -> (
 
 #[gpui::test]
 fn draft_typed_during_startup_load_survives_runtime_restart(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().expect("isolated chat data directory");
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -132,7 +132,7 @@ impl Render for ConversationHost {
 
 #[gpui::test]
 fn send_while_reply_runs_keeps_draft_and_shows_notice(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let (_root, _executor, controller) = test_controller();
     let command = CommandId::new();
     let (host, window) = test_cx.add_window_view(|window, cx| {
@@ -174,7 +174,7 @@ fn send_while_reply_runs_keeps_draft_and_shows_notice(test_cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn missing_send_row_does_not_unlock_without_durable_recovery(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let (_root, _executor, controller) = test_controller();
     let command = CommandId::new();
     let (host, window) = test_cx.add_window_view(|window, cx| {
@@ -231,7 +231,7 @@ fn missing_send_row_does_not_unlock_without_durable_recovery(test_cx: &mut gpui:
 
 #[gpui::test]
 fn rejected_send_keeps_original_visible_when_draft_was_edited(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let (_root, _executor, controller) = test_controller();
 
     let current_draft = "newer draft".to_owned();

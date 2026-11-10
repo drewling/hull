@@ -4,11 +4,11 @@ use super::{
     shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
 use crate::{
-    Provider, ProviderError, ProviderErrorClass, ProviderFuture, ProviderId, ProviderRequest,
-    ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route, SafeProviderHttpErrorMessage,
+    CredentialRef, FailureKind, Provider, ProviderError, ProviderFuture, ProviderId,
+    ProviderRequest, ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route,
 };
 use hull_core::{ContentBlock, Role, ToolOutcome};
-use reqwest::Client;
+use reqwest::{Client, Response};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -39,7 +39,6 @@ enum AnthropicCredentials {
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
-pub(super) const MAX_DIAGNOSTIC_EVENT_TYPES: usize = 12;
 const DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS: u32 = 16_384;
 const OAUTH_BETA_HEADERS: &str = "oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,effort-2025-11-24";
 /// Request shape learned from jcode (crates/jcode-provider-anthropic/src/lib.rs).
@@ -111,7 +110,7 @@ impl AnthropicAdapter {
             // creation infallible, then report the redacted failure from provider operations.
             client: builder
                 .build()
-                .map_err(|error| ProviderError::with_source(ProviderErrorClass::Transient, error)),
+                .map_err(|error| ProviderError::with_source(FailureKind::Transient, error)),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
@@ -150,6 +149,56 @@ impl AnthropicAdapter {
         )
     }
 
+    /// The one authenticated POST to the Messages API: credential, headers, subscription billing
+    /// block and HTTP error mapping. Returns the response and whether it used the subscription.
+    async fn authorized_post(
+        &self,
+        path: &str,
+        credential_ref: &CredentialRef,
+        mut body: Value,
+        cancellation: &CancellationToken,
+    ) -> Result<(Response, bool), ProviderError> {
+        let client = self.client.as_ref().map_err(ProviderError::clone)?;
+        let (secret, oauth) = match &self.credentials {
+            AnthropicCredentials::ApiKey(source) => (
+                source
+                    .resolve(credential_ref)
+                    .map_err(AuthError::into_provider_error)?,
+                false,
+            ),
+            AnthropicCredentials::Subscription(sessions) => (
+                sessions
+                    .valid_access_token(credential_ref)
+                    .await
+                    .map_err(|source| {
+                        if source.is_keychain_denied() {
+                            ProviderError::KeychainAccessDenied
+                        } else {
+                            ProviderError::with_source(FailureKind::Authentication, source)
+                        }
+                    })?,
+                true,
+            ),
+        };
+        if oauth {
+            prepend_subscription_billing_header(&mut body);
+        }
+        let request = client
+            .post(Self::endpoint_url(&self.base_url, path, oauth))
+            .header("anthropic-version", "2023-06-01")
+            .header("content-type", "application/json");
+        let request = if oauth {
+            request
+                .header("authorization", format!("Bearer {}", secret.expose()))
+                .header("anthropic-beta", OAUTH_BETA_HEADERS)
+        } else {
+            request.header("x-api-key", secret.expose())
+        };
+        let response = super::shared::send_cancellable(request.json(&body), cancellation).await?;
+        let response = super::shared::checked_response(response, cancellation).await?;
+        Ok((response, oauth))
+    }
+
     fn endpoint_url(base_url: &str, path: &str, oauth: bool) -> String {
         let base_url = base_url.trim_end_matches('/');
         let url = if base_url.ends_with("/v1") {
@@ -183,19 +232,15 @@ impl Provider for AnthropicAdapter {
         max_results: usize,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
-        let client = self.client.clone();
-        let provider_id = self.provider_id.clone();
-        let base_url = self.base_url.clone();
-        let credentials = self.credentials.clone();
         let route = route.clone();
         let query = query.to_owned();
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
-            if route.provider != provider_id
-                || route.endpoint().trim_end_matches('/') != base_url
-                || base_url != API_BASE_URL.trim_end_matches('/')
+            if route.provider != self.provider_id
+                || route.endpoint().trim_end_matches('/') != self.base_url
+                || self.base_url != API_BASE_URL.trim_end_matches('/')
                 || !crate::model_info_for("anthropic", &route.model)
                     .is_some_and(|info| info.native_search)
                 || !(1..=20).contains(&max_results)
@@ -204,34 +249,11 @@ impl Provider for AnthropicAdapter {
             {
                 return Err(ProviderError::UnsupportedCapability);
             }
-            let client = client?;
             let credential_ref = route
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let (secret, oauth) = match credentials {
-                AnthropicCredentials::ApiKey(source) => (
-                    source
-                        .resolve(credential_ref)
-                        .map_err(AuthError::into_provider_error)?,
-                    false,
-                ),
-                AnthropicCredentials::Subscription(sessions) => (
-                    sessions
-                        .valid_access_token(credential_ref)
-                        .await
-                        .map_err(|source| {
-                            let class = if source.is_keychain_denied() {
-                                ProviderErrorClass::KeychainAccessDenied
-                            } else {
-                                ProviderErrorClass::Authentication
-                            };
-                            ProviderError::with_source(class, source)
-                        })?,
-                    true,
-                ),
-            };
-            let mut body = json!({
+            let body = json!({
                 "model": route.model,
                 "max_tokens": 256,
                 "messages": [{"role": "user", "content": format!("Search the web once for sources matching this query. For each source, return its short cited text as a snippet, without a general answer: {query}")}],
@@ -243,31 +265,8 @@ impl Provider for AnthropicAdapter {
                 }],
                 "tool_choice": {"type": "tool", "name": "web_search"}
             });
-            if oauth {
-                prepend_subscription_billing_header(&mut body);
-            }
-            let request = client
-                .post(Self::endpoint_url(&base_url, "messages", oauth))
-                .header("anthropic-version", "2023-06-01")
-                .header("content-type", "application/json");
-            let request = if oauth {
-                request
-                    .header("authorization", format!("Bearer {}", secret.expose()))
-                    .header("anthropic-beta", OAUTH_BETA_HEADERS)
-            } else {
-                request.header("x-api-key", secret.expose())
-            };
-            let response =
-                super::shared::send_cancellable(request.json(&body), &cancellation).await?;
-            let response =
-                super::shared::checked_response(response, &cancellation, |status, source, body| {
-                    ProviderError::HttpResponse {
-                        status,
-                        error_type: anthropic_error_type(body),
-                        message: anthropic_error_message(body),
-                        source: Box::new(source),
-                    }
-                })
+            let (response, _) = self
+                .authorized_post("messages", credential_ref, body, &cancellation)
                 .await?;
             let value = super::shared::response_json_bounded(response, &cancellation).await?;
             Ok(parse_anthropic_native_results(&value, max_results))
@@ -300,82 +299,28 @@ impl Provider for AnthropicAdapter {
         request: ProviderRequest,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        let client = self.client.clone();
-        let provider_id = self.provider_id.clone();
-        let base_url = self.base_url.clone();
-        let credentials = self.credentials.clone();
-
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
             let route = request.route();
-            if route.provider != provider_id || route.endpoint().trim_end_matches('/') != base_url {
+            if route.provider != self.provider_id
+                || route.endpoint().trim_end_matches('/') != self.base_url
+            {
                 return Err(ProviderError::UnsupportedCapability);
             }
-            let client = client?;
             let credential_ref = route
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let (secret, oauth) = match credentials {
-                AnthropicCredentials::ApiKey(source) => (
-                    source
-                        .resolve(credential_ref)
-                        .map_err(AuthError::into_provider_error)?,
-                    false,
-                ),
-                AnthropicCredentials::Subscription(sessions) => (
-                    sessions
-                        .valid_access_token(credential_ref)
-                        .await
-                        .map_err(|source| {
-                            let class = if source.is_keychain_denied() {
-                                ProviderErrorClass::KeychainAccessDenied
-                            } else {
-                                ProviderErrorClass::Authentication
-                            };
-                            ProviderError::with_source(class, source)
-                        })?,
-                    true,
-                ),
-            };
             let mut body = request_body(&request)?;
             {
                 let body = body.as_object_mut().ok_or(ProviderError::InvalidRequest)?;
                 body.remove("max_tokens");
                 body.remove("stream");
             }
-            if oauth {
-                prepend_subscription_billing_header(&mut body);
-            }
-
-            let request = client
-                .post(Self::endpoint_url(
-                    &base_url,
-                    "messages/count_tokens",
-                    oauth,
-                ))
-                .header("anthropic-version", "2023-06-01")
-                .header("content-type", "application/json");
-            let request = if oauth {
-                request
-                    .header("authorization", format!("Bearer {}", secret.expose()))
-                    .header("anthropic-beta", OAUTH_BETA_HEADERS)
-            } else {
-                request.header("x-api-key", secret.expose())
-            };
-            let response =
-                super::shared::send_cancellable(request.json(&body), &cancellation).await?;
-            let response =
-                super::shared::checked_response(response, &cancellation, |status, source, body| {
-                    ProviderError::HttpResponse {
-                        status,
-                        error_type: anthropic_error_type(body),
-                        message: anthropic_error_message(body),
-                        source: Box::new(source),
-                    }
-                })
+            let (response, _) = self
+                .authorized_post("messages/count_tokens", credential_ref, body, &cancellation)
                 .await?;
             let value = super::shared::response_json_bounded(response, &cancellation).await?;
             let tokens = value
@@ -391,79 +336,25 @@ impl Provider for AnthropicAdapter {
         request: ProviderRequest,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let client = self.client.clone();
-        let provider_id = self.provider_id.clone();
-        let configured_base_url = self.base_url.clone();
-        let credentials = self.credentials.clone();
-
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
             let route = request.route();
-            if route.provider != provider_id
-                || route.endpoint().trim_end_matches('/') != configured_base_url
+            if route.provider != self.provider_id
+                || route.endpoint().trim_end_matches('/') != self.base_url
             {
                 return Err(ProviderError::InvalidRequest);
             }
-            let client = client?;
             let tool_names = wire_tool_names(request.tools())?;
-            let credential_ref = request
-                .route()
+            let credential_ref = route
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let (secret, oauth) = match credentials {
-                AnthropicCredentials::ApiKey(source) => (
-                    source
-                        .resolve(credential_ref)
-                        .map_err(AuthError::into_provider_error)?,
-                    false,
-                ),
-                AnthropicCredentials::Subscription(sessions) => (
-                    sessions
-                        .valid_access_token(credential_ref)
-                        .await
-                        .map_err(|source| {
-                            let class = if source.is_keychain_denied() {
-                                ProviderErrorClass::KeychainAccessDenied
-                            } else {
-                                ProviderErrorClass::Authentication
-                            };
-                            ProviderError::with_source(class, source)
-                        })?,
-                    true,
-                ),
-            };
-            let url = Self::endpoint_url(route.endpoint(), "messages", oauth);
             let max_output_tokens = effective_max_output_tokens(&request);
-            let mut body = request_body(&request)?;
-            if oauth {
-                prepend_subscription_billing_header(&mut body);
-            }
-            let response = {
-                let mut send = client
-                    .post(url)
-                    .header("anthropic-version", "2023-06-01")
-                    .header("content-type", "application/json");
-                send = if oauth {
-                    send.header("authorization", format!("Bearer {}", secret.expose()))
-                        .header("anthropic-beta", OAUTH_BETA_HEADERS)
-                } else {
-                    send.header("x-api-key", secret.expose())
-                };
-                let request = send.json(&body);
-                super::shared::send_cancellable(request, &cancellation).await?
-            };
-            let response =
-                super::shared::checked_response(response, &cancellation, |status, source, body| {
-                    ProviderError::HttpResponse {
-                        status,
-                        error_type: anthropic_error_type(body),
-                        message: anthropic_error_message(body),
-                        source: Box::new(source),
-                    }
-                })
+            let body = request_body(&request)?;
+            let (response, oauth) = self
+                .authorized_post("messages", credential_ref, body, &cancellation)
                 .await?;
             let http_status = response.status().as_u16();
             let rate_limits = if oauth {
@@ -658,49 +549,6 @@ fn effective_max_output_tokens(request: &ProviderRequest) -> u32 {
                 .min(DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS)
         })
     })
-}
-
-fn anthropic_error_type(body: &[u8]) -> &'static str {
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
-        return "unknown";
-    };
-    let Some(error_type) = value
-        .pointer("/error/type")
-        .and_then(serde_json::Value::as_str)
-    else {
-        return "unknown";
-    };
-    safe_anthropic_error_type(error_type)
-}
-
-fn anthropic_error_message(body: &[u8]) -> SafeProviderHttpErrorMessage {
-    let message = serde_json::from_slice::<Value>(body)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("error")
-                .and_then(|error| error.get("message"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
-    SafeProviderHttpErrorMessage::from_untrusted(message.as_deref())
-}
-
-pub(super) fn safe_anthropic_error_type(error_type: &str) -> &'static str {
-    match error_type {
-        "invalid_request_error" => "invalid_request_error",
-        "authentication_error" => "authentication_error",
-        "billing_error" => "billing_error",
-        "permission_error" => "permission_error",
-        "not_found_error" => "not_found_error",
-        "conflict_error" => "conflict_error",
-        "request_too_large" => "request_too_large",
-        "rate_limit_error" => "rate_limit_error",
-        "api_error" => "api_error",
-        "timeout_error" => "timeout_error",
-        "overloaded_error" => "overloaded_error",
-        _ => "unknown",
-    }
 }
 
 #[cfg(test)]

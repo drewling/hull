@@ -1,5 +1,6 @@
 //! Explicit run retry, separate from answering a decision or retrying an uncertain answer.
 use super::*;
+use crate::theme::ActiveHullTheme as _;
 use hull_core::AttemptId;
 use hull_runtime::{InterruptedRunDecisionLink, RetryStoppedDecision};
 
@@ -129,11 +130,8 @@ impl DecisionsView {
         cx.notify();
     }
 
-    pub(super) fn render_loop_stop_retry(
-        &self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    pub(super) fn render_loop_stop_retry(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
         let mut content = div().flex().flex_col().gap(px(spacing::SM));
         let Some(decision) = self.state.selected else {
             return content;

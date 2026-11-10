@@ -152,21 +152,6 @@ fn lead_mission_creation_persists_after_store_reopen() {
         .unwrap();
     let run = authority.run;
     let seat = lead;
-    drop(store);
-    let store = Store::open(&store_path).unwrap();
-    let snapshot = store.project_mission_snapshot(project).unwrap();
-    assert_eq!(snapshot.missions.len(), 1);
-    assert_eq!(snapshot.missions[0].id, mission_input.mission);
-    assert_eq!(snapshot.missions[0].name, mission_input.name);
-    let event = store
-        .events_after(project, hull_core::EventCursor::ZERO, 20)
-        .unwrap()
-        .events
-        .into_iter()
-        .find(|event| event.aggregate == AggregateId::Mission(mission_input.mission))
-        .expect("lead mission creation must be recorded");
-    assert_eq!(event.actor, Actor::Seat(lead));
-
     store
         .revoke_project_lead(CommandId::new(), project, lead)
         .unwrap();
@@ -185,6 +170,21 @@ fn lead_mission_creation_persists_after_store_reopen() {
         ),
         Err(StoreError::ProjectLeadUnavailable)
     ));
+    drop(store);
+    let store = Store::open(&store_path).unwrap();
+    let snapshot = store.project_mission_snapshot(project).unwrap();
+    assert_eq!(snapshot.missions.len(), 1);
+    assert_eq!(snapshot.missions[0].id, mission_input.mission);
+    assert_eq!(snapshot.missions[0].name, mission_input.name);
+    let event = store
+        .events_after(project, hull_core::EventCursor::ZERO, 20)
+        .unwrap()
+        .events
+        .into_iter()
+        .find(|event| event.aggregate == AggregateId::Mission(mission_input.mission))
+        .expect("lead mission creation must be recorded");
+    assert_eq!(event.actor, Actor::Seat(lead));
+
     assert_eq!(
         store
             .project_mission_snapshot(project)
@@ -250,6 +250,13 @@ fn lead_slice_creation_checks_run_owner_and_seat_attribution() {
 
     let run = authority.run;
     let seat = lead;
+    store
+        .revoke_project_lead(CommandId::new(), project, lead)
+        .unwrap();
+    assert!(matches!(
+        store.create_slice_for_lead(lead_slice_input(project, mission, "Late slice"), run, seat),
+        Err(StoreError::ProjectLeadUnavailable)
+    ));
     drop(store);
     let store = Store::open(&store_path).unwrap();
     let snapshot = store.project_mission_snapshot(project).unwrap();
@@ -264,13 +271,6 @@ fn lead_slice_creation_checks_run_owner_and_seat_attribution() {
             .iter()
             .any(|slice| { slice.id == input.slice && slice.name == input.name })
     );
-    store
-        .revoke_project_lead(CommandId::new(), project, lead)
-        .unwrap();
-    assert!(matches!(
-        store.create_slice_for_lead(lead_slice_input(project, mission, "Late slice"), run, seat),
-        Err(StoreError::ProjectLeadUnavailable)
-    ));
 }
 
 #[test]

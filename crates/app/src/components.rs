@@ -1,3 +1,4 @@
+use crate::theme::ActiveHullTheme as _;
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 use gpui_component::h_flex;
 
@@ -26,8 +27,9 @@ pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
 pub(crate) fn settings_section_heading(
     label: impl IntoElement,
     trailing: Option<gpui::AnyElement>,
-    theme: &crate::theme::Theme,
+    cx: &gpui::App,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     h_flex()
         .w_full()
         .min_w_0()
@@ -50,8 +52,9 @@ pub(crate) fn settings_section(
     subtitle: impl IntoElement,
     trailing: Option<gpui::AnyElement>,
     children: impl IntoElement,
-    theme: &crate::theme::Theme,
+    cx: &gpui::App,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     div()
         .w_full()
         .pt(px(crate::theme::spacing::SM))
@@ -60,7 +63,7 @@ pub(crate) fn settings_section(
         .flex()
         .flex_col()
         .gap(px(crate::theme::spacing::SM))
-        .child(settings_section_heading(title, trailing, theme))
+        .child(settings_section_heading(title, trailing, cx))
         .child(
             div()
                 .text_size(px(crate::theme::META_SIZE))
@@ -73,8 +76,9 @@ pub(crate) fn settings_section(
 pub(crate) fn section_heading(
     label: impl IntoElement,
     trailing: Option<gpui::AnyElement>,
-    theme: &crate::theme::Theme,
+    cx: &gpui::App,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     let label = div()
         .flex_1()
         .min_w_0()
