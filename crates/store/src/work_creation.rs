@@ -51,7 +51,7 @@ fn persist_create_work(
             serde_json::to_string(&input.source_revision)?
         ],
     )?;
-    let first = append_event(
+    append_event(
         transaction,
         &input.scope,
         AggregateId::Task(input.task),
@@ -92,10 +92,7 @@ fn persist_create_work(
         },
     )?;
     let receipt = CommitReceipt {
-        first_cursor: Some(first),
         last_cursor: Some(last),
-        task: Some(input.task),
-        queue_item: Some(input.first_obligation),
     };
     Ok(receipt)
 }
@@ -173,10 +170,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
-                task: None,
-                queue_item: None,
             };
             transaction.commit()?;
             Ok(receipt)
@@ -258,10 +252,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
-                task: None,
-                queue_item: None,
             };
             transaction.commit()?;
             Ok(receipt)
@@ -324,7 +315,7 @@ impl Store {
             )?;
             let scope = Scope::new(project, None, None)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let start = append_event(
+            append_event(
                 &transaction,
                 &scope,
                 AggregateId::Task(task),
@@ -351,10 +342,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(start),
                 last_cursor: Some(last),
-                task: Some(task),
-                queue_item: Some(queue_item),
             };
             transaction.commit()?;
             Ok(receipt)
@@ -410,7 +398,7 @@ impl Store {
                     serde_json::to_string(&input)?
                 ],
             )?;
-            let created = append_event(
+            append_event(
                 &transaction,
                 &scope,
                 AggregateId::Task(task),
@@ -452,10 +440,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(created),
                 last_cursor: Some(pinned),
-                task: Some(task),
-                queue_item,
             };
             transaction.commit()?;
             Ok(receipt)

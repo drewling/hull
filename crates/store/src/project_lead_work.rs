@@ -83,13 +83,10 @@ impl Store {
             validate_seat_membership(&transaction, work.scope.project(), work.owner)?;
 
             insert_lead_work_rows(&transaction, work, artifact, input.wake)?;
-            let (first, input_cursor) =
+            let input_cursor =
                 append_lead_work_events(&transaction, work, artifact, hull_core::Actor::User)?;
             let receipt = CommitReceipt {
-                first_cursor: Some(first),
                 last_cursor: Some(input_cursor),
-                task: Some(work.task),
-                queue_item: Some(work.first_obligation),
             };
             transaction.commit()?;
             Ok(receipt)
@@ -126,17 +123,14 @@ impl Store {
             validate_scope_parents(&transaction, &work.scope)?;
             validate_seat_membership(&transaction, work.scope.project(), work.owner)?;
             insert_lead_work_rows(&transaction, work, artifact, input.wake)?;
-            let (first, input_cursor) = append_lead_work_events(
+            let input_cursor = append_lead_work_events(
                 &transaction,
                 work,
                 artifact,
                 hull_core::Actor::Seat(input.owner),
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(first),
                 last_cursor: Some(input_cursor),
-                task: Some(work.task),
-                queue_item: Some(work.first_obligation),
             };
             transaction.commit()?;
             Ok(receipt)
@@ -221,8 +215,8 @@ fn append_lead_work_events(
     work: &CreateWorkInput,
     artifact: &ArtifactRef,
     actor: hull_core::Actor,
-) -> Result<(hull_core::EventCursor, hull_core::EventCursor), StoreError> {
-    let first = append_event(
+) -> Result<hull_core::EventCursor, StoreError> {
+    append_event(
         transaction,
         &work.scope,
         AggregateId::Task(work.task),
@@ -275,7 +269,7 @@ fn append_lead_work_events(
             artifact: artifact.clone(),
         },
     )?;
-    Ok((first, input_cursor))
+    Ok(input_cursor)
 }
 
 fn validate_project_lead_run(

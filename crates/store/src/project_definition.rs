@@ -118,7 +118,7 @@ impl Store {
             if root_in_use || any_graph_id_exists(&transaction, &input)? {
                 return Err(StoreError::ProjectDefinitionConflict);
             }
-            let (first_cursor, last_cursor) = insert_definition(
+            let last_cursor = insert_definition(
                 &transaction,
                 &input,
                 &normalized_name,
@@ -126,10 +126,7 @@ impl Store {
                 created_at,
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(first_cursor),
                 last_cursor: Some(last_cursor),
-                task: None,
-                queue_item: None,
             };
             transaction.commit()?;
             Ok(ProjectDefinitionImportOutcome::Created(receipt))
@@ -489,14 +486,14 @@ fn insert_definition(
     name: &str,
     root: &str,
     now: Timestamp,
-) -> Result<(EventCursor, EventCursor), StoreError> {
+) -> Result<EventCursor, StoreError> {
     let sort_order: i64 = transaction.query_row(
         "SELECT COALESCE(MAX(sort_order)+1,0) FROM projects WHERE archived_at IS NULL",
         [],
         |row| row.get(0),
     )?;
     let scope = super::project_lead::project_scope(input.project)?;
-    let first = insert_project(transaction, input, name, root, sort_order, now, &scope)?;
+    insert_project(transaction, input, name, root, sort_order, now, &scope)?;
     transaction.execute("INSERT INTO portable_project_definitions(project_id,source_hash,manifest_hash,manifest_version) VALUES(?1,?2,?3,1)", params![input.project.to_string(), input.source_hash.as_str(), input.manifest_hash.as_str()])?;
     for seat in &input.seats {
         insert_definition_seat(transaction, input, seat, now, &scope)?;
@@ -508,7 +505,7 @@ fn insert_definition(
         insert_definition_mission(transaction, input, mission, &scope)?;
     }
     let last = designate_project_lead(transaction, input, &scope)?;
-    Ok((first, last))
+    Ok(last)
 }
 
 fn insert_project(
