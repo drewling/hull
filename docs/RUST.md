@@ -128,8 +128,8 @@ fails if it breaks (paths under `crates/`):
 3. A tool call from an interrupted run is never re-dispatched automatically; on restart an
    unmatched `tool_use` gets a synthetic "interrupted, outcome unknown" result. Provider fallback
    never retries an attempt that already dispatched a tool.
-   Tests: `unsettled_effect_survives_reopen_and_blocks_retry` (store/tests/restart_recovery.rs),
-   `public_runtime_does_not_fallback_after_committing_a_tool_effect` (runtime/tests/route_fallback/stopping.rs).
+   Test: `unsettled_effect_survives_reopen_and_blocks_retry` (store/tests/restart_recovery.rs).
+   The fallback test returns with the fallback wiring (agent loop unit); fallback is unreachable until then.
 4. Secrets never enter transcripts, logs, Debug output or web_fetch headers.
    Tests: `route_debug_redacts_configured_secrets` (providers/src/lib.rs),
    `fetch_returns_readable_content_without_exposing_query_secrets` (runtime/src/web_fetch/tests.rs).

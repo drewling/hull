@@ -23,12 +23,10 @@ mod tests;
 pub use anthropic::AnthropicAdapter;
 pub use anthropic_oauth::{
     AnthropicOAuthError, AnthropicOAuthSessionManager, AnthropicOAuthSignInAttempt,
-    KeychainAnthropicOAuthStore,
 };
 pub use credentials::{AuthError, CredentialSource, EnvCredentialSource, Secret};
 
 pub use openai::OpenAiAdapter;
 pub use openai_siwc::{
-    KeychainOpenAiSiwcStore, OpenAiSiwcError, OpenAiSiwcSessionManager, OpenAiSiwcSignInAttempt,
-    RevocationOutcome,
+    OpenAiSiwcError, OpenAiSiwcSessionManager, OpenAiSiwcSignInAttempt, RevocationOutcome,
 };

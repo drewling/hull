@@ -115,35 +115,6 @@ impl Runtime {
         clippy::too_many_arguments,
         reason = "The helper preserves the canonical Store receipt tuple plus a non-authoritative project lookup hint."
     )]
-    pub(super) async fn attach_work_evidence(
-        &self,
-        command_id: CommandId,
-        project_hint: ProjectId,
-        task: TaskId,
-        item: QueueItemId,
-        expected_work_revision: u64,
-        owner: SeatId,
-        artifact: ArtifactRef,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        self.verify_work_artifacts(project_hint, task, vec![artifact.clone()])
-            .await?;
-        self.store_call(move |store| {
-            store.attach_work_evidence(
-                command_id,
-                task,
-                item,
-                expected_work_revision,
-                owner,
-                artifact,
-            )
-        })
-        .await
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "The helper preserves the canonical Store receipt tuple plus a non-authoritative project lookup hint."
-    )]
     pub(super) async fn complete_work_with_evidence(
         &self,
         command_id: CommandId,

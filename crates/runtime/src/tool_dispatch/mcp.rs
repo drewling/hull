@@ -100,24 +100,10 @@ impl Runtime {
                     })
                     .await;
                 if admission.is_err() {
-                    runtime.inner.tool_activity.publish_call_event(
-                        run,
-                        attempt,
-                        call_id,
-                        Some(effect),
-                        super::super::tool_activity::ToolCallActivityStage::AdmissionUncertain,
-                    );
                     return Err(McpError::Broker(
                         "Runtime dispatch admission is uncertain".into(),
                     ));
                 }
-                runtime.inner.tool_activity.publish_call_event(
-                    run,
-                    attempt,
-                    call_id,
-                    Some(effect),
-                    super::super::tool_activity::ToolCallActivityStage::DispatchAdmitted,
-                );
                 Ok(())
             })
         };

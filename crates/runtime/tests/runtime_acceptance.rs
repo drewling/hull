@@ -8,13 +8,7 @@ mod decision_continuation;
 mod file_tool_acceptance;
 #[path = "project_roster_acceptance.rs"]
 mod project_roster_acceptance;
-#[path = "route_fallback.rs"]
-mod route_fallback;
 #[path = "seat_view_facade.rs"]
 mod seat_view_facade;
 #[path = "user_model_facade.rs"]
 mod user_model_facade;
-#[path = "wake_dispatch.rs"]
-mod wake_dispatch;
-#[path = "work_routing.rs"]
-mod work_routing;
