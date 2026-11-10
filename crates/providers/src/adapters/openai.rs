@@ -333,7 +333,11 @@ impl Provider for OpenAiAdapter {
             let value: Value = serde_json::from_slice(&bytes).map_err(|source| {
                 ProviderError::with_source(ProviderErrorClass::Protocol, source)
             })?;
-            parse_input_token_count(&value)
+            let count = value
+                .get("input_tokens")
+                .and_then(Value::as_u64)
+                .ok_or(ProviderError::Protocol)?;
+            response_u32(count)
         })
     }
 
@@ -545,14 +549,6 @@ mod native_search_tests {
         assert_eq!(results[0].url, "https://example.com/1");
         assert_eq!(results[0].snippet, "AI-generated summary: One summary");
     }
-}
-
-fn parse_input_token_count(value: &Value) -> Result<u32, ProviderError> {
-    let count = value
-        .get("input_tokens")
-        .and_then(Value::as_u64)
-        .ok_or(ProviderError::Protocol)?;
-    response_u32(count)
 }
 
 fn response_u32(value: u64) -> Result<u32, ProviderError> {
