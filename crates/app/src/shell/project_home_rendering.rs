@@ -329,6 +329,17 @@ fn project_home_metadata(
         .w_full()
         .gap(px(spacing::XXS))
         .child(properties)
+        .children(
+            model
+                .into_iter()
+                .flat_map(|model| &model.mcp_failures)
+                .map(|failure| {
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(format!("MCP server {}: {}", failure.server, failure.reason))
+                }),
+        )
         .when_some(notice, |header, notice| {
             header.child(
                 div()

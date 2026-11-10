@@ -119,6 +119,18 @@ impl Runtime {
         Ok(())
     }
 
+    /// Returns the configured MCP servers that were skipped when this project opened.
+    pub fn project_mcp_failures(
+        &self,
+        project: ProjectId,
+    ) -> Result<Vec<crate::McpServerFailure>, RuntimeError> {
+        self.inner
+            .mcp_failures
+            .read()
+            .map(|failures| failures.get(&project).cloned().unwrap_or_default())
+            .map_err(|_| RuntimeError::StoreWorkerFailed)
+    }
+
     pub(super) async fn project_context_registration_gate(
         &self,
         project: ProjectId,
@@ -209,22 +221,27 @@ impl Runtime {
         tools: &mut HashMap<String, ToolRegistration>,
     ) -> Result<Vec<std::sync::Arc<crate::McpSession>>, OpenHostRuntimeError> {
         let project_root = root.to_path_buf();
-        let servers = self
+        let (servers, mut failures) = self
             .blocking_call(move || Ok(load_project_mcp_servers(project, &project_root)))
             .await
             .map_err(OpenHostRuntimeError::Runtime)?
             .map_err(OpenHostRuntimeError::McpConfig)?;
-        let connected = crate::tools::connect_mcp_servers(servers)
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, "MCP setup failed");
-                OpenHostRuntimeError::Runtime(RuntimeError::McpSetup)
-            })?;
-        let sessions: Vec<_> = connected
-            .iter()
-            .map(|entry| entry.session.clone())
-            .collect();
+        let (connected, connection_failures) = crate::tools::connect_mcp_servers(servers).await;
+        failures.extend(connection_failures.into_iter().map(|(_, failure)| failure));
+        let mut sessions = Vec::new();
         for entry in connected {
+            let collision = entry.catalog.tools.iter().any(|schema| {
+                self.inner.tools.contains_key(&(None, schema.name.clone()))
+                    || tools.contains_key(&schema.name)
+            });
+            if collision {
+                failures.push(crate::McpServerFailure {
+                    server: entry.session.key().server().to_owned(),
+                    reason: "tool name conflicts with another tool".into(),
+                });
+                crate::tools::close_logged(std::slice::from_ref(&entry.session)).await;
+                continue;
+            }
             for schema in entry.catalog.tools {
                 let registration = ToolRegistration::mcp(
                     project,
@@ -232,17 +249,15 @@ impl Runtime {
                     entry.catalog.revision.clone(),
                     schema,
                 );
-                let name = registration.schema().name.clone();
-                if self.inner.tools.contains_key(&(None, name.clone())) || tools.contains_key(&name)
-                {
-                    crate::tools::close_logged(&sessions).await;
-                    return Err(OpenHostRuntimeError::Runtime(
-                        RuntimeError::InvalidToolRegistration,
-                    ));
-                }
-                tools.insert(name, registration);
+                tools.insert(registration.schema().name.clone(), registration);
             }
+            sessions.push(entry.session);
         }
+        self.inner
+            .mcp_failures
+            .write()
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .insert(project, failures);
         Ok(sessions)
     }
 }

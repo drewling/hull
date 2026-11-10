@@ -213,6 +213,7 @@ fn home_outcome(
         folder_issue: None,
         folder_health_confirmed: false,
         recovery_issue: None,
+        mcp_failures: None,
         observed_at: hull_core::Timestamp::now(),
     }
 }

@@ -54,12 +54,11 @@ impl McpServerRegistration {
     }
 }
 
-/// One server that failed to connect or list its tools.
-#[derive(Debug, thiserror::Error)]
-#[error("MCP server {server:?} failed: {cause}")]
-pub(crate) struct McpSetupError {
-    server: String,
-    cause: McpError,
+/// A configured server that could not be used. Reasons never include credentials.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct McpServerFailure {
+    pub server: String,
+    pub reason: String,
 }
 
 /// A connected server and the tools it listed.
@@ -68,15 +67,18 @@ pub(crate) struct ConnectedMcpServer {
     pub(crate) catalog: McpToolCatalog,
 }
 
-/// Connect every registration and list its tools. On the first failure the servers already
-/// connected are closed and the failing server is named.
 pub(crate) async fn connect_mcp_servers(
     registrations: Vec<McpServerRegistration>,
-) -> Result<Vec<ConnectedMcpServer>, McpSetupError> {
+) -> (
+    Vec<ConnectedMcpServer>,
+    Vec<(hull_core::ProjectId, McpServerFailure)>,
+) {
     let mut seen = HashSet::new();
-    let mut connected: Vec<ConnectedMcpServer> = Vec::with_capacity(registrations.len());
+    let mut connected = Vec::new();
+    let mut failures = Vec::new();
     for registration in registrations {
         let server = registration.key.server().to_owned();
+        let project = registration.key.project();
         let result = if seen.insert(registration.key.clone()) {
             connect_one(registration).await
         } else {
@@ -84,17 +86,16 @@ pub(crate) async fn connect_mcp_servers(
         };
         match result {
             Ok(entry) => connected.push(entry),
-            Err(cause) => {
-                let sessions: Vec<_> = connected
-                    .iter()
-                    .map(|entry| entry.session.clone())
-                    .collect();
-                close_logged(&sessions).await;
-                return Err(McpSetupError { server, cause });
-            }
+            Err(cause) => failures.push((
+                project,
+                McpServerFailure {
+                    server,
+                    reason: cause.to_string(),
+                },
+            )),
         }
     }
-    Ok(connected)
+    (connected, failures)
 }
 
 async fn connect_one(registration: McpServerRegistration) -> Result<ConnectedMcpServer, McpError> {
