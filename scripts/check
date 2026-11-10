@@ -21,7 +21,7 @@ fail=0
 hard() { echo "FAIL $*"; fail=1; }
 
 # ---- hard rules ---------------------------------------------------------------
-[ "$(wc -l < AGENTS.md)" -le 120 ] || hard "AGENTS.md is over 120 lines"
+[ "$(wc -l < AGENTS.md)" -le 89 ] || hard "AGENTS.md is over 89 lines"
 if grep -nE 'design-designer|design-researcher|product-partner|ui-impl|core-impl|\.worktrees/' AGENTS.md; then
   hard "AGENTS.md names rig seats or roles; they live in the rig spec"
 fi
