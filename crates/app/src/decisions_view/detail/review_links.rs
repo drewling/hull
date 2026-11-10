@@ -467,21 +467,6 @@ impl DecisionsView {
         });
     }
 
-    #[cfg(test)]
-    pub(crate) fn complete_review_link_activation_for_test(
-        &mut self,
-        request_id: u64,
-        decision: DecisionId,
-        link: hull_core::ReviewLink,
-        result: Result<
-            Option<hull_runtime::ReviewLinkActivation>,
-            crate::shell::runtime_data::ProjectLoadError,
-        >,
-        cx: &mut Context<Self>,
-    ) {
-        self.complete_review_link_activation(request_id, decision, link, result, cx);
-    }
-
     fn review_link_display(link: &hull_core::ReviewLink) -> (&'static str, String) {
         let (kind, target) = match link {
             hull_core::ReviewLink::Url { target, .. } => {
