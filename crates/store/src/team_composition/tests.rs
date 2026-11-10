@@ -229,10 +229,15 @@ fn pod_membership_commands_persist_project_local_assignments() {
     clippy::too_many_lines,
     reason = "One Store lifecycle test protects rename atomicity, domain no-op behavior, project scope, and the emitted event contract."
 )]
-fn pod_rename_is_project_scoped_and_domain_noop_safe() {
+fn lead_pod_rename_is_project_scoped_and_domain_noop_safe() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
     let (project, seat) = create_project_with_seat(&store, "Team project", "Lead", "lead");
+    store
+        .ensure_project_lead(CommandId::new(), project, seat)
+        .unwrap();
+    let authority = lead::lead_run_authority(&store, project, seat);
+    let rename_pod = |input| store.rename_pod_for_lead(input, authority.run, seat);
     let (other_project, other_seat) =
         create_project_with_seat(&store, "Other project", "Other", "worker");
     let pod = create_test_pod(&store, project, seat, "Core");
@@ -247,15 +252,17 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
         name: "Platform".to_owned(),
         actor: Actor::Seat(seat),
     };
-    store.rename_pod(rename.clone()).unwrap();
-    store
-        .rename_pod(RenamePodInput {
-            command_id: CommandId::new(),
-            ..rename.clone()
-        })
-        .unwrap();
+    let receipt = rename_pod(rename.clone()).unwrap();
+    assert!(receipt.first_cursor.is_some());
+    assert_eq!(receipt.last_cursor, receipt.first_cursor);
+    let no_op = rename_pod(RenamePodInput {
+        command_id: CommandId::new(),
+        ..rename.clone()
+    })
+    .unwrap();
+    assert!(no_op.first_cursor.is_none());
     assert!(matches!(
-        store.rename_pod(RenamePodInput {
+        rename_pod(RenamePodInput {
             command_id: CommandId::new(),
             name: "Review".to_owned(),
             ..rename.clone()
@@ -263,7 +270,7 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
         Err(StoreError::PodNameAlreadyExists)
     ));
     assert!(matches!(
-        store.rename_pod(RenamePodInput {
+        rename_pod(RenamePodInput {
             command_id: CommandId::new(),
             name: "  \n".to_owned(),
             ..rename.clone()
@@ -271,7 +278,7 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
         Err(StoreError::InvalidPodName)
     ));
     assert!(matches!(
-        store.rename_pod(RenamePodInput {
+        rename_pod(RenamePodInput {
             command_id: CommandId::new(),
             project,
             pod: foreign_pod,
@@ -281,20 +288,21 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
         Err(StoreError::PodNotFound)
     ));
     assert!(matches!(
-        store.rename_pod(RenamePodInput {
+        rename_pod(RenamePodInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(other_seat),
             ..rename.clone()
         }),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::ProjectLeadUnavailable)
     ));
 
-    store
-        .rename_pod(RenamePodInput {
-            command_id: CommandId::new(),
-            ..rename
-        })
-        .unwrap();
+    let no_op = rename_pod(RenamePodInput {
+        command_id: CommandId::new(),
+        ..rename
+    })
+    .unwrap();
+    assert_eq!(no_op.first_cursor, None);
+    assert_eq!(no_op.last_cursor, None);
     let roster = store.project_roster(project, 10).unwrap();
     assert_eq!(
         roster
@@ -333,6 +341,7 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
         Some(project)
     );
 
+    drop(rename_pod);
     drop(store);
     let reopened = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
     assert_eq!(
@@ -349,10 +358,15 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
 }
 
 #[test]
-fn seat_rename_is_project_scoped_and_domain_noop_safe() {
+fn lead_seat_rename_is_project_scoped_and_domain_noop_safe() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
     let (project, lead) = create_project_with_seat(&store, "Team project", "Lead", "lead");
+    store
+        .ensure_project_lead(CommandId::new(), project, lead)
+        .unwrap();
+    let authority = lead::lead_run_authority(&store, project, lead);
+    let rename_seat = |input| store.rename_seat_for_lead(input, authority.run, lead);
     let (other_project, other_seat) =
         create_project_with_seat(&store, "Other project", "Other", "worker");
     let command_id = CommandId::new();
@@ -364,15 +378,16 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
         actor: Actor::Seat(lead),
     };
 
-    store.rename_seat(rename.clone()).unwrap();
-    store
-        .rename_seat(RenameSeatInput {
-            command_id: CommandId::new(),
-            ..rename.clone()
-        })
-        .unwrap();
+    let receipt = rename_seat(rename.clone()).unwrap();
+    assert!(receipt.first_cursor.is_some());
+    let no_op = rename_seat(RenameSeatInput {
+        command_id: CommandId::new(),
+        ..rename.clone()
+    })
+    .unwrap();
+    assert!(no_op.first_cursor.is_none());
     assert!(matches!(
-        store.rename_seat(RenameSeatInput {
+        rename_seat(RenameSeatInput {
             command_id: CommandId::new(),
             name: " \n".to_owned(),
             ..rename.clone()
@@ -380,7 +395,7 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
         Err(StoreError::InvalidSeatName)
     ));
     assert!(matches!(
-        store.rename_seat(RenameSeatInput {
+        rename_seat(RenameSeatInput {
             command_id: CommandId::new(),
             seat: other_seat,
             ..rename.clone()
@@ -388,12 +403,12 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
         Err(StoreError::SeatNotFound)
     ));
     assert!(matches!(
-        store.rename_seat(RenameSeatInput {
+        rename_seat(RenameSeatInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(other_seat),
             ..rename.clone()
         }),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::ProjectLeadUnavailable)
     ));
 
     let record = store
@@ -420,6 +435,7 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
     assert_eq!(renamed.correlation, command_id);
     assert_eq!(renamed.actor, Actor::Seat(lead));
 
+    drop(rename_seat);
     drop(store);
     let reopened = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
     let reopened_roster = reopened.project_roster(project, 10).unwrap();
