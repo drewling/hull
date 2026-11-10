@@ -1,3 +1,4 @@
+mod diagnostics;
 mod interrupted;
 
 use hull_core::{
@@ -386,7 +387,7 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
 }
 
 #[tokio::test]
-async fn runtime_shutdown_closes_project_host_mcp_server() {
+async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_shutdown() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     let data_dir = root.path().join("data");
@@ -395,6 +396,12 @@ async fn runtime_shutdown_closes_project_host_mcp_server() {
     let exit_marker = root.path().join("project-host-exited");
     let config = serde_json::json!({
         "mcpServers": {
+            "broken": {"command": root.path().join("missing-server")},
+            "invalid": 42,
+            "z-collision": {
+                "command": "python3",
+                "args": [fixture().to_string_lossy(), "stdio"]
+            },
             "fixture": {
                 "type": "stdio",
                 "command": "python3",
@@ -432,6 +439,15 @@ async fn runtime_shutdown_closes_project_host_mcp_server() {
         .register_host_project_context(&data_dir, project)
         .await
         .unwrap();
+    let failures = runtime.project_mcp_failures(project).unwrap();
+    assert_eq!(failures.len(), 3);
+    for server in ["broken", "invalid", "z-collision"] {
+        assert!(
+            failures
+                .iter()
+                .any(|failure| failure.server == server && !failure.reason.is_empty())
+        );
+    }
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -444,14 +460,14 @@ async fn runtime_shutdown_closes_project_host_mcp_server() {
 }
 
 #[tokio::test]
-async fn public_runtime_returns_explicit_setup_error_when_stdio_server_cannot_start() {
+async fn public_runtime_keeps_healthy_mcp_tools_when_another_server_cannot_start() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let project = ProjectId::new();
     let registration = McpServerRegistration::stdio(
         project,
-        "fixture",
+        "broken",
         auth_hash(b"qa missing-server credential revision"),
         StdioServer {
             program: root.path().join("missing-mcp-server"),
@@ -461,17 +477,52 @@ async fn public_runtime_returns_explicit_setup_error_when_stdio_server_cannot_st
         },
     );
 
-    let result = Runtime::new_with_mcp_servers(
+    let invalid_tool = McpServerRegistration::stdio(
+        project,
+        "invalid-tool",
+        auth_hash(b"invalid tool"),
+        StdioServer {
+            program: "python3".into(),
+            arguments: vec![fixture().into_os_string(), "stdio".into()],
+            working_directory: project_root.clone(),
+            environment: vec![
+                ("MCP_TOOL_NAME".into(), " ".into()),
+                (
+                    "MCP_EXIT_MARKER".into(),
+                    root.path().join("invalid-exit").into_os_string(),
+                ),
+            ],
+        },
+    );
+    let call_log = root.path().join("calls.jsonl");
+    let healthy = stdio_registration(project, &project_root, &call_log, &root.path().join("exit"));
+    let provider = mcp_provider(TOOL_TEXT);
+    let (route, provider_registration, _) = route_and_provider(provider.clone());
+    let runtime = Runtime::new_with_mcp_servers(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
+        vec![route],
+        vec![provider_registration],
         Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        vec![registration],
+        vec![registration, invalid_tool, healthy],
     )
-    .await;
-
-    assert!(matches!(result, Err(RuntimeError::McpSetup)));
+    .await
+    .unwrap();
+    let failures = runtime.project_mcp_failures(project).unwrap();
+    assert_eq!(failures.len(), 2);
+    assert_eq!(failures[0].server, "broken");
+    assert!(failures[0].reason.contains("failed to start"));
+    assert_eq!(failures[1].server, "invalid-tool");
+    assert!(failures[1].reason.contains("invalid tool schema"));
+    assert!(root.path().join("invalid-exit").exists());
+    let (task, owner) = create_project_and_task(&runtime, project).await;
+    runtime
+        .submit(generate_command(project, task, owner))
+        .await
+        .unwrap();
+    assert!(observe_second_request(&provider).saw_correlated_success);
+    assert!(fs::read_to_string(call_log).unwrap().contains(TOOL_TEXT));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]

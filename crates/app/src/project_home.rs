@@ -170,6 +170,7 @@ pub(crate) struct ProjectHomeModel {
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
+    pub mcp_failures: Vec<hull_runtime::McpServerFailure>,
     pub root_recovery_issue: Option<ProjectRecoveryIssue>,
     pub root_recovery_path: Option<PathBuf>,
     pub root_recovery_feedback: ProjectRootRecoveryFeedback,
@@ -253,6 +254,7 @@ impl ProjectHomeModel {
             active_work: ProjectHomeSection::Loading,
             folder_issue: None,
             recovery_issue: None,
+            mcp_failures: Vec::new(),
             root_recovery_issue: None,
             root_recovery_path: None,
             root_recovery_feedback: ProjectRootRecoveryFeedback::Idle,
@@ -490,9 +492,13 @@ impl ProjectHomeModel {
             folder_issue: _,
             folder_health_confirmed: _,
             recovery_issue,
+            mcp_failures,
             observed_at,
             ..
         } = outcome;
+        if let Some(failures) = mcp_failures {
+            self.mcp_failures = failures;
+        }
         let apply_lead_designation =
             home_seat_snapshot_is_current(snapshot_cursor, self.lead_cursor);
         let apply_mission_tree = match &mission_tree {

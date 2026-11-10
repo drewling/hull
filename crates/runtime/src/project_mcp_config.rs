@@ -4,7 +4,7 @@ use serde::Deserialize;
 use std::{collections::BTreeMap, ffi::OsString, fs, path::Path};
 use thiserror::Error;
 
-use crate::McpServerRegistration;
+use crate::{McpServerFailure, McpServerRegistration};
 
 const PROJECT_MCP_CONFIG: &str = ".mcp.json";
 
@@ -41,22 +41,24 @@ struct ProjectMcpServer {
     headers: BTreeMap<String, String>,
 }
 
-/// Loads every server that parses. A bad entry is logged by name and skipped so the rest still
-/// load. Unknown keys are ignored, so configs written for other tools work.
+/// Loads every server that parses and returns named failures for entries that are skipped. Unknown keys are ignored, so configs written for other tools work.
 pub(crate) fn load_project_mcp_servers(
     project: ProjectId,
     project_root: &Path,
-) -> Result<Vec<McpServerRegistration>, HostMcpConfigError> {
+) -> Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>), HostMcpConfigError> {
     let path = project_root.join(PROJECT_MCP_CONFIG);
     let contents = match fs::read(&path) {
         Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Vec::new(), Vec::new()));
+        }
         Err(error) => return Err(HostMcpConfigError::Read(error)),
     };
     let config: ProjectMcpFile =
         serde_json::from_slice(&contents).map_err(HostMcpConfigError::InvalidJson)?;
     let revision = ContentHash::sha256(&contents);
     let mut registrations = Vec::new();
+    let mut failures = Vec::new();
     for (name, value) in config.servers {
         let parsed = serde_json::from_value::<ProjectMcpServer>(value)
             .map_err(|_| HostMcpConfigError::Invalid)
@@ -65,10 +67,13 @@ pub(crate) fn load_project_mcp_servers(
             });
         match parsed {
             Ok(registration) => registrations.push(registration),
-            Err(error) => tracing::warn!(server = %name, %error, "project MCP server skipped"),
+            Err(error) => failures.push(McpServerFailure {
+                server: name,
+                reason: error.to_string(),
+            }),
         }
     }
-    Ok(registrations)
+    Ok((registrations, failures))
 }
 
 fn parse_project_server(
@@ -200,7 +205,9 @@ mod tests {
     #[test]
     fn missing_project_mcp_config_is_an_empty_registration_set() {
         let directory = tempfile::tempdir().unwrap();
-        let servers = load_project_mcp_servers(ProjectId::new(), directory.path()).unwrap();
+        let servers = load_project_mcp_servers(ProjectId::new(), directory.path())
+            .unwrap()
+            .0;
         assert!(servers.is_empty());
     }
 
@@ -214,7 +221,9 @@ mod tests {
         .unwrap();
         let project = ProjectId::new();
 
-        let servers = load_project_mcp_servers(project, directory.path()).unwrap();
+        let servers = load_project_mcp_servers(project, directory.path())
+            .unwrap()
+            .0;
 
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0].key.project(), project);
@@ -244,7 +253,9 @@ mod tests {
         .unwrap();
         let project = ProjectId::new();
 
-        let servers = load_project_mcp_servers(project, directory.path()).unwrap();
+        let servers = load_project_mcp_servers(project, directory.path())
+            .unwrap()
+            .0;
 
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0].key.project(), project);
@@ -289,7 +300,9 @@ mod tests {
         )
         .unwrap();
 
-        let servers = load_project_mcp_servers(ProjectId::new(), directory.path()).unwrap();
+        let servers = load_project_mcp_servers(ProjectId::new(), directory.path())
+            .unwrap()
+            .0;
 
         assert_eq!(servers.len(), 1);
     }
@@ -306,7 +319,9 @@ mod tests {
         )
         .unwrap();
 
-        let servers = load_project_mcp_servers(ProjectId::new(), directory.path()).unwrap();
+        let servers = load_project_mcp_servers(ProjectId::new(), directory.path())
+            .unwrap()
+            .0;
 
         assert_eq!(servers.len(), 2);
     }
@@ -358,7 +373,9 @@ mod tests {
         .unwrap();
 
         for directory in [http_directory, bearer_directory, stdio_directory] {
-            let servers = load_project_mcp_servers(ProjectId::new(), directory.path()).unwrap();
+            let servers = load_project_mcp_servers(ProjectId::new(), directory.path())
+                .unwrap()
+                .0;
             assert!(
                 servers.is_empty(),
                 "host environment variables must not be expanded from project config"

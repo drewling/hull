@@ -240,10 +240,6 @@ fn host_runtime_startup_error(
         hull_runtime::OpenHostRuntimeError::ProjectRoot(_) => {
             ("project_root", "Project directory could not be opened")
         }
-        hull_runtime::OpenHostRuntimeError::Runtime(hull_runtime::RuntimeError::McpSetup) => (
-            "mcp_setup",
-            "A configured project MCP server could not connect",
-        ),
         hull_runtime::OpenHostRuntimeError::Runtime(_) => ("runtime", "Hull could not start"),
     }
 }
