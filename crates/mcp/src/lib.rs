@@ -523,7 +523,25 @@ impl McpSession {
         if tokio::time::Instant::now() >= deadline {
             return Err(McpError::DeadlineBeforeDispatch.into());
         }
-        let arguments = self.validate_call(call).await?;
+        {
+            let catalog = self.catalog.read().await;
+            if catalog.revision.as_ref() != Some(&call.catalog_revision) {
+                return Err(McpError::StaleCatalog.into());
+            }
+            let schema_hash = catalog
+                .tools
+                .get(call.call.name())
+                .ok_or_else(|| McpError::UnknownTool(call.call.name().to_owned()))?;
+            if schema_hash != &call.schema_hash {
+                return Err(McpError::StaleCatalog.into());
+            }
+        }
+        let arguments = call
+            .call
+            .arguments()
+            .as_object()
+            .cloned()
+            .ok_or(McpError::InvalidArguments)?;
         if cancellation.is_cancelled() {
             return Err(McpError::CancelledBeforeDispatch.into());
         }
@@ -609,28 +627,6 @@ impl McpSession {
             });
         }
         Ok(())
-    }
-
-    async fn validate_call(
-        &self,
-        call: &McpCall,
-    ) -> Result<serde_json::Map<String, serde_json::Value>, McpError> {
-        {
-            let catalog = self.catalog.read().await;
-            if catalog.revision.as_ref() != Some(&call.catalog_revision) {
-                return Err(McpError::StaleCatalog);
-            }
-            match catalog.tools.get(call.call.name()) {
-                Some(hash) if hash == &call.schema_hash => {}
-                Some(_) => return Err(McpError::StaleCatalog),
-                None => return Err(McpError::UnknownTool(call.call.name().to_owned())),
-            }
-        }
-        call.call
-            .arguments()
-            .as_object()
-            .cloned()
-            .ok_or(McpError::InvalidArguments)
     }
 
     /// Close the transport and owned child process. The session cannot be reused.
