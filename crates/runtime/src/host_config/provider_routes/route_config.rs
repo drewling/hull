@@ -161,16 +161,6 @@ pub(super) enum ProviderKind {
     Openrouter,
 }
 
-impl ProviderKind {
-    pub(super) const fn display_name(self) -> &'static str {
-        match self {
-            Self::Openai => "OpenAI",
-            Self::Anthropic => "Anthropic",
-            Self::Openrouter => "OpenRouter",
-        }
-    }
-}
-
 pub(super) fn read_route_config(path: &Path) -> Result<Vec<u8>, std::io::Error> {
     let file = fs::File::open(path)?;
     let mut contents = Vec::new();
