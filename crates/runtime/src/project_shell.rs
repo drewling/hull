@@ -293,10 +293,25 @@ pub(super) fn project_shell_environment(
         path_entries
             .extend(std::env::split_paths(&path).filter(|entry| !entry.as_os_str().is_empty()));
     }
-    for standard in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
-        let path = PathBuf::from(standard);
-        if !path_entries.contains(&path) {
-            path_entries.push(path);
+    // ponytail: fixed dir list, capture the login shell env if users hit a missing tool
+    // A Finder-launched app has no shell PATH, so add the usual tool directories that exist.
+    let home = inherited
+        .get(OsString::from("HOME").as_os_str())
+        .map(PathBuf::from);
+    let mut extra = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    if let Some(home) = home {
+        extra.extend([".cargo/bin", ".local/bin", ".volta/bin"].map(|dir| home.join(dir)));
+    }
+    for directory in extra
+        .into_iter()
+        .filter(|directory| directory.is_dir())
+        .chain(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from))
+    {
+        if !path_entries.contains(&directory) {
+            path_entries.push(directory);
         }
     }
 
