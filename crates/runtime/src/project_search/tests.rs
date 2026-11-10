@@ -1,4 +1,4 @@
-use super::{MAX_FILE_BYTES, compile_relative_glob, glob_sync, grep_sync};
+use super::{compile_relative_glob, glob_sync, grep_sync};
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -66,7 +66,7 @@ fn grep_respects_ignore_files_binary_and_result_modes() {
 fn grep_discloses_oversized_file_instead_of_reporting_no_matches() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("oversized.txt");
-    let mut contents = vec![b'x'; usize::try_from(MAX_FILE_BYTES).expect("1 MiB fits usize") + 1];
+    let mut contents = vec![b'x'; crate::MAX_PROJECT_FILE_BYTES + 1];
     contents.extend_from_slice(b"\nneedle\n");
     fs::write(path, contents).unwrap();
 

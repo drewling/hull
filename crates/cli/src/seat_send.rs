@@ -51,8 +51,7 @@ pub(super) async fn send(
     }
     let clear = hull_runtime::commands::parse_clear_command(text)
         .map_err(|error| CliError(error.to_string()))?;
-    let compact = hull_runtime::commands::parse_compact_command(text)
-        .map_err(|error| CliError(error.to_string()))?;
+    let compact = hull_runtime::commands::parse_compact_command(text);
     let message = if compact.is_none() && !clear {
         Some(message_for_send(runtime, project, text).await?)
     } else {

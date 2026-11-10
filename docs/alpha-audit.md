@@ -313,12 +313,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: add a HookNote entry kind that the prompt builder skips, and build the default system prompt per turn. Delete `audit.rs` and the filters. About -200 LOC.
 - Depends on: P1-03.
 
-**P2-27 One per-file cap instead of per-field caps**, low, simplify, S
-- Merges: RT-18.
-- Evidence: 60 `const MAX_*` in runtime. Examples are `commands.rs:19-28` (`MAX_COMMAND_METADATA_READ_BYTES = 8*1024+3`, `MAX_CUSTOM_COMMANDS=4096`) and `skills.rs:18-24`.
-- How: keep `MAX_PROJECT_FILE_BYTES`, one count cap per discovered directory, and the context budgets the spec defines (skill index, web_fetch). Delete the rest. Skills plus commands come to about 1.1K LOC.
-- Depends on: none.
-
 **P2-30 Provider route resolution lives in hull-providers**, low, simplify, S
 - Evidence: `load_host_provider_routes_with_sources` in runtime `host_config/provider_routes.rs` builds each adapter with a 140-line match over provider kind and auth mode, and `route_config.rs` (316) holds the route file schema and presets. The credential reference map (`provider-auth.json`) is a second file next to `provider-routes.json`.
 - How: move the route file schema and the adapter match into hull-providers as `resolve(route) -> Arc<dyn Provider>`. Runtime keeps the file path, credential references, summaries and seat-to-route selection. Fold the credential references into `provider-routes.json` if that deletes `auth.rs` metadata code. Skip it if the move is only churn.
@@ -505,12 +499,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: carry the per-server failures from `load_project_mcp_servers` to the project status surface and list them there. A server that parses but fails to connect still fails the whole open (`RuntimeError::McpSetup`); make that per-server too.
 - Depends on: none.
 
-**P4-02 Default web search must not impersonate a browser**, medium, fix, S
-- Merges: RT-M03.
-- Evidence: `web_search.rs:31-32,498` scrapes `html.duckduckgo.com` with a Chrome/120 user agent. GOAL.md item 17 specifies Exa and Tavily.
-- How: use an honest `Hull/<version>` user agent, or drop DuckDuckGo and return "configure Exa or Tavily, or use a model with native search". Keyless search only behind an opt-in (Q10). About -150 LOC.
-- Depends on: none.
-
 **P4-03 Pre-release real-model smoke and the footprint check**, medium, fix, S
 - Merges: none (release gate from the TC-09 revision and the keep list).
 - Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP, undo and ask_user and is never run. `examples/footprint.rs` measures about 267 KiB per seat.
@@ -621,7 +609,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 | Q7 | Should user-model learning default to on? | On by default, with a visible off switch in Settings. "Use" follows away mode. A model that does nothing by default cannot deliver away mode. |
 | Q8 | Keep the New work modal, or make Cmd-N focus the lead's chat with Schedule in the composer? | Make it the lead's chat. Schedule moves into the composer. Delete the modal once one-off scheduling is proven there. |
 | Q9 | Inbox: drop the Elsewhere tab and the session-only snooze? | Replace Elsewhere with a collapsed "Hull is handling N" in Waiting. Delete snooze for alpha. |
-| Q10 | Keep keyless DuckDuckGo search? | Drop it. Use native model search or Exa/Tavily, and give a clear message when neither is set. |
 | Q11 | Ship voice in the alpha build? | Yes, it is GOAL 12. Default-on `voice` feature for the app, off for CLI and CI builds. Trim the sherpa fork to macOS. |
 | Q12 | Hull chat home vs "Hull" naming: keep "Hull chat" as the sidebar label? | Keep "Hull chat" per GOAL, use "Hull" only for the app, and never name a demo project "Hull". |
 | Q13 | Delete `docs/adr/` and fold still-true lines into DECISIONS, and remove `project.yaml` if OpenRig no longer needs it? | Delete the ADRs now (they actively defend machinery being removed). Leave `project.yaml` until the rig is confirmed to no longer read it. |
