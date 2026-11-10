@@ -12,12 +12,8 @@ pub use catalog::{
     DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, ModelInfo, PRICE_CATALOG_REVISION,
     calculate_usage_cost, model_info, model_info_for,
 };
-pub(crate) use provider::{
-    AnthropicToolIdShape, AnthropicToolIndexShape, AnthropicToolNameMatch,
-    AnthropicToolUseStartDiagnostic, ProviderProtocolDiagnostic, SafeProviderHttpErrorMessage,
-};
 pub use provider::{
-    Provider, ProviderEffort, ProviderError, ProviderErrorClass, ProviderEvent, ProviderFuture,
+    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
     ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult, ProviderStream,
     RateLimitWindowKind,
 };

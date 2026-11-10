@@ -1,31 +1,5 @@
 use super::*;
 
-mod safe_http_message;
-
-#[test]
-fn protocol_diagnostics_stay_out_of_user_visible_error_text() {
-    let error = ProviderError::ProtocolDiagnostic {
-        diagnostic: Box::new(ProviderProtocolDiagnostic {
-            http_status: Some(200),
-            error_type: None,
-            event_type: "message_stop",
-            block_type: Some("tool_use"),
-            delta_type: None,
-            event_types: vec!["message_start", "message_stop"].into_boxed_slice(),
-            open_tool_blocks: 1,
-            stop_reason: Some("tool_use"),
-            stop_seen: true,
-            anthropic_tool_use_start: None,
-        }),
-        source: None,
-    };
-
-    assert_eq!(
-        error.to_string(),
-        "The provider returned an unexpected response. Try again in a moment."
-    );
-}
-
 #[test]
 fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
     assert_eq!(
@@ -89,19 +63,16 @@ fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
 }
 
 #[test]
-fn http_errors_show_only_status_and_allowlisted_provider_type() {
+fn http_errors_show_status_and_the_provider_message() {
     let error = ProviderError::HttpResponse {
         status: 400,
-        error_type: "invalid_request_error",
-        message: SafeProviderHttpErrorMessage::from_untrusted(Some(
-            "messages.0.content.2.type: extra inputs are not permitted",
-        )),
+        message: Some("Your credit balance is too low".to_owned()),
         source: Box::new(ProviderError::InvalidRequest),
     };
 
     assert_eq!(
         error.to_string(),
-        "The provider returned HTTP 400 (invalid_request_error). Check your provider connection, then try again."
+        "The provider returned HTTP 400: Your credit balance is too low"
     );
     assert!(StdError::source(&error).is_some());
 }
@@ -109,7 +80,7 @@ fn http_errors_show_only_status_and_allowlisted_provider_type() {
 #[test]
 fn caused_provider_error_preserves_source_and_safe_classification() {
     let error = ProviderError::with_source(
-        ProviderErrorClass::Protocol,
+        FailureKind::Other,
         std::io::Error::other("secret provider response marker"),
     );
 

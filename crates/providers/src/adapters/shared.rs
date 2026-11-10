@@ -16,7 +16,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use crate::{ProviderError, ProviderErrorClass, SseDecoder};
+use crate::{FailureKind, ProviderError, SseDecoder};
 use hull_core::{ContentBlock, ToolOutcome, ToolSchema};
 
 #[cfg(test)]
@@ -126,7 +126,6 @@ pub(crate) async fn send_cancellable(
 pub(crate) async fn checked_response(
     response: Response,
     cancellation: &CancellationToken,
-    map_error: impl FnOnce(u16, ProviderError, &[u8]) -> ProviderError,
 ) -> Result<Response, ProviderError> {
     let status = response.status();
     if status.is_success() {
@@ -155,7 +154,37 @@ pub(crate) async fn checked_response(
         status if status.is_server_error() => ProviderError::Transient,
         _ => ProviderError::Protocol,
     };
-    Err(map_error(status.as_u16(), source, &body))
+    Err(ProviderError::HttpResponse {
+        status: status.as_u16(),
+        message: provider_message(&body),
+        source: Box::new(source),
+    })
+}
+
+/// The provider's `error.message`, cut to 300 characters, with credentials and URL query strings
+/// removed so a low credit balance reaches the user without leaking secrets.
+pub(crate) fn provider_message(body: &[u8]) -> Option<String> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    let message = value.pointer("/error/message")?.as_str()?;
+    let mut after_bearer = false;
+    let words: Vec<&str> = message
+        .split_whitespace()
+        .map(|word| {
+            let secret = after_bearer
+                || word.trim_start_matches(['(', '"', '\'']).starts_with("sk-")
+                || word.to_ascii_lowercase().contains("key=");
+            after_bearer = word.eq_ignore_ascii_case("bearer");
+            if secret {
+                "[redacted]"
+            } else if word.contains("://") {
+                word.split(['?', '#']).next().unwrap_or_default()
+            } else {
+                word
+            }
+        })
+        .collect();
+    let text: String = words.join(" ").chars().take(300).collect();
+    (!text.is_empty()).then_some(text)
 }
 
 /// Reads a successful JSON response without accepting an unbounded provider body.
@@ -185,16 +214,16 @@ pub(crate) async fn response_json_bounded(
         bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes)
-        .map_err(|source| ProviderError::with_source(ProviderErrorClass::Protocol, source))
+        .map_err(|source| ProviderError::with_source(FailureKind::Other, source))
 }
 
 pub(crate) fn map_transport_error(error: reqwest::Error) -> ProviderError {
-    let class = if error.is_timeout() || error.is_connect() || error.is_body() {
-        crate::ProviderErrorClass::Transient
+    let kind = if error.is_timeout() || error.is_connect() || error.is_body() {
+        FailureKind::Transient
     } else {
-        crate::ProviderErrorClass::Protocol
+        FailureKind::Other
     };
-    ProviderError::with_source(class, error)
+    ProviderError::with_source(kind, error)
 }
 
 async fn consume_error_body_prefix(
@@ -320,7 +349,7 @@ impl SseResponseStream {
 mod tests {
     use std::error::Error as _;
 
-    use super::{map_transport_error, tool_result_text};
+    use super::{map_transport_error, provider_message, tool_result_text};
     use hull_core::{ContentBlock, ToolOutcome};
 
     #[test]
@@ -386,5 +415,26 @@ mod tests {
             error.to_string(),
             "The provider returned an unexpected response. Try again in a moment."
         );
+    }
+
+    #[test]
+    fn provider_message_scrubs_keys_and_query_strings() {
+        let body = serde_json::json!({"error": {"message":
+            "Credit balance too low (key=abc). Bearer eyJtoken sk-ant-secret see https://console.example.com/plans?token=private#top for plans"
+        }})
+        .to_string();
+
+        let message = provider_message(body.as_bytes()).expect("message");
+
+        assert_eq!(
+            message,
+            "Credit balance too low [redacted] Bearer [redacted] [redacted] see https://console.example.com/plans for plans"
+        );
+        let long = serde_json::json!({"error": {"message": "x".repeat(900)}}).to_string();
+        assert_eq!(
+            provider_message(long.as_bytes()).map(|m| m.len()),
+            Some(300)
+        );
+        assert_eq!(provider_message(b"not json"), None);
     }
 }
