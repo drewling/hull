@@ -39,7 +39,5 @@ async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: Se
         .unwrap();
 }
 
-#[path = "seat_view_facade/snapshot.rs"]
 mod snapshot;
-#[path = "seat_view_facade/transcript.rs"]
 mod transcript;

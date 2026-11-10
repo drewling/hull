@@ -304,5 +304,4 @@ fn blocker_gates_run_admission() {
         .unwrap();
 }
 
-#[path = "workflows/completion.rs"]
 mod completion;

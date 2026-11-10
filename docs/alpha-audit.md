@@ -362,12 +362,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: use gpui's `run_until_parked` and `advance_clock`, a paused tokio clock, and channels. Keep one `eventually()` per crate for subprocess tests. Add `disallowed-methods` for `thread::sleep` and `tokio::time::sleep`. Drop `--test-threads=2`.
 - Depends on: P2-36.
 
-**P2-38 One integration binary per crate, and fewer serde round-trips**, low, simplify, S
-- Merges: TC-19.
-- Evidence: `autotests=false` with 16 `[[test]]` targets (runtime 9, store 6, core 1), `#[path]` registries, and 34 round-trip tests (`core/tests/public_contract.rs`).
-- How: one `tests/integration.rs` per crate. Keep round-trips only for persisted and CLI-boundary types. About -300 LOC.
-- Depends on: P0-13.
-
 **P2-39 Delete the tests that pin removed machinery, in the same PR as the machinery**, high, delete, L
 - Merges: RT-24, STORE-26, APP-21, TC-15.
 - Evidence: runtime has about 31.5K test LOC across 9 binaries, with 91 names about uncertain, reconcile, replay or admission. Store has 10,661 test LOC and 152 tests, including 10,001-event and 1 MB replay tests and `transaction_replay.rs` (430). App has about 32K test LOC (`routines_view/tests.rs` 889, `wake_consumer/tests.rs` 792, `project_events/tests.rs` 737). In total 83 test names guard admission, cursor or revision behaviour.

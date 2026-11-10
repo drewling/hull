@@ -18,8 +18,7 @@ The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforc
 - All operational state is one SQLite file per data dir, owned by `hull-store`. Store is
   synchronous; `hull-runtime` reaches it through `spawn_blocking`.
 - One process owns a data dir. A second opener fails on the store lock instead of sharing it.
-  Test: `database_symlink_cannot_bypass_an_active_store` (store/tests/coordinator.rs) and
-  `concurrent_pipe_reports_lock_before_opening_store` (runtime/tests/pipe_process.rs).
+  Test: `second_process_cannot_open_an_active_store` (store/tests/integration/coordinator.rs).
 - The schema is fresh data in alpha. `Store::open` resets only a database it can identify as
   Hull's and rejects anything else; see RUST.md invariant 9.
 - Every conversation (Hull chat, project leads, seats, the CLI) runs the one harness in

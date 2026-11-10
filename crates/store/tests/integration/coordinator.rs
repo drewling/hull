@@ -28,7 +28,7 @@ fn second_process_cannot_open_an_active_store() {
 
     let output = Command::new(env::current_exe().unwrap())
         .arg("--exact")
-        .arg("coordinator_child")
+        .arg("coordinator::coordinator_child")
         .arg("--nocapture")
         .env(DATABASE, &database)
         .output()

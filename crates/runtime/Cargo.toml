@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-autotests = false
 
 [features]
 test-support = ["hull-providers/test-support"]
@@ -48,22 +47,6 @@ security-framework-sys.workspace = true
 hull-runtime = { path = ".", features = ["test-support"] }
 rusqlite.workspace = true
 tracing-subscriber.workspace = true
-
-[[test]]
-name = "runtime_acceptance"
-path = "tests/runtime_acceptance.rs"
-
-[[test]]
-name = "process_tool_acceptance"
-path = "tests/process_tool_acceptance.rs"
-
-[[test]]
-name = "mcp_stdio_acceptance"
-path = "tests/mcp_stdio_acceptance.rs"
-
-[[test]]
-name = "user_model_learning"
-path = "tests/user_model_learning.rs"
 
 [lints]
 workspace = true

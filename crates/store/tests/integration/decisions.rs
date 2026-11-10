@@ -468,7 +468,6 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
     assert_eq!(after.events.len(), before.events.len());
 }
 
-#[path = "decisions/resolve_block.rs"]
 mod resolve_block;
 
 #[test]
