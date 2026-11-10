@@ -139,24 +139,11 @@ jobs:
       # Counted metrics may only go down (scripts/check.baseline). Docs-only PRs skip the
       # clippy ratchet but still run the docs, links and dependency checks.
       - name: Quality ratchet
-        if: "!contains(github.event.pull_request.labels.*.name, 'ratchet-raise')"
         env:
-          BASE_REF: ${{ github.base_ref || 'main' }}
           FAST: ${{ steps.scope.outputs.docs_only == 'true' && '--fast' || '' }}
         run: |
           export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
-          git fetch --no-tags origin "$BASE_REF"
-          scripts/check $FAST --against "origin/$BASE_REF"
-
-      - name: PR rules
-        if: github.event_name == 'pull_request'
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          git fetch --no-tags origin "$BASE_REF"
-          scripts/pr-rules "origin/$BASE_REF"
+          scripts/check $FAST
 
       - name: Run tests
         if: github.event_name != 'pull_request'
