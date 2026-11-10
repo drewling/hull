@@ -281,10 +281,7 @@ impl NewWorkComposer {
         if let Some(reason) = draft.validation_reason(self.status.projects_loaded, true) {
             return Some(reason);
         }
-        (!draft.routine_intent && self.has_authoritatively_empty_roster())
-            .then(|| self.data.default_route_presentation().disabled_reason)
-            .flatten()
-            .map(|_| "Check provider sign-in and route settings")
+        None
     }
 
     pub(crate) fn start_from_palette(&mut self, cx: &mut Context<Self>) {
@@ -323,26 +320,16 @@ impl NewWorkComposer {
             has_project,
             self.submit_attempted,
         );
-        let default_route = self.data.default_route_presentation();
         let seat_name = draft
             .seat
             .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
             .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
         let seat_label = format!("Seat · {seat_name}");
-        let has_authoritatively_empty_roster = self.has_authoritatively_empty_roster();
-        let send_disabled_reason = if !draft.routine_intent && has_authoritatively_empty_roster {
-            // No existing seat can supply its saved route, so a new seat needs the host default.
-            default_route.disabled_reason.clone()
-        } else {
-            None
-        };
-        let send_disabled_reason = send_disabled_reason.or_else(|| {
-            draft
-                .ask
-                .trim()
-                .is_empty()
-                .then(|| "Write a task to start.".to_owned())
-        });
+        let send_disabled_reason = draft
+            .ask
+            .trim()
+            .is_empty()
+            .then(|| "Write a task to start.".to_owned());
         let error = self.error_message(visible_validation);
 
         ComposerPresentation {
@@ -555,11 +542,6 @@ impl NewWorkComposer {
 
     pub(crate) fn take_routine_notice(&mut self) -> Option<String> {
         self.status.routine_notice.take()
-    }
-
-    fn has_authoritatively_empty_roster(&self) -> bool {
-        self.status.roster_authority == RosterAuthority::Authoritative
-            && self.status.seats.is_empty()
     }
 
     fn model_picker_seat(&self) -> Option<SeatId> {
@@ -956,91 +938,6 @@ mod tests {
             unavailable_model_send_blocker(ModelChipState::Loading, false, true),
             None
         );
-    }
-
-    #[gpui::test]
-    fn missing_default_route_reason_waits_for_authoritative_empty_roster(
-        test_cx: &mut gpui::TestAppContext,
-    ) {
-        test_cx.update(gpui_kit::init);
-        test_cx.update(|cx| cx.set_global(KeymapState::default()));
-        let (_root, _executor, data) = close_test_data();
-        let project = data.project();
-        let (harness, window) = close_test_harness(test_cx, &data);
-        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
-        window.update(|window, cx| {
-            composer.update(cx, |composer, cx| {
-                composer.status.selected_project = Some(project);
-                composer.status.projects = vec![ProjectListItem {
-                    id: project,
-                    name: data.project_name().to_owned(),
-                    root: None,
-                    created_at: None,
-                    order: 0,
-                    archived_at: None,
-                }];
-                composer.status.projects_loaded = true;
-                composer.status.roster_authority = RosterAuthority::Loading;
-                composer.status.seats.clear();
-                let draft = composer.drafts.entry(project).or_insert_with(|| WorkDraft {
-                    project: Some(project),
-                    ..WorkDraft::default()
-                });
-                draft.ask = "Fix the bug".to_owned();
-                composer.editor.update(cx, |editor, cx| {
-                    editor.set_value("Fix the bug".to_owned(), window, cx);
-                });
-            });
-        });
-
-        let loading_reason =
-            window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason);
-        assert_eq!(loading_reason, None);
-        assert_eq!(
-            window.update(|_, cx| composer.read(cx).palette_start_reason()),
-            None
-        );
-
-        window.update(|_, cx| {
-            composer.update(cx, |composer, _| {
-                composer.status.roster_authority = RosterAuthority::Unknown;
-            });
-        });
-        assert_eq!(
-            window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason),
-            None
-        );
-        assert_eq!(
-            window.update(|_, cx| composer.read(cx).palette_start_reason()),
-            None
-        );
-
-        window.update(|_, cx| {
-            composer.update(cx, |composer, _| {
-                composer.status.roster_authority = RosterAuthority::Authoritative;
-            });
-        });
-        let empty_roster_reason =
-            window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason);
-
-        assert_eq!(
-            empty_roster_reason.as_deref(),
-            Some("No default provider route is configured.")
-        );
-        assert_eq!(
-            window.update(|_, cx| composer.read(cx).palette_start_reason()),
-            Some("Check provider sign-in and route settings")
-        );
-
-        window.update(|_window, cx| {
-            composer.update(cx, |composer, cx| {
-                composer.status.roster_authority = RosterAuthority::Loading;
-                composer.begin_submit(cx);
-                assert!(composer.status.pending.is_some());
-                assert!(composer.status.submitting);
-                assert_eq!(composer.status.error, None);
-            });
-        });
     }
 
     #[gpui::test]
