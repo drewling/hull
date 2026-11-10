@@ -7,6 +7,7 @@
 - [x] Away briefing optional details (core-impl-3, 2026-11-10): removed redundant `serde(default)` from optional summary, detail, and reason fields. The public contract test verifies omitted details still deserialize as `None`. Serialized omission is unchanged, and the `tool_activity` vector default remains. [SPEC](SPEC.md).
 - [x] Token usage legacy defaults (core-impl-3, 2026-11-10): removed redundant `serde(default)` from optional cache fields and deleted assertions that preserve legacy missing-field decoding. The current usage-record round-trip and exact-cost contract remains. [SPEC](SPEC.md).
 - [x] Todo blocker default (core-impl-3, 2026-11-10): removed redundant `serde(default)` from the optional blocked reason field; its `Option` remains omitted when absent. [SPEC](SPEC.md).
+- [x] Runtime ask-user Store error mapping (core-qa, 2026-11-10): inlined the one-use authorization, conflict, and invalid-question classifications at the sole caller. Unknown Store errors still use the generic outcome. [SPEC](SPEC.md).
 - [x] Store seat-start test name (ui-impl-2, 2026-11-09): renamed the retained explicit-seat selection test after standalone DeliveryPolicy removal; its assertion still protects the selected-seat return contract. [SPEC](SPEC.md).
 - [x] Provider request-error test (design-designer, 2026-11-09): removed internal HTTP error-type and secret-path echoes already excluded by the exact user-visible message assertion; the allowlisted type, status mapping, source/retry classification, and secret-safe diagnostic checks remain. [SPEC](SPEC.md).
 
