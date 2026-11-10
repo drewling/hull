@@ -1,12 +1,8 @@
-use super::sidebar_rendering::project_list_rows;
 use super::*;
-use crate::components::{empty_state_note, page_title, section_heading};
+use crate::components::{page_title, section_heading};
 use crate::format::truncate_seat_name;
 use crate::theme::ActiveHullTheme as _;
 use gpui::StatefulInteractiveElement;
-
-mod sidebar;
-pub(super) use sidebar::*;
 
 pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
     if fullscreen {
@@ -38,62 +34,13 @@ pub(super) fn new_work_started_notice(notice: &str, cx: &gpui::App) -> impl Into
         .child(notice.to_owned())
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "Passes the complete existing sidebar state once into the overlay composition."
-)]
 pub(super) fn sidebar_overlay(
-    window: &mut Window,
-    cx: &mut Context<AppShell>,
-    snapshot: &AppSnapshot,
-    projects: &[hull_runtime::ProjectListItem],
-    selected_project: Option<hull_core::ProjectId>,
-    project_home: Option<&crate::project_home::ProjectHomeModel>,
-    project_list_loading: bool,
-    project_list_error: bool,
-    project_list_next_offset: Option<usize>,
-    project_command_busy: bool,
-    project_menu: Option<ProjectId>,
-    project_notice: Option<&str>,
-    inbox_count: crate::decisions::InboxCountState,
-    selection: &SidebarSelection,
+    sidebar: Entity<Sidebar>,
+    focus_handle: &FocusHandle,
     shell: &gpui::WeakEntity<AppShell>,
-    switcher: AnyElement,
+    cx: &gpui::App,
 ) -> impl IntoElement {
     let theme = cx.hull_theme();
-    let focused_handle = selection
-        .overlay_focus
-        .as_ref()
-        .map(|(_, focus_handle)| focus_handle.clone());
-    let overlay_selection = SidebarSelection {
-        rail_index: selection.rail_index,
-        keyboard_navigation_active: selection.keyboard_navigation_active,
-        selected_index: selection.selected_index,
-        overlay_focus: None,
-        destination: selection.destination,
-        hull_conversation_unread: selection.hull_conversation_unread,
-        away: selection.away,
-    };
-    let sidebar = sidebar(
-        window,
-        cx,
-        SIDEBAR_WIDTH,
-        false,
-        snapshot,
-        projects,
-        selected_project,
-        project_home,
-        project_list_loading,
-        project_list_error,
-        project_list_next_offset,
-        project_command_busy,
-        project_menu,
-        project_notice,
-        inbox_count,
-        &overlay_selection,
-        shell.clone(),
-        switcher,
-    );
     let mut overlay = div()
         .absolute()
         .top(px(0.))
@@ -101,30 +48,28 @@ pub(super) fn sidebar_overlay(
         .h_full()
         .border_r_1()
         .border_color(theme.border_strong);
-    if let Some(focus_handle) = focused_handle {
-        let escape_shell = shell.clone();
-        overlay = overlay
-            .track_focus(&focus_handle)
-            .tab_stop(true)
-            .capture_key_down(move |event, window, cx| {
-                if event.keystroke.key.eq_ignore_ascii_case("escape") && !event.is_held {
-                    let handled = escape_shell
-                        .update(cx, |shell, cx| {
-                            if shell.ui.roster.sidebar_overlay {
-                                shell.handle_roster_key_down(event, window, cx);
-                                true
-                            } else {
-                                false
-                            }
-                        })
-                        .unwrap_or(false);
-                    if handled {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
+    let escape_shell = shell.clone();
+    overlay = overlay
+        .track_focus(focus_handle)
+        .tab_stop(true)
+        .capture_key_down(move |event, window, cx| {
+            if event.keystroke.key.eq_ignore_ascii_case("escape") && !event.is_held {
+                let handled = escape_shell
+                    .update(cx, |shell, cx| {
+                        if shell.ui.roster.sidebar_overlay {
+                            shell.handle_roster_key_down(event, window, cx);
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if handled {
+                    window.prevent_default();
+                    cx.stop_propagation();
                 }
-            });
-    }
+            }
+        });
     overlay.child(sidebar)
 }
 
@@ -486,15 +431,6 @@ pub(super) fn detail_header(
         )
 }
 
-pub(super) fn status_dot(status: AppSeatStatus, cx: &gpui::App) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    div()
-        .size(px(crate::theme::STATUS_DOT_SIZE))
-        .flex_shrink_0()
-        .rounded_full()
-        .bg(theme.status_mark_color(status, theme.increase_contrast))
-}
-
 pub(super) fn empty_state(title: &'static str, body: &'static str, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
@@ -537,4 +473,61 @@ pub(super) fn action_button(
         .bg(theme.accent)
         .text_color(theme.on_accent)
         .child(label)
+}
+
+pub(super) fn project_rename_overlay(
+    input: &Entity<InputState>,
+    shell: gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
+    let weak = shell.clone();
+    let cancel_shell = shell;
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme.overlay_scrim)
+        .child(
+            div()
+                .w(px(DIALOG_WIDTH))
+                .p(px(spacing::LG))
+                .flex()
+                .flex_col()
+                .gap(px(spacing::SM))
+                .rounded(px(SURFACE_RADIUS))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.raised)
+                .text_color(theme.text)
+                .child(div().text_size(px(TITLE_SIZE)).child("Rename project"))
+                .child(Input::new(input).w_full())
+                .child(
+                    h_flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(
+                            Button::new("cancel-project-rename")
+                                .label("Cancel")
+                                .ghost()
+                                .on_click(move |_, _, cx| {
+                                    let _ = cancel_shell.update(cx, |shell, cx| {
+                                        shell.rename_project = None;
+                                        shell.project_notice = None;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("save-project-rename")
+                                .label("Save")
+                                .primary()
+                                .on_click(move |_, _, cx| {
+                                    let _ = weak.update(cx, AppShell::commit_project_rename);
+                                }),
+                        ),
+                ),
+        )
 }

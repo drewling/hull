@@ -4,11 +4,10 @@ The UX authority. References are the screenshots in [`references/mobbin/`](refer
 
 ## Structure
 
-Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), **projects** as a collapsible tree, then Routines and **What Hull has learned**. Footer: away switch and settings. The main area shows whatever is selected.
+Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **projects**; the open project lists its seats. Footer: away switch and settings. The main area shows whatever is selected.
 
-- Each project has Missions (slices inside) and a Seats roster. One rolled-up needs-you count sits on the project row; missions, slices, pods and seats carry no waiting badges.
-- Pods are not a nav level. With several pods, group seats under the pod name with an **Ungrouped** group; with one or none, list seats flat.
-- Seat rows lead with the current task title, role second. A status dot only for a seat confirmed working. Unknown task reads "No current task".
+- One rolled-up needs-you count sits on the open project row; seats carry no waiting badges. Missions show as Active work rows on Project Home.
+- Seat rows are one line: the seat role, then the current task in muted text when there is one. A status dot only for a seat confirmed working.
 - Agents manage the team, so the tree only displays it. The one manual team control is a seat's provider and model.
 - Unknown values (cost, count, status) show as unknown or loading, never as zero.
 
@@ -46,5 +45,5 @@ Reference files are `references/mobbin/NN-name.webp`; the README there indexes t
 
 ## Cut
 
-- Pods as a top-level sidebar group, seat names shown alone, bare ages ("3h"), "held" (say "2 messages waiting"), fixture seats in a real build, Inbox without a count, duplicate Needs-you lists or badges below the project row.
+- Pods or missions in the sidebar, bare ages ("3h"), "held" (say "2 messages waiting"), fixture seats in a real build, Inbox without a count, duplicate Needs-you lists or badges below the project row.
 - Conversational voice is not designed yet. It will be a mode of the Hull conversation and needs its own spec first.

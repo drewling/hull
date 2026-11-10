@@ -33,6 +33,7 @@ mod seat_todo_view;
 mod seat_view;
 mod settings_view;
 mod shell;
+mod sidebar;
 mod theme;
 mod transcript;
 mod user_model_view;

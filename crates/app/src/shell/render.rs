@@ -1,7 +1,7 @@
 use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
 use super::widgets::{
     detail_header, empty_state, main_region, new_work_started_notice, no_project_empty_state,
-    project_rename_overlay, sidebar, sidebar_overlay,
+    project_rename_overlay, sidebar_overlay,
 };
 use super::*;
 use crate::components::{error_state_with_debug_selector, loading_state, page_title};
@@ -63,7 +63,6 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let narrow = window.bounds().size.width < px(960.);
-        let (project_switcher, roster, _detail) = focus_ring_visibility(&self.ui.roster, narrow);
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
         } else {
@@ -92,10 +91,6 @@ impl Render for AppShell {
             sidebar_width,
             fullscreen,
         };
-        let focus = FocusVisibility {
-            project_switcher,
-            roster,
-        };
 
         let titlebar = render_titlebar(
             layout,
@@ -121,7 +116,7 @@ impl Render for AppShell {
             self.open_hull_conversation(window, cx);
         }
         self.initialize_new_work(window, cx);
-        let body = self.render_body(layout, focus, window, cx);
+        let body = self.render_body(layout, window, cx);
         let mut root = div()
             .size_full()
             .flex()
@@ -219,7 +214,6 @@ impl AppShell {
     fn render_body(
         &mut self,
         layout: ShellLayout,
-        focus: FocusVisibility,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
@@ -237,61 +231,7 @@ impl AppShell {
             .font_family(".AppleSystemUIFont");
 
         if layout.sidebar_visible {
-            let selected_project = self
-                .runtime_data
-                .as_ref()
-                .map(RuntimeProjectData::project)
-                .or_else(|| {
-                    if self.capture_mode {
-                        self.project_items.first().map(|project| project.id)
-                    } else {
-                        None
-                    }
-                });
-            body = body.child(sidebar(
-                window,
-                cx,
-                layout.sidebar_width,
-                layout.narrow,
-                &self.snapshot,
-                &self.project_items,
-                selected_project,
-                self.project_home.as_ref(),
-                self.project_list_loading,
-                self.project_list_error,
-                self.project_list_next_offset,
-                self.project_command_task.is_some(),
-                self.project_menu,
-                self.project_notice.as_deref(),
-                self.inbox_count,
-                &SidebarSelection {
-                    rail_index: self.rail_index,
-                    keyboard_navigation_active: focus.roster,
-                    selected_index: self.selected_index,
-                    hull_conversation_unread: self.hull_conversation_unread,
-                    away: self.away.read(cx).footer_state(),
-                    overlay_focus: focus
-                        .roster
-                        .then(|| (self.rail_index, self.overlay_focus_handle.clone())),
-                    destination: self.destination,
-                },
-                cx.entity().downgrade(),
-                project_switcher_header(
-                    self.snapshot.project_name.as_deref().unwrap_or("Hull"),
-                    &self.project_items,
-                    selected_project,
-                    layout.sidebar_width,
-                    self.project_command_task.is_some(),
-                    self.ui.switcher_open,
-                    focus.project_switcher,
-                    self.destination == AppDestination::Seats && self.selected_index.is_none(),
-                    self.ui.appearance_override,
-                    self.ui.increase_contrast,
-                    &cx.entity().downgrade(),
-                    self.switcher_menu.clone(),
-                    cx,
-                ),
-            ));
+            body = body.child(self.sidebar.clone());
         }
 
         let content = self.render_main_content(window, cx);
@@ -356,46 +296,11 @@ impl AppShell {
         main_panel = main_panel.child(content);
         body = body.child(main_panel);
         if layout.narrow && self.ui.roster.sidebar_overlay {
-            let shell = cx.entity().downgrade();
             body = body.child(sidebar_overlay(
-                window,
+                self.sidebar.clone(),
+                &self.overlay_focus_handle,
+                &cx.entity().downgrade(),
                 cx,
-                &self.snapshot,
-                &self.project_items,
-                self.runtime_data.as_ref().map(RuntimeProjectData::project),
-                self.project_home.as_ref(),
-                self.project_list_loading,
-                self.project_list_error,
-                self.project_list_next_offset,
-                self.project_command_task.is_some(),
-                self.project_menu,
-                self.project_notice.as_deref(),
-                self.inbox_count,
-                &SidebarSelection {
-                    rail_index: self.rail_index,
-                    keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
-                    selected_index: self.selected_index,
-                    hull_conversation_unread: self.hull_conversation_unread,
-                    away: self.away.read(cx).footer_state(),
-                    overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
-                    destination: self.destination,
-                },
-                &shell,
-                project_switcher_header(
-                    self.snapshot.project_name.as_deref().unwrap_or("Hull"),
-                    &self.project_items,
-                    self.runtime_data.as_ref().map(RuntimeProjectData::project),
-                    SIDEBAR_WIDTH,
-                    self.project_command_task.is_some(),
-                    self.ui.switcher_open,
-                    focus.project_switcher,
-                    self.destination == AppDestination::Seats && self.selected_index.is_none(),
-                    self.ui.appearance_override,
-                    self.ui.increase_contrast,
-                    &cx.entity().downgrade(),
-                    self.switcher_menu.clone(),
-                    cx,
-                ),
             ));
         }
         body

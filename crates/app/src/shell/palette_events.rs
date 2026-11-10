@@ -102,7 +102,8 @@ impl AppShell {
                     .is_none_or(|composer| !composer.read(cx).is_open())
             {
                 self.close_palette(window, cx);
-                self.ui.switcher_open = true;
+                self.sidebar
+                    .update(cx, |sidebar, cx| sidebar.set_switcher_open(true, cx));
                 window.prevent_default();
             }
         } else if toggle_sidebar {
@@ -180,7 +181,8 @@ impl AppShell {
             }
             PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher) => {
                 self.close_palette(window, cx);
-                self.ui.switcher_open = true;
+                self.sidebar
+                    .update(cx, |sidebar, cx| sidebar.set_switcher_open(true, cx));
             }
             PaletteResultId::Command(PaletteCommandId::OpenProject) => {
                 self.close_palette(window, cx);

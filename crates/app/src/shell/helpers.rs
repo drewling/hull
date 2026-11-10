@@ -75,12 +75,6 @@ pub(super) struct ShellLayout {
     pub(super) fullscreen: bool,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct FocusVisibility {
-    pub(super) project_switcher: bool,
-    pub(super) roster: bool,
-}
-
 pub(super) fn toggle_sidebar_state(
     roster: &mut RosterUiState,
     keyboard_navigation: bool,
@@ -207,32 +201,6 @@ pub(super) fn step_wide_focus_target(
         .unwrap_or(WideFocusTarget::Detail)
 }
 
-pub(super) fn wide_focus_target_is_visible(
-    narrow: bool,
-    target: Option<WideFocusTarget>,
-    expected: WideFocusTarget,
-) -> bool {
-    !narrow && target == Some(expected)
-}
-
-pub(super) fn focus_ring_visibility(roster: &RosterUiState, narrow: bool) -> (bool, bool, bool) {
-    let keyboard_navigation_active = roster.keyboard_navigation_active;
-    let project_switcher = keyboard_navigation_active
-        && wide_focus_target_is_visible(
-            narrow,
-            roster.wide_focus_target,
-            WideFocusTarget::ProjectSwitcher,
-        );
-    let roster_focused = keyboard_navigation_active
-        && if narrow {
-            !roster.narrow_detail_focus_active
-        } else {
-            roster.sidebar_overlay || roster.wide_focus_target == Some(WideFocusTarget::Roster)
-        };
-    let detail = keyboard_navigation_active && narrow && roster.narrow_detail_focus_active;
-    (project_switcher, roster_focused, detail)
-}
-
 pub(super) fn roster_handles_vertical_navigation(
     wide_mode: bool,
     sidebar_visibility: WideSidebarVisibility,
@@ -272,6 +240,10 @@ pub(super) fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> 
 /// cannot click the row that took focus when the palette closed (#130).
 pub(super) fn consume_palette_enter_key_up(is_enter: bool, pending: &mut bool) -> bool {
     is_enter && std::mem::take(pending)
+}
+
+pub(super) fn step_roster_index(index: usize, count: usize, forward: bool) -> usize {
+    crate::list_nav::step_clamped(Some(index), count, if forward { 1 } else { -1 }).unwrap_or(0)
 }
 
 #[cfg(test)]
