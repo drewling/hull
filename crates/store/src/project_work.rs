@@ -309,7 +309,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
             };
             transaction.commit()?;

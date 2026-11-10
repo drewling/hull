@@ -92,7 +92,6 @@ fn persist_create_work(
         },
     )?;
     let receipt = CommitReceipt {
-        first_cursor: Some(first),
         last_cursor: Some(last),
     };
     Ok(receipt)
@@ -171,7 +170,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
             };
             transaction.commit()?;
@@ -254,7 +252,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
             };
             transaction.commit()?;
@@ -345,7 +342,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(start),
                 last_cursor: Some(last),
             };
             transaction.commit()?;
@@ -444,7 +440,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(created),
                 last_cursor: Some(pinned),
             };
             transaction.commit()?;

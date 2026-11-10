@@ -227,7 +227,6 @@ impl Store {
                 params![wake.to_string(), project.to_string(), task.to_string(), to_owner.to_string()],
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(first),
                 last_cursor: Some(last),
             };
             transaction.commit()?;

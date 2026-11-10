@@ -188,7 +188,6 @@ fn persist_declaration(
         },
     )?;
     let receipt = CommitReceipt {
-        first_cursor: Some(cursor),
         last_cursor: Some(cursor),
     };
     Ok(receipt)

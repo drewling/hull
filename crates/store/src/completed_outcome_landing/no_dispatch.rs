@@ -64,7 +64,6 @@ impl Store {
                     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
                 let cursor = EventCursor::new(cursor);
                 let receipt = CommitReceipt {
-                    first_cursor: Some(cursor),
                     last_cursor: Some(cursor),
                 };
                 transaction.commit()?;
@@ -100,7 +99,6 @@ impl Store {
                 ],
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
             };
             transaction.commit()?;

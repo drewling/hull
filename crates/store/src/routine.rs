@@ -75,6 +75,7 @@ pub(super) fn occurrence_started(
     }
     match &occurrence.disposition {
         OccurrenceDisposition::Pending
+        | OccurrenceDisposition::Enqueued
         | OccurrenceDisposition::Delivered
         | OccurrenceDisposition::Interrupted
         | OccurrenceDisposition::Held {
@@ -670,6 +671,7 @@ fn occurrence_disposition_label(disposition: &OccurrenceDisposition) -> &'static
         OccurrenceDisposition::Held { .. } => "held",
         OccurrenceDisposition::Skipped { .. } => "skipped",
         OccurrenceDisposition::Coalesced { .. } => "coalesced",
+        OccurrenceDisposition::Enqueued => "enqueued",
         OccurrenceDisposition::Delivered => "delivered",
         OccurrenceDisposition::Running => "running",
         OccurrenceDisposition::Interrupted => "interrupted",

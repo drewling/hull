@@ -12,6 +12,7 @@ struct WorkingDirectoryChange {
     seat: SeatId,
     expected_revision: u64,
     path: Option<ProjectRelativePath>,
+    actor: Actor,
 }
 
 /// Changes a seat's working directory on behalf of one active run attempt.
@@ -46,6 +47,39 @@ impl Store {
         self.with_connection(|connection| load_working_directory(connection, project, seat))
     }
 
+    /// Saves or clears a seat's project-relative working-directory preference with CAS semantics.
+    ///
+    /// Runtime owns filesystem resolution and user authorization. This method persists only the
+    /// typed relative path and its revision.
+    ///
+    /// # Errors
+    /// Returns an error when the seat is outside the project, the expected revision is stale, or
+    /// persistence fails.
+    pub fn set_seat_working_directory(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        seat: SeatId,
+        expected_revision: u64,
+        path: Option<ProjectRelativePath>,
+    ) -> Result<SeatWorkingDirectory, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            set_working_directory_in_transaction(
+                transaction,
+                WorkingDirectoryChange {
+                    command_id,
+                    project,
+                    seat,
+                    expected_revision,
+                    path,
+                    actor: Actor::User,
+                },
+            )
+        })
+    }
+
     /// Saves or clears the calling seat's project-relative working directory for its active run.
     ///
     /// The explicit project, active run attempt, and owner seat are checked in the same
@@ -74,6 +108,7 @@ impl Store {
                     seat,
                     expected_revision: input.expected_revision,
                     path: input.path,
+                    actor: Actor::Seat(seat),
                 },
             )
         })
@@ -139,7 +174,7 @@ fn set_working_directory_in_transaction(
         AggregateId::Seat(change.seat),
         aggregate_version,
         change.command_id,
-        Actor::Seat(change.seat),
+        change.actor,
         DomainEvent::SeatWorkingDirectoryChanged {
             seat: change.seat,
             revision,
@@ -190,8 +225,7 @@ mod tests {
     #[allow(clippy::too_many_lines)] // Keep scope, owner, change, and handoff behavior together.
     fn run_bound_working_directory_change_checks_scope_and_current_owner() {
         let directory = TempDir::new().unwrap();
-        let database = directory.path().join("hull.sqlite3");
-        let store = Store::open(&database).unwrap();
+        let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
         let project = ProjectId::new();
         let seat = SeatId::new();
         let successor_seat = SeatId::new();
@@ -273,35 +307,6 @@ mod tests {
         assert_eq!(changed.revision, 1);
         assert_eq!(changed.path, input.path);
 
-        drop(store);
-        let store = Store::open(&database).unwrap();
-        assert_eq!(
-            store.seat_working_directory(project, seat).unwrap(),
-            changed
-        );
-
-        let stale_change = SetSeatWorkingDirectoryForRunInput {
-            command_id: CommandId::new(),
-            expected_revision: 0,
-            path: Some(ProjectRelativePath::new("apps/stale").unwrap()),
-            ..input.clone()
-        };
-        assert!(matches!(
-            store.set_seat_working_directory_for_run(stale_change),
-            Err(StoreError::RevisionConflict)
-        ));
-
-        let cleared = store
-            .set_seat_working_directory_for_run(SetSeatWorkingDirectoryForRunInput {
-                command_id: CommandId::new(),
-                expected_revision: changed.revision,
-                path: None,
-                ..input.clone()
-            })
-            .unwrap();
-        assert_eq!(cleared.revision, 2);
-        assert_eq!(cleared.path, None);
-
         let wrong_project_replay = SetSeatWorkingDirectoryForRunInput {
             project: ProjectId::new(),
             ..input.clone()
@@ -358,7 +363,62 @@ mod tests {
     }
 
     #[test]
-    fn working_directory_reader_rejects_wrong_scope_and_malformed_path() {
+    fn working_directory_survives_clear_and_reopen() {
+        let directory = TempDir::new().unwrap();
+        let database = directory.path().join("hull.sqlite3");
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let first_command = CommandId::new();
+        let first_path = ProjectRelativePath::new("apps/api").unwrap();
+        let store = Store::open(&database).unwrap();
+        store
+            .create_project(CommandId::new(), project, "Working directory")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+            .unwrap();
+
+        let initial = store.seat_working_directory(project, seat).unwrap();
+        assert_eq!(initial.revision, 0);
+        assert_eq!(initial.path, None);
+        let first = store
+            .set_seat_working_directory(
+                first_command,
+                project,
+                seat,
+                initial.revision,
+                Some(first_path.clone()),
+            )
+            .unwrap();
+        assert_eq!(first.revision, 1);
+        assert_eq!(first.path, Some(first_path));
+
+        let second = store
+            .set_seat_working_directory(
+                CommandId::new(),
+                project,
+                seat,
+                first.revision,
+                Some(ProjectRelativePath::new("apps/web").unwrap()),
+            )
+            .unwrap();
+
+        let cleared = store
+            .set_seat_working_directory(CommandId::new(), project, seat, second.revision, None)
+            .unwrap();
+        assert_eq!(cleared.revision, 3);
+        assert_eq!(cleared.path, None);
+        drop(store);
+
+        let reopened = Store::open(&database).unwrap();
+        assert_eq!(
+            reopened.seat_working_directory(project, seat).unwrap(),
+            cleared
+        );
+    }
+
+    #[test]
+    fn working_directory_rejects_wrong_scope_stale_revision_and_malformed_path() {
         let directory = TempDir::new().unwrap();
         let database = directory.path().join("hull.sqlite3");
         let store = Store::open(&database).unwrap();
@@ -379,6 +439,19 @@ mod tests {
             Err(StoreError::SeatNotFound)
         ));
 
+        assert!(matches!(
+            store.set_seat_working_directory(CommandId::new(), other_project, seat, 0, None,),
+            Err(StoreError::SeatNotFound)
+        ));
+
+        let path = ProjectRelativePath::new("src").unwrap();
+        let changed = store
+            .set_seat_working_directory(CommandId::new(), project, seat, 0, Some(path))
+            .unwrap();
+        assert!(matches!(
+            store.set_seat_working_directory(CommandId::new(), project, seat, 0, None,),
+            Err(StoreError::RevisionConflict)
+        ));
         store
             .with_connection(|connection| {
                 connection.execute(
@@ -393,5 +466,6 @@ mod tests {
             store.seat_working_directory(project, seat),
             Err(StoreError::MalformedRecord)
         ));
+        assert_eq!(changed.revision, 1);
     }
 }

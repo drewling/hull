@@ -44,6 +44,8 @@ pub struct EnsureNativeSeatInput {
     pub explicitly_selected: Option<SeatId>,
 }
 
+type SeatControlSessionRow = (String, i64, String, String, String);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RequestSeatControlInput {
     pub project: ProjectId,
@@ -61,7 +63,6 @@ pub struct AcquireSeatControlInput {
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
-    pub lease_hash: ContentHash,
     /// Runtime-observed drain state captured after the durable guard was paused. Store still
     /// checks persisted runs/effects in this transaction; this additional bit prevents a local
     /// provider/tool finalizer from being mistaken for quiescence after its durable row settles.
@@ -76,7 +77,6 @@ pub struct ReleaseSeatControlInput {
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
-    pub lease_hash: ContentHash,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -139,15 +139,6 @@ fn current_event_cursor(
     Ok(EventCursor::new(u64::try_from(cursor).map_err(
         |source| StoreError::caused(StoreError::MalformedRecord, source),
     )?))
-}
-
-fn empty_receipt(cursor: EventCursor) -> CommitReceipt {
-    CommitReceipt {
-        first_cursor: Some(cursor),
-        last_cursor: Some(cursor),
-        task: None,
-        queue_item: None,
-    }
 }
 
 pub(super) fn ensure_delivery_paused(
@@ -260,7 +251,9 @@ fn append_control_event(
             reason,
         },
     )?;
-    Ok(empty_receipt(cursor))
+    Ok(CommitReceipt {
+        last_cursor: Some(cursor),
+    })
 }
 
 pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
