@@ -261,6 +261,7 @@ fn auth_command_parser_handles_login_status_logout_and_route_selection() {
         AuthCommand::Login {
             provider: AuthProvider::OpenAi,
             route: None,
+            import_claude_code: false,
         }
     );
     assert_eq!(
@@ -275,6 +276,21 @@ fn auth_command_parser_handles_login_status_logout_and_route_selection() {
         AuthCommand::Login {
             provider: AuthProvider::Anthropic,
             route: Some("claude-main".into()),
+            import_claude_code: false,
+        }
+    );
+    assert_eq!(
+        parse_args(&[
+            "auth".into(),
+            "login".into(),
+            "anthropic".into(),
+            "--import-claude-code".into(),
+        ])
+        .unwrap(),
+        AuthCommand::Login {
+            provider: AuthProvider::Anthropic,
+            route: None,
+            import_claude_code: true,
         }
     );
     assert_eq!(
