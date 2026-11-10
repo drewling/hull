@@ -189,8 +189,7 @@ fn project_root_recovery_copy(
             "Project folder unavailable",
             "Make sure the folder is accessible, then try again.",
         )),
-        crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable
-        | crate::runtime_data::ProjectRecoveryIssue::StartupRecoveryPaused => None,
+        crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable => None,
     }
 }
 
