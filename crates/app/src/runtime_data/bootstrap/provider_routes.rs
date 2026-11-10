@@ -1,4 +1,4 @@
-use super::RuntimeProjectData;
+use super::RuntimeHostData;
 use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings};
 
 pub(crate) struct DefaultRoutePresentation {
@@ -15,7 +15,7 @@ fn sign_in_reason(provider_name: &str) -> String {
     format!("Sign in to {provider_name} to start work.")
 }
 
-impl RuntimeProjectData {
+impl RuntimeHostData {
     pub(crate) fn default_route_presentation(&self) -> DefaultRoutePresentation {
         let settings = self.current_route_settings();
         match settings.and_then(|settings| Self::resolve_default_route_with_settings(&settings)) {

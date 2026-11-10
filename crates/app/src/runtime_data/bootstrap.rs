@@ -64,8 +64,8 @@ pub(crate) struct WorkStartPlan {
 }
 
 pub(crate) struct StartedRun {
-    pub project: ProjectId,
-    pub task: TaskId,
+    pub project: Option<ProjectId>,
+    pub task: Option<TaskId>,
     pub owner: SeatId,
     pub run: RunId,
     pub attempt: AttemptId,
@@ -198,7 +198,9 @@ impl RuntimeProjectData {
     pub fn project_name(&self) -> &str {
         &self.project_name
     }
+}
 
+impl RuntimeHostData {
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
         self.project_contexts.data_dir()
     }
@@ -206,9 +208,7 @@ impl RuntimeProjectData {
     pub(crate) fn executor(&self) -> Handle {
         self.executor.clone()
     }
-}
 
-impl RuntimeHostData {
     #[cfg(test)]
     pub(crate) fn for_test(
         runtime: Runtime,
@@ -790,7 +790,7 @@ impl RuntimeProjectData {
             tokio::select! {
                 event = admitted.recv() => match event {
                     Ok(event) if event.project == Some(project) && event.task == Some(task) && event.run == run && event.attempt == attempt && event.owner == owner => {
-                        return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
+                        return Ok(StartedRun { project: Some(project), task: Some(task), owner, run, attempt, tool_activity, provisional, completion });
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
                     Err(broadcast::error::RecvError::Closed) => return Err(String::from(
@@ -806,7 +806,7 @@ impl RuntimeProjectData {
                     if result.is_ok() || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
                         let (completion_tx, completion) = oneshot::channel();
                         let _ = completion_tx.send(result);
-                        return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
+                        return Ok(StartedRun { project: Some(project), task: Some(task), owner, run, attempt, tool_activity, provisional, completion });
                     }
                     match result {
                         Err(_) => return Err(String::from(
