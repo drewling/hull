@@ -3,9 +3,6 @@ use hull_core::{Message, TokenUsage, ToolSchema};
 use std::{error::Error as StdError, fmt, future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
-mod safe_message;
-pub use safe_message::SafeProviderHttpErrorMessage;
-
 use crate::{FailureKind, Route};
 
 /// Provider-neutral generation effort levels understood by the configured adapters.
@@ -182,7 +179,7 @@ pub enum ProviderEvent {
 }
 
 /// Safe, provider-neutral failure classes for routing and retry decisions.
-#[derive(Clone, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ProviderError {
     #[error(
@@ -225,132 +222,45 @@ pub enum ProviderError {
     MaxTokens { max_output_tokens: u32 },
     #[error("The provider returned an unexpected response. Try again in a moment.")]
     Protocol,
-    #[error("The provider returned an unexpected response. Try again in a moment.")]
-    ProtocolDiagnostic {
-        diagnostic: Box<ProviderProtocolDiagnostic>,
-        #[source]
-        source: Option<Box<ProviderErrorSource>>,
-    },
-    #[error(
-        "The provider returned HTTP {status} ({error_type}). Check your provider connection, then try again."
-    )]
+    /// An HTTP error response. `message` is the provider's own scrubbed, truncated explanation,
+    /// so a low credit balance reaches the user.
+    #[error("The provider returned HTTP {status}{}", message_suffix(.message))]
     HttpResponse {
         status: u16,
-        error_type: &'static str,
-        message: SafeProviderHttpErrorMessage,
+        message: Option<String>,
         #[source]
         source: Box<Self>,
     },
-    #[error("{class}")]
+    #[error("{}", caused_message(*.kind))]
     Caused {
-        class: ProviderErrorClass,
+        kind: FailureKind,
         #[source]
         source: Box<ProviderErrorSource>,
     },
 }
 
-/// Bounded, safe protocol details retained for diagnostics.
-#[derive(Clone)]
-pub struct ProviderProtocolDiagnostic {
-    pub http_status: Option<u16>,
-    pub error_type: Option<&'static str>,
-    pub event_type: &'static str,
-    pub block_type: Option<&'static str>,
-    pub delta_type: Option<&'static str>,
-    pub event_types: Box<[&'static str]>,
-    pub open_tool_blocks: usize,
-    pub stop_reason: Option<&'static str>,
-    pub stop_seen: bool,
-    pub anthropic_tool_use_start: Option<AnthropicToolUseStartDiagnostic>,
+fn message_suffix(message: &Option<String>) -> String {
+    message.as_deref().map_or_else(
+        || ". Check your provider connection, then try again.".to_owned(),
+        |message| format!(": {message}"),
+    )
 }
 
-/// Redacted structural flags for an Anthropic tool-use start event.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AnthropicToolUseStartDiagnostic {
-    pub index: AnthropicToolIndexShape,
-    pub id: AnthropicToolIdShape,
-    pub name: AnthropicToolNameMatch,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AnthropicToolIndexShape {
-    Valid,
-    Invalid,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AnthropicToolIdShape {
-    Missing,
-    NotString,
-    Empty,
-    NonEmpty,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AnthropicToolNameMatch {
-    Missing,
-    NotString,
-    NotRequested,
-    Requested,
-}
-
-impl fmt::Display for ProviderProtocolDiagnostic {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("The provider returned an unexpected response.")
+const fn caused_message(kind: FailureKind) -> &'static str {
+    match kind {
+        FailureKind::Authentication => {
+            "Hull could not verify your provider sign-in. Check your credentials in Settings, then try again."
+        }
+        FailureKind::InvalidRequest => {
+            "The provider could not accept this request. Check your provider settings, then try again."
+        }
+        FailureKind::Transient => {
+            "The provider could not complete the request. Try again in a moment."
+        }
+        _ => "The provider returned an unexpected response. Try again in a moment.",
     }
 }
 
-impl fmt::Debug for ProviderProtocolDiagnostic {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ProviderProtocolDiagnostic")
-            .field("http_status", &self.http_status)
-            .field("error_type", &self.error_type)
-            .field("event_type", &self.event_type)
-            .field("block_type", &self.block_type)
-            .field("delta_type", &self.delta_type)
-            .field("event_types", &self.event_types)
-            .field("open_tool_blocks", &self.open_tool_blocks)
-            .field("stop_reason", &self.stop_reason)
-            .field("stop_seen", &self.stop_seen)
-            .field("anthropic_tool_use_start", &self.anthropic_tool_use_start)
-            .finish()
-    }
-}
-
-/// Safe classification for a provider failure that also retains its typed source.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProviderErrorClass {
-    Authentication,
-    CredentialStateUnavailable,
-    KeychainAccessDenied,
-    InvalidRequest,
-    Protocol,
-    Transient,
-}
-
-impl fmt::Display for ProviderErrorClass {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Authentication => {
-                "Hull could not verify your provider sign-in. Check your credentials in Settings, then try again."
-            }
-            Self::CredentialStateUnavailable => {
-                "Hull could not read the saved provider sign-in. Reconnect the provider in Settings, then try again."
-            }
-            Self::KeychainAccessDenied => {
-                "Hull cannot access your saved sign-in. Unlock Keychain or allow Hull access, then try again."
-            }
-            Self::InvalidRequest => {
-                "The provider could not accept this request. Check your provider settings, then try again."
-            }
-            Self::Protocol => "The provider returned an unexpected response. Try again in a moment.",
-            Self::Transient => "The provider could not complete the request. Try again in a moment.",
-        })
-    }
-}
-
-/// Retains a provider error source while ensuring ordinary formatting stays redacted.
 #[derive(Clone)]
 pub struct ProviderErrorSource(Arc<dyn StdError + Send + Sync>);
 
@@ -382,111 +292,19 @@ impl StdError for ProviderErrorSource {
 }
 
 impl ProviderError {
-    /// Attach a typed cause while preserving the public provider failure class.
+    /// Wraps an underlying error with a safe class; the source is never rendered.
     #[must_use]
-    pub fn with_source<E>(class: ProviderErrorClass, source: E) -> Self
+    pub fn with_source<E>(kind: FailureKind, source: E) -> Self
     where
         E: StdError + Send + Sync + 'static,
     {
         Self::Caused {
-            class,
+            kind,
             source: Box::new(ProviderErrorSource::new(source)),
         }
     }
-
-    /// Adds an original cause to a safe protocol diagnostic without changing its public details.
-    #[must_use]
-    pub(crate) fn with_protocol_diagnostic_source(self, source: ProviderErrorSource) -> Self {
-        match self {
-            Self::ProtocolDiagnostic { diagnostic, .. } => Self::ProtocolDiagnostic {
-                diagnostic,
-                source: Some(Box::new(source)),
-            },
-            other => other,
-        }
-    }
 }
 
-impl ProviderErrorClass {
-    const fn failure_kind(self) -> FailureKind {
-        match self {
-            Self::Authentication => FailureKind::Authentication,
-            Self::CredentialStateUnavailable | Self::KeychainAccessDenied | Self::Protocol => {
-                FailureKind::Other
-            }
-            Self::InvalidRequest => FailureKind::InvalidRequest,
-            Self::Transient => FailureKind::Transient,
-        }
-    }
-}
-
-impl fmt::Debug for ProviderError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Authentication => formatter.write_str("Authentication"),
-            Self::MissingOAuthProfile => formatter.write_str("MissingOAuthProfile"),
-            Self::CredentialStateUnavailable => formatter.write_str("CredentialStateUnavailable"),
-            Self::KeychainAccessDenied => formatter.write_str("KeychainAccessDenied"),
-            Self::RateLimited { retry_after } => formatter
-                .debug_struct("RateLimited")
-                .field("retry_after", retry_after)
-                .finish(),
-            Self::Transient => formatter.write_str("Transient"),
-            Self::InvalidRequest => formatter.write_str("InvalidRequest"),
-            Self::ContextWindowExceeded => formatter.write_str("ContextWindowExceeded"),
-            Self::UnsupportedCapability => formatter.write_str("UnsupportedCapability"),
-            Self::Cancelled => formatter.write_str("Cancelled"),
-            Self::MaxTokens { max_output_tokens } => formatter
-                .debug_struct("MaxTokens")
-                .field("max_output_tokens", max_output_tokens)
-                .finish(),
-            Self::Protocol => formatter.write_str("Protocol"),
-            Self::ProtocolDiagnostic {
-                diagnostic, source, ..
-            } => formatter
-                .debug_struct("ProtocolDiagnostic")
-                .field("http_status", &diagnostic.http_status)
-                .field("error_type", &diagnostic.error_type)
-                .field("event_type", &diagnostic.event_type)
-                .field("block_type", &diagnostic.block_type)
-                .field("delta_type", &diagnostic.delta_type)
-                .field("event_types", &diagnostic.event_types)
-                .field("open_tool_blocks", &diagnostic.open_tool_blocks)
-                .field("stop_reason", &diagnostic.stop_reason)
-                .field("stop_seen", &diagnostic.stop_seen)
-                .field(
-                    "anthropic_tool_use_start",
-                    &diagnostic.anthropic_tool_use_start,
-                )
-                .field("source", source)
-                .finish(),
-            Self::HttpResponse {
-                status,
-                error_type,
-                message,
-                source,
-            } => formatter
-                .debug_struct("HttpResponse")
-                .field("status", status)
-                .field("error_type", error_type)
-                .field("message", message)
-                .field("source", source)
-                .finish(),
-            Self::Caused { class, source } => formatter
-                .debug_struct("Caused")
-                .field("class", class)
-                .field("source", source)
-                .finish(),
-        }
-    }
-}
-
-/// Provider adapter boundary. Implementations are immutable and may be shared across routes.
-///
-/// A provider must honor cancellation before
-/// returning the stream with [`ProviderError::Cancelled`]. If cancellation occurs while streaming,
-/// it must stop promptly, emit at most one `Cancelled` error, and discard any incomplete tool-call
-/// fragments rather than emitting a complete proposal for them.
 pub trait Provider: Send + Sync {
     /// Returns a stable attribution label when this route supports provider-native web search.
     fn native_web_search_provider(&self, _route: &Route) -> Option<&'static str> {
@@ -555,11 +373,9 @@ impl ProviderError {
             Self::ContextWindowExceeded => FailureKind::ContextWindowExceeded,
             Self::UnsupportedCapability => FailureKind::UnsupportedCapability,
             Self::Cancelled => FailureKind::Cancelled,
-            Self::MaxTokens { .. } | Self::Protocol | Self::ProtocolDiagnostic { .. } => {
-                FailureKind::Other
-            }
+            Self::MaxTokens { .. } | Self::Protocol => FailureKind::Other,
             Self::HttpResponse { source, .. } => source.failure_kind(),
-            Self::Caused { class, .. } => class.failure_kind(),
+            Self::Caused { kind, .. } => *kind,
         }
     }
 }

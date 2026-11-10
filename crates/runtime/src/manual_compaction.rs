@@ -53,8 +53,6 @@ impl Runtime {
     /// selected history, cancellation is requested, or the transcript cannot be saved.
     pub async fn compact_context(&self, input: CompactContextInput) -> Result<usize, RuntimeError> {
         let _runtime_operation = self.begin_public_operation()?;
-        self.reconcile_project_startup(input.project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
-            .await?;
         ensure_not_cancelled(&input.cancellation)?;
 
         let prepared = self.prepare_manual_compaction(&input).await?;

@@ -203,6 +203,46 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
         .store
         .create_routine_for_seat(input, run, seat)
         .unwrap();
+    let other_seat = SeatId::new();
+    fixture
+        .store
+        .create_seat(CommandId::new(), project, other_seat, "Other", "worker")
+        .unwrap();
+    let mut foreign_definition = definition.clone();
+    foreign_definition.id = RoutineId::new();
+    foreign_definition.target = other_seat;
+    if let Some(NextDue {
+        nominal: NominalScheduledOccurrenceKey::OneOff { routine, .. },
+        ..
+    }) = &mut foreign_definition.next_due
+    {
+        *routine = foreign_definition.id;
+    }
+    assert!(matches!(
+        fixture.store.create_routine_for_seat(
+            CreateRoutineInput {
+                command_id: CommandId::new(),
+                scheduled_at: Timestamp::now(),
+                definition: foreign_definition,
+            },
+            run,
+            seat,
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+
+    assert!(matches!(
+        fixture.store.create_routine_for_seat(
+            CreateRoutineInput {
+                command_id: CommandId::new(),
+                scheduled_at: Timestamp::now(),
+                definition: definition.clone(),
+            },
+            run,
+            seat,
+        ),
+        Err(StoreError::RoutineAlreadyExists)
+    ));
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
     assert_eq!(
@@ -225,46 +265,6 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
                     DomainEvent::RoutineCreated { definition } if definition.id == routine
                 ))
     );
-
-    let other_seat = SeatId::new();
-    reopened
-        .create_seat(CommandId::new(), project, other_seat, "Other", "worker")
-        .unwrap();
-    let mut foreign_definition = definition.clone();
-    foreign_definition.id = RoutineId::new();
-    foreign_definition.target = other_seat;
-    if let Some(NextDue {
-        nominal: NominalScheduledOccurrenceKey::OneOff { routine, .. },
-        ..
-    }) = &mut foreign_definition.next_due
-    {
-        *routine = foreign_definition.id;
-    }
-    assert!(matches!(
-        reopened.create_routine_for_seat(
-            CreateRoutineInput {
-                command_id: CommandId::new(),
-                scheduled_at: Timestamp::now(),
-                definition: foreign_definition,
-            },
-            run,
-            seat,
-        ),
-        Err(StoreError::WrongOwner)
-    ));
-
-    assert!(matches!(
-        reopened.create_routine_for_seat(
-            CreateRoutineInput {
-                command_id: CommandId::new(),
-                scheduled_at: Timestamp::now(),
-                definition,
-            },
-            run,
-            seat,
-        ),
-        Err(StoreError::RoutineAlreadyExists)
-    ));
 }
 
 fn scheduled_input(

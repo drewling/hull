@@ -2,6 +2,7 @@
 //! Correct and a Forget source action, an expandable detail and the inline
 //! correction form.
 
+use crate::theme::ActiveHullTheme as _;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
@@ -22,9 +23,7 @@ use super::interaction::{belief_element_id, toggle_belief_evidence_visibility};
 use super::{EvidencePageState, EvidenceRenderContext, UserModelView};
 use crate::components::{empty_state_note, error_state, loading_state};
 use crate::runtime_data::user_model::UserModelBundle;
-use crate::theme::{
-    BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, Theme, spacing,
-};
+use crate::theme::{BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, spacing};
 
 /// Evidence lines shown before "Show all".
 const EVIDENCE_PREVIEW: usize = 3;
@@ -76,9 +75,10 @@ fn evidence_age_label(
     id: String,
     age: String,
     exact_time: String,
-    theme: &Theme,
     nowrap: bool,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     div()
         .id(id)
         .when(nowrap, |this| this.flex_shrink_0().whitespace_nowrap())
@@ -128,9 +128,9 @@ impl UserModelView {
     pub(super) fn render_evidence_list(
         &self,
         bundle: &UserModelBundle,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let theme = cx.hull_theme();
         let episodes = &bundle.evidence.episodes;
         if episodes.is_empty() {
             let mut items = vec![
@@ -142,11 +142,11 @@ impl UserModelView {
                     .into_any_element(),
             ];
             if bundle.evidence.next.is_none() {
-                items.push(empty_state_note("No evidence recorded.", theme).into_any_element());
+                items.push(empty_state_note("No evidence recorded.", cx).into_any_element());
             } else {
-                items.push(empty_state_note("No evidence on this page.", theme).into_any_element());
+                items.push(empty_state_note("No evidence on this page.", cx).into_any_element());
             }
-            if let Some(pagination) = self.render_evidence_pagination(theme, cx) {
+            if let Some(pagination) = self.render_evidence_pagination(cx) {
                 items.push(pagination);
             }
             return items;
@@ -169,21 +169,16 @@ impl UserModelView {
                 bundle,
                 episode,
                 superseded.contains(&episode.id()),
-                theme,
                 cx,
             ));
         }
-        if let Some(pagination) = self.render_evidence_pagination(theme, cx) {
+        if let Some(pagination) = self.render_evidence_pagination(cx) {
             items.push(pagination);
         }
         items
     }
 
-    fn render_evidence_pagination(
-        &self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn render_evidence_pagination(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let has_more = self
             .bundle
             .as_ref()
@@ -192,14 +187,14 @@ impl UserModelView {
             return None;
         }
         let control = if self.evidence_page == EvidencePageState::Loading {
-            loading_state("Loading more evidence…", theme).into_any_element()
+            loading_state("Loading more evidence…", cx).into_any_element()
         } else if self.evidence_page == EvidencePageState::Failed {
             error_state(
                 "user-model-evidence-page-retry",
                 "Couldn't load more evidence.",
                 self.loading,
                 cx.listener(|view, _, _, cx| view.load_more_evidence(cx)),
-                theme,
+                cx,
             )
             .into_any_element()
         } else {
@@ -229,9 +224,9 @@ impl UserModelView {
         bundle: &UserModelBundle,
         episode: &EvidenceEpisode,
         is_superseded: bool,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = cx.hull_theme();
         let id = episode.id();
         let source = episode.source();
         let busy = self.activity.is_busy();
@@ -288,8 +283,8 @@ impl UserModelView {
                         format!("episode-age-{id}"),
                         age,
                         exact_time,
-                        theme,
                         false,
+                        cx,
                     ))
                     .child(
                         Button::new(format!("correct-{id}"))
@@ -318,14 +313,13 @@ impl UserModelView {
                     ),
             )
             .when(expanded, |this| {
-                this.child(evidence_detail(bundle, episode, source, theme))
+                this.child(evidence_detail(bundle, episode, source, cx))
             })
             .when(correcting, |this| {
                 this.child(self.render_correction_form(
                     "cancel-correction",
                     "save-correction",
                     id,
-                    theme,
                     cx,
                 ))
             })
@@ -362,14 +356,14 @@ impl UserModelView {
                     .w_full()
                     .min_w_0()
                     .text_size(px(BODY_SIZE))
-                    .text_color(context.theme.text)
+                    .text_color(cx.hull_theme().text)
                     .child(belief.belief().to_owned()),
             );
         if lines.is_empty() {
             return expansion.child(
                 div()
                     .text_size(px(META_SIZE))
-                    .text_color(context.theme.text_muted)
+                    .text_color(cx.hull_theme().text_muted)
                     .child(if episodes.is_empty() && bundle.evidence.next.is_none() {
                         "No evidence recorded."
                     } else {
@@ -386,7 +380,7 @@ impl UserModelView {
             total.min(EVIDENCE_PREVIEW)
         };
         for line in lines.into_iter().take(visible) {
-            expansion = expansion.child(render_belief_evidence_line(line, context.theme));
+            expansion = expansion.child(render_belief_evidence_line(line, cx));
         }
         if total > EVIDENCE_PREVIEW {
             expansion = expansion
@@ -441,7 +435,7 @@ impl UserModelView {
                     .tab_stop(true)
                     .small()
                     .ghost()
-                    .focus_visible(|style| style.border_2().border_color(context.theme.focus))
+                    .focus_visible(|style| style.border_2().border_color(cx.hull_theme().focus))
                     .h(px(CONTROL_HEIGHT_SM))
                     .px(px(spacing::SM))
                     .on_click(move |_, _, cx| {
@@ -457,7 +451,8 @@ impl UserModelView {
     }
 }
 
-fn render_belief_evidence_line(line: EvidenceLine, theme: &Theme) -> AnyElement {
+fn render_belief_evidence_line(line: EvidenceLine, cx: &gpui::App) -> AnyElement {
+    let theme = cx.hull_theme();
     let id = line.id;
     let age = line.age;
     let exact_time = line.exact_time;
@@ -496,8 +491,8 @@ fn render_belief_evidence_line(line: EvidenceLine, theme: &Theme) -> AnyElement 
                     format!("belief-evidence-age-{id}"),
                     age,
                     exact_time,
-                    theme,
                     true,
+                    cx,
                 )),
         )
         .child(
@@ -519,8 +514,9 @@ fn evidence_detail(
     bundle: &UserModelBundle,
     episode: &EvidenceEpisode,
     source: ModelSourceId,
-    theme: &Theme,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let source_label = bundle
         .sources
         .sources

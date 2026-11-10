@@ -32,7 +32,7 @@ impl Render for ConversationHost {
 fn pressing_return_to_send_does_not_require_a_tokio_timer_runtime(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let (_root, _executor, controller) = test_controller();
     let (host, window) = test_cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
@@ -63,7 +63,7 @@ fn pressing_return_to_send_does_not_require_a_tokio_timer_runtime(
 
 #[gpui::test]
 fn composer_keeps_draft_editable_and_stops_an_admitted_stream(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let (_root, _executor, controller) = test_controller();
     let command = CommandId::new();
     let cancellation = tokio_util::sync::CancellationToken::new();
@@ -136,7 +136,7 @@ fn composer_keeps_draft_editable_and_stops_an_admitted_stream(test_cx: &mut gpui
 fn edit_retry_prefills_only_proven_unsent_turn_without_overwriting_or_sending(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let (_root, _executor, controller) = test_controller();
     let command = CommandId::new();
     let button_id: &'static str = Box::leak(format!("hull-edit-retry-{command}").into_boxed_str());

@@ -412,25 +412,20 @@ async fn assert_dispatched_continuation(h: &Harness) {
     ));
     assert_eq!(h.provider.request_count(), 1);
     assert_continuation_messages(h);
-    let startup = h.runtime.startup_snapshot(h.project, 16).await.unwrap();
-    let run = startup
-        .runs
-        .iter()
-        .find(|run| run.context.task == h.task)
-        .expect("automatic answer wake starts the blocked task again")
-        .context
-        .run;
-    let transcript = h
+    let events = h
         .runtime
-        .transcript_content_page(h.project, run, None, 8, 4096)
+        .events_after(h.project, hull_core::EventCursor::ZERO)
         .await
-        .unwrap();
-    assert!(transcript.blocks.iter().any(|block| {
-        block.message.role() == Role::Assistant
-            && block.message.content().iter().any(|content| {
-                matches!(content, ContentBlock::Text { text } if text == CONTINUATION_OUTPUT)
-            })
-    }));
+        .unwrap()
+        .events;
+    assert!(events.iter().any(|event| matches!(
+        &event.event,
+        hull_core::DomainEvent::TranscriptCommitted { message, .. }
+            if message.role() == Role::Assistant
+                && message.content().iter().any(|content| {
+                    matches!(content, ContentBlock::Text { text } if text == CONTINUATION_OUTPUT)
+                })
+    )));
     assert_eq!(
         h.runtime
             .pending_wakes_due(h.project, Timestamp::now(), 8)

@@ -13,7 +13,7 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
     use hull_runtime::{Runtime, RuntimeCommand, Store};
 
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
     let root = tempfile::tempdir().expect("test data directory");
@@ -232,7 +232,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
     use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
 
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
     let root = tempfile::tempdir().expect("test data directory");

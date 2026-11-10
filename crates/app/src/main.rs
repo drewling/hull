@@ -110,6 +110,11 @@ fn main() {
             install_app_commands(cx);
             cx.set_global(QuitWarningState::default());
             cx.set_global(voice_preferences::VoicePreferences::default());
+            theme::Theme::set_active(
+                theme::effective_appearance(cx.window_appearance()),
+                shell::current_increase_contrast(),
+                cx,
+            );
             #[cfg_attr(not(feature = "offscreen-capture"), allow(unused_mut))]
             let mut window_size = size(px(1280.), px(800.));
             #[cfg_attr(not(feature = "offscreen-capture"), allow(unused_mut))]
@@ -211,8 +216,7 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
         },
         |window, cx| {
             install_quit_guard(window, cx);
-            let appearance = theme::effective_appearance(window.appearance());
-            cx.new(|_| AboutWindow::new(appearance))
+            cx.new(|_| AboutWindow::new())
         },
     ) {
         tracing::error!(%error, "failed to open About Hull window");
@@ -291,7 +295,7 @@ mod tests {
 
     #[gpui::test]
     fn active_chat_response_does_not_guard_an_auxiliary_window_close(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
+        cx.update(crate::theme::init_test_app);
         let state = QuitWarningState::default();
         cx.update(|cx| cx.set_global(state.clone()));
         let main = open_guarded_window(cx);
@@ -318,7 +322,7 @@ mod tests {
 
     #[gpui::test]
     fn active_chat_response_guards_the_last_window_close(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
+        cx.update(crate::theme::init_test_app);
         let state = QuitWarningState::default();
         cx.update(|cx| cx.set_global(state.clone()));
         let main = open_guarded_window(cx);
@@ -337,7 +341,7 @@ mod tests {
 
     #[gpui::test]
     fn idle_last_window_close_proceeds_without_a_warning(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
+        cx.update(crate::theme::init_test_app);
         let state = QuitWarningState::default();
         cx.update(|cx| cx.set_global(state.clone()));
         let main = open_guarded_window(cx);

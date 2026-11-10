@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, AttemptId, AttemptState, CommandId, DomainEvent, Message, RunId, RunState,
-    SeatId, Store, StoreError, Timestamp, TranscriptRecord, append_event, load_run_context,
-    next_aggregate_version, run_state_text,
+    Actor, AggregateId, AttemptId, AttemptState, CommandId, DomainEvent, Message, RunContext,
+    RunId, RunState, SeatId, Store, StoreError, Timestamp, TranscriptRecord, append_event,
+    load_run_context, next_aggregate_version, run_state_text,
 };
 use hull_core::{ContentBlock, Role};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -33,36 +33,12 @@ impl Store {
                 message.covered_up_to().is_some(),
                 message.role() == Role::Tool
                     && !message.content().is_empty()
-                    && message.content().iter().all(|block| matches!(block, ContentBlock::ToolResult(_))),
+                    && message
+                        .content()
+                        .iter()
+                        .all(|block| matches!(block, ContentBlock::ToolResult(_))),
             )?;
-            let sequence: Option<i64> = transaction.query_row(
-                "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
-                [run.to_string()],
-                |row| row.get(0),
-            )?;
-            let sequence = sequence
-                .map_or(Some(0), |sequence| sequence.checked_add(1))
-                .ok_or(StoreError::LimitExceeded)?;
-            let sequence_u64 = u64::try_from(sequence)
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-            transaction.execute(
-                "INSERT INTO transcripts(run_id,sequence,attempt_id,message_json) VALUES(?1,?2,?3,?4)",
-                params![
-                    run.to_string(),
-                    sequence,
-                    attempt.to_string(),
-                    serde_json::to_string(&message)?,
-                ],
-            )?;
-            append_event(
-                &transaction,
-                &context.scope,
-                AggregateId::Run(run),
-                next_aggregate_version(&transaction, "run", &run.to_string())?,
-                CommandId::new(),
-                Actor::Seat(context.owner),
-                DomainEvent::TranscriptCommitted { run, message, sequence: sequence_u64 },
-            )?;
+            insert_transcript(&transaction, &context, attempt, message)?;
             transaction.commit()?;
             Ok(())
         })
@@ -95,6 +71,49 @@ impl Store {
                 .collect()
         })
     }
+}
+
+/// Appends one message at the next sequence and emits its transcript event. Callers validate.
+pub(crate) fn insert_transcript(
+    transaction: &Transaction<'_>,
+    context: &RunContext,
+    attempt: AttemptId,
+    message: Message,
+) -> Result<(), StoreError> {
+    let run = context.run;
+    let sequence: Option<i64> = transaction.query_row(
+        "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
+        [run.to_string()],
+        |row| row.get(0),
+    )?;
+    let sequence = sequence
+        .map_or(Some(0), |sequence| sequence.checked_add(1))
+        .ok_or(StoreError::LimitExceeded)?;
+    let sequence_u64 = u64::try_from(sequence)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    transaction.execute(
+        "INSERT INTO transcripts(run_id,sequence,attempt_id,message_json) VALUES(?1,?2,?3,?4)",
+        params![
+            run.to_string(),
+            sequence,
+            attempt.to_string(),
+            serde_json::to_string(&message)?,
+        ],
+    )?;
+    append_event(
+        transaction,
+        &context.scope,
+        AggregateId::Run(run),
+        next_aggregate_version(transaction, "run", &run.to_string())?,
+        CommandId::new(),
+        Actor::Seat(context.owner),
+        DomainEvent::TranscriptCommitted {
+            run,
+            message,
+            sequence: sequence_u64,
+        },
+    )?;
+    Ok(())
 }
 
 pub(crate) fn parse_transcript_committed_at(

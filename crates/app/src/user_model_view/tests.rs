@@ -175,7 +175,7 @@ fn user_model_keyboard_controls_preserve_readiness_and_accessibility(
         }
     }
 
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| {
         cx.bind_keys([
             gpui::KeyBinding::new("tab", gpui::NoAction, Some("UpdateKeyHarness")),

@@ -1,14 +1,10 @@
 use super::*;
+use crate::theme::ActiveHullTheme as _;
 use gpui_component::Sizable;
 const MAX_COMMAND_SUGGESTION_HEIGHT: f32 = 8.0 * crate::theme::LIST_ROW_HEIGHT;
 
 impl HullConversationView {
-    pub(super) fn render_composer(
-        &self,
-        window: &Window,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    pub(super) fn render_composer(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let response_active = self.sending || self.streaming_command.is_some();
         let send_disabled_reason = if response_active {
             None
@@ -23,9 +19,9 @@ impl HullConversationView {
             ComposerPill::recovery_notice_view(
                 notice,
                 std::slice::from_ref(&self.provider_notice_action_focus),
-                theme,
                 window,
                 "hull-chat-provider",
+                cx,
             )
             .into_any_element()
         });
@@ -38,11 +34,11 @@ impl HullConversationView {
             .flex_col()
             .gap(px(spacing::SM))
             .when_some(provider_notice, gpui::ParentElement::child)
-            .when_some(self.render_composer_status(theme, cx), |content, status| {
+            .when_some(self.render_composer_status(cx), |content, status| {
                 content.child(status)
             })
             .when_some(
-                self.render_command_suggestions(theme, cx),
+                self.render_command_suggestions(cx),
                 gpui::ParentElement::child,
             )
             .child(
@@ -80,7 +76,6 @@ impl HullConversationView {
                     editor_disabled: false,
                     progress: None,
                     sending: self.sending,
-                    theme: *theme,
                     schedule_focus: self.composer_focus_handles.close.clone(),
                     routine_focus: self.composer_focus_handles.close.clone(),
                     focus_handles: self.composer_focus_handles.clone(),
@@ -99,11 +94,8 @@ impl HullConversationView {
             )
     }
 
-    fn render_command_suggestions(
-        &self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
+    fn render_command_suggestions(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let theme = cx.hull_theme();
         if !self.command_suggestions_visible(cx) {
             return None;
         }
@@ -120,13 +112,13 @@ impl HullConversationView {
 
         let panel = match &self.command_suggestion_state {
             CommandSuggestionState::Idle | CommandSuggestionState::Loading => {
-                panel.child(suggestion_message("Loading commands and skills…", theme))
+                panel.child(suggestion_message("Loading commands and skills…", cx))
             }
             CommandSuggestionState::Unavailable(message) => {
-                panel.child(suggestion_message(message, theme))
+                panel.child(suggestion_message(message, cx))
             }
             CommandSuggestionState::Failed(message) => {
-                render_failed_command_suggestions(panel, message, theme, cx)
+                render_failed_command_suggestions(panel, message, cx)
             }
             CommandSuggestionState::Ready {
                 entries,
@@ -138,18 +130,19 @@ impl HullConversationView {
                 warning.as_deref(),
                 diagnostics,
                 &query,
-                theme,
+                cx,
             ),
         };
 
         Some(
             panel
-                .child(suggestion_footer(theme))
+                .child(suggestion_footer(cx))
                 .debug_selector(|| "hull-command-suggestions".to_owned()),
         )
     }
 
-    fn render_composer_status(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    fn render_composer_status(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let theme = cx.hull_theme();
         let has_load_retry = self.history_load == HistoryLoad::Failed;
         let stop_pending = self.streaming_command.is_some() && self.stop_requested_for.is_some();
         let submission_notice = self
@@ -187,8 +180,8 @@ impl HullConversationView {
                             .text_color(theme.status_waiting)
                             .child(crate::hull_spinner::hull_spinner(
                                 crate::theme::HULL_SPINNER_INLINE_SIZE,
-                                theme,
                                 false,
+                                cx,
                             ))
                             .child("Stopping response…"),
                     )
@@ -236,7 +229,7 @@ impl HullConversationView {
                                 cx.notify();
                             });
                         },
-                        theme,
+                        cx,
                     ))
                 }),
         )
@@ -246,9 +239,9 @@ impl HullConversationView {
 fn render_failed_command_suggestions(
     panel: gpui::Div,
     message: &str,
-    theme: &Theme,
     cx: &mut Context<HullConversationView>,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     panel.child(
         div()
             .flex()
@@ -281,7 +274,7 @@ fn render_ready_command_suggestions(
     warning: Option<&str>,
     diagnostics: &[CommandDiagnostic],
     query: &str,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> gpui::Div {
     let matches = entries
         .iter()
@@ -294,7 +287,7 @@ fn render_ready_command_suggestions(
             } else {
                 "No commands or skills match this prefix."
             },
-            theme,
+            cx,
         ));
     } else {
         let rows = matches.into_iter().fold(
@@ -305,24 +298,24 @@ fn render_ready_command_suggestions(
                 .overflow_y_scroll()
                 .flex()
                 .flex_col(),
-            |rows, entry| rows.child(command_suggestion_row(entry, theme)),
+            |rows, entry| rows.child(command_suggestion_row(entry, cx)),
         );
         panel = panel.child(rows);
     }
 
     if let Some(warning) = warning {
-        panel = panel.child(suggestion_notice(warning.to_owned(), theme));
+        panel = panel.child(suggestion_notice(warning.to_owned(), cx));
     }
     if !diagnostics.is_empty() {
-        panel = panel.child(suggestion_diagnostics_notice(diagnostics, theme));
+        panel = panel.child(suggestion_diagnostics_notice(diagnostics, cx));
     }
     panel
 }
 
 fn suggestion_diagnostics_notice(
     diagnostics: &[CommandDiagnostic],
-    theme: &Theme,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
     let details = diagnostics
         .iter()
         .map(|diagnostic| format!("{}: {}", diagnostic.source.display(), diagnostic.message))
@@ -330,13 +323,14 @@ fn suggestion_diagnostics_notice(
         .join("\n");
     suggestion_notice(
         "Some command definitions were skipped or shadowed.".to_owned(),
-        theme,
+        cx,
     )
     .id("hull-command-diagnostics")
     .tooltip(move |window, cx| Tooltip::new(details.clone()).build(window, cx))
 }
 
-fn suggestion_footer(theme: &Theme) -> gpui::Div {
+fn suggestion_footer(cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
     div()
         .border_t_1()
         .border_color(theme.border)
@@ -347,7 +341,8 @@ fn suggestion_footer(theme: &Theme) -> gpui::Div {
         .child("Suggestions are informational only. Keep typing your message as usual.")
 }
 
-fn suggestion_message(message: &str, theme: &Theme) -> gpui::Div {
+fn suggestion_message(message: &str, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
     div()
         .w_full()
         .px(px(spacing::SM))
@@ -357,7 +352,8 @@ fn suggestion_message(message: &str, theme: &Theme) -> gpui::Div {
         .child(message.to_owned())
 }
 
-fn suggestion_notice(message: String, theme: &Theme) -> gpui::Div {
+fn suggestion_notice(message: String, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
     div()
         .w_full()
         .px(px(spacing::SM))
@@ -367,7 +363,8 @@ fn suggestion_notice(message: String, theme: &Theme) -> gpui::Div {
         .child(message)
 }
 
-fn command_suggestion_row(entry: &CommandEntry, theme: &Theme) -> impl IntoElement {
+fn command_suggestion_row(entry: &CommandEntry, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let kind = if entry.kind == CommandKind::Skill {
         "Skill"
     } else {

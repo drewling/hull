@@ -73,7 +73,6 @@ mod shell;
 mod skill_preparation;
 mod skill_tool;
 pub mod skills;
-mod startup_reconciliation;
 mod store_workers;
 mod team_composition;
 mod todo;
@@ -205,7 +204,7 @@ use hull_core::{
 };
 use hull_mcp::{McpError, McpSession};
 use hull_providers::{PRICE_CATALOG_REVISION, ProviderRateLimitWindow, calculate_usage_cost};
-use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason};
+use hull_store::{SnapshotWithCursor, WakeState, WakeStopReason};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
 use skills::SkillRegistry;
@@ -237,7 +236,6 @@ fn is_route_fallback_error(error: &RuntimeError) -> bool {
     ) || matches!(provider_error, ProviderError::MaxTokens { .. })
 }
 
-const DEFAULT_STARTUP_RECOVERY_LIMIT: usize = 10_000;
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 
 /// Host-constructed read scope for local-user decision pages.
