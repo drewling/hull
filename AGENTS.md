@@ -44,6 +44,12 @@ Follow `docs/RUST.md` for the Rust, GPUI, layering, test and machinery rules. In
 - Never print or commit keys/tokens, or send another product's identity, prompt or headers. The Claude subscription request shape is the exception documented in `DECISIONS.md`.
 - Preserve every invariant in `docs/RUST.md#invariants`; removing one needs the owner.
 
+## Tests
+
+- Name tests for the behaviour they protect. Test relied-on behaviour or costly silent failures, not getters, plumbing, wrappers, derived serde round-trips or implementation mirrors.
+- Drive tests through public Runtime APIs or view actions; no `*_for_test` methods or test-only fields in production types.
+- Use `hull_runtime::testing::ScriptedProvider`, one integration binary per crate and deterministic waits. Model-path end-to-end runs once on the cheapest configured route at low effort.
+
 ## Deletion and checks
 
 - Before adding, find what to delete. Replacements remove old code, UI, tests and docs in the same PR.
