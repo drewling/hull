@@ -448,22 +448,8 @@ impl Runtime {
                 })
                 .await;
             if admission.is_err() {
-                self.inner.tool_activity.publish_call_event(
-                    context.run,
-                    attempt,
-                    call.id(),
-                    Some(effect),
-                    super::tool_activity::ToolCallActivityStage::AdmissionUncertain,
-                );
                 return Err(RuntimeError::EffectOutcomeUncertain);
             }
-            self.inner.tool_activity.publish_call_event(
-                context.run,
-                attempt,
-                call.id(),
-                Some(effect),
-                super::tool_activity::ToolCallActivityStage::DispatchAdmitted,
-            );
         }
 
         let activity_guard = if cancellation.is_cancelled() || is_mcp {

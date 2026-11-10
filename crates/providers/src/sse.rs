@@ -5,7 +5,6 @@ const MAX_SSE_EVENT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SseError {
-    InvalidUtf8,
     InvalidUtf8Source(std::str::Utf8Error),
     EventTooLarge,
     LineTooLarge,
@@ -15,7 +14,7 @@ pub enum SseError {
 impl fmt::Display for SseError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
-            Self::InvalidUtf8 | Self::InvalidUtf8Source(_) => "SSE field is not valid UTF-8",
+            Self::InvalidUtf8Source(_) => "SSE field is not valid UTF-8",
             Self::EventTooLarge => "SSE event exceeds the size limit",
             Self::LineTooLarge => "SSE line exceeds the size limit",
             Self::TruncatedEvent => "SSE stream ended before an event boundary",
@@ -27,9 +26,7 @@ impl std::error::Error for SseError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::InvalidUtf8Source(source) => Some(source),
-            Self::InvalidUtf8 | Self::EventTooLarge | Self::LineTooLarge | Self::TruncatedEvent => {
-                None
-            }
+            Self::EventTooLarge | Self::LineTooLarge | Self::TruncatedEvent => None,
         }
     }
 }

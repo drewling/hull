@@ -1,9 +1,8 @@
 use super::{
-    NativeSearchContext, Runtime, RuntimeError, ToolCallActivityStage, ToolDispatchMode,
-    ToolOutcome, ToolResult,
+    NativeSearchContext, Runtime, RuntimeError, ToolDispatchMode, ToolOutcome, ToolResult,
 };
 use crate::provider_stream::ProviderTurn;
-use crate::{Provider, Route, ToolCallActivityOutcome, turn_loop};
+use crate::{Provider, Route, turn_loop};
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId, SeatId,
 };
@@ -88,15 +87,6 @@ pub(super) async fn run(
     runtime
         .persist_transcript(run, attempt, assistant_message.clone())
         .await?;
-    for call in &turn.tool_calls {
-        runtime.inner.tool_activity.publish_call_event(
-            run,
-            attempt,
-            call.id(),
-            None,
-            ToolCallActivityStage::Proposed,
-        );
-    }
     *committed_turn = true;
     compaction_history.push(assistant_message.clone());
     conversation.push(assistant_message);
@@ -195,10 +185,6 @@ pub(super) async fn run(
             {
                 Ok(result) => result,
                 Err(error) => {
-                    runtime
-                        .inner
-                        .tool_activity
-                        .publish_reconcile_required(run, attempt, call.id());
                     *provider_error = Some(error);
                     break;
                 }
@@ -217,38 +203,9 @@ pub(super) async fn run(
             vec![ContentBlock::ToolResult(tool_result)],
         );
         *transcript_sequence = transcript_sequence.saturating_add(1);
-        if let Err(error) = runtime
+        runtime
             .persist_transcript(run, attempt, result_message.clone())
-            .await
-        {
-            runtime
-                .inner
-                .tool_activity
-                .publish_reconcile_required(run, attempt, call.id());
-            return Err(error);
-        }
-        let result = result_message
-            .content()
-            .iter()
-            .find_map(|block| match block {
-                ContentBlock::ToolResult(result) => Some(result),
-                _ => None,
-            });
-        if let Some(result) = result {
-            runtime.inner.tool_activity.publish_call_event(
-                run,
-                attempt,
-                result.call_id(),
-                result.effect_id(),
-                ToolCallActivityStage::Settled(match result.outcome() {
-                    ToolOutcome::Success { .. } => ToolCallActivityOutcome::Success,
-                    ToolOutcome::Error { .. } => ToolCallActivityOutcome::Error,
-                    ToolOutcome::Denied { .. } => ToolCallActivityOutcome::Denied,
-                    ToolOutcome::Unknown { .. } => ToolCallActivityOutcome::Unknown,
-                    ToolOutcome::Cancelled => ToolCallActivityOutcome::Cancelled,
-                }),
-            );
-        }
+            .await?;
         *committed_turn = true;
         compaction_history.push(result_message.clone());
         conversation.push(result_message);

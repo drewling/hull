@@ -31,7 +31,7 @@ impl Store {
     /// Returns [`StoreError::CoordinatorAlreadyRunning`] if the lock remains held for `lock_wait`,
     /// the linked `SQLite` version or durability settings are unsupported, or opening the database
     /// fails.
-    pub fn open_with_lock_wait(
+    fn open_with_lock_wait(
         path: impl AsRef<Path>,
         lock_wait: Duration,
     ) -> Result<Self, StoreError> {

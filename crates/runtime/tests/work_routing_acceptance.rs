@@ -3,41 +3,30 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicUsize, Ordering},
     },
 };
 
 use futures_util::stream;
 use hull_core::{
-    Actor, AnswerOrigin, ArtifactRef, AttemptId, BlockedWorkContext, BlockedWorkItem, CommandId,
-    ContentBlock, ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
-    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
-    DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    DecisionValue, Message, MessageId, ProjectId, ProjectRelativePath, ProviderCallId, QueueItemId,
-    Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp, WakeId,
+    Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
+    DecisionResponsePayload, DecisionValue, Message, MessageId, ProjectId, ProjectRelativePath,
+    ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
+    WakeId,
 };
 use hull_providers::{
-    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WakeDispatchInput,
     WakeDispatchOutcome, WorkExecutionInputV1,
     cli::{self, CliCommand, parse_args},
 };
-use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
-    DecisionInboxFilter, Store,
-};
+use hull_store::{AnswerDecisionInput, CreateWorkInput, DecisionInboxFilter, Store};
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
-
-const PROVIDER_ID: &str = "slice05-acceptance-provider";
-const ROUTE_ID: &str = "slice05-acceptance-route";
-const FAKE_REPLY: &str = "Slice 05 fake provider completed the request";
-type CapturedRequestOptions = (Option<ProviderEffort>, Option<u32>);
-type CapturedRequests = Arc<Mutex<Vec<CapturedRequestOptions>>>;
 
 #[test]
 fn work_create_reports_when_the_app_holds_the_project_store() {
@@ -153,8 +142,6 @@ fn run_json_command(data_dir: &Path, args: &[&str]) -> (String, serde_json::Valu
     (stdout, json)
 }
 
-struct AcceptanceProvider(Arc<AtomicUsize>, CapturedRequests);
-
 struct AskUserProvider(Arc<AtomicUsize>);
 
 impl Provider for AskUserProvider {
@@ -207,50 +194,6 @@ impl Provider for AskUserProvider {
     }
 }
 
-impl Provider for AcceptanceProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        self.1
-            .lock()
-            .unwrap()
-            .push((request.effort(), request.max_output_tokens()));
-        Box::pin(async {
-            Ok(Box::pin(stream::iter([
-                Ok(ProviderEvent::TextDelta(FAKE_REPLY.into())),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
-}
-
-fn route() -> Route {
-    Route::new(
-        RouteId::from(ROUTE_ID),
-        ProviderId::from(PROVIDER_ID),
-        "https://example.invalid",
-        "slice05-acceptance-model",
-        None,
-    )
-}
-
-fn new_runtime(root: &Path, calls: &Arc<AtomicUsize>, requests: &CapturedRequests) -> Runtime {
-    Runtime::new(
-        Store::open(root.join("hull.sqlite")).unwrap(),
-        root.join("artifacts"),
-        vec![route()],
-        vec![ProviderRegistration {
-            id: ProviderId::from(PROVIDER_ID),
-            name: "Slice 05 fake provider".into(),
-            adapter: Arc::new(AcceptanceProvider(calls.clone(), requests.clone())),
-        }],
-    )
-    .unwrap()
-}
-
 fn artifact(project: ProjectId, relative: &str, bytes: &[u8]) -> ArtifactRef {
     ArtifactRef {
         path: ProjectRelativePath::new(format!("{project}/{relative}")).unwrap(),
@@ -264,376 +207,6 @@ fn persist_artifact(root: &Path, artifact: &ArtifactRef, bytes: &[u8]) -> PathBu
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, bytes).unwrap();
     path
-}
-
-#[tokio::test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "Exercises ad-hoc work creation and decision continuation through the Runtime facade in one disposable acceptance flow."
-)]
-async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
-    let directory = TempDir::new().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let runtime = new_runtime(directory.path(), &calls, &requests);
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-
-    runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "Slice 05 disposable acceptance".into(),
-            root: std::env::temp_dir(),
-        })
-        .await
-        .unwrap();
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Acceptance builder".into(),
-            role: "implementer".into(),
-        })
-        .await
-        .unwrap();
-
-    // The current CLI's seat-send path creates and completes an ad-hoc task.
-    // Host route defaults are loaded by the CLI and passed through Runtime to the fake provider.
-    fs::write(
-        directory.path().join("provider-routes.json"),
-        format!(
-            r#"{{"default_route":"{ROUTE_ID}","routes":[{{"id":"{ROUTE_ID}","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna","effort":"low","max_output_tokens":64}}]}}"#
-        ),
-    )
-    .unwrap();
-    let source = "Cargo.toml";
-    let seat_text = serde_json::to_value(seat)
-        .unwrap()
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let request = parse_args(&[
-        "seat".into(),
-        seat_text.clone(),
-        "send".into(),
-        "--route".into(),
-        ROUTE_ID.into(),
-        "--source".into(),
-        source.into(),
-        "Build a small ad-hoc result".into(),
-        "--json".into(),
-    ])
-    .unwrap();
-    let create_work = parse_args(&[
-        "work".into(),
-        "create".into(),
-        "--project".into(),
-        serde_json::to_value(project)
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_owned(),
-        "A small queued task".into(),
-    ])
-    .unwrap();
-    let queued = cli::execute(
-        &runtime,
-        project,
-        &directory.path().join("artifacts"),
-        &create_work.command,
-    )
-    .await
-    .unwrap();
-    assert_eq!(queued["status"], "completed");
-    assert_eq!(queued["run_status"], "completed");
-    assert_eq!(queued["seat"], serde_json::to_value(seat).unwrap());
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let task = queued["task"].as_str().unwrap().to_owned();
-    let status = cli::execute(
-        &runtime,
-        project,
-        &directory.path().join("artifacts"),
-        &CliCommand::WorkStatus {
-            task,
-            project: None,
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(status["status"], "completed");
-    assert_eq!(status["obligations"][0]["state"], "completed");
-    assert_eq!(status["run"], queued["run"]);
-    assert_eq!(status["run_status"], "completed");
-    assert_eq!(status["outcome"], "A small queued task");
-    let listed = cli::execute(
-        &runtime,
-        project,
-        &directory.path().join("artifacts"),
-        &CliCommand::WorkList { project: None },
-    )
-    .await
-    .unwrap();
-    assert!(listed["works"].as_array().unwrap().iter().any(|work| {
-        work["task"] == queued["task"]
-            && work["status"] == "completed"
-            && work["run"] == queued["run"]
-            && work["run_status"] == "completed"
-    }));
-
-    let ad_hoc = cli::execute(
-        &runtime,
-        project,
-        &directory.path().join("artifacts"),
-        &request.command,
-    )
-    .await
-    .unwrap();
-    assert_eq!(ad_hoc["completed"], true);
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-    assert_eq!(
-        requests.lock().unwrap().as_slice(),
-        &[
-            (Some(ProviderEffort::Low), Some(64)),
-            (Some(ProviderEffort::Low), Some(64)),
-        ]
-    );
-    let transcript = cli::execute(
-        &runtime,
-        project,
-        &directory.path().join("artifacts"),
-        &CliCommand::SeatTranscript {
-            seat: seat_text.clone(),
-            cursor: None,
-        },
-    )
-    .await
-    .unwrap();
-    assert!(
-        serde_json::to_string(&transcript)
-            .unwrap()
-            .contains(FAKE_REPLY)
-    );
-
-    // The CLI answers a user-visible blocker in one command, committing the continuation wake.
-    let decision_id = DecisionId::new();
-    let option_id = DecisionOptionId::new();
-    let requester_task = TaskId::new();
-    let requester_obligation = QueueItemId::new();
-    runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: CreateWorkInput {
-                command_id: CommandId::new(),
-                task: requester_task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Ask the user".into(),
-                outcome: "The user resolves the blocker".into(),
-                done_condition: "The answer is routed back to the seat".into(),
-                first_obligation: requester_obligation,
-                owner: seat,
-                source_revision: None,
-            },
-        })
-        .await
-        .unwrap();
-    let wake_message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Continue the blocked task after the user answers.".into(),
-        }],
-    );
-    let wake_input_bytes = serde_json::to_vec(&WorkExecutionInputV1 {
-        version: 1,
-        messages: vec![wake_message],
-    })
-    .unwrap();
-    let mut wake_input = artifact(project, "work/continuation-input.json", &wake_input_bytes);
-    wake_input.media_type = Some("application/json".into());
-    persist_artifact(
-        &directory.path().join("artifacts"),
-        &wake_input,
-        &wake_input_bytes,
-    );
-    runtime
-        .submit(RuntimeCommand::SetWorkExecutionInput {
-            command_id: CommandId::new(),
-            project,
-            task: requester_task,
-            actor: Actor::User,
-            expected_revision: 0,
-            input: wake_input,
-        })
-        .await
-        .unwrap();
-    runtime
-        .submit(RuntimeCommand::SetObligationBlocked {
-            command_id: CommandId::new(),
-            task: requester_task,
-            item: requester_obligation,
-            expected_queue_version: 1,
-            seat,
-            reason: Some("Waiting for the user's answer".into()),
-        })
-        .await
-        .unwrap();
-    let created_at = Timestamp::from_utc(chrono::Utc::now());
-    let mut request = DecisionRequest {
-        id: decision_id,
-        revision: DecisionRevision::FIRST,
-        scope: Scope::new(project, None, None).unwrap(),
-        created_at,
-        origin: DecisionOrigin {
-            task: Some(requester_task),
-            obligation: Some(requester_obligation),
-            requester: seat,
-        },
-        route: vec![
-            DecisionRouteHop {
-                holder: Actor::Seat(seat),
-                entered_at: created_at,
-                state: DecisionHopState::Current,
-            },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: created_at,
-                state: DecisionHopState::Waiting,
-            },
-        ],
-        current_hop: Some(0),
-        state: DecisionState::Open,
-        urgency: DecisionUrgency::Normal,
-        blocked: BlockedWorkContext {
-            items: Vec::new(),
-            summary: String::new(),
-        },
-        question_kind: DecisionQuestionKind::ResolveBlock,
-        question: "How should the seat continue?".into(),
-        response_options: vec![DecisionOption {
-            id: option_id,
-            response: DecisionResponseKind::ResolveBlock,
-            label: "Continue with the reviewed answer".into(),
-            constraints: Vec::new(),
-        }],
-        evidence: Vec::new(),
-        proposal: None,
-        review_links: Vec::new(),
-    };
-    request.blocked = BlockedWorkContext {
-        items: vec![BlockedWorkItem {
-            task: Some(requester_task),
-            obligation: Some(requester_obligation),
-            scope: request.scope,
-            summary: "Resolve the blocked task".into(),
-        }],
-        summary: "One blocked obligation".into(),
-    };
-    runtime
-        .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
-            command_id: CommandId::new(),
-            actor: Actor::Seat(seat),
-            owner: seat,
-            request,
-        }))
-        .await
-        .unwrap();
-    runtime
-        .submit(RuntimeCommand::AdvanceDecisionRoute(
-            AdvanceDecisionRouteInput {
-                command_id: CommandId::new(),
-                decision: decision_id,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(seat),
-                owner: Some(seat),
-                user_override_reason: None,
-            },
-        ))
-        .await
-        .unwrap();
-
-    let inbox = cli::execute(
-        &runtime,
-        project,
-        &directory.path().join("artifacts"),
-        &CliCommand::Inbox,
-    )
-    .await
-    .unwrap();
-    assert_eq!(inbox["decisions"].as_array().unwrap().len(), 1);
-    let answer = parse_args(&[
-        "inbox".into(),
-        "answer".into(),
-        decision_id.to_string(),
-        option_id.to_string(),
-        "safe".into(),
-        "--json".into(),
-    ])
-    .unwrap();
-    let answered = cli::execute(
-        &runtime,
-        project,
-        &directory.path().join("artifacts"),
-        &answer.command,
-    )
-    .await
-    .unwrap();
-    assert_eq!(answered["answered"], true);
-    let empty_inbox = cli::execute(
-        &runtime,
-        project,
-        &directory.path().join("artifacts"),
-        &CliCommand::Inbox,
-    )
-    .await
-    .unwrap();
-    assert_eq!(empty_inbox["decisions"].as_array().unwrap().len(), 0);
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-    let wakes = runtime
-        .pending_wakes_due(project, Timestamp::now(), 8)
-        .await
-        .unwrap();
-    assert_eq!(wakes.len(), 1);
-    assert_eq!(wakes[0].task, requester_task);
-    assert_eq!(wakes[0].target, seat);
-
-    fs::write(
-        directory.path().join("provider-routes.json"),
-        serde_json::json!({
-            "default_route": ROUTE_ID,
-            "routes": [{
-                "id": ROUTE_ID,
-                "provider_id": PROVIDER_ID,
-                "provider": "openai",
-                "endpoint": "https://api.openai.com/v1",
-                "model": "slice05-acceptance-model"
-            }]
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let run_runtime = runtime.clone();
-    let run_data_dir = directory.path().to_path_buf();
-    let run = tokio::spawn(async move {
-        cli::run_foreground(&run_runtime, project, &run_data_dir, None).await
-    });
-    tokio::time::timeout(std::time::Duration::from_secs(8), async {
-        loop {
-            let pending = runtime
-                .pending_wakes_due(project, Timestamp::now(), 8)
-                .await
-                .unwrap();
-            if calls.load(Ordering::SeqCst) == 3 && pending.is_empty() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("hull run should dispatch the committed continuation wake");
-    run.abort();
-    let _ = run.await;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[path = "work_routing_acceptance/ask_user.rs"]

@@ -52,8 +52,6 @@ mod todo;
 mod tool_activity;
 mod transcript;
 mod usage;
-mod usage_read;
-pub use usage_read::{SeatUsageCursor, SeatUsagePage};
 mod user_model;
 mod wake_commands;
 mod wake_queries;
@@ -160,10 +158,6 @@ type HandoffQueueRow = (String, String, String, Option<String>, Option<String>);
 pub enum StoreError {
     #[error("invalid project roster page limit or cursor")]
     InvalidProjectRosterCursor,
-    #[error("invalid usage page limit or cursor scope")]
-    InvalidUsageCursor,
-    #[error("project changed since the usage page was read; restart without --after")]
-    StaleUsageCursor,
     #[error(
         "This Hull data folder is already in use. Close the other Hull window or choose another data folder."
     )]
@@ -525,15 +519,6 @@ pub enum EffectState {
     Dispatched,
     Settled,
     Unknown,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RecoverySnapshot {
-    pub project: ProjectId,
-    pub cursor: EventCursor,
-    pub runs: Vec<RunRecord>,
-    pub attempts: Vec<AttemptRecord>,
-    pub effects: Vec<EffectRecord>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

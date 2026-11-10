@@ -193,7 +193,6 @@ impl Runtime {
             messages,
             Some(MAX_REWRITE_OUTPUT_TOKENS),
             Some(ProviderEffort::Low),
-            false,
             None,
             None,
             crate::ToolDispatchMode::Disabled,

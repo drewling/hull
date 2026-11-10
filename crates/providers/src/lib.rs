@@ -12,15 +12,18 @@ pub use catalog::{
     DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, ModelInfo, PRICE_CATALOG_REVISION,
     calculate_usage_cost, model_info, model_info_for,
 };
-pub use provider::{
+pub(crate) use provider::{
     AnthropicToolIdShape, AnthropicToolIndexShape, AnthropicToolNameMatch,
-    AnthropicToolUseStartDiagnostic, Provider, ProviderEffort, ProviderError, ProviderErrorClass,
-    ProviderEvent, ProviderFuture, ProviderProtocolDiagnostic, ProviderRateLimitWindow,
-    ProviderRequest, ProviderSearchResult, ProviderStream, RateLimitWindowKind,
-    SafeProviderHttpErrorMessage,
+    AnthropicToolUseStartDiagnostic, ProviderProtocolDiagnostic, SafeProviderHttpErrorMessage,
 };
-pub use route::{CredentialRef, FailureKind, ProviderId, Route, RouteId, parse_retry_after};
-pub use sse::{SseDecoder, SseError};
+pub use provider::{
+    Provider, ProviderEffort, ProviderError, ProviderErrorClass, ProviderEvent, ProviderFuture,
+    ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult, ProviderStream,
+    RateLimitWindowKind,
+};
+pub(crate) use route::parse_retry_after;
+pub use route::{CredentialRef, FailureKind, ProviderId, Route, RouteId};
+pub(crate) use sse::SseDecoder;
 
 #[cfg(test)]
 mod tests {
@@ -89,6 +92,6 @@ mod tests {
             .push(b"data: {\"type\":\"response.completed\"}\n")
             .unwrap();
 
-        assert_eq!(decoder.finish(), Err(super::SseError::TruncatedEvent));
+        assert_eq!(decoder.finish(), Err(crate::sse::SseError::TruncatedEvent));
     }
 }

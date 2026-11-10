@@ -1,13 +1,9 @@
-mod call_events;
-
-pub use call_events::{ToolCallActivityEvent, ToolCallActivityOutcome, ToolCallActivityStage};
-
-use hull_core::{AttemptId, EffectId, RunId, ToolCallId};
+use hull_core::{AttemptId, RunId, ToolCallId};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex, Weak},
 };
-use tokio::sync::{broadcast, watch};
+use tokio::sync::watch;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ToolActivityPhase {
@@ -38,7 +34,6 @@ struct ActivityState {
 
 struct ActivitySession {
     sender: watch::Sender<ToolActivitySnapshot>,
-    call_events: call_events::CallEventFeed,
     state: Mutex<ActivityState>,
 }
 
@@ -54,7 +49,6 @@ impl ActivitySession {
         let (sender, _) = watch::channel(snapshot.clone());
         Self {
             sender,
-            call_events: call_events::CallEventFeed::new(run),
             state: Mutex::new(ActivityState {
                 snapshot,
                 active_calls: HashSet::new(),
@@ -70,7 +64,6 @@ impl ActivitySession {
         if state.snapshot.attempt != attempt {
             state.snapshot.attempt = attempt;
             state.active_calls.clear();
-            self.call_events.clear();
             state.snapshot.active_call_count = 0;
             state.snapshot.phase = ToolActivityPhase::Pending;
             publish(&self.sender, &mut state.snapshot);
@@ -94,7 +87,6 @@ impl ActivitySession {
         state.snapshot.active_call_count = 0;
         state.snapshot.phase = ToolActivityPhase::Pending;
         publish(&self.sender, &mut state.snapshot);
-        self.call_events.clear();
     }
 
     fn end(&self, attempt: AttemptId, call: ToolCallId) {
@@ -121,35 +113,9 @@ impl ActivitySession {
             return;
         }
         state.active_calls.clear();
-        self.call_events.clear();
         state.snapshot.active_call_count = 0;
         state.snapshot.phase = ToolActivityPhase::Finished;
         publish(&self.sender, &mut state.snapshot);
-    }
-
-    fn publish_call_event(
-        &self,
-        attempt: AttemptId,
-        call: ToolCallId,
-        effect: Option<EffectId>,
-        stage: ToolCallActivityStage,
-    ) {
-        let activity_state = lock_state(&self.state);
-        if activity_state.snapshot.phase == ToolActivityPhase::Finished
-            || activity_state.snapshot.attempt != attempt
-        {
-            return;
-        }
-        self.call_events.publish(attempt, call, effect, stage);
-    }
-
-    fn publish_reconcile_required(&self, attempt: AttemptId, call: ToolCallId) {
-        let state = lock_state(&self.state);
-        if state.snapshot.phase == ToolActivityPhase::Finished || state.snapshot.attempt != attempt
-        {
-            return;
-        }
-        self.call_events.publish_reconcile_required(attempt, call);
     }
 }
 
@@ -169,7 +135,6 @@ pub struct ToolActivitySubscription {
     run: RunId,
     session: Weak<ActivitySession>,
     receiver: watch::Receiver<ToolActivitySnapshot>,
-    call_event_receiver: broadcast::Receiver<ToolCallActivityEvent>,
     registry: Weak<ToolActivityRegistry>,
 }
 
@@ -177,13 +142,6 @@ impl ToolActivitySubscription {
     #[must_use]
     pub fn receiver_mut(&mut self) -> &mut watch::Receiver<ToolActivitySnapshot> {
         &mut self.receiver
-    }
-
-    /// Receives bounded per-call lifecycle events. On `Lagged`, reconcile durable history before
-    /// applying later events. A closed feed does not mean the call was not dispatched.
-    #[must_use]
-    pub fn call_events_mut(&mut self) -> &mut broadcast::Receiver<ToolCallActivityEvent> {
-        &mut self.call_event_receiver
     }
 
     #[must_use]
@@ -229,38 +187,12 @@ impl ToolActivityRegistry {
         let session = Arc::new(ActivitySession::new(run, attempt));
         sessions.insert(run, session.clone());
         let receiver = session.sender.subscribe();
-        let call_event_receiver = session.call_events.subscribe();
         Some(ToolActivitySubscription {
             run,
             session: Arc::downgrade(&session),
             receiver,
-            call_event_receiver,
             registry: Arc::downgrade(self),
         })
-    }
-
-    pub(crate) fn publish_call_event(
-        &self,
-        run: RunId,
-        attempt: AttemptId,
-        call: ToolCallId,
-        effect: Option<EffectId>,
-        stage: ToolCallActivityStage,
-    ) {
-        if let Some(session) = self.session(run) {
-            session.publish_call_event(attempt, call, effect, stage);
-        }
-    }
-
-    pub(crate) fn publish_reconcile_required(
-        &self,
-        run: RunId,
-        attempt: AttemptId,
-        call: ToolCallId,
-    ) {
-        if let Some(session) = self.session(run) {
-            session.publish_reconcile_required(attempt, call);
-        }
     }
 
     pub(crate) fn begin(

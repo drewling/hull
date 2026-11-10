@@ -2,13 +2,11 @@ use super::InterruptedRunDecisionLink;
 use super::attempt_start::start_attempt_direct_in_transaction;
 use super::run_state::execution_source_queue_item_id;
 use super::{
-    Actor, AggregateId, AttemptId, AttemptRecord, AttemptRouteSnapshot, AttemptState, CommandId,
-    CommitReceipt, DomainEvent, ProjectId, QueueItemId, RecoverySnapshot, RunContext, RunId,
-    RunRecord, RunState, Store, StoreError, Timestamp, append_event, append_event_with_scope,
-    current_cursor, load_run_context, load_unsettled_effects, next_aggregate_version,
-    parse_attempt_state, parse_id, parse_run_state, run_state_text,
-    validate_completed_outcome_attempt_owner, validate_run_attempt_owner,
-    validate_run_recovery_owner, validate_run_terminal_owner,
+    Actor, AggregateId, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, CommitReceipt,
+    DomainEvent, ProjectId, QueueItemId, RunContext, RunId, RunState, Store, StoreError, Timestamp,
+    append_event, append_event_with_scope, load_run_context, next_aggregate_version,
+    parse_attempt_state, parse_id, run_state_text, validate_completed_outcome_attempt_owner,
+    validate_run_attempt_owner, validate_run_recovery_owner, validate_run_terminal_owner,
 };
 use hull_core::{HostRunContext, JournalScope, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -177,56 +175,6 @@ impl Store {
             };
             transaction.commit()?;
             Ok(receipt)
-        })
-    }
-
-    /// Loads a persisted project-free run after validating its Host-only row and fixed lead owner.
-    ///
-    /// # Errors
-    /// Returns [`StoreError::RunNotFound`] if the run does not exist and
-    /// [`StoreError::MalformedRecord`] if the row is not a valid fixed-lead Host run.
-    pub fn load_host_run_context(&self, run: RunId) -> Result<HostRunContext, StoreError> {
-        type HostRunRow = (
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            String,
-            String,
-        );
-
-        self.with_connection(|connection| {
-            let row: Option<HostRunRow> = connection
-                .query_row(
-                    "SELECT project_id,task_id,source_queue_item_id,owner_seat,context_json
-                     FROM runs WHERE id=?1",
-                    [run.to_string()],
-                    |row| {
-                        Ok((
-                            row.get(0)?,
-                            row.get(1)?,
-                            row.get(2)?,
-                            row.get(3)?,
-                            row.get(4)?,
-                        ))
-                    },
-                )
-                .optional()?;
-            let Some((project, task, source_item, owner_seat, context_json)) = row else {
-                return Err(StoreError::RunNotFound);
-            };
-            let context: HostRunContext = serde_json::from_str(&context_json)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let owner_seat = parse_id::<SeatId>(&owner_seat)?;
-            if project.is_some()
-                || task.is_some()
-                || source_item.is_some()
-                || context.run != run
-                || context.owner != SeatId::HULL_LEAD
-                || owner_seat != SeatId::HULL_LEAD
-            {
-                return Err(StoreError::MalformedRecord);
-            }
-            Ok(context)
         })
     }
 
@@ -660,98 +608,6 @@ impl Store {
             };
             transaction.commit()?;
             Ok(receipt)
-        })
-    }
-
-    /// Returns a bounded, single-transaction view of active runs and unresolved effects.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::LimitExceeded`] if the snapshot exceeds the safety bound, or a
-    /// database/serialization error if persisted data cannot be read.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "The recovery query decodes runs, attempts, and unsettled effects from one coherent snapshot."
-    )]
-    pub fn recovery_snapshot(&self, project: ProjectId) -> Result<RecoverySnapshot, StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.unchecked_transaction()?;
-            let cursor = current_cursor(&transaction)?;
-            let runs = {
-                let mut statement = transaction.prepare(
-                    "SELECT context_json,state
-                     FROM runs WHERE project_id=?1 AND state IN ('running','interrupted') ORDER BY rowid LIMIT 10001",
-                )?;
-                let rows = statement.query_map([project.to_string()], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?;
-                let mut runs = Vec::new();
-                for row in rows {
-                    let (context, state) = row?;
-                    let context: RunContext = serde_json::from_str(&context)?;
-                    let state = parse_run_state(&state)?;
-                    runs.push(RunRecord { context, state });
-                }
-                runs
-            };
-            if runs.len() > 10_000 {
-                return Err(StoreError::LimitExceeded);
-            }
-            let run_ids = runs.iter().map(|record| record.context.run).collect::<Vec<_>>();
-            let mut attempts = Vec::new();
-            let mut effects = Vec::new();
-            for run in run_ids {
-                let attempt_records = {
-                    let mut statement = transaction.prepare(
-                        "SELECT attempt_id,state,route_json,owner_seat FROM attempts WHERE run_id=?1 ORDER BY rowid LIMIT 10001",
-                    )?;
-                    let rows = statement.query_map([run.to_string()], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?))
-                    })?;
-                    let mut items = Vec::new();
-                    for row in rows {
-                        let (attempt, state, route, seat) = row?;
-                        items.push(AttemptRecord {
-                            run,
-                            attempt: parse_id(&attempt)?,
-                            state: parse_attempt_state(&state)?,
-                            route: serde_json::from_str(&route)?,
-                            owner: parse_id(&seat)?,
-                        });
-                    }
-                    items
-                };
-                if attempt_records.len() > 10_000 {
-                    return Err(StoreError::LimitExceeded);
-                }
-                attempts.extend(attempt_records);
-                let effect_records =
-                    load_unsettled_effects(&transaction, run, 10_000usize.saturating_sub(effects.len()))?;
-                if effect_records.len() > 10_000 {
-                    return Err(StoreError::LimitExceeded);
-                }
-                effects.extend(effect_records);
-            }
-            let terminal_effect_runs = {
-                let mut statement = transaction.prepare(
-                    "SELECT DISTINCT r.id FROM runs r JOIN effects e ON e.run_id=r.id WHERE r.project_id=?1 AND r.state!='running' AND e.state IN ('intent','dispatched','unknown') ORDER BY r.rowid LIMIT 10001",
-                )?;
-                let rows = statement.query_map([project.to_string()], |row| row.get::<_, String>(0))?;
-                rows.collect::<Result<Vec<_>, _>>()?
-            };
-            if terminal_effect_runs.len() > 10_000 {
-                return Err(StoreError::LimitExceeded);
-            }
-            for run in terminal_effect_runs {
-                let run = parse_id::<RunId>(&run)?;
-                let remaining = 10_000usize.saturating_sub(effects.len());
-                effects.extend(load_unsettled_effects(&transaction, run, remaining)?);
-                if effects.len() > 10_000 {
-                    return Err(StoreError::LimitExceeded);
-                }
-            }
-            transaction.commit()?;
-            Ok(RecoverySnapshot { project, cursor, runs, attempts, effects })
         })
     }
 }
