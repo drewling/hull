@@ -190,4 +190,4 @@ The CLI and desktop app use the same Hull data by default. On macOS, the default
 ## Related
 
 - [README](../README.md) for setup and current project status.
-- [Autonomy progress](../missions/hull-v1/slices/07-autonomy/PROGRESS.md) for current behavior and acceptance gaps.
+- [GOAL](../GOAL.md) for what Hull does and its acceptance lines.
