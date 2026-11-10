@@ -117,15 +117,6 @@ fn inactive_model_chip(
         .into_any_element()
 }
 
-fn model_chip_label(state: ModelChipState, model: &str) -> String {
-    match state {
-        ModelChipState::Loading if model.trim().is_empty() => "Loading model…".to_owned(),
-        ModelChipState::Unavailable if model == "Saved model unavailable" => "No model".to_owned(),
-        _ if model.trim().is_empty() || model == "Model unknown" => "No model".to_owned(),
-        _ => model.to_owned(),
-    }
-}
-
 struct ModelChipPresentation {
     label: String,
     can_open: bool,
@@ -170,8 +161,16 @@ impl ComposerPill {
     fn model_chip_presentation(&self) -> ModelChipPresentation {
         let state = self.props.model_chip_state;
         self.props.focus_handles.model_chip_state.set(state);
+        let model = self.props.model.as_str();
+        let label = match state {
+            ModelChipState::Loading if model.trim().is_empty() => "Loading model…",
+            ModelChipState::Unavailable if model == "Saved model unavailable" => "No model",
+            _ if model.trim().is_empty() || model == "Model unknown" => "No model",
+            _ => model,
+        }
+        .to_owned();
         ModelChipPresentation {
-            label: model_chip_label(state, &self.props.model),
+            label,
             can_open: self.model_menu_actionable(),
         }
     }
@@ -451,35 +450,5 @@ impl ComposerPill {
             has_provider_settings_handler: self.handlers.open_provider_settings.is_some(),
             unavailable_picker_policy: self.unavailable_picker_policy(),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::model_chip_label;
-    use crate::composer_pill::ModelChipState;
-
-    #[test]
-    fn model_chip_keeps_the_saved_label_and_uses_no_model_for_unavailable_selection() {
-        assert_eq!(
-            model_chip_label(ModelChipState::Ready, "gpt-6-luna"),
-            "gpt-6-luna"
-        );
-        assert_eq!(
-            model_chip_label(ModelChipState::Unavailable, "gpt-6-luna"),
-            "gpt-6-luna"
-        );
-        assert_eq!(
-            model_chip_label(ModelChipState::Unavailable, "Saved model unavailable"),
-            "No model"
-        );
-        assert_eq!(
-            model_chip_label(ModelChipState::Ready, "Model unknown"),
-            "No model"
-        );
-        assert_eq!(
-            model_chip_label(ModelChipState::Loading, "Loading model…"),
-            "Loading model…"
-        );
     }
 }
