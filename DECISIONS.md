@@ -37,7 +37,8 @@ Live calls that still shape the build. Older history is in git. Add new entries 
 
 ## Voice
 
-- **2026-10-23 Local sherpa-onnx Parakeet** first. Push-to-talk, editable transcript, no silent upload. Pin the model archive hash in `crates/voice/build.rs`.
+- **2026-10-23 Local sherpa-onnx Parakeet** first. Push-to-talk, editable transcript, no silent upload. Pin the model archive hash in `crates/voice/src/install.rs`. Voice ships in alpha behind the app's default-on `voice` feature; the CLI never builds sherpa.
+- **2026-11-10 `vendor/sherpa-onnx-sys` is the macOS static path only**, because Hull ships only on macOS and the Tauri, Android, iOS, Windows and shared-link code was dead weight; the SHA-256-pinned archive stays.
 
 ## Process
 

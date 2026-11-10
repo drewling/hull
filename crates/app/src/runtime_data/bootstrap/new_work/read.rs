@@ -2,7 +2,6 @@ use gpui::{Context, Window};
 use hull_core::{CommandId, ProjectId, ViewAvailability};
 
 use super::{NewWorkComposer, RosterAuthority, WorkDraft};
-use crate::voice_capture::VoiceHost;
 
 impl NewWorkComposer {
     pub(super) fn select_project(
@@ -12,12 +11,7 @@ impl NewWorkComposer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(target_os = "macos")]
-        {
-            self.cancel_voice_capture(cx);
-            self.voice_target_id = hull_core::VoiceTargetId::new();
-            self.draft_revision = hull_core::DraftRevision::default();
-        }
+        self.cancel_dictation(cx);
         self.data = self.data.for_project(project, project_name);
         self.status.selected_project = Some(project);
         let draft = self.drafts.entry(project).or_insert_with(|| WorkDraft {
@@ -127,11 +121,7 @@ impl NewWorkComposer {
                 .position(|seat| *seat == current)
                 .and_then(|index| choices.get(index + 1).copied()),
         };
-        #[cfg(target_os = "macos")]
-        {
-            self.cancel_voice_capture(cx);
-            self.voice_target_id = hull_core::VoiceTargetId::new();
-        }
+        self.cancel_dictation(cx);
         self.status.pending = None;
         self.status.error = None;
         self.status.seat_ready_for_pending = false;

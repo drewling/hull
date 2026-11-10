@@ -3,11 +3,8 @@
 mod presentation;
 mod provider_recovery;
 mod send;
-mod voice;
 
 use std::path::{Path, PathBuf};
-
-use crate::voice_capture::VoiceHost;
 
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
@@ -15,6 +12,7 @@ use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewAva
 
 use crate::{
     composer_pill::{Composer, ComposerConfig, ComposerFocusMode, Listener},
+    dictation::Dictation,
     runtime_data::RuntimeProjectData,
 };
 
@@ -52,7 +50,6 @@ struct PendingSentDraft {
     target: SeatViewTarget,
     run: RunId,
     text: String,
-    voice_revision: u64,
     send_generation: u64,
 }
 
@@ -88,10 +85,6 @@ pub(crate) struct SeatView {
     pending_sent_draft: Option<PendingSentDraft>,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
     stop_error: Option<(SeatViewTarget, RunId, String)>,
-    voice: crate::voice_capture::VoiceCapture,
-    voice_model_availability: voice::VoiceModelAvailability,
-    voice_target_id: hull_core::VoiceTargetId,
-    voice_revision: u64,
     composer_error: Option<String>,
     provider_recovery: Option<provider_recovery::Feedback>,
     provider_recovery_busy: bool,
@@ -100,6 +93,15 @@ pub(crate) struct SeatView {
 }
 
 impl SeatView {
+    fn dictation(&self, cx: &gpui::App) -> Option<Entity<Dictation>> {
+        self.composer.read(cx).dictation().cloned()
+    }
+
+    fn dictation_active(&self, cx: &gpui::App) -> bool {
+        self.dictation(cx)
+            .is_some_and(|dictation| dictation.read(cx).is_active(cx))
+    }
+
     pub(crate) fn seat(&self) -> &RuntimeSeatView {
         &self.seat
     }
@@ -213,9 +215,8 @@ impl SeatView {
                 }
                 view.composer_error = None;
                 view.composer_notice = None;
-                view.voice_revision = view.voice_revision.wrapping_add(1);
-                if view.voice.state.is_active() {
-                    view.cancel_voice_capture(cx);
+                if let Some(dictation) = view.dictation(cx) {
+                    dictation.update(cx, |dictation, cx| dictation.editor_changed(cx));
                 }
                 if let Err(error) = crate::voice_preferences::save_seat_composer_draft(
                     &view.draft_preferences_path,
@@ -241,6 +242,7 @@ impl SeatView {
         let provider_recovery = provider_recovery::load(&data);
         let model_picker = crate::runtime_data::model_picker::create(data.clone(), cx);
         cx.observe(&model_picker, |_, _, cx| cx.notify()).detach();
+        let dictation = cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx));
         let composer = cx.new(|cx| {
             Composer::new(
                 ComposerConfig {
@@ -260,6 +262,7 @@ impl SeatView {
                     focus_mode: ComposerFocusMode::Inline,
                 },
                 editor.clone(),
+                Some(dictation),
                 cx,
             )
         });
@@ -288,10 +291,6 @@ impl SeatView {
             pending_sent_draft: None,
             stop_requested_for: None,
             stop_error: None,
-            voice: crate::voice_capture::VoiceCapture::default(),
-            voice_model_availability: voice::VoiceModelAvailability::Available,
-            voice_target_id: hull_core::VoiceTargetId::new(),
-            voice_revision: 0,
             composer_error: initial_draft_error,
             provider_recovery,
             provider_recovery_busy: false,
@@ -324,9 +323,9 @@ impl SeatView {
                     .as_ref()
                     .is_some_and(|recovery| recovery.blocks_send));
         if target_changed {
-            self.cancel_voice_capture(cx);
-            self.voice_target_id = hull_core::VoiceTargetId::new();
-            self.voice_revision = 0;
+            if let Some(dictation) = self.dictation(cx) {
+                dictation.update(cx, |dictation, cx| dictation.cancel(cx));
+            }
             self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
             self.pending_sent_draft = None;
             self.target = target;

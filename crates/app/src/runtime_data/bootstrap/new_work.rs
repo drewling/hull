@@ -6,12 +6,8 @@ mod project_selection_tests;
 use super::model_picker;
 use crate::theme::ActiveHullTheme as _;
 mod read;
-#[cfg(target_os = "macos")]
-mod voice;
 #[cfg(test)]
 use crate::keymap::ActionId;
-#[cfg(target_os = "macos")]
-use crate::voice_capture::{VoiceHost, VoiceState};
 #[cfg(test)]
 use command::work_input;
 #[cfg(test)]
@@ -27,18 +23,15 @@ use gpui::{
 use gpui_component::input::{InputEvent, Position, TextareaState};
 #[cfg(test)]
 use hull_core::{AttemptId, ContentBlock, RunId, TaskId};
-#[cfg(target_os = "macos")]
-use hull_core::{DraftRevision, VoiceTargetId};
 use hull_core::{ProjectId, SeatId};
 use hull_runtime::{PROVIDER_CHECK_FAILED_MESSAGE, ProjectListItem, SeatModelUnavailableReason};
 
-#[cfg(target_os = "macos")]
-use crate::composer_pill::VoiceAction;
 use crate::{
     composer_pill::{
         Composer, ComposerConfig, ComposerEvent, ComposerFocusMode, ComposerStatus as PillStatus,
         ModelChipState, NEW_WORK_EXAMPLES,
     },
+    dictation::Dictation,
     keymap::KeymapState,
     runtime_data::{RuntimeProjectData, StartedRun, WorkStartPlan},
     shell::AppShell,
@@ -178,15 +171,24 @@ pub(crate) struct NewWorkComposer {
     open: bool,
     submit_attempted: bool,
     drafts: BTreeMap<ProjectId, WorkDraft>,
-    #[cfg(target_os = "macos")]
-    voice: crate::voice_capture::VoiceCapture,
-    #[cfg(target_os = "macos")]
-    voice_target_id: VoiceTargetId,
-    #[cfg(target_os = "macos")]
-    draft_revision: DraftRevision,
 }
 
 impl NewWorkComposer {
+    fn dictation(&self, cx: &gpui::App) -> Option<Entity<Dictation>> {
+        self.pill.read(cx).dictation().cloned()
+    }
+
+    fn dictation_active(&self, cx: &gpui::App) -> bool {
+        self.dictation(cx)
+            .is_some_and(|dictation| dictation.read(cx).is_active(cx))
+    }
+
+    fn cancel_dictation(&self, cx: &mut Context<Self>) {
+        if let Some(dictation) = self.dictation(cx) {
+            dictation.update(cx, |dictation, cx| dictation.cancel(cx));
+        }
+    }
+
     fn error_message(&self, visible_validation: Option<&str>) -> Option<String> {
         if !self.submit_attempted {
             return None;
@@ -209,8 +211,7 @@ impl NewWorkComposer {
         if self.status.submitting {
             return;
         }
-        #[cfg(target_os = "macos")]
-        if self.voice.state.is_active() {
+        if self.dictation_active(cx) {
             return;
         }
         if let Some(project) = self.status.selected_project {
@@ -392,21 +393,8 @@ impl NewWorkComposer {
                     this.status.seat_ready_for_pending = false;
                     this.status.progress = None;
                     this.submit_attempted = false;
-                    #[cfg(target_os = "macos")]
-                    {
-                        let current_text = editor.read(cx).value().to_string();
-                        if matches!(this.voice.state, VoiceState::Draft)
-                            && this.voice.inserted_text.as_deref() != Some(current_text.as_str())
-                        {
-                            this.voice.draft_edited = true;
-                        }
-                        if !matches!(this.voice.state, VoiceState::Draft) {
-                            this.draft_revision = this.draft_revision.next().unwrap_or_else(|| {
-                                this.voice_target_id = VoiceTargetId::new();
-                                DraftRevision::default()
-                            });
-                        }
-                        this.invalidate_voice_for_text_change(cx);
+                    if let Some(dictation) = this.dictation(cx) {
+                        dictation.update(cx, |dictation, cx| dictation.editor_changed(cx));
                     }
                     cx.notify();
                 }
@@ -416,6 +404,7 @@ impl NewWorkComposer {
         let model_picker = model_picker::create(data.clone(), cx);
         model_picker.update(cx, |picker, _| picker.set_close_when_unavailable(true));
         cx.observe(&model_picker, |_, _, cx| cx.notify()).detach();
+        let dictation = cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx));
         let pill = cx.new(|cx| {
             Composer::new(
                 ComposerConfig {
@@ -435,6 +424,7 @@ impl NewWorkComposer {
                     focus_mode: ComposerFocusMode::Modal,
                 },
                 editor.clone(),
+                Some(dictation),
                 cx,
             )
         });
@@ -453,12 +443,6 @@ impl NewWorkComposer {
             open: false,
             submit_attempted: false,
             drafts: BTreeMap::new(),
-            #[cfg(target_os = "macos")]
-            voice: crate::voice_capture::VoiceCapture::default(),
-            #[cfg(target_os = "macos")]
-            voice_target_id: VoiceTargetId::new(),
-            #[cfg(target_os = "macos")]
-            draft_revision: DraftRevision::default(),
         };
         if load_projects {
             composer.select_project(
@@ -514,10 +498,7 @@ impl NewWorkComposer {
     }
 
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(target_os = "macos")]
-        {
-            self.cancel_voice_capture(cx);
-        }
+        self.cancel_dictation(cx);
         self.open = false;
         self.status.error = None;
         let _ = self.shell.update(cx, |shell, cx| {
@@ -625,15 +606,6 @@ impl NewWorkComposer {
                     self.submit(input, cx);
                 }
             }
-            #[cfg(target_os = "macos")]
-            ComposerEvent::Voice(action) => match action {
-                VoiceAction::Record => self.begin_voice_capture(cx),
-                VoiceAction::Stop => self.stop_voice_capture(cx),
-                VoiceAction::Cancel => self.cancel_voice_capture(cx),
-                VoiceAction::Discard => self.discard_voice_draft(window, cx),
-                VoiceAction::HoldPress => self.hold_press(cx),
-                VoiceAction::HoldRelease => self.hold_button_release(cx),
-            },
             _ => {}
         }
     }
@@ -668,7 +640,7 @@ impl NewWorkComposer {
             preview_seat_name.as_deref(),
         );
         let routine_selected = selected_draft.is_some_and(|draft| draft.routine_intent);
-        let mut status = PillStatus {
+        let status = PillStatus {
             input_label: "Describe the work".to_owned(),
             project: Some(presentation.project_name),
             seat: Some(presentation.seat_label),
@@ -699,11 +671,6 @@ impl NewWorkComposer {
             sending: self.status.submitting,
             ..PillStatus::default()
         };
-        #[cfg(target_os = "macos")]
-        {
-            (status.voice_state, status.voice_status) = self.voice_control_presentation();
-            status.recording_cancel_hidden = true;
-        }
         self.pill.update(cx, |pill, cx| pill.set_status(status, cx));
     }
 }
@@ -738,7 +705,6 @@ impl Render for NewWorkComposer {
         self.sync_pill(cx);
         let header = self.pill.update(cx, |pill, cx| pill.title_row(window, cx));
         let pill = div().child(self.pill.clone());
-        #[cfg(target_os = "macos")]
         let pill = pill.capture_key_down(cx.listener(|this, event, window, cx| {
             this.handle_capture_key_down(event, window, cx);
         }));
@@ -1029,8 +995,24 @@ mod tests {
         )
         .expect("test runtime");
         let project = ProjectId::new();
-        let data =
-            RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Focus test");
+        // The mic only joins the tab order when the dictation model is installed.
+        let model = root.path().join("artifacts/voice/parakeet-v3-int8");
+        std::fs::create_dir_all(&model).expect("model directory");
+        for name in [
+            "encoder.int8.onnx",
+            "decoder.int8.onnx",
+            "joiner.int8.onnx",
+            "tokens.txt",
+        ] {
+            std::fs::write(model.join(name), b"fake").expect("model file");
+        }
+        let data = RuntimeProjectData::for_test_with_data_dir(
+            runtime,
+            executor.handle().clone(),
+            project,
+            "Focus test",
+            root.path().to_path_buf(),
+        );
         (root, executor, data)
     }
 
@@ -1193,12 +1175,12 @@ mod tests {
             vec![],
         )
         .expect("voice keyboard test runtime");
-        assert!(!runtime.voice_model_assets_present().unwrap());
-        let data = RuntimeProjectData::for_test(
+        let data = RuntimeProjectData::for_test_with_data_dir(
             runtime,
             executor.handle().clone(),
             project,
             "Keyboard preview test",
+            root.path().to_path_buf(),
         );
         let (harness, window) = close_test_harness(test_cx, &data);
         let composer = window.update(|_, cx| harness.read(cx).composer.clone());
@@ -1211,13 +1193,14 @@ mod tests {
         window.simulate_keystrokes("cmd-shift-d");
         window.run_until_parked();
         window.update(|_, cx| {
-            let composer = harness.read(cx).composer.read(cx);
-            assert!(
-                composer.voice.attempt > 0,
-                "Dictate shortcut reached New Work"
-            );
-            assert!(matches!(composer.voice.state, VoiceState::Idle));
-            assert!(composer.voice.context.is_none());
+            let dictation = harness
+                .read(cx)
+                .composer
+                .read(cx)
+                .dictation(cx)
+                .expect("New Work dictates");
+            assert!(!dictation.read(cx).is_active(cx));
+            assert!(dictation.read(cx).message().is_none());
         });
     }
 

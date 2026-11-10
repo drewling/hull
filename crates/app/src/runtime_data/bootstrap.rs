@@ -17,17 +17,8 @@ pub(crate) mod test_support;
 pub(crate) mod todo;
 mod transcript;
 pub(crate) mod user_model;
-#[cfg(target_os = "macos")]
-mod voice;
 mod wake_consumer;
 pub(crate) use decisions::AnswerSubmissionError;
-pub(crate) use portable_project::PortableProjectFolderOutcome;
-pub(crate) use project_home::ProjectHomeLoadOutcome;
-pub use runtime_host::RuntimeHost;
-pub(crate) use todo::TodoPlanLoadState;
-#[cfg(target_os = "macos")]
-pub(crate) use voice::VoiceTaskError;
-
 use hull_core::{
     Actor, AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, QueueItemId, Role,
     RunId, Scope, SeatId, SeatView as RuntimeSeatView, TaskId, ViewAvailability,
@@ -38,16 +29,20 @@ use hull_runtime::{
     ProjectListPage, ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError,
     open_project_free_host_runtime,
 };
+pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 use project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts};
+pub(crate) use project_home::ProjectHomeLoadOutcome;
 use read_admission::ReadAdmission;
 pub(super) use read_admission::{ReadGuard, ReadTracker};
+pub use runtime_host::RuntimeHost;
 use std::{
     collections::HashMap,
     future::Future,
     path::PathBuf,
     sync::{Arc, Mutex, mpsc},
 };
+pub(crate) use todo::TodoPlanLoadState;
 use tokio::{
     runtime::Handle,
     sync::{Notify, broadcast, oneshot},
@@ -207,6 +202,10 @@ impl RuntimeProjectData {
 
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
         self.project_contexts.data_dir()
+    }
+
+    pub(crate) fn executor(&self) -> Handle {
+        self.executor.clone()
     }
 }
 

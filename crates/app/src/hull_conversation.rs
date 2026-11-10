@@ -192,6 +192,7 @@ impl HullConversationView {
                     focus_mode: ComposerFocusMode::Inline,
                 },
                 editor,
+                None,
                 cx,
             )
         })

@@ -83,9 +83,6 @@ mod tool_schema;
 mod transcript_artifacts;
 mod turn_loop;
 mod user_model;
-#[cfg(target_os = "macos")]
-mod voice;
-pub mod voice_model_install;
 mod web_fetch;
 mod web_search;
 mod workflows;
@@ -152,16 +149,9 @@ pub use user_model::{
     BehaviorIngestionProgress, ManualAnswerLearningRegistration, ManualAnswerLearningStatus,
     RewriteUserModelInput, RewriteUserModelOutcome,
 };
-#[cfg(target_os = "macos")]
-pub use voice::VoiceOperationError;
 mod tools;
 mod wake_runtime;
 
-/// Maximum duration of a single voice capture.
-///
-/// Runtime derives the transcription frame budget from this value so capture
-/// and transcription remain bounded by the same selected limit.
-pub const MAX_VOICE_RECORDING_DURATION: std::time::Duration = std::time::Duration::from_secs(60);
 pub use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdvanceDecisionRouteInput,
     AnswerDecisionInput, CancelDecisionInput, CommitReceipt, CorrectUserModelEvidenceInput,
@@ -422,8 +412,6 @@ struct RuntimeInner {
     active_public_operations: AtomicUsize,
     admission_gate: Mutex<()>,
     shell_tasks: Arc<shell::ShellTasks>,
-    #[cfg(target_os = "macos")]
-    voice: voice::VoiceRuntime,
     #[cfg(test)]
     wake_before_admission_hook: Mutex<Option<WakeBeforeAdmissionHook>>,
 }

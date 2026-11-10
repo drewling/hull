@@ -4,17 +4,24 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license = "Apache-2.0"
-description = "Local voice transcription adapter for Hull"
+description = "Local voice transcription and model install for Hull"
+
+[features]
+# The speech engine. Off for builds that only install the model, such as the CLI.
+transcribe = ["dep:sherpa-onnx"]
 
 [dependencies]
 hull-core = { path = "../core" }
-sherpa-onnx.workspace = true
-tokio.workspace = true
+bzip2.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+sherpa-onnx = { workspace = true, optional = true }
+tar.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
-
-[target.'cfg(target_os = "macos")'.dependencies]
-cpal = "=0.18.2"
-ringbuf = "=0.4.8"
+tokio.workspace = true
+tokio-util.workspace = true
 
 [lints]
 workspace = true

@@ -41,44 +41,6 @@ pub(crate) const HOLD_TO_TALK_THRESHOLD: std::time::Duration =
     std::time::Duration::from_millis(250);
 pub(crate) const MODEL_MISSING_MESSAGE: &str = "To record, run hull voice install in Terminal.";
 pub(crate) const MODEL_MISSING_TOOLTIP: &str = MODEL_MISSING_MESSAGE;
-/// The one place a voice failure becomes words. `draft` names what stays unchanged.
-pub(crate) fn voice_error_message(
-    error: &crate::runtime_data::VoiceTaskError,
-    draft: &str,
-) -> String {
-    use crate::runtime_data::VoiceTaskError;
-    use hull_runtime::VoiceOperationError as Op;
-    match error {
-        VoiceTaskError::Operation(Op::ModelMissing) => MODEL_MISSING_MESSAGE.to_owned(),
-        VoiceTaskError::Operation(Op::ModelUnavailable) => {
-            "The local voice model is unavailable. Check the installation and try again."
-                .to_owned()
-        }
-        VoiceTaskError::Operation(Op::MicrophoneUnavailable) => "Microphone access or the input device is unavailable. Check system permission and try again.".to_owned(),
-        VoiceTaskError::Operation(Op::Busy) => {
-            "Another voice session is already active. Cancel it before recording again.".to_owned()
-        }
-        VoiceTaskError::Operation(Op::RuntimeStopping) | VoiceTaskError::ExecutorStopped => {
-            "Hull is shutting down. Reopen it to record again.".to_owned()
-        }
-        VoiceTaskError::Operation(Op::Cancelled) => {
-            format!("Recording was cancelled. Your {draft} is unchanged.")
-        }
-        _ => format!(
-            "Voice capture or local transcription failed. Your {draft} is unchanged. Try again."
-        ),
-    }
-}
-
-pub(crate) const VOICE_CANCELING_STATUS: &str = "Canceling…";
-
-pub(crate) fn duration_limit_notice() -> String {
-    format!(
-        "Stopped at {} seconds. Dictate again to continue.",
-        hull_runtime::MAX_VOICE_RECORDING_DURATION.as_secs()
-    )
-}
-
 pub(crate) const fn voice_record_enabled(model_missing: bool) -> bool {
     !model_missing
 }
@@ -89,12 +51,10 @@ pub(crate) enum VoiceControlState {
     Hidden,
     Ready,
     Starting,
-    Cancelling,
     Recording,
     Transcribing,
     Draft,
     DraftEdited,
-    Failed,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -125,10 +85,7 @@ pub(crate) enum VoiceStatusSource {
 
 impl VoiceControlState {
     pub(crate) const fn is_busy(self) -> bool {
-        matches!(
-            self,
-            Self::Starting | Self::Cancelling | Self::Recording | Self::Transcribing
-        )
+        matches!(self, Self::Starting | Self::Recording | Self::Transcribing)
     }
 }
 
@@ -490,7 +447,7 @@ fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyEleme
     let mut status = props.status.clone();
     let mut children = match props.state {
         VoiceControlState::Hidden => return None,
-        VoiceControlState::Ready | VoiceControlState::Failed => {
+        VoiceControlState::Ready => {
             render_ready_control(props, pointer_started.clone(), hold_click_pending.clone())
                 .into_iter()
                 .collect()
@@ -498,7 +455,6 @@ fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyEleme
         VoiceControlState::Starting | VoiceControlState::Transcribing => {
             render_cancel_control(props, false).into_iter().collect()
         }
-        VoiceControlState::Cancelling => Vec::new(),
         VoiceControlState::Recording => render_recording_controls(props, status.take()),
         VoiceControlState::Draft | VoiceControlState::DraftEdited => {
             render_discard(props).into_iter().collect()
