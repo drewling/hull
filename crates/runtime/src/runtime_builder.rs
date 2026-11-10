@@ -109,13 +109,36 @@ impl Runtime {
         servers: Vec<McpServerRegistration>,
         hook_config_paths: Option<hooks::HookConfigPaths>,
     ) -> Result<Self, RuntimeError> {
-        let connected = connect_mcp_servers(servers).await.map_err(|error| {
-            tracing::warn!(%error, "MCP setup failed");
-            RuntimeError::McpSetup
-        })?;
+        let (connected, failures) = connect_mcp_servers(servers).await;
+        let mut failures: HashMap<super::ProjectId, Vec<super::McpServerFailure>> = failures
+            .into_iter()
+            .fold(HashMap::new(), |mut failures, (project, failure)| {
+                failures.entry(project).or_default().push(failure);
+                failures
+            });
         let mut sessions = Vec::with_capacity(connected.len());
         for entry in connected {
             let project = entry.session.key().project();
+            let collision = entry.catalog.tools.iter().any(|schema| {
+                schema.name == "project.ask_user"
+                    || schema.name == "todo"
+                    || tools.iter().any(|tool| {
+                        tool.schema().name == schema.name
+                            && (tool.project_scope().is_none()
+                                || tool.project_scope() == Some(project))
+                    })
+            });
+            if collision {
+                failures
+                    .entry(project)
+                    .or_default()
+                    .push(super::McpServerFailure {
+                        server: entry.session.key().server().to_owned(),
+                        reason: "tool name conflicts with another tool".into(),
+                    });
+                close_logged(std::slice::from_ref(&entry.session)).await;
+                continue;
+            }
             tools.extend(entry.catalog.tools.into_iter().map(|schema| {
                 ToolRegistration::mcp(
                     project,
@@ -135,7 +158,14 @@ impl Runtime {
             sessions.clone(),
             hook_config_paths,
         ) {
-            Ok(runtime) => Ok(runtime),
+            Ok(runtime) => {
+                *runtime
+                    .inner
+                    .mcp_failures
+                    .write()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)? = failures;
+                Ok(runtime)
+            }
             Err(error) => {
                 close_logged(&sessions).await;
                 Err(error)
@@ -216,6 +246,7 @@ impl Runtime {
                 provider_rate_limits: Mutex::new(HashMap::new()),
                 tools: tool_map,
                 project_host_contexts: RwLock::new(HashMap::new()),
+                mcp_failures: RwLock::new(HashMap::new()),
                 project_context_registration_gates: AsyncMutex::new(HashMap::new()),
                 project_write_locks: Mutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
