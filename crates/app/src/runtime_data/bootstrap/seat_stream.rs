@@ -1,0 +1,58 @@
+use super::{RuntimeHostData, StartedRun};
+use hull_core::RunState;
+use hull_runtime::{RunAdmitted, RuntimeError, ToolActivityPhase};
+use tokio::sync::{broadcast, oneshot};
+
+impl RuntimeHostData {
+    pub(crate) fn subscribe_run_admitted(&self) -> broadcast::Receiver<RunAdmitted> {
+        self.runtime.subscribe_run_admitted()
+    }
+
+    pub(crate) fn observe_admitted_run(
+        &self,
+        admitted: RunAdmitted,
+    ) -> Result<StartedRun, RuntimeError> {
+        let provisional = self.runtime.subscribe_provisional();
+        let mut activity = self.runtime.prepare_tool_activity(admitted.run)?;
+        let mut changed = activity.receiver_mut().clone();
+        let runtime = self.runtime.clone();
+        let (sender, completion) = oneshot::channel();
+        self.executor.spawn(async move {
+            let result = async {
+                loop {
+                    let record = runtime.run_record(admitted.project, admitted.run).await?;
+                    match record.map(|record| record.state) {
+                        Some(RunState::Completed) => return Ok(()),
+                        Some(RunState::Running) => {}
+                        _ => return Err(RuntimeError::StoreWorkerFailed),
+                    }
+                    if changed.borrow_and_update().phase == ToolActivityPhase::Finished {
+                        // The finish guard follows the durable terminal write; reread its outcome.
+                        let record = runtime.run_record(admitted.project, admitted.run).await?;
+                        return match record.map(|record| record.state) {
+                            Some(RunState::Completed) => Ok(()),
+                            _ => Err(RuntimeError::StoreWorkerFailed),
+                        };
+                    }
+                    changed
+                        .changed()
+                        .await
+                        .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                }
+            }
+            .await;
+            // A dropped view no longer needs the completion.
+            let _ = sender.send(result);
+        });
+        Ok(StartedRun {
+            project: admitted.project,
+            task: admitted.task,
+            owner: admitted.owner,
+            run: admitted.run,
+            attempt: admitted.attempt,
+            tool_activity: Some(activity),
+            provisional,
+            completion,
+        })
+    }
+}

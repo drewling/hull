@@ -112,7 +112,13 @@ impl AppShell {
             project: None,
             seat: hull_core::SeatId::HULL_LEAD,
         };
-        let view = cx.new(|cx| super::SeatViewEntity::new(host, target, None, window, cx));
+        let view = match super::SeatViewEntity::new(host, target, None, window, cx) {
+            Ok(view) => view,
+            Err(error) => {
+                self.runtime_startup_error = Some(error.to_owned());
+                return;
+            }
+        };
         let active = self.destination == AppDestination::HullConversation;
         view.update(cx, |view, cx| view.set_active(active, cx));
         if !active && let Some(focus) = previous_focus {

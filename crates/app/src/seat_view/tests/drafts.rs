@@ -51,7 +51,6 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
             window,
             cx,
         )
-        .unwrap()
     });
     first_window.update(|window, cx| {
         first_view
@@ -117,7 +116,6 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
             window,
             cx,
         )
-        .unwrap()
     });
     reopened_window
         .condition(&reopened_view, |view, cx| {
@@ -174,7 +172,6 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
             window,
             cx,
         )
-        .unwrap()
     });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -281,7 +278,6 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
             window,
             cx,
         )
-        .unwrap()
     });
     first_window.simulate_input(draft_text);
     assert_eq!(
@@ -316,7 +312,6 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
             window,
             cx,
         )
-        .unwrap()
     });
     second_window.update(|_, cx| {
         assert_eq!(second_view.read(cx).editor.read(cx).value(), "");
@@ -389,7 +384,6 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
             window,
             cx,
         )
-        .unwrap()
     });
     window.simulate_input("draft for Hull");
     assert_eq!(
@@ -413,7 +407,6 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
             window,
             cx,
         )
-        .unwrap()
     });
     window.update(|_, cx| {
         assert_eq!(

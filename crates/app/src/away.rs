@@ -113,12 +113,6 @@ impl AwayView {
         self.open_on_return = None;
     }
 
-    pub(crate) fn is_away(&self) -> bool {
-        self.policy
-            .as_ref()
-            .is_some_and(|policy| policy.mode == PresenceMode::Away)
-    }
-
     pub(crate) fn footer_state(&self) -> AwayFooterState {
         let status = if self.work == Work::LoadingPolicy
             || self.policy.is_none() && self.status_error.is_none()

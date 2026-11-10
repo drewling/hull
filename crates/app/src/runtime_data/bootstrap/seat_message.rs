@@ -141,9 +141,10 @@ impl super::RuntimeHostData {
         &self,
         input: DeliverSeatMessageInput,
     ) -> Result<SeatMessageResult, String> {
+        let cancellation = tokio_util::sync::CancellationToken::new();
         let guard = self
             .tracker
-            .begin_operation()
+            .begin_cancellable_operation(cancellation.clone())
             .ok_or_else(|| "Hull is shutting down. Reopen Hull to send a message.".to_owned())?;
         let project = input.execution.work.map(|(scope, _)| scope.project());
         let task = input.execution.work.map(|(_, task)| task);
@@ -156,12 +157,26 @@ impl super::RuntimeHostData {
         let (completion_tx, mut completion) = oneshot::channel();
         self.executor.spawn(async move {
             let _guard = guard;
-            let result = match runtime.send_to_seat(input).await {
-                Ok(SeatMessageDelivery::Submitted { .. }) => Ok(()),
-                Ok(SeatMessageDelivery::Queued { completion, .. }) => completion
-                    .await
-                    .unwrap_or(Err(hull_runtime::RuntimeError::StoreWorkerFailed)),
-                Err(error) => Err(error),
+            let delivery = async {
+                match runtime.send_to_seat(input).await {
+                    Ok(SeatMessageDelivery::Submitted { .. }) => Ok(()),
+                    Ok(SeatMessageDelivery::Queued { completion, .. }) => completion
+                        .await
+                        .unwrap_or(Err(hull_runtime::RuntimeError::StoreWorkerFailed)),
+                    Err(error) => Err(error),
+                }
+            };
+            tokio::pin!(delivery);
+            let result = tokio::select! {
+                result = &mut delivery => result,
+                () = cancellation.cancelled() => {
+                    if let Err(error) = runtime.submit(hull_runtime::RuntimeCommand::Cancel {
+                        command_id: CommandId::new(), run,
+                    }).await {
+                        tracing::warn!(%error, %run, "Could not stop seat run during shutdown");
+                    }
+                    Err(hull_runtime::RuntimeError::ShuttingDown)
+                }
             };
             // The mounted stream owns the receiver and observes provider or queue failure.
             let _ = completion_tx.send(result);

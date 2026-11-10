@@ -12,6 +12,7 @@ mod read_admission;
 pub(crate) mod routines;
 mod runtime_host;
 mod seat_message;
+mod seat_stream;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod todo;

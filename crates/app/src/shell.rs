@@ -674,7 +674,11 @@ impl AppShell {
                 .detach();
                 cx.notify();
             } else if let Some(started) = started {
-                let project = started.run.project;
+                let Some(project) = started.run.project else {
+                    shell.new_work_notice =
+                        Some("The started project work has no project.".to_owned());
+                    return;
+                };
                 let owner = started.run.owner;
                 let notice = format!("Run started in {}", started.project_name);
                 shell.new_work_notice = Some(notice.clone());

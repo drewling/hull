@@ -33,9 +33,12 @@ impl AppShell {
         let view = match self.seat_view.clone().filter(|_| same_target) {
             Some(view) => {
                 if view.read(cx).seat() != Some(&seat) {
-                    view.update(cx, |view, cx| {
+                    if let Err(error) = view.update(cx, |view, cx| {
                         view.set_target(host, target, Some((data, seat)), window, cx)
-                    });
+                    }) {
+                        self.new_work_notice = Some(error.to_owned());
+                        return;
+                    }
                 }
                 view
             }
@@ -43,11 +46,15 @@ impl AppShell {
                 let refresh_project_home = std::rc::Rc::new(cx.listener(|shell, _, _, cx| {
                     shell.request_project_home_load(cx);
                 }));
-                let view = cx.new(|cx| {
-                    let mut view =
-                        SeatViewEntity::new(host, target, Some((data, seat)), window, cx);
-                    view.set_refresh_project_home(Some(refresh_project_home));
-                    view
+                let view = match SeatViewEntity::new(host, target, Some((data, seat)), window, cx) {
+                    Ok(view) => view,
+                    Err(error) => {
+                        self.new_work_notice = Some(error.to_owned());
+                        return;
+                    }
+                };
+                view.update(cx, |view, _| {
+                    view.set_refresh_project_home(Some(refresh_project_home))
                 });
                 self.seat_view = Some(view.clone());
                 view

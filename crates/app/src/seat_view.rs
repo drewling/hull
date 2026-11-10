@@ -95,6 +95,7 @@ pub(crate) struct SeatView {
     role: Option<String>,
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
+    admission_task: Option<Task<()>>,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
     editor: Entity<TextareaState>,
@@ -186,16 +187,19 @@ impl SeatView {
         target: SeatViewTarget,
         project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
         window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<Self, &'static str> {
-        Self::new_with_draft_preferences_path(
-            data,
-            target,
-            project_seat,
-            crate::voice_preferences::preferences_path(),
-            window,
-            cx,
-        )
+        cx: &mut gpui::App,
+    ) -> Result<Entity<Self>, &'static str> {
+        Self::validate_target(target, project_seat.as_ref())?;
+        Ok(cx.new(|cx| {
+            Self::new_with_draft_preferences_path(
+                data,
+                target,
+                project_seat,
+                crate::voice_preferences::preferences_path(),
+                window,
+                cx,
+            )
+        }))
     }
 
     fn new_with_draft_preferences_path(
@@ -205,8 +209,7 @@ impl SeatView {
         draft_preferences_path: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<Self, &'static str> {
-        Self::validate_target(target, project_seat.as_ref())?;
+    ) -> Self {
         let (initial_draft, initial_draft_error) =
             load_seat_composer_draft(&draft_preferences_path, data.data_dir(), target);
         let seat_name = project_seat
@@ -301,6 +304,7 @@ impl SeatView {
             role: None,
             overflow_focus,
             message_task: None,
+            admission_task: None,
             transcript,
             todo_view,
             editor,
@@ -325,8 +329,9 @@ impl SeatView {
             active: true,
             unread: false,
         };
+        view.observe_admissions(cx);
         view.refresh_run_state(cx);
-        Ok(view)
+        view
     }
 
     fn validate_target(
@@ -457,12 +462,57 @@ impl SeatView {
                             this.stop_error = None;
                         }
                     }
+                    if target.project.is_none()
+                        && let Some(quit) = cx.try_global::<crate::quit_warning::QuitWarningState>()
+                    {
+                        quit.set_response_active(matches!(
+                            state,
+                            ViewAvailability::Available(Some(_))
+                        ));
+                    }
                     this.current_run = state;
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    fn observe_admissions(&mut self, cx: &mut Context<Self>) {
+        let data = self.data.clone();
+        let mut admitted = data.subscribe_run_admitted();
+        self.admission_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                match admitted.recv().await {
+                    Ok(admitted) => {
+                        if this.update(cx, |view, cx| {
+                            if admitted.project != view.target.project || admitted.owner != view.target.seat
+                                || view.pending_sent_draft.as_ref().is_some_and(|pending| pending.run == admitted.run)
+                                || view.active_run() == Some(admitted.run) {
+                                return;
+                            }
+                            match data.observe_admitted_run(admitted) {
+                                Ok(started) => view.attach_started_run(started, None, cx),
+                                Err(error) => {
+                                    tracing::warn!(%error, "Could not attach admitted seat stream");
+                                    view.refresh_transcript_for(view.target, cx);
+                                    view.refresh_run_state(cx);
+                                }
+                            }
+                        }).is_err() { break; }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        if this.update(cx, |view, cx| {
+                            view.refresh_transcript_for(view.target, cx);
+                            view.refresh_run_state(cx);
+                            view.unread |= !view.active;
+                            cx.notify();
+                        }).is_err() { break; }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }));
     }
 
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
@@ -557,6 +607,11 @@ impl SeatView {
         let run = started.run;
         let target = self.target;
         self.current_run = ViewAvailability::Available(Some(run));
+        if target.project.is_none()
+            && let Some(quit) = cx.try_global::<crate::quit_warning::QuitWarningState>()
+        {
+            quit.set_response_active(true);
+        }
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let completion = std::mem::replace(&mut started.completion, receiver);
         cx.spawn(async move |this, cx| {
