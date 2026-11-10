@@ -118,7 +118,7 @@ async fn seed_project_work(
             command_id: CommandId::new(),
             project,
             name: "Automatic continuation".into(),
-            root: None,
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

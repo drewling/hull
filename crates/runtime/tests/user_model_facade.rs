@@ -107,7 +107,7 @@ async fn create_rewrite_task(
             command_id: CommandId::new(),
             project,
             name: "User model rewrite acceptance".into(),
-            root: Some(root.to_path_buf()),
+            root: root.to_path_buf(),
         })
         .await
         .unwrap();

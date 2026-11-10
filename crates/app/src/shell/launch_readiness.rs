@@ -133,8 +133,8 @@ mod tests {
         home.metadata = ProjectHomeSection::Ready(ProjectRecord {
             id: project,
             name: "Launch Fixture".to_owned(),
-            root: None,
-            created_at: None,
+            root: "/project".into(),
+            created_at: hull_core::Timestamp::now(),
         });
         let seat = hull_core::SeatView {
             project,

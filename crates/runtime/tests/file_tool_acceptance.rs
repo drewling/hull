@@ -267,7 +267,7 @@ async fn create_file_project_and_task(
             command_id: CommandId::new(),
             project,
             name: "F5a2 acceptance project".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

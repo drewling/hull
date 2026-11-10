@@ -95,7 +95,7 @@ async fn shutdown_cancel_active_reloads_attempt_after_fallback_lock_wait() {
             command_id: CommandId::new(),
             project,
             name: "shutdown-fallback-race".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

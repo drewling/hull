@@ -198,7 +198,7 @@ fn event_envelope_round_trips_with_cursor_and_correlation() {
         occurred_at: Timestamp::now(),
         event: DomainEvent::ProjectCreated {
             name: "Hull".into(),
-            root: None,
+            root: "/project".into(),
         },
     };
     let encoded = serde_json::to_string(&envelope).unwrap();

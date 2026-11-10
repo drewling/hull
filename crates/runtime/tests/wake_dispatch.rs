@@ -84,7 +84,7 @@ async fn harness(with_input: bool, with_evidence: bool) -> Harness {
             command_id: CommandId::new(),
             project,
             name: "Wake dispatch test".into(),
-            root: None,
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

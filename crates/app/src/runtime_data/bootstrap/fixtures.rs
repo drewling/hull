@@ -159,7 +159,7 @@ impl ComposerStartFixture {
                 command_id: CommandId::new(),
                 project,
                 name: "Start proof".into(),
-                root: Some(root.clone()),
+                root: root.clone(),
             }))
             .unwrap();
         let route_settings = HostProviderRouteSettings {

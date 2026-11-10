@@ -15,10 +15,8 @@ mod seat;
 pub struct ProjectRecord {
     pub id: ProjectId,
     pub name: String,
-    /// Canonical root for new projects. `None` is retained for legacy project rows.
-    pub root: Option<PathBuf>,
-    /// `None` only represents a project that predates the roster migration.
-    pub created_at: Option<Timestamp>,
+    pub root: PathBuf,
+    pub created_at: Timestamp,
 }
 
 /// One persisted project in the user-visible project list.
@@ -26,9 +24,8 @@ pub struct ProjectRecord {
 pub struct ProjectListItem {
     pub id: ProjectId,
     pub name: String,
-    /// Canonical workspace root, absent only for projects created before roots were persisted.
-    pub root: Option<PathBuf>,
-    pub created_at: Option<Timestamp>,
+    pub root: PathBuf,
+    pub created_at: Timestamp,
     pub order: u64,
     /// Archived projects remain visible at the end of the list and can be restored.
     pub archived_at: Option<Timestamp>,
@@ -226,53 +223,25 @@ pub struct WorkSnapshot {
 pub(super) const MAX_PROJECT_ROSTER_LIMIT: usize = 500;
 
 impl Store {
-    /// Creates a project and records its creation event atomically.
+    /// Creates a project rooted at a canonical absolute workspace folder and records its
+    /// creation event atomically.
     ///
     /// # Errors
     ///
-    /// Returns an error if the command conflicts with an earlier receipt or any database or
-    /// serialization operation fails.
+    /// Returns an error if the root is not absolute or UTF-8, the command conflicts with an
+    /// earlier receipt, or any database or serialization operation fails.
     pub fn create_project(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        name: &str,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.create_project_inner(command_id, project, name, None)
-    }
-
-    /// Creates a project with a canonical absolute workspace root.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the root is not absolute or UTF-8, or if persistence fails.
-    pub fn create_project_with_root(
         &self,
         command_id: CommandId,
         project: ProjectId,
         name: &str,
         root: &Path,
     ) -> Result<CommitReceipt, StoreError> {
-        if !root.is_absolute() {
-            return Err(StoreError::InvalidProjectRoot);
-        }
-        if root.to_str().is_none() {
-            return Err(StoreError::InvalidProjectRoot);
-        }
-        self.create_project_inner(command_id, project, name, Some(root))
-    }
-
-    fn create_project_inner(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        name: &str,
-        root: Option<&Path>,
-    ) -> Result<CommitReceipt, StoreError> {
         let name = super::normalize_project_name(name)?;
         let root_text = root
-            .map(|path| path.to_str().ok_or(StoreError::InvalidProjectRoot))
-            .transpose()?;
+            .to_str()
+            .filter(|_| root.is_absolute())
+            .ok_or(StoreError::InvalidProjectRoot)?;
         let created_at = Timestamp::now();
         let receipt = self.with_connection(|connection| {
             let transaction =
@@ -295,7 +264,6 @@ impl Store {
                 ],
             )?;
             let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let root = root.map(Path::to_path_buf);
             let cursor = append_event(
                 &transaction,
                 &scope,
@@ -305,7 +273,7 @@ impl Store {
                 Actor::User,
                 DomainEvent::ProjectCreated {
                     name: name.clone(),
-                    root,
+                    root: root.to_path_buf(),
                 },
             )?;
             let receipt = CommitReceipt {
@@ -406,12 +374,8 @@ impl Store {
                 break;
             }
             let id = parse_id(&row.get::<_, String>(0)?)?;
-            let root = row.get::<_, Option<String>>(2)?.map(PathBuf::from);
-            let created_at = row
-                .get::<_, Option<String>>(3)?
-                .as_deref()
-                .map(parse_timestamp)
-                .transpose()?;
+            let root = PathBuf::from(row.get::<_, String>(2)?);
+            let created_at = parse_timestamp(&row.get::<_, String>(3)?)?;
             let order = u64::try_from(row.get::<_, i64>(4)?)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let archived_at = row

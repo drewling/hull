@@ -125,7 +125,7 @@ async fn plain_seat_send_completes_a_project_tool_call() {
             command_id: CommandId::new(),
             project,
             name: "Plain send tool call".into(),
-            root: Some(project_root),
+            root: project_root,
         })
         .await
         .unwrap();

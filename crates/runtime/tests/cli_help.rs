@@ -271,7 +271,7 @@ async fn slash_help_seat_requires_project_ownership_without_model_configuration(
             command_id: CommandId::new(),
             project: foreign_project,
             name: "Other".into(),
-            root: None,
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

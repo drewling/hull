@@ -94,15 +94,15 @@ impl Runtime {
                 }
                 error => error,
             })?;
-        let root = optional_project_root(&roster.project).await?;
+        let root = project_root(&roster.project).await?;
         let working_directory = self
-            .seat_working_directory(project, seat, root.as_deref())
+            .seat_working_directory(project, seat, Some(root.as_path()))
             .await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let paths = self.hook_paths_for_project(project);
         let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
         let instructions = load_prompt_instructions(
-            root.as_deref(),
+            Some(root.as_path()),
             working_directory.path.as_deref(),
             data_dir,
             seat_source.as_ref(),
@@ -156,15 +156,15 @@ impl Runtime {
         include_skills: bool,
     ) -> Result<(Vec<Message>, Vec<String>), RuntimeError> {
         let roster = self.project_roster(project, 1).await?;
-        let project_root = optional_project_root(&roster.project).await?;
+        let project_root = project_root(&roster.project).await?;
         let working_directory = self
-            .seat_working_directory(project, seat, project_root.as_deref())
+            .seat_working_directory(project, seat, Some(project_root.as_path()))
             .await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let paths = self.hook_paths_for_project(project);
         let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
         let instructions = load_prompt_instructions(
-            project_root.as_deref(),
+            Some(project_root.as_path()),
             working_directory.path.as_deref(),
             data_dir,
             seat_source.as_ref(),
@@ -447,17 +447,14 @@ fn layer(
     }
 }
 
-async fn optional_project_root(project: &ProjectRecord) -> Result<Option<PathBuf>, RuntimeError> {
-    let Some(root) = project.root.as_ref() else {
-        return Ok(None);
-    };
-    let root = tokio::fs::canonicalize(root)
+async fn project_root(project: &ProjectRecord) -> Result<PathBuf, RuntimeError> {
+    let root = tokio::fs::canonicalize(&project.root)
         .await
         .map_err(context_source_error)?;
     if !root.is_dir() {
         return Err(RuntimeError::ContextSourceUnavailable);
     }
-    Ok(Some(root))
+    Ok(root)
 }
 
 async fn path_exists(path: &Path) -> Result<bool, RuntimeError> {
