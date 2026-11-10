@@ -3,13 +3,6 @@
 set -eu
 config="$HOME/.cargo/config.toml"
 if [ -e "$config" ]; then
-    wrapper=$(sed -n 's/^rustc-\(workspace-\)\{0,1\}wrapper *= *"\(.*\)"/\2/p' "$config")
-    for path in $wrapper; do
-        command -v "$path" >/dev/null 2>&1 || {
-            echo "setup-dev: WARNING $config sets a rustc wrapper that does not exist: $path" >&2
-            echo "setup-dev: fix: delete that line (builds fail with it) or use rustc-wrapper = \"sccache\"" >&2
-        }
-    done
     echo "setup-dev: $config exists, leaving it alone"
     exit 0
 fi

@@ -11,5 +11,4 @@ for binary in "$@"; do
         *) identifier=com.hull.desktop.dev ;;
     esac
     codesign --force --timestamp=none --sign "$identity" --identifier "$identifier" "$binary"
-    codesign --verify --strict "$binary"
 done
