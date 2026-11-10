@@ -1,8 +1,8 @@
 //! One-shot CLI pipe execution, foreground lifecycle, and output formatting.
 
 use super::{
-    CliError, CommandId, Path, ProjectId, ROSTER_LIMIT, RunId, Runtime, STARTUP_LIMIT, SeatId,
-    ShutdownMode, json_error, parse_id, send, transcript,
+    CliError, CommandId, Path, ProjectId, ROSTER_LIMIT, RunId, Runtime, SeatId, ShutdownMode,
+    json_error, parse_id, send, transcript,
 };
 use serde_json::{Value, json};
 use std::{
@@ -57,7 +57,6 @@ pub async fn run_pipe_prompt(
     if super::is_help_request(prompt) {
         return super::help::dispatch(runtime, project, None, prompt).await;
     }
-    runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
     let route_config = super::load_host_routes(data_dir).await?;
     let default_route = route_config.default_route.as_ref().ok_or_else(|| {
         CliError(
@@ -366,7 +365,6 @@ pub async fn run_foreground(
     idle_after_seconds: Option<u64>,
 ) -> Result<(), CliError> {
     let host_routes = super::load_host_routes(data_dir).await?;
-    runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
     runtime.start_routine_scheduler()?;
     let mut wake_retry_after = HashMap::new();
     let idle_timeout = idle_after_seconds

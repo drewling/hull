@@ -148,7 +148,6 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
         )],
     )
     .unwrap();
-    reopened.reconcile_startup(project, 100).await.unwrap();
     assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
     assert_eq!(
         fs::read_to_string(project_root.join(FILE_PATH)).unwrap(),

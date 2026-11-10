@@ -1,79 +1,14 @@
 use super::run_state::execution_source_queue_item_id;
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EffectId,
-    EffectSettlementProgress, ProjectId, RunContext, RunId, SeatId, Store, StoreError, ToolCallId,
-    ToolOutcome, append_event, load_run_context, next_aggregate_version, parse_id,
-    validate_run_owner,
+    ProjectId, RunContext, RunId, SeatId, Store, StoreError, ToolCallId, ToolOutcome, append_event,
+    load_run_context, next_aggregate_version, parse_id, validate_run_owner,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 type EffectSettlementRow = (String, Option<String>, Option<String>, String);
 
 impl Store {
-    /// Settles ambiguous effects from abandoned running runs without redispatching them.
-    ///
-    /// A definitive late receipt wins a race with this reconciliation and is never downgraded to
-    /// unknown.
-    ///
-    /// Settles at most `max_records` effects. Repeating the call resumes from unsettled effects
-    /// because settled rows are no longer eligible for this scan.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the per-call bound is invalid, a persisted dispatch fence is
-    /// malformed, or a settlement fails.
-    pub fn settle_abandoned_effects_for_project(
-        &self,
-        project: ProjectId,
-        max_records: usize,
-    ) -> Result<EffectSettlementProgress, StoreError> {
-        if max_records == 0 || max_records > 10_000 {
-            return Err(StoreError::LimitExceeded);
-        }
-        let query_limit = i64::try_from(max_records).map_err(|_| StoreError::LimitExceeded)?;
-        let effects = self.with_connection(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT e.effect_id,e.dispatch_seat
-                 FROM effects e JOIN runs r ON r.id=e.run_id
-                 WHERE r.project_id=?1 AND r.state='running' AND e.state IN ('dispatched','unknown')
-                 ORDER BY e.rowid LIMIT ?2",
-            )?;
-            let rows = statement.query_map(params![project.to_string(), query_limit], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-            })?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(StoreError::from)
-        })?;
-
-        let scanned = effects.len();
-        for (effect, seat) in effects {
-            let dispatch_seat =
-                parse_id::<SeatId>(seat.as_deref().ok_or(StoreError::MalformedRecord)?)?;
-            match self.settle_effect(
-                CommandId::new(),
-                parse_id::<EffectId>(&effect)?,
-                ToolOutcome::Unknown {
-                    reason: "Runtime stopped before receiving the tool result".to_owned(),
-                },
-                dispatch_seat,
-            ) {
-                Ok(_) | Err(StoreError::EffectOutcomeConflict) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        let remaining = self.with_connection(|connection| {
-            let remaining: i64 = connection.query_row(
-                "SELECT COUNT(*) FROM effects e JOIN runs r ON r.id=e.run_id
-                 WHERE r.project_id=?1 AND r.state='running' AND e.state IN ('dispatched','unknown')",
-                [project.to_string()],
-                |row| row.get(0),
-            )?;
-            usize::try_from(remaining)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-        })?;
-        Ok(EffectSettlementProgress { scanned, remaining })
-    }
-
     /// Records a tool-effect intent before any external dispatch is authorized.
     ///
     /// # Errors
