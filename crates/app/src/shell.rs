@@ -42,8 +42,6 @@ use crate::{
     },
 };
 
-#[path = "runtime_data/mod.rs"]
-pub(crate) mod runtime_data;
 use crate::hull_conversation::HullConversationView;
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{
@@ -57,7 +55,7 @@ pub(super) const PROJECT_PAGE_SIZE: usize = if cfg!(test) { 2 } else { 500 };
 mod away;
 #[cfg(any(test, feature = "offscreen-capture"))]
 mod away_capture;
-mod helpers;
+pub(crate) mod helpers;
 mod hull_conversation_sidebar;
 mod key_handling;
 mod launch_readiness;
@@ -95,8 +93,8 @@ use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
 pub(in crate::shell) use destination_navigation::AppDestination;
 use destination_navigation::initial_destination;
-use runtime_data::new_work::NewWorkComposer;
-use runtime_data::{
+use crate::runtime_data::new_work::NewWorkComposer;
+use crate::runtime_data::{
     PortableProjectFolderOutcome, ProjectListSnapshotLoadOutcome, ProjectLoadError,
     ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData,
     StartedRun, valid_project_event_page,
@@ -178,7 +176,7 @@ pub struct AppShell {
     hull_conversation_unread: bool,
     user_model_view: Option<gpui::Entity<UserModelView>>,
     shortcuts_view: Option<gpui::Entity<crate::shortcuts_view::ShortcutsView>>,
-    new_work: Option<gpui::Entity<NewWorkComposer>>,
+    pub(crate) new_work: Option<gpui::Entity<NewWorkComposer>>,
     #[cfg(feature = "offscreen-capture")]
     capture_new_work_recording:
         Option<gpui::Entity<crate::capture_fixtures::NewWorkRecordingFixture>>,
@@ -243,7 +241,7 @@ pub struct AppShell {
     _activation_subscription: Subscription,
     _contrast_task: Task<()>,
     ui: ShellUiState,
-    focus_handle: FocusHandle,
+    pub(crate) focus_handle: FocusHandle,
     window_handle: gpui::AnyWindowHandle,
     main_content_focus: FocusHandle,
     no_project_open_folder_focus: FocusHandle,

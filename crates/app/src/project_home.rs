@@ -8,7 +8,7 @@ use active_work::{
     update_active_work_seat_facts,
 };
 
-use crate::shell::runtime_data::{
+use crate::runtime_data::{
     ProjectHomeLoadOutcome, ProjectLoadError, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
     ProjectSelection,
 };

@@ -83,7 +83,7 @@ impl ShortcutsView {
 
     pub(crate) fn set_runtime_state(
         &mut self,
-        data: Option<crate::shell::runtime_data::RuntimeHostData>,
+        data: Option<crate::runtime_data::RuntimeHostData>,
         runtime_starting: bool,
         cx: &mut Context<Self>,
     ) {

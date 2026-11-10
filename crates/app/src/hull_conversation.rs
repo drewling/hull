@@ -34,11 +34,11 @@ use crate::composer_pill::{
     ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
     ComposerPillProps, ComposerRecoveryAction, ComposerRecoveryNotice, ModelChipState,
 };
-use crate::shell::runtime_data::RuntimeHostData;
-use crate::shell::runtime_data::RuntimeProjectData;
+use crate::runtime_data::RuntimeHostData;
+use crate::runtime_data::RuntimeProjectData;
 use crate::{
     components::error_state,
-    shell::runtime_data::HullConversationController,
+    runtime_data::HullConversationController,
     theme::{
         BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, META_SIZE, SURFACE_RADIUS, TITLE_SIZE,
         Theme, spacing,

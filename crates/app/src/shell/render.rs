@@ -441,7 +441,7 @@ impl AppShell {
                 project_id: self
                     .runtime_data
                     .as_ref()
-                    .map(crate::shell::runtime_data::RuntimeProjectData::project)
+                    .map(crate::runtime_data::RuntimeProjectData::project)
                     .or_else(|| self.project_home.as_ref().map(|home| home.project)),
             },
             theme,

@@ -2,13 +2,13 @@ use hull_core::{ProjectId, Timestamp, WakeId};
 use hull_runtime::{RuntimeError, StoreError};
 
 #[derive(Clone, Copy)]
-pub(in crate::shell::runtime_data::bootstrap) enum Severity {
+pub(in crate::runtime_data::bootstrap) enum Severity {
     Warning,
     Error,
 }
 
 /// Logs a bounded error category instead of formatting a Runtime or Store source chain.
-pub(in crate::shell::runtime_data::bootstrap) fn report_runtime_error(
+pub(in crate::runtime_data::bootstrap) fn report_runtime_error(
     severity: Severity,
     project: Option<ProjectId>,
     operation: &'static str,
@@ -17,7 +17,7 @@ pub(in crate::shell::runtime_data::bootstrap) fn report_runtime_error(
     report_runtime_error_details(severity, project, operation, None, error, None, None);
 }
 
-pub(in crate::shell::runtime_data::bootstrap) fn report_wake_retry(
+pub(in crate::runtime_data::bootstrap) fn report_wake_retry(
     severity: Severity,
     project: ProjectId,
     wake: WakeId,
@@ -36,7 +36,7 @@ pub(in crate::shell::runtime_data::bootstrap) fn report_wake_retry(
     );
 }
 
-pub(in crate::shell::runtime_data::bootstrap) fn report_wake_retry_persist_failed(
+pub(in crate::runtime_data::bootstrap) fn report_wake_retry_persist_failed(
     project: ProjectId,
     wake: WakeId,
     error: &RuntimeError,

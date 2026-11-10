@@ -14,7 +14,7 @@ pub(super) enum ReadAdmission {
     Closed,
 }
 
-pub(in crate::shell::runtime_data) struct ReadTracker {
+pub(in crate::runtime_data) struct ReadTracker {
     pub(super) reads: Mutex<Reads>,
     changed: Notify,
 }
@@ -93,7 +93,7 @@ impl ReadTracker {
             .accepting
     }
 
-    pub(in crate::shell::runtime_data) fn begin_operation(self: &Arc<Self>) -> Option<ReadGuard> {
+    pub(in crate::runtime_data) fn begin_operation(self: &Arc<Self>) -> Option<ReadGuard> {
         let mut reads = self
             .reads
             .lock()
@@ -109,7 +109,7 @@ impl ReadTracker {
         })
     }
 
-    pub(in crate::shell::runtime_data) fn begin_cancellable_operation(
+    pub(in crate::runtime_data) fn begin_cancellable_operation(
         self: &Arc<Self>,
         cancellation: CancellationToken,
     ) -> Option<ReadGuard> {
@@ -185,7 +185,7 @@ impl ReadTracker {
     }
 }
 
-pub(in crate::shell::runtime_data) struct ReadGuard {
+pub(in crate::runtime_data) struct ReadGuard {
     tracker: Arc<ReadTracker>,
     foreground: bool,
     cancellable_id: Option<u64>,

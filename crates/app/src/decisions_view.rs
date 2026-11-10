@@ -23,7 +23,6 @@ use keyboard::{
 use keyboard::{InboxKeyContext, inbox_key_action, voice_capture_blocks_key};
 
 #[cfg(test)]
-#[path = "decisions_view/tests.rs"]
 mod tests;
 use std::{
     collections::{HashMap, HashSet},
@@ -51,7 +50,7 @@ use crate::{
     decisions::{InboxState, InboxStatus},
     hull_row::HullRow,
     notices::Notices,
-    shell::runtime_data::{
+    runtime_data::{
         AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeProjectData,
     },
     theme::{

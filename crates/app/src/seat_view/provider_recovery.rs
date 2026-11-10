@@ -7,7 +7,7 @@ use hull_runtime::{
     ProviderConnectionOption, ProviderRecoveryStatus, ProviderRouteSelectionOutcome, RouteId,
 };
 
-use crate::shell::runtime_data::RuntimeProjectData;
+use crate::runtime_data::RuntimeProjectData;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Action {

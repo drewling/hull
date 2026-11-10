@@ -26,6 +26,7 @@ mod panic_log;
 mod project_home;
 mod quit_warning;
 mod routines_view;
+mod runtime_data;
 mod seat_todo_view;
 mod seat_view;
 mod shell;

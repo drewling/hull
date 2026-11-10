@@ -8,7 +8,7 @@ use super::*;
 fn focused_row_enter_shows_approval_confirmation_before_submission(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use crate::shell::runtime_data::RuntimeProjectData;
+    use crate::runtime_data::RuntimeProjectData;
     use hull_core::{
         ArtifactRef, CommandId, ContentHash, DecisionQuestionKind, PinnedAction, ProjectId,
         ProjectRelativePath, SourceRevision,
@@ -239,7 +239,7 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
 fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use crate::shell::runtime_data::RuntimeProjectData;
+    use crate::runtime_data::RuntimeProjectData;
     use hull_core::{
         CommandId, DecisionConstraint, DecisionResponsePayload, DecisionValue, ProjectId,
     };

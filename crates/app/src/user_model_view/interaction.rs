@@ -193,7 +193,7 @@ pub(super) fn choice_word(count: usize) -> &'static str {
 }
 
 pub(super) fn forget_scope_copy(
-    bundle: Option<&crate::shell::runtime_data::user_model::UserModelBundle>,
+    bundle: Option<&crate::runtime_data::user_model::UserModelBundle>,
     source: hull_core::ModelSourceId,
 ) -> String {
     let Some(bundle) = bundle else {

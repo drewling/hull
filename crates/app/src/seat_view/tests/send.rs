@@ -140,7 +140,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
 
             view.composer_sending = true;
             view.apply_send_result(
-                Ok(crate::shell::runtime_data::SeatMessageResult::Compacted),
+                Ok(crate::runtime_data::SeatMessageResult::Compacted),
                 failed_run,
                 cx,
             );

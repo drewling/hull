@@ -26,7 +26,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
         seat: seat_id,
         epoch: 1,
     };
-    let data = crate::shell::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
         tokio_runtime.handle().clone(),
         project,
@@ -157,7 +157,7 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
         seat: seat_id,
         epoch: 1,
     };
-    let data = crate::shell::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
         tokio_runtime.handle().clone(),
         project,
@@ -260,14 +260,14 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
         seat: seat_id,
         epoch: 1,
     };
-    let first_data = crate::shell::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+    let first_data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         first_runtime.clone(),
         tokio_runtime.handle().clone(),
         project,
         "Scratch one",
         first_data_dir.clone(),
     );
-    let second_data = crate::shell::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+    let second_data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         second_runtime.clone(),
         tokio_runtime.handle().clone(),
         project,

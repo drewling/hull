@@ -1,16 +1,11 @@
 //! New Work composer: durable, project-scoped ad-hoc work entry.
-#[path = "new_work/command.rs"]
 mod command;
-#[path = "new_work/input.rs"]
 mod input;
 #[cfg(test)]
-#[path = "new_work/project_selection_tests.rs"]
 mod project_selection_tests;
 use super::model_picker;
-#[path = "new_work/read.rs"]
 mod read;
 #[cfg(target_os = "macos")]
-#[path = "new_work/voice.rs"]
 mod voice;
 #[cfg(test)]
 use crate::keymap::ActionId;
@@ -44,10 +39,8 @@ use crate::{
         ComposerPillProps, ModelChipState, NEW_WORK_EXAMPLES,
     },
     keymap::KeymapState,
-    shell::{
-        AppShell,
-        runtime_data::{RuntimeProjectData, StartedRun, WorkStartOutcome, WorkStartPlan},
-    },
+    runtime_data::{RuntimeProjectData, StartedRun, WorkStartOutcome, WorkStartPlan},
+    shell::AppShell,
     theme::{COMPOSER_MAX_WIDTH, TITLE_SIZE, Theme, spacing},
 };
 
@@ -146,7 +139,7 @@ pub(crate) struct QueuedWork {
 struct ComposerStatus {
     projects: Vec<ProjectListItem>,
     selected_project: Option<ProjectId>,
-    seat_selection: Option<crate::shell::runtime_data::ProjectSelection>,
+    seat_selection: Option<crate::runtime_data::ProjectSelection>,
     seats: Vec<hull_core::SeatView>,
     projects_loaded: bool,
     roster_authority: RosterAuthority,
@@ -1247,7 +1240,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn simulated_dictate_shortcut_does_not_dispatch_new_work_capture() {
         crate::voice_controls::run_capture_fixture_child(
-            "shell::runtime_data::bootstrap::new_work::tests::simulated_dictate_shortcut_child",
+            "runtime_data::bootstrap::new_work::tests::simulated_dictate_shortcut_child",
             "ready",
         );
     }

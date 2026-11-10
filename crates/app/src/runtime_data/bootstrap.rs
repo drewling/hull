@@ -1,43 +1,25 @@
-#[path = "bootstrap/away.rs"]
 mod away;
-#[path = "bootstrap/compact.rs"]
 mod compact;
-#[path = "decisions.rs"]
 mod decisions;
-#[path = "loop_stop_retry.rs"]
 mod loop_stop_retry;
-#[path = "model_picker.rs"]
 pub(crate) mod model_picker;
-#[path = "new_work.rs"]
 pub(crate) mod new_work;
-#[path = "bootstrap/portable_project.rs"]
 mod portable_project;
-#[path = "bootstrap/project_contexts.rs"]
 mod project_contexts;
-#[path = "project_home.rs"]
 mod project_home;
-#[path = "bootstrap/provider_connection.rs"]
 mod provider_connection;
-#[path = "bootstrap/read_admission.rs"]
 mod read_admission;
-#[path = "routines.rs"]
 pub(crate) mod routines;
 mod runtime_host;
-#[path = "bootstrap/seat_message.rs"]
 mod seat_message;
 #[cfg(test)]
-#[path = "bootstrap/test_support.rs"]
 pub(crate) mod test_support;
-#[path = "todo.rs"]
 pub(crate) mod todo;
-#[path = "transcript.rs"]
 mod transcript;
-#[path = "user_model.rs"]
 pub(crate) mod user_model;
 #[cfg(target_os = "macos")]
 mod voice;
 mod wake_consumer;
-#[path = "bootstrap/work_start_error.rs"]
 mod work_start_error;
 pub(crate) use decisions::AnswerSubmissionError;
 pub(crate) use portable_project::PortableProjectFolderOutcome;
@@ -161,13 +143,9 @@ impl std::ops::DerefMut for RuntimeProjectData {
     }
 }
 
-#[path = "bootstrap/project_event_subscription.rs"]
 mod project_event_subscription;
-#[path = "bootstrap/project_load.rs"]
 mod project_load;
-#[path = "bootstrap/prompt_commands.rs"]
 mod prompt_commands;
-#[path = "bootstrap/provider_routes.rs"]
 mod provider_routes;
 pub(crate) use project_load::{ProjectCommandError, ProjectListSnapshotLoadOutcome};
 pub use project_load::{
@@ -681,7 +659,7 @@ impl RuntimeProjectData {
         }
     }
 
-    pub(in crate::shell::runtime_data::bootstrap) async fn start_work_with_outcome(
+    pub(in crate::runtime_data::bootstrap) async fn start_work_with_outcome(
         &self,
         plan: WorkStartPlan,
         seat_ready: Option<oneshot::Sender<()>>,
@@ -945,9 +923,7 @@ fn map_join_error(error: JoinError) -> ProjectLoadError {
 }
 
 #[cfg(test)]
-#[path = "bootstrap/tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "bootstrap/app_tool_flow.rs"]
 mod app_tool_flow;

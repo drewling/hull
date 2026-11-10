@@ -203,7 +203,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
         .block_on(runtime.author_routine_input(project, "Complete the task".to_owned()))
         .expect("routine input is authored");
     let zone = ValidatedZone::parse("Etc/UTC").expect("test time zone is available");
-    for index in 0..=crate::shell::runtime_data::routines::ROUTINE_PAGE_SIZE {
+    for index in 0..=crate::runtime_data::routines::ROUTINE_PAGE_SIZE {
         let definition = RoutineDefinition {
             id: RoutineId::new(),
             revision: RoutineRevision::FIRST,
@@ -233,7 +233,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
             .expect("routine is created");
     }
 
-    let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),
         project,
@@ -266,7 +266,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
         &executor,
         window,
         &view,
-        crate::shell::runtime_data::routines::ROUTINE_PAGE_SIZE,
+        crate::runtime_data::routines::ROUTINE_PAGE_SIZE,
         std::time::Duration::from_secs(90),
         "initial page",
     );
@@ -275,7 +275,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
         &executor,
         window,
         &view,
-        crate::shell::runtime_data::routines::ROUTINE_PAGE_SIZE + 1,
+        crate::runtime_data::routines::ROUTINE_PAGE_SIZE + 1,
         std::time::Duration::from_secs(30),
         "later page",
     );
@@ -328,7 +328,7 @@ fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::Test
         }))
         .expect("test seat");
 
-    let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),
         project,
@@ -486,7 +486,7 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
         }))
         .expect("another surface updates the routine");
 
-    let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),
         project,

@@ -8,7 +8,7 @@ use gpui_component::{Disableable, Sizable, h_flex};
 use super::ShortcutsView;
 use crate::{
     components::settings_section,
-    shell::runtime_data::RuntimeHostData,
+    runtime_data::RuntimeHostData,
     theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, SHORTCUT_ROW_HEIGHT, Theme, spacing},
 };
 use hull_runtime::{

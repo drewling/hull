@@ -2,7 +2,7 @@ use super::{
     TranscriptCopyTarget, TranscriptMessageBlock, TranscriptMessageKey, TranscriptRow,
     TranscriptRowKind, TranscriptView,
 };
-use crate::{seat_view::SeatViewTarget, shell::runtime_data::RuntimeProjectData};
+use crate::{seat_view::SeatViewTarget, runtime_data::RuntimeProjectData};
 use hull_core::{CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId};
 use hull_runtime::{Runtime, RuntimeCommand, Store};
 use std::time::Duration;

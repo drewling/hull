@@ -39,7 +39,7 @@ use self::presentation::{
 };
 use crate::{
     seat_view::SeatViewTarget,
-    shell::runtime_data::{ProjectLoadError, RuntimeProjectData, StartedRun},
+    runtime_data::{ProjectLoadError, RuntimeProjectData, StartedRun},
     theme::{CHAT_COLUMN_MAX_WIDTH, Theme},
 };
 

@@ -346,8 +346,8 @@ fn runtime_data(
     executor: &tokio::runtime::Runtime,
     project: ProjectId,
     name: &str,
-) -> crate::shell::runtime_data::RuntimeProjectData {
-    crate::shell::runtime_data::RuntimeProjectData::for_test(
+) -> crate::runtime_data::RuntimeProjectData {
+    crate::runtime_data::RuntimeProjectData::for_test(
         runtime,
         executor.handle().clone(),
         project,
@@ -500,7 +500,7 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
             shell
                 .runtime_data
                 .as_ref()
-                .map(crate::shell::runtime_data::RuntimeProjectData::project),
+                .map(crate::runtime_data::RuntimeProjectData::project),
             Some(project)
         );
         assert_eq!(

@@ -128,7 +128,7 @@ mod tests {
     fn readiness_requires_selected_runtime_project_and_enabled_cmd_k() {
         let project = ProjectId::new();
         let selection =
-            super::super::runtime_data::ProjectSelection::new(project, hull_core::CommandId::new());
+            crate::runtime_data::ProjectSelection::new(project, hull_core::CommandId::new());
         let mut home = ProjectHomeModel::new(selection, "Fallback");
         home.metadata = ProjectHomeSection::Ready(ProjectRecord {
             id: project,

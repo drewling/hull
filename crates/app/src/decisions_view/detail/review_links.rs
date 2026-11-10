@@ -380,7 +380,7 @@ impl DecisionsView {
         link: hull_core::ReviewLink,
         result: Result<
             Option<hull_runtime::ReviewLinkActivation>,
-            crate::shell::runtime_data::ProjectLoadError,
+            crate::runtime_data::ProjectLoadError,
         >,
         cx: &mut Context<Self>,
     ) {
@@ -548,7 +548,7 @@ mod review_link_display_tests {
     fn url_requires_confirmation_and_late_result_after_resize_is_discarded(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        use crate::shell::runtime_data::RuntimeProjectData;
+        use crate::runtime_data::RuntimeProjectData;
         use gpui::{px, size};
         use hull_core::{CommandId, ProjectId, ReviewLink, Scope};
         use hull_runtime::{Runtime, RuntimeCommand, Store};
@@ -642,7 +642,7 @@ mod review_link_display_tests {
         });
         let url_result = |target: &str| -> Result<
             Option<hull_runtime::ReviewLinkActivation>,
-            crate::shell::runtime_data::ProjectLoadError,
+            crate::runtime_data::ProjectLoadError,
         > {
             Ok(Some(hull_runtime::ReviewLinkActivation::ExternalUrl(
                 url::Url::parse(target).expect("valid test URL"),

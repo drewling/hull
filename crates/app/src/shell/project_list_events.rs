@@ -1,6 +1,6 @@
-use super::runtime_data::RuntimeHostData;
+use crate::runtime_data::RuntimeHostData;
 use super::{AppShell, PROJECT_PAGE_SIZE};
-use crate::shell::runtime_data::ProjectLoadError;
+use crate::runtime_data::ProjectLoadError;
 use gpui::Context;
 use hull_core::EventCursor;
 use hull_runtime::ProjectListItem;
@@ -350,7 +350,8 @@ mod tests {
     use crate::{
         fixtures::{AppScreen, fixture_snapshot},
         launch::AppLaunch,
-        shell::{AppDestination, runtime_data::RuntimeProjectData},
+        runtime_data::RuntimeProjectData,
+        shell::AppDestination,
     };
     use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
     use hull_core::{CommandId, ProjectId};

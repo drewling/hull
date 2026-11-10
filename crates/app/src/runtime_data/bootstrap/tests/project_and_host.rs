@@ -165,7 +165,7 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
             active,
         );
         assert_eq!(
-            crate::shell::selected_seat_position(
+            crate::shell::helpers::selected_seat_position(
                 &refreshed_roster.seats,
                 &mut started_seat_to_select,
                 None,

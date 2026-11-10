@@ -36,9 +36,9 @@ use hull_runtime::{
 };
 
 use crate::components::{empty_state, error_state, loading_state};
-use crate::shell::runtime_data::ProjectLoadError;
-use crate::shell::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
-use crate::shell::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
+use crate::runtime_data::ProjectLoadError;
+use crate::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
+use crate::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
 use crate::{
     shell::AppShell,
     theme::{

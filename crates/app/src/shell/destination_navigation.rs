@@ -55,7 +55,7 @@ impl AppShell {
         self.destination_generation
     }
 
-    pub(super) fn host_runtime_data(&self) -> Option<super::runtime_data::RuntimeHostData> {
+    pub(super) fn host_runtime_data(&self) -> Option<crate::runtime_data::RuntimeHostData> {
         self.runtime_host
             .as_ref()
             .map(|host| host.data())
@@ -178,7 +178,7 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn open_settings_from_interaction(
+    pub(crate) fn open_settings_from_interaction(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,

@@ -432,7 +432,7 @@ fn project_root_sidebar_status(
 fn project_root_sidebar_copy(
     home: &crate::project_home::ProjectHomeModel,
 ) -> Option<(&'static str, &'static str)> {
-    use crate::shell::runtime_data::ProjectRecoveryIssue;
+    use crate::runtime_data::ProjectRecoveryIssue;
 
     let copy = match home.root_recovery_issue? {
         ProjectRecoveryIssue::MissingRoot if home.root_recovery_path.is_some() => (

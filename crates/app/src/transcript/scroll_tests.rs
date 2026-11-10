@@ -7,7 +7,7 @@ use super::{
     CompactionDivider, LoadedTranscriptRun, OlderRunLoadState, TranscriptHistoryLoadState,
     TranscriptPageLoadState, TranscriptRow, TranscriptRowKind, TranscriptView, compaction_divider,
 };
-use crate::{seat_view::SeatViewTarget, shell::runtime_data::RuntimeProjectData};
+use crate::{seat_view::SeatViewTarget, runtime_data::RuntimeProjectData};
 use gpui::px;
 use hull_core::{
     CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, TaskId,
