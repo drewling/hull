@@ -11,7 +11,7 @@ pub(super) struct ProviderResponseInput<'a> {
     pub(super) call_kind: turn_loop::CallKind,
     pub(super) completed_work_landing_turn: bool,
     pub(super) tool_dispatch: ToolDispatchMode,
-    pub(super) scope_project: ProjectId,
+    pub(super) scope_project: Option<ProjectId>,
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
@@ -105,7 +105,8 @@ pub(super) async fn run(
     *final_text = turn.text;
     if call_kind == turn_loop::CallKind::ToolEnabled
         && tool_dispatch != ToolDispatchMode::Disabled
-        && let Some(paths) = runtime.hook_paths_for_project(scope_project)
+        && let Some(paths) =
+            scope_project.and_then(|project| runtime.hook_paths_for_project(project))
         && let Some(reason) = runtime
             .run_stop_hooks(
                 &paths,

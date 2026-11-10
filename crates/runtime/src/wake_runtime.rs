@@ -164,7 +164,9 @@ impl Runtime {
             .lock()
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .values()
-            .any(|active| active.project == input.project && active.owner == input.wake.target)
+            .any(|active| {
+                active.project == Some(input.project) && active.owner == input.wake.target
+            })
         {
             return Err(RuntimeError::Store(StoreError::OwnerBusy));
         }
@@ -364,8 +366,7 @@ impl Runtime {
         self.generate(
             input.generate_command_id,
             RunId::new(),
-            task,
-            scope,
+            Some((scope, task)),
             input.wake.target,
             selected_route_id,
             selected_route.source_revision.clone(),

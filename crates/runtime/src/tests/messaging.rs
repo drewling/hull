@@ -182,7 +182,7 @@ async fn seat_message_wakes_idle_seat_and_its_reply_reaches_the_sender() {
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    assert!(store.pending_messages(project).unwrap().is_empty());
+    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -212,14 +212,13 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
         .insert_pending_message(
             &hull_store::PendingMessage {
                 id,
-                project,
                 seat: bravo,
-                task,
+                work: Some((project, task)),
                 from_seat: alpha,
                 text: "ping".into(),
                 created_at: Timestamp::now(),
             },
-            &hull_store::CreateWorkInput {
+            Some(&hull_store::CreateWorkInput {
                 command_id: CommandId::new(),
                 task,
                 scope: Scope::new(project, None, None).unwrap(),
@@ -229,7 +228,7 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                 first_obligation: QueueItemId::new(),
                 owner: bravo,
                 source_revision: None,
-            },
+            }),
         )
         .unwrap();
     drop(store);
@@ -250,5 +249,5 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    assert!(store.pending_messages(project).unwrap().is_empty());
+    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
 }

@@ -77,6 +77,31 @@ impl Store {
         })
     }
 
+    /// Returns the Hull lead's completed runs' transcripts that are still in context, oldest
+    /// first. The Hull lead has no tasks, so each run is its own entry.
+    ///
+    /// # Errors
+    /// Returns a Store error for malformed persisted data.
+    pub fn host_chat_history(&self) -> Result<Vec<ChatHistory>, StoreError> {
+        self.with_connection(|connection| {
+            let seat = SeatId::HULL_LEAD;
+            let start = context_start(connection, seat)?;
+            let mut statement = connection.prepare(
+                "SELECT id FROM runs WHERE project_id IS NULL AND seat_id=?1 AND state='completed' ORDER BY rowid",
+            )?;
+            let runs = statement
+                .query_map([seat.to_string()], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            runs.iter()
+                .map(|run| {
+                    let transcripts =
+                        crate::transcript::load_transcripts(connection, parse_id(run)?, start)?;
+                    Ok((None, transcripts))
+                })
+                .collect()
+        })
+    }
+
     /// Returns the seat's latest completed run, attempt and route: the place a compaction
     /// summary is appended. The active-run check runs in the same read snapshot.
     ///

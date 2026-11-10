@@ -17,7 +17,7 @@ pub(super) struct GenerationActivation {
     pub(super) _tool_activity: crate::tool_activity::ToolActivityRunGuard,
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
-    pub(super) scope: Scope,
+    pub(super) scope: Option<Scope>,
     pub(super) owner: SeatId,
     pub(super) messages: Vec<Message>,
     pub(super) max_output_tokens: Option<u32>,
@@ -55,8 +55,7 @@ pub(super) async fn activate_prepared(
     } = prepared;
     let GenerateInnerInput {
         run,
-        task,
-        scope,
+        work,
         owner,
         messages,
         max_output_tokens,
@@ -67,6 +66,8 @@ pub(super) async fn activate_prepared(
         rewrite_pin,
         ..
     } = input;
+    let scope = work.map(|(scope, _)| scope);
+    let task = work.map(|(_, task)| task);
     let PreparedGenerationRoutes {
         route,
         has_tools,
@@ -78,8 +79,14 @@ pub(super) async fn activate_prepared(
         context,
     } = admission;
 
-    let (default_system_message, default_system_is_persisted) =
-        default_system_message(&transcript_history);
+    let (default_system_message, default_system_is_persisted) = default_system_message(
+        &transcript_history,
+        if scope.is_some() {
+            DEFAULT_SEAT_SYSTEM_PROMPT
+        } else {
+            crate::tools::host::HULL_LEAD_PROMPT
+        },
+    );
     let reservation = reserve_run(runtime, run)?;
     let attempt = if retry_interrupted {
         let (route_id, model) = (route.id.as_str().to_owned(), route.model.clone());
@@ -91,9 +98,11 @@ pub(super) async fn activate_prepared(
         {
             Ok(attempt) => attempt,
             Err(error) => {
-                let _ = runtime
-                    .cleanup_failed_attempt_admission(scope.project(), run, owner)
-                    .await;
+                if let Some(scope) = scope {
+                    let _ = runtime
+                        .cleanup_failed_attempt_admission(scope.project(), run, owner)
+                        .await;
+                }
                 return Err(error);
             }
         }
@@ -103,14 +112,20 @@ pub(super) async fn activate_prepared(
     runtime.inner.tool_activity.set_attempt(run, attempt);
     let tool_activity = runtime.inner.tool_activity.finish_guard(run);
     let _ = runtime.inner.admitted.send(RunAdmitted {
-        project: scope.project(),
+        project: scope.as_ref().map(Scope::project),
         task,
         run,
         attempt,
         owner,
     });
 
-    let active = register_active_run(runtime, run, owner, reservation, scope.project())?;
+    let active = register_active_run(
+        runtime,
+        run,
+        owner,
+        reservation,
+        scope.as_ref().map(Scope::project),
+    )?;
 
     Ok(Box::new(GenerationActivation {
         _tool_activity: tool_activity,
@@ -140,17 +155,17 @@ pub(super) async fn activate_prepared(
     }))
 }
 
-fn default_system_message(transcript_history: &[Message]) -> (Message, bool) {
+fn default_system_message(transcript_history: &[Message], prompt: &str) -> (Message, bool) {
     let message = transcript_history
         .iter()
-        .find(|message| is_single_text_system_message(message, DEFAULT_SEAT_SYSTEM_PROMPT))
+        .find(|message| is_single_text_system_message(message, prompt))
         .cloned()
         .unwrap_or_else(|| {
             Message::new(
                 MessageId::new(),
                 Role::System,
                 vec![ContentBlock::Text {
-                    text: DEFAULT_SEAT_SYSTEM_PROMPT.to_owned(),
+                    text: prompt.to_owned(),
                 }],
             )
         });
@@ -164,6 +179,7 @@ fn default_system_message(transcript_history: &[Message]) -> (Message, bool) {
 #[must_use]
 pub fn is_default_seat_system_message(message: &Message) -> bool {
     is_single_text_system_message(message, DEFAULT_SEAT_SYSTEM_PROMPT)
+        || is_single_text_system_message(message, crate::tools::host::HULL_LEAD_PROMPT)
 }
 
 fn is_single_text_system_message(message: &Message, expected_text: &str) -> bool {
@@ -210,7 +226,7 @@ fn register_active_run(
     run: RunId,
     owner: SeatId,
     reservation: RunReservation,
-    project: ProjectId,
+    project: Option<ProjectId>,
 ) -> Result<ActiveRunRegistration, RuntimeError> {
     let cancellation = CancellationToken::new();
     let finalization = Arc::new(AsyncMutex::new(()));
@@ -298,7 +314,7 @@ mod tests {
             }],
         );
         let history = [mixed_system.clone(), mixed_user.clone(), warning];
-        let (current, persisted) = default_system_message(&history);
+        let (current, persisted) = default_system_message(&history, DEFAULT_SEAT_SYSTEM_PROMPT);
         let projected = transcript_without_builtin_prompt(&history);
 
         assert!(!persisted);

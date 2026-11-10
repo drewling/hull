@@ -28,7 +28,8 @@ pub(crate) struct ResponseSource<'a> {
     pub run: RunId,
     pub attempt: AttemptId,
     pub seat: SeatId,
-    pub scope: Scope,
+    /// None for the Hull lead, whose usage belongs to no project.
+    pub scope: Option<Scope>,
     pub provider: &'a str,
     pub model: &'a str,
 }
@@ -49,8 +50,8 @@ impl Runtime {
             run: source.run,
             attempt: source.attempt,
             seat: source.seat,
-            project: Some(source.scope.project()),
-            mission: source.scope.mission(),
+            project: source.scope.as_ref().map(Scope::project),
+            mission: source.scope.and_then(|scope| scope.mission()),
             model: source.model.to_owned(),
             tokens: tokens.unwrap_or_default(),
             cost_microusd,

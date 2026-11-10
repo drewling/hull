@@ -47,18 +47,19 @@ impl Store {
             wake,
             initial_user_turn,
         } = options;
-        let RunTarget::Project { project, task } = run.target else {
-            return Err(StoreError::WrongOwner);
-        };
         let owner = run.seat;
+        let project_task = match run.target {
+            RunTarget::Project { project, task } => Some((project, task)),
+            RunTarget::Host => None,
+        };
 
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(wake) = wake {
+            if let (Some(wake), Some((project, task))) = (wake, project_task) {
                 admit_wake(&transaction, wake, project, task, owner, sources)?;
             }
-            if let Some(seat_model_admission) = selection {
+            if let (Some(seat_model_admission), Some((project, _))) = (selection, project_task) {
                 super::seat_model::validate_admission(
                     &transaction,
                     project,
@@ -76,7 +77,7 @@ impl Store {
             }
             let (context, mut last_cursor) =
                 super::runs::begin_run_in_transaction(&transaction, command_id, run)?;
-            if let Some(wake) = wake {
+            if let (Some(wake), Some((project, _))) = (wake, project_task) {
                 let changed = transaction.execute(
                     "UPDATE wake_intents SET state='delivered', attempts=attempts+1
                      WHERE id=?1 AND project_id=?2 AND state='pending'",
