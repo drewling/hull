@@ -252,10 +252,7 @@ fn append_control_event(
         },
     )?;
     Ok(CommitReceipt {
-        first_cursor: Some(cursor),
         last_cursor: Some(cursor),
-        task: None,
-        queue_item: None,
     })
 }
 

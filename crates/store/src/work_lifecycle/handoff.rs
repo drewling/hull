@@ -183,7 +183,7 @@ impl Store {
                 "queue_item",
                 &source.to_string(),
             )?;
-            let first = append_event(
+            append_event(
                 &transaction,
                 &scope,
                 AggregateId::QueueItem(source),
@@ -227,10 +227,7 @@ impl Store {
                 params![wake.to_string(), project.to_string(), task.to_string(), to_owner.to_string()],
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(first),
                 last_cursor: Some(last),
-                task: Some(task),
-                queue_item: Some(successor),
             };
             transaction.commit()?;
             Ok(receipt)
