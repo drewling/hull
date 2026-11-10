@@ -60,7 +60,6 @@ struct ProviderActionContext {
     restore_focus: FocusHandle,
     parent_focus: FocusHandle,
     window_handle: gpui::AnyWindowHandle,
-    shell: gpui::WeakEntity<crate::shell::AppShell>,
 }
 
 #[derive(Clone, Copy)]
@@ -371,7 +370,6 @@ impl ProviderProfiles {
             restore_focus,
             parent_focus,
             window_handle,
-            shell,
         } = context;
         let Some(data) = self.data.clone() else {
             return;
@@ -384,10 +382,6 @@ impl ProviderProfiles {
         }
         let route_id = row.option.route_id.clone();
         let route_retry_focus = row.route_retry_focus.clone();
-        let Ok(settings_generation) = shell.update(cx, |shell, _| shell.destination_generation())
-        else {
-            return;
-        };
         let Some(action_id) = self.begin_action(route_id.as_str()) else {
             return;
         };
@@ -431,21 +425,15 @@ impl ProviderProfiles {
                 } else {
                     &restore_focus
                 };
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    let did_return = return_to_context
-                        && shell
-                            .update(cx, |shell, cx| {
-                                shell.return_from_settings_if_current(
-                                    settings_generation,
-                                    window,
-                                    cx,
-                                )
-                            })
-                            .unwrap_or(false);
-                    if !did_return && parent_focus.contains_focused(window, cx) {
-                        window.focus(focus, cx);
-                    }
-                });
+                if return_to_context {
+                    let _ = this.update(cx, |_, cx| cx.emit(super::SettingsEvent::ReturnToContext));
+                } else {
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        if parent_focus.contains_focused(window, cx) {
+                            window.focus(focus, cx);
+                        }
+                    });
+                }
             }
         })
         .detach();
@@ -716,7 +704,6 @@ fn provider_action_context(
         restore_focus,
         parent_focus,
         window_handle: view.window_handle,
-        shell: view.shell.clone(),
     }
 }
 

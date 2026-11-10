@@ -1,5 +1,4 @@
 use super::*;
-use crate::seat_view::SeatViewTarget;
 use gpui::SystemNotification;
 use hull_core::{DomainEvent, EventCursor, RunState, ViewAvailability};
 
@@ -571,55 +570,33 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let selected_seat = self.selected_index.and_then(|index| {
-            let selected_id = self.snapshot.seats.get(index)?.id.as_str();
-            self.runtime_seats
-                .iter()
-                .find(|seat| seat.seat.to_string() == selected_id)
-                .cloned()
-        });
-        if let (Some(data), Some(seat)) = (self.runtime_data.clone(), selected_seat) {
-            let target_changed = self
-                .seat_view_target
-                .is_none_or(|target| target.project != seat.project || target.seat != seat.seat);
-            if target_changed {
-                self.seat_view_epoch = self.seat_view_epoch.wrapping_add(1);
-            }
-            let target = SeatViewTarget {
-                project: seat.project,
-                seat: seat.seat,
-                epoch: self.seat_view_epoch,
-            };
-            if let Some(view) = &self.seat_view {
-                view.update(cx, |view, cx| {
-                    view.set_target(data, target, seat.clone(), window, cx);
-                    for envelope in &projection.page.events {
-                        if envelope.scope.project() == Some(project)
-                            && let hull_core::DomainEvent::RunTransitioned { run, state } =
-                                &envelope.event
-                        {
-                            view.apply_run_transition(target, *run, *state, cx);
-                        }
+        self.sync_seat_view(window, cx);
+        if let (Some(target), Some(view)) = (self.seat_view_target, &self.seat_view) {
+            view.update(cx, |view, cx| {
+                for envelope in &projection.page.events {
+                    if envelope.scope.project() == Some(project)
+                        && let hull_core::DomainEvent::RunTransitioned { run, state } =
+                            &envelope.event
+                    {
+                        view.apply_run_transition(target, *run, *state, cx);
                     }
-                    // The plan strip loads its own plan on target change; later edits arrive
-                    // in the event itself.
-                    let replaced = projection.page.events.iter().rev().find_map(|envelope| {
-                        match &envelope.event {
-                            hull_core::DomainEvent::SeatTodoPlanReplaced { plan }
-                                if plan.seat == target.seat =>
-                            {
-                                Some(plan.clone())
-                            }
-                            _ => None,
+                }
+                // The plan strip loads its own plan on target change; later edits arrive
+                // in the event itself.
+                let replaced = projection.page.events.iter().rev().find_map(|envelope| {
+                    match &envelope.event {
+                        hull_core::DomainEvent::SeatTodoPlanReplaced { plan }
+                            if plan.seat == target.seat =>
+                        {
+                            Some(plan.clone())
                         }
-                    });
-                    if let Some(plan) = replaced {
-                        view.apply_todo_plan(target, Ok(plan), cx);
+                        _ => None,
                     }
                 });
-            }
-            self.seat_view_target = Some(target);
-            self.seat_view_dto = Some(seat);
+                if let Some(plan) = replaced {
+                    view.apply_todo_plan(target, Ok(plan), cx);
+                }
+            });
         }
 
         // Any commit may be this seat's: a run that starts and finishes between two snapshots

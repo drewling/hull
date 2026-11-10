@@ -62,11 +62,6 @@ impl Render for AppShell {
         reason = "Keeps shell layer composition and input/focus dispatch in one ordered render pass."
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let settings_title = self.destination == AppDestination::Settings;
-        if self.window_title_is_settings != settings_title {
-            window.set_window_title(if settings_title { "Settings" } else { "Hull" });
-            self.window_title_is_settings = settings_title;
-        }
         let theme = cx.hull_theme();
         let narrow = window.bounds().size.width < px(960.);
         let (project_switcher, roster, _detail) = focus_ring_visibility(&self.ui.roster, narrow);
@@ -573,7 +568,7 @@ impl AppShell {
             );
         }
         if self.selected_index.is_some() {
-            self.render_selected_seat_content(window, cx)
+            self.render_selected_seat_content(cx)
         } else {
             main_region(
                 &self.snapshot,
@@ -660,73 +655,18 @@ impl AppShell {
             .into_any_element()
     }
 
-    fn render_selected_seat_content(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        if let Some(index) = self.selected_index {
-            let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());
-            let runtime_seat = seat_id.and_then(|seat_id| {
-                self.runtime_seats
-                    .iter()
-                    .find(|seat| seat.seat.to_string() == seat_id)
-                    .cloned()
-            });
-            if let (Some(data), Some(runtime_seat)) = (self.runtime_data.clone(), runtime_seat) {
-                let role = self
-                    .project_home
-                    .as_ref()
-                    .and_then(|home| home.role_for_seat(runtime_seat.project, runtime_seat.seat))
-                    .map(str::to_owned);
-                let target_changed = self.seat_view_target.is_none_or(|target| {
-                    target.project != runtime_seat.project || target.seat != runtime_seat.seat
-                });
-                if target_changed {
-                    self.seat_view_epoch = self.seat_view_epoch.wrapping_add(1);
-                }
-                let target = SeatViewTarget {
-                    project: runtime_seat.project,
-                    seat: runtime_seat.seat,
-                    epoch: self.seat_view_epoch,
-                };
-                self.seat_view_target = Some(target);
-                let dto_changed = self.seat_view_dto.as_ref() != Some(&runtime_seat);
-                let view = if let Some(view) = &self.seat_view {
-                    if target_changed || dto_changed {
-                        view.update(cx, |view, cx| {
-                            view.set_target(data, target, runtime_seat.clone(), window, cx);
-                        });
-                    }
-                    view.update(cx, |view, cx| view.set_role(role.clone(), cx));
-                    view.clone()
-                } else {
-                    let refresh_project_home = std::rc::Rc::new(cx.listener(|shell, _, _, cx| {
-                        shell.request_project_home_load(cx);
-                    }));
-                    let view = cx.new(|cx| {
-                        SeatViewEntity::new(
-                            data,
-                            Some(refresh_project_home),
-                            target,
-                            runtime_seat.clone(),
-                            window,
-                            cx,
-                        )
-                    });
-                    view.update(cx, |view, cx| view.set_role(role.clone(), cx));
-                    self.seat_view = Some(view.clone());
-                    view
-                };
-                if let Some(started) = self.pending_run_stream.take_if(|pending| {
-                    pending.run.project == target.project && pending.run.owner == target.seat
-                }) {
-                    view.update(cx, |view, cx| {
-                        view.attach_started_run(started.run, started.authored_message, cx);
-                    });
-                }
-                self.seat_view_dto = Some(runtime_seat);
-                div().flex_1().h_full().child(view).into_any_element()
+    fn render_selected_seat_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if self.selected_index.is_some() {
+            if let (Some(view), Some(_), Some(_)) = (
+                &self.seat_view,
+                &self.runtime_data,
+                self.selected_runtime_seat(),
+            ) {
+                div()
+                    .flex_1()
+                    .h_full()
+                    .child(view.clone())
+                    .into_any_element()
             } else {
                 empty_state("Seat unavailable", "Select a seat from the sidebar.", cx)
                     .into_any_element()

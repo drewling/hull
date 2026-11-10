@@ -56,7 +56,6 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
     let target = SeatViewTarget {
         project,
         seat: seat_id,
-        epoch: 1,
     };
     let (view, window) =
         cx.add_window_view(move |window, cx| TranscriptView::new(data, target, seat, window, cx));

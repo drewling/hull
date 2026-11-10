@@ -403,8 +403,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-41 render() reads only**, high, fix, M
 - Merges: APP-08.
-- Evidence: `render.rs:63-68` sets the window title in render. `render.rs` bumps `seat_view_epoch` and creates SeatView inside render.
-- How: create or replace SeatView in `select_seat` and set the title on destination change. Delete `seat_view_dto` and the epoch. Add a review-checklist rule: no `cx.new` or `set_global` inside render.
+- Evidence: Left after the shell part landed: `decisions_view/presentation.rs` render resets its editor and voice state when the selected decision changes. `seat_todo_view.rs` render sets `cue_measure_scheduled`. `user_model_view/render.rs` takes `pending_list_focus_restore`. `shell/seat_selection.rs` still syncs the seat view from a self-observer instead of from each selection site.
+- How: do each reset where the state changes (decision selection, todo expand, list focus), and call `sync_seat_view` from the selection sites so the observer goes. Add a review-checklist rule: no `cx.new` or `set_global` inside render.
 - Depends on: none.
 
 **P2-42 Composer as an Entity**, medium, rewrite, M
@@ -451,9 +451,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-49 Child views emit events instead of calling AppShell**, low, fix, S
 - Merges: APP-15.
-- Evidence: RoutinesView, ShortcutsView, ProviderProfiles and NewWorkComposer hold `WeakEntity<AppShell>`. There is one EventEmitter in the crate.
-- How: add an EventEmitter per child and `cx.subscribe` in the shell, then delete those fields.
-- Depends on: none.
+- Evidence: Only NewWorkComposer still holds `WeakEntity<AppShell>`.
+- How: add an EventEmitter and `cx.subscribe` in the shell, then delete the field. Waits for the NewWorkComposer rewrite (P2-47).
+- Depends on: P2-47.
 
 **P2-50 Screen geometry out of the token file**, low, simplify, S
 - Merges: APP-25.
