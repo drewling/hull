@@ -108,20 +108,17 @@ fn nominal_key_precedes(
                 revision: left_revision,
                 local: left_local,
                 zone_name: left_zone,
-                tzdata_revision: left_tzdata,
             },
             NominalScheduledOccurrenceKey::Recurring {
                 routine: right_id,
                 revision: right_revision,
                 local: right_local,
                 zone_name: right_zone,
-                tzdata_revision: right_tzdata,
             },
         ) => {
             left_id == right_id
                 && left_revision == right_revision
                 && left_zone == right_zone
-                && left_tzdata == right_tzdata
                 && left_local < right_local
         }
         _ => false,
@@ -268,14 +265,12 @@ fn scheduled_nominal_matches(
                 revision,
                 local,
                 zone_name,
-                tzdata_revision,
             },
         ) => {
             *routine == definition.id
                 && *revision == definition.revision
                 && local.time() == *at_local
                 && zone.name() == zone_name
-                && zone.tzdata_revision() == tzdata_revision
         }
         (
             hull_core::Recurrence::Weekly {
@@ -288,7 +283,6 @@ fn scheduled_nominal_matches(
                 revision,
                 local,
                 zone_name,
-                tzdata_revision,
             },
         ) => {
             *routine == definition.id
@@ -296,7 +290,6 @@ fn scheduled_nominal_matches(
                 && local.time() == *at_local
                 && weekdays.contains(&local.date().weekday())
                 && zone.name() == zone_name
-                && zone.tzdata_revision() == tzdata_revision
         }
         _ => false,
     }
@@ -317,7 +310,6 @@ fn validate_following_due(
                 revision,
                 local: next_local,
                 zone_name,
-                tzdata_revision,
             } = &next.nominal
             else {
                 return Err(StoreError::InvalidRoutine);
@@ -333,7 +325,6 @@ fn validate_following_due(
                 || next_local <= current_local
                 || next_local.time() != *at_local
                 || zone.name() != zone_name
-                || zone.tzdata_revision() != tzdata_revision
             {
                 return Err(StoreError::InvalidRoutine);
             }
@@ -352,7 +343,6 @@ fn validate_following_due(
                 revision,
                 local: next_local,
                 zone_name,
-                tzdata_revision,
             } = &next.nominal
             else {
                 return Err(StoreError::InvalidRoutine);
@@ -369,7 +359,6 @@ fn validate_following_due(
                 || next_local.time() != *at_local
                 || !weekdays.contains(&next_local.date().weekday())
                 || zone.name() != zone_name
-                || zone.tzdata_revision() != tzdata_revision
             {
                 return Err(StoreError::InvalidRoutine);
             }

@@ -708,7 +708,6 @@ fn seed_question(
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {
-            count: 0,
             items: Vec::new(),
             summary: String::new(),
         },
@@ -721,7 +720,6 @@ fn seed_question(
                 response: DecisionResponseKind::Choose,
                 label: (*label).into(),
                 constraints: Vec::new(),
-                action: None,
             })
             .collect(),
         evidence: Vec::new(),

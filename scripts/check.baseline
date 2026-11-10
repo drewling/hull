@@ -3,7 +3,7 @@ app_key_down 41
 app_store_types 121
 clippy:allow_attributes 227
 clippy:allow_attributes_without_reason 116
-clippy:disallowed_methods 58
+clippy:disallowed_methods 57
 clippy:expect_used 42
 clippy:fn_params_excessive_bools 62
 clippy:indexing_slicing 211
@@ -11,12 +11,12 @@ clippy:let_underscore_must_use 307
 clippy:panic 2
 clippy:struct_excessive_bools 24
 clippy:too_many_arguments 218
-clippy:too_many_lines 447
+clippy:too_many_lines 446
 clippy:unwrap_used 387
 command_id_new 281
 const_max 137
 dead_pub_fn 7
-docs_md_lines 2166
+docs_md_lines 2160
 docs_unlisted_md 0
 fake_provider 50
 files_over_600 56
@@ -31,7 +31,7 @@ process_code 19
 runtime_reexports_store 1
 schema_tables 38
 schema_tables_without_goal 38
-source_revision_new 36
+source_revision_new 35
 store_error_variants 105
 store_fs_io 17
 store_json_extract 42

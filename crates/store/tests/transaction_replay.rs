@@ -117,7 +117,6 @@ fn run_decision_request(
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {
-            count: 0,
             items: Vec::new(),
             summary: String::new(),
         },
@@ -128,7 +127,6 @@ fn run_decision_request(
             response: DecisionResponseKind::Choose,
             label: "Use the proposed option".into(),
             constraints: Vec::new(),
-            action: None,
         }],
         evidence: Vec::new(),
         proposal: None,
@@ -259,7 +257,6 @@ fn max_turns_stop_input(
             state: DecisionState::Open,
             urgency: DecisionUrgency::Urgent,
             blocked: BlockedWorkContext {
-                count: 0,
                 items: Vec::new(),
                 summary: String::new(),
             },
@@ -270,7 +267,6 @@ fn max_turns_stop_input(
                 response: DecisionResponseKind::Choose,
                 label: "I reviewed this stop".to_owned(),
                 constraints: Vec::new(),
-                action: None,
             }],
             evidence: Vec::new(),
             proposal: None,
