@@ -118,18 +118,6 @@ Format for each item: **ID**, severity, kind, effort. Then the source findings i
 
 Do these first. Most are small, and several stop real damage now.
 
-**P0-01 Fix the schema-reset identity check before any further schema bump**, blocker, fix, S
-- Merges: STORE-01, ARCH-M1.
-- Evidence: `store/src/persistence.rs:117-122` decides "is this a Hull DB" by looking for a `receipts` table. Commit `edce3a738` dropped that table at v66. On a version mismatch with no match, `open()` returns SchemaVersionMismatch (`:64-67`). The only test (`:293-313`) uses a fixture that still has `receipts`.
-- How: set a fixed `PRAGMA application_id` in `initialize_schema`. If the id matches Hull and `user_version != CURRENT`, reset. If the id is not Hull and the file is not empty, reject. Delete `is_hull_store`, `HULL_LEAD_SCHEMA_VERSION` and the column list. Add one test that creates a store, sets `user_version` to CURRENT-1, reopens it, and asserts a reset. About 40 LOC.
-- Depends on: none.
-
-**P0-02 Alpha data policy: move old data aside instead of deleting it**, high, rule, S
-- Merges: ARCH-M2.
-- Evidence: `persistence.rs:70-76` calls `remove_file` on the DB and the WAL/SHM files on any version mismatch, with no notice. The schema is at v66, and the last four schema commits each bumped it.
-- How: rename the old file to `hull.sqlite3.v<N>.bak` (keep one) and show a single notice in the app. After the alpha tag, add an AGENTS.md rule that a schema bump must copy `user_profile` and `routines` across with plain SQL. About 40 LOC.
-- Depends on: P0-01.
-
 **P0-03 Anthropic subscription requests impersonate Claude Agent SDK and Claude Code**, blocker, fix, S
 - Merges: PRV-01, DOC-01.
 - Evidence: `providers/src/adapters/anthropic.rs:45-47` defines the beta header `claude-code-20250219,oauth-2025-04-20` and the system string "You are a Claude agent, built on Anthropic's Claude Agent SDK.", injected at `:248`, `:355`, `:454` and asserted in `anthropic_oauth_tests.rs:389-395`. The client ID and scope `user:sessions:claude_code` are at `anthropic_oauth.rs:16,20`. This contradicts DECISIONS.md:16 ("never sends their identity") and PROVENANCE.md:25 and :39. PROVENANCE.md:43 says the identity was added as a 429 probe whose live outcome is still pending.
@@ -202,7 +190,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: ARCH-15, STORE-24, APP-18, APP-M01.
 - Evidence: `runtime_host.rs:210-212` returns `std::env::current_dir()` as the root of a rootless project, which is `/` when launched from Finder. `projects.root` is nullable (`current_schema.sql:116`) and `create_project` takes no root (`project_work.rs:235`). Also: `LEGACY_SEAT_SYSTEM_PROMPT` (`lib.rs:234`, matched at `generation_activation.rs:184`); `legacy_rootless_*` and `start_at_with_legacy_fallback` (`runtime_host.rs:24-58`, `project_home.rs:295,379`, `project_contexts.rs:74`); `manifest_hash` as an Option "for old imports" (`project_definition.rs:80`); the legacy bare scope JSON and its test (`core events.rs:29,493-498`); the v57 detection; 27 `serde(default)` on persisted-only types; "markerless legacy" provider defaults (`provider_connection.rs:294`); and the test `legacy_rootless_project_recovers_when_fallback_folder_returns`.
 - How: make `projects.root` and `manifest_hash` NOT NULL, require a root in create_project, delete every legacy path and its tests, and show only the missing-folder notice. Add a CI ban list for removed identifiers. About -600 LOC.
-- Depends on: P0-01.
+- Depends on: none.
 
 **P1-04 Delete the idle and dormancy state machine**, high, delete, S
 - Merges: RT-08.
@@ -260,19 +248,19 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: STORE-M1.
 - Evidence: `seat_view/queries.rs:136-147` runs a correlated `json_extract` scan of every project event for every message row on a page, because transcripts have no time column (`current_schema.sql:272-278`). The same pattern appears in the roster (`project_work/roster.rs:234-243`) and decision history (`decision/queries.rs:269,363`). It holds the single store mutex, so every write blocks behind it.
 - How: add `created_at` to transcripts, write it at insert (`transcript.rs:49`) and select it directly. Page the roster by `(created_at, id)`. Add a CI check that `json_extract(` never runs on `events` in store src.
-- Depends on: P0-01.
+- Depends on: none.
 
 **P2-02 Chat turns and compaction without replaying the whole journal**, blocker, fix, S
 - Merges: STORE-M2, STORE-23.
 - Evidence: `runtime transcript_artifacts.rs:41-60` deserialises every project event from cursor 0 to find the last TranscriptContextCleared. It runs on every chat turn admission (`generation_admission.rs:154`) and on manual compaction (`manual_compaction.rs:123`). `manual_context_compaction.rs` is 298 LOC with its own source types.
 - How: add `seats.context_start_seq`. Compaction inserts a summary message and advances it in one transaction, and history loads `WHERE seq >= context_start_seq`. Delete TranscriptContextCleared, the journal scan and the ChatHistorySource and ManualCompactionSource types. About -500 LOC.
-- Depends on: P0-01.
+- Depends on: none.
 
 **P2-03 Away policy as two plain tables, and delete aggregate versioning**, high, rewrite, S
 - Merges: STORE-04, STORE-02.
 - Evidence: `away.rs:138-200` replays every owner-global event on every decision command (`load_presence`). `next_aggregate_version` (`lib.rs:669-686`) runs an unindexed `json_extract` MAX over events in 34 call expressions, including every transcript message and usage report. That measured about 90ms per scan at 50k events. Nothing outside the store reads the value, and only `away.rs:204,237` reads it inside.
 - How: add a `settings` singleton (away, current interval, revision) and `away_intervals(id, started_at, ended_at)`. Derive blockers at briefing time. Then delete `next_aggregate_version` and the envelope fields aggregate, aggregate_version, correlation, causation and schema_version. `away.rs` and its tests go from about 730 to about 150 LOC.
-- Depends on: P0-01.
+- Depends on: none.
 
 **P2-04 Replace the fat event journal with a slim activity log and real columns**, high, rewrite, XL
 - Merges: STORE-03, STORE-19, STORE-22, STORE-30, STORE-M6, ARCH-02.
@@ -381,12 +369,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: `usage_records` uses report_key and revision with cursor paging (`usage.rs`, `usage_read.rs`, `mission_usage.rs`, 315 LOC). `mission_usage.rs:30,47` filters by `json_extract(context_json)` and sums JSON in Rust. `seat_usage_page` is the only per-seat read and nothing calls it in production. The app has no cache hit rate or seat cost (GOAL 3 and 14).
 - How: `usage(run_id, attempt, seat_id, mission_id, model, input, output, cache_read, cache_write, cost_usd, at)`, written once per provider response. Add `usage_totals(project, Seat|Mission)` as SQL `SUM ... GROUP BY`, wire it through the Runtime into the seat view and roster, and show "tokens only" when the price is unknown.
 - Depends on: P2-07, P2-28.
-
-**P2-22 Store open path**, low, simplify, S
-- Merges: STORE-25.
-- Evidence: a recursive symlink resolver with depth 40 (`persistence.rs:218-264`), pragma read-back verification (`:80-98`), and `synchronous=FULL`.
-- How: create_dir_all, the fs4 lock, open, then `WAL; synchronous=NORMAL; foreign_keys=ON; busy_timeout`, then the schema. Keep the coordinator lock and the mutex-hold warning. Goes from 423 to about 120 LOC.
-- Depends on: P0-01.
 
 #### 2b. Harness engine
 
@@ -734,8 +716,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] A Finder-launched app finds `cargo`, `node`, `npx`, `uv` and `gh` for shell, hooks and MCP (P0-08). A typical Claude Code `.mcp.json` loads, and a bad entry fails alone (P4-01).
 
 **Data safety and restart**
-- [ ] Schema identity uses `application_id`. A reopen at CURRENT-1 resets cleanly (P0-01).
-- [ ] An upgrade moves old data aside and shows a notice (P0-02).
 - [ ] Killing the app mid-tool and relaunching marks the run interrupted. The next provider request is well-formed, and the tool is not re-run (P2-06).
 - [ ] No secrets appear in transcripts, logs, error text or headers (grep test over a smoke run's data dir).
 
