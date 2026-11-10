@@ -95,9 +95,16 @@ async fn wait_for_file(path: &Path) {
     .expect("server process did not exit after session close");
 }
 
-#[cfg_attr(not(has_python3), ignore = "requires python3 on PATH")]
 #[tokio::test]
 async fn stdio_connects_and_invokes_one_tool() {
+    if std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: python3 not found on PATH");
+        return;
+    }
     let root = temp_root();
     let project = ProjectId::new();
     let call_log = root.join("calls.jsonl");
@@ -118,6 +125,7 @@ async fn stdio_connects_and_invokes_one_tool() {
     let session = McpSession::connect_stdio(
         session_key(&root, project, endpoint),
         server,
+        std::env::vars_os().collect(),
         CancellationToken::new(),
     )
     .await
@@ -148,9 +156,57 @@ async fn stdio_connects_and_invokes_one_tool() {
     fs::remove_dir_all(root).unwrap();
 }
 
-#[cfg_attr(not(has_python3), ignore = "requires python3 on PATH")]
+#[tokio::test]
+async fn stdio_server_is_found_by_bare_name_through_the_inherited_path() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Ok(python) = std::process::Command::new("sh")
+        .args(["-c", "command -v python3"])
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    else {
+        return;
+    };
+    if python.is_empty() {
+        eprintln!("skipped: python3 not found on PATH");
+        return;
+    }
+    let root = temp_root();
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let launcher = bin.join("hull-bare-name-server");
+    fs::write(&launcher, format!("#!/bin/sh\nexec {python} \"$@\"\n")).unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    let project = ProjectId::new();
+    let server = StdioServer {
+        program: PathBuf::from("hull-bare-name-server"),
+        arguments: vec![fixture().into_os_string(), "stdio".into()],
+        working_directory: root.clone(),
+        environment: Vec::new(),
+    };
+    let endpoint = TransportIdentity::stdio(&server);
+    let session = McpSession::connect_stdio(
+        session_key(&root, project, endpoint),
+        server,
+        vec![("PATH".into(), bin.into_os_string())],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(session.discover_tools().await.unwrap().tools.len(), 1);
+}
+
 #[tokio::test]
 async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying_it() {
+    if std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: python3 not found on PATH");
+        return;
+    }
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -184,7 +240,7 @@ async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying
             TransportIdentity::streamable_http(&endpoint),
         ),
         endpoint,
-        None,
+        hull_mcp::HttpHeaders::default(),
         CancellationToken::new(),
     )
     .await
