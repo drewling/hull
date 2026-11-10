@@ -9,5 +9,5 @@ failure-output = "final"
 serial = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = 'binary(process_tool_acceptance) | binary(interrupted_run_recovery) | binary(mcp_stdio_acceptance)'
+filter = 'test(/^(process_tool_acceptance|interrupted_run_recovery|mcp_stdio_acceptance)::/)'
 test-group = 'serial'

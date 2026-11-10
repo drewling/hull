@@ -65,11 +65,7 @@ fn route() -> Route {
     )
 }
 
-#[path = "cli_acceptance/auth.rs"]
 mod auth;
-#[path = "cli_acceptance/history.rs"]
 mod history;
-#[path = "cli_acceptance/restart.rs"]
 mod restart;
-#[path = "cli_acceptance/tool_send.rs"]
 mod tool_send;

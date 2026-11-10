@@ -28,7 +28,6 @@ use std::{
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
-#[path = "support/kill_harness.rs"]
 mod kill_harness;
 
 const CHILD_MODE: &str = "HULL_F5C_INTERRUPTED_MODE";
@@ -270,7 +269,7 @@ fn child_command(mode: &str, root: &Path, ids: Identity) -> Command {
     let mut command = Command::new(env::current_exe().expect("integration test executable"));
     command
         .arg("--exact")
-        .arg("f5c_interrupted_child_process_entrypoint")
+        .arg("interrupted_run_recovery::f5c_interrupted_child_process_entrypoint")
         .arg("--nocapture")
         .env(CHILD_MODE, mode)
         .env(DATABASE, root.join("store.sqlite"))

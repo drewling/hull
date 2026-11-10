@@ -7,7 +7,6 @@ use hull_core::{
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
-#[path = "seat_view_acceptance/mission_usage.rs"]
 mod mission_usage;
 
 fn create_roster(store: &Store, project: ProjectId, seats: &[SeatId]) {

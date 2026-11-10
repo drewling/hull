@@ -1,4 +1,3 @@
-#[path = "mcp_stdio_acceptance/interrupted.rs"]
 mod interrupted;
 
 use futures_util::stream;

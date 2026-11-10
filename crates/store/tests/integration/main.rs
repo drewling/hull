@@ -113,31 +113,20 @@ fn project_list_snapshot_reflects_cross_project_updates() {
     assert!(project_named(first).archived_at.is_some());
 }
 
-#[path = "away.rs"]
 mod away;
-#[path = "briefing_authorization.rs"]
 mod briefing_authorization;
-#[path = "decisions.rs"]
+mod coordinator;
 mod decisions;
-#[path = "project_roster.rs"]
+mod project_active_work;
+mod project_mutation;
 mod project_roster;
-#[path = "project_tree.rs"]
 mod project_tree;
-#[path = "restart_recovery.rs"]
 mod restart_recovery;
-#[path = "seat_lifecycle.rs"]
 mod seat_lifecycle;
-#[path = "seat_start.rs"]
 mod seat_start;
-#[path = "seat_todo.rs"]
 mod seat_todo;
-#[path = "seat_view_acceptance.rs"]
 mod seat_view_acceptance;
-#[path = "transaction_replay.rs"]
 mod transaction_replay;
-#[path = "transactions.rs"]
 mod transactions;
-#[path = "user_model.rs"]
 mod user_model;
-#[path = "workflows.rs"]
 mod workflows;

@@ -208,7 +208,6 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
     )));
 }
 
-#[path = "workflows/handoff.rs"]
 mod handoff;
 #[test]
 fn foreign_scope_and_owner_rejections_leave_no_work_events() {
@@ -438,5 +437,4 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
     );
 }
 
-#[path = "workflows/completion.rs"]
 mod completion;

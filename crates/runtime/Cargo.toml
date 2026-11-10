@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-autotests = false
 
 [dependencies]
 hull-core = { path = "../core" }
@@ -44,26 +43,6 @@ security-framework-sys.workspace = true
 [dev-dependencies]
 rusqlite.workspace = true
 tracing-subscriber.workspace = true
-
-[[test]]
-name = "runtime_acceptance"
-path = "tests/runtime_acceptance.rs"
-
-[[test]]
-name = "interrupted_effect_recovery"
-path = "tests/interrupted_effect_recovery.rs"
-
-[[test]]
-name = "process_tool_acceptance"
-path = "tests/process_tool_acceptance.rs"
-
-[[test]]
-name = "mcp_stdio_acceptance"
-path = "tests/mcp_stdio_acceptance.rs"
-
-[[test]]
-name = "user_model_learning"
-path = "tests/user_model_learning.rs"
 
 [lints]
 workspace = true

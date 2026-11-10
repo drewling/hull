@@ -6,15 +6,10 @@ use hull_core::{
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
-#[path = "transactions/host_run.rs"]
 mod host_run;
-#[path = "transactions/queue_handoffs.rs"]
 mod queue_handoffs;
-#[path = "transactions/run_cancellation.rs"]
 mod run_cancellation;
-#[path = "transactions/run_effects.rs"]
 mod run_effects;
-#[path = "transactions/run_records.rs"]
 mod run_records;
 
 fn create_project(store: &Store) -> ProjectId {
