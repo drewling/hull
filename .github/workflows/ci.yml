@@ -1,19 +1,17 @@
 name: Rust CI
 
-# Every PR and every push to main runs fmt, strict Clippy, scripts/check and the tests.
-# A full run takes about five minutes, so there is no batching branch.
+# Every push to any branch runs fmt, strict Clippy, scripts/check and the tests, so a PR's
+# head commit is checked even while GitHub is still computing whether the PR conflicts.
 on:
-  pull_request:
   push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_INCREMENTAL: "0"
