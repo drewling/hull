@@ -148,47 +148,23 @@ Do these first. Most are small, and several stop real damage now.
 - How: at startup, run `$SHELL -l -i -c 'env -0'` once with a 5s timeout, cache the result in a OnceLock, and fall back to `vars_os()`. `project_shell_environment` reads from that cache. `parse_stdio_server` overlays the configured env on top, and McpSession keeps `env_clear`. Add one test that launches a server by bare name through a non-standard PATH directory. About 50 LOC. Reference: `zed/crates/util/src/util.rs:393`.
 - Depends on: none.
 
-**P0-09 Owner approval bundle for new gates**, medium, rule, S
-- Merges: TC-M2.
-- Evidence: AGENTS.md:75 says "Adding a gate needs Tayo's say-so". P0-10, P0-11, P0-12, P0-13 and P0-18 each add a gate.
-- How: present one bundle (PR nextest, `scripts/check` with token and size ratchets, staged clippy denies, cargo-deny in release). After approval, replace AGENTS.md:75 with the list and delete the prose rules at `:86-87` as each one becomes a lint.
-- Depends on: owner (Q4).
-
-**P0-10 Run tests on PRs, with per-test timeouts**, high, fix, M
-- Merges: TC-02, TC-13.
-- Evidence: `ci.yml:139` skips tests on pull_request, and AGENTS.md:26 matches. dev-integrate merges Clippy-green PRs into `dev` without testing them. CI runs on two self-hosted runners with `--test-threads=2` because of flakes (`ci.yml:143-146`). There is no `.config/nextest.toml`, and the job timeout is 90 minutes.
-- How: add `.config/nextest.toml` (default slow-timeout 60s with terminate-after 3, and a ci profile with fail-fast=false and a serial group for subprocess tests). Check that the `#[ignore]` child-mode helpers still work under nextest. Measure wall time on hull-local. If it is under about 15 minutes, run `cargo nextest run --workspace --profile ci` on PRs. Otherwise run `-p <changed crates>` on PRs and keep the staging batch. Update AGENTS.md:26.
-- Depends on: P0-09, P2-37 (no sleeps), P2-38 (fewer test binaries).
-
-**P0-11 One ratchet script in CI: tokens, file size, allow counts, crate LOC, schema tables**, high, rule, S
-- Merges: TC-08, TC-09, DOC-M2, DOC-25 (ratchet part), APP-28, STORE-28.
-- Evidence: `scripts/token-ratchet.sh` is referenced only by AGENTS.md:56 and no workflow runs it. There are 42 files over 800 lines and 131 over 500. `runtime_data/new_work.rs` is 1,835 lines, with inline tests from `:904`. Store has 75 allow attributes and 16 files over 500 lines. App has 19 production `too_many_lines` allows. `smoke.sh` and `test-dev-signing.py` are not wired in either.
-- How: extend `token-ratchet.sh` rather than writing new scripts. It counts production lines per file (excluding `tests.rs`, `tests/**` and trailing `mod tests`), `#[allow(clippy::too_many_lines|too_many_arguments)]`, `CREATE TABLE` in `current_schema.sql` (baseline 41), total LOC per crate, `*_generation`/`*_epoch` fields, `on_key_down`, `_for_test`, non-mod `cfg(test)`, `CommandId::new()`, `SourceRevision::new(` and `const MAX_`. Every count may only go down. Run it as one step in ci.yml on PRs. Keep `smoke.sh` as a manual pre-release command (P4-06) and quote its variables.
-- Depends on: P0-09.
-
 **P0-12 Clippy reset: drop pedantic, keep a short deny list, use `#[expect]` not `#[allow]`**, medium, simplify, M
 - Merges: TC-07, TC-21, TC-14, RT-27.
 - Evidence: `pedantic = warn` plus `-D warnings` has produced 239 `#[allow]` (too_many_lines 142, too_many_arguments 56, needless_pass_by_value 39, wildcard_imports 10) and zero `#[expect]`. Runtime alone has 20 and 15 with justification prose (`tool_dispatch.rs:97`, `runtime_control.rs:19`). `unused = "deny"` breaks local iteration even though CI already denies warnings. `ci.yml:146` runs `--doc` with zero doctests in the repo.
 - How: remove `pedantic`, keep `all` at warn, and set `unused = "warn"`. Delete the allows that no longer fire in one mechanical PR (about -240 lines). Convert the remaining ones to `#[expect(lint, reason)]` and deny `allow_attributes`. Delete the `--doc` CI line.
-- Depends on: P0-09.
+- Depends on: none.
 
 **P0-13 Make the AGENTS Rust rules lints: mod.rs, #[path], unwrap, `let _ =`**, high, rule, M
 - Merges: TC-06, DOC-19, ARCH-25, ARCH-M5, APP-04, APP-22, HE-M3.
 - Evidence: there are 6 `mod.rs` files (core/workflows, providers/adapters, runtime/user_model, app runtime_data, components, user_model_view) and 58 `#[path]` in app, for example `shell.rs:45-46`, which mounts `runtime_data/mod.rs` as `shell::runtime_data`, plus `wake_consumer.rs:9`, `host_conversation.rs:18` and `bootstrap.rs:964`. There are 153 production unwrap/expect calls (app 100, runtime 53) and 336 `let _ =`, for example `voice_capture.rs:250,490`, `project_contexts.rs:493`, `panic_log.rs:72`, `bootstrap.rs:735,847,868`, `voice/src/capture.rs:246,250,302` and `oauth_callback.rs:60`. There are 57 `Result<_, String>` in app. Non-macOS cfg branches exist in a macOS-only app (`keychain.rs:15-19`). No clippy.toml exists.
 - How: stage 1 renames the mod.rs files, removes every `#[path]`, and denies `mod_module_files`, `dbg_macro` and `todo`. Add `clippy.toml` with `allow-unwrap-in-tests` and `allow-expect-in-tests`. Stage 2 adds a 15-line `ResultExt::log_err()` (Zed util pattern), converts the non-entity `let _ =` calls, writes `.ok()` for GPUI entity updates, and deletes the non-macOS branches. Stage 3 sets `unwrap_used`, `expect_used` and `let_underscore_must_use` to warn, fixes them crate by crate, then flips to deny. Skip `indexing_slicing`. In `bounded_process.rs`, wrap the expected-ESRCH kills in one `kill_group_best_effort`.
-- Depends on: P0-09.
-
-**P0-14 CI token scope**, medium, fix, S
-- Merges: TC-04.
-- Evidence: `ci.yml:12-13` gives `contents: write` to every event, PR code runs on the owner's Mac with the owner's gh login (`ci.yml:192-194`), and the repo is private.
-- How: set `permissions: contents: read` at the top level and grant write only in the push job. Before any outside PR or public visibility, move PR jobs to a dedicated runner user with no gh login, Keychain or Hull data, or to GitHub-hosted runners.
 - Depends on: none.
 
 **P0-17 Rewrite AGENTS.md as rules, not roles**, high, rewrite, M
 - Merges: DOC-03, DOC-06, TC-23, DOC-M5, DOC-M6, APP-M04, DOC-23.
 - Evidence: AGENTS.md defers to an out-of-repo CULTURE.md (`:3`). It covers seat worktrees (`:25`), role-named scorers (`:28`), machine targets (`:34`), a reference path that does not exist (`:67`) and rig behaviour (`:71-76`). It has 4 lines of Rust rules and no GPUI rules. Seven sources describe merging seven different ways (AGENTS.md:27, three `.agents` skills, DECISIONS.md:44 and :47, hull-v1 SPEC:40, README:134, mission.yaml proofPolicy). `:21` allows Store "via the facade", which permits exactly the coupling it means to forbid. `:43` pins model names. The owner's name and paths appear in 39 lines. DECISIONS.md holds stale entries (`:17` "one provider is enough", `:44`, `:46`, `:47`, and the supersession narratives at `:8`).
 - How: rewrite AGENTS.md at 89 lines or fewer (a net shrink, per its own `:81`). State the merge flow once. Rewrite `:21` as "crates/app never names hull_store types, including through hull_runtime re-exports". Add at most 15 lines of GPUI traps in our own words (`cx.notify` after state changes, no blocking on the UI thread, actions through keymap.rs, theme tokens only). Any rule enforced by a lint gets a one-line pointer instead of prose. Write "the owner" instead of the name, "cheapest configured route at low effort" instead of model names, and remove machine paths. Prune DECISIONS.md to about 20 rules that still bind. Move seat roles, the scoring rota and branch choreography to the OpenRig rig spec outside the repo.
-- Depends on: P0-09 for the gate lines.
+- Depends on: none.
 
 **P0-18 Delete process artifacts and move open work to issues**, high, delete, M
 - Merges: DOC-04, DOC-14, DOC-16, DOC-20, DOC-24, DOC-25 (SPEC part), DOC-M4, ARCH-21.
