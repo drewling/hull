@@ -103,7 +103,6 @@ fn http_errors_show_only_status_and_allowlisted_provider_type() {
         error.to_string(),
         "The provider returned HTTP 400 (invalid_request_error). Check your provider connection, then try again."
     );
-    assert!(!error.to_string().contains("messages.0.content.2.type"));
     assert!(StdError::source(&error).is_some());
 }
 
