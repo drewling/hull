@@ -34,13 +34,23 @@ impl Runtime {
         let snapshot = self
             .store_call(move |store| store.seat_idle_snapshot(project, seat, now, max_records))
             .await?;
-        let activity = latest_activity(
+        let activity = match (
             snapshot
                 .seat
                 .as_ref()
                 .map(|record| record.last_activity_utc),
             last_activity_utc,
-        );
+        ) {
+            (Some(persisted), Some(observed)) => {
+                if persisted.as_utc() >= observed.as_utc() {
+                    Some(persisted)
+                } else {
+                    Some(observed)
+                }
+            }
+            (Some(timestamp), None) | (None, Some(timestamp)) => Some(timestamp),
+            (None, None) => None,
+        };
         let blockers = IdleBlockers {
             snapshot_complete: true,
             active_runs: snapshot
@@ -86,19 +96,5 @@ impl Runtime {
         })
         .await?;
         Ok(decision)
-    }
-}
-
-fn latest_activity(persisted: Option<Timestamp>, observed: Option<Timestamp>) -> Option<Timestamp> {
-    match (persisted, observed) {
-        (Some(persisted), Some(observed)) => {
-            if persisted.as_utc() >= observed.as_utc() {
-                Some(persisted)
-            } else {
-                Some(observed)
-            }
-        }
-        (Some(timestamp), None) | (None, Some(timestamp)) => Some(timestamp),
-        (None, None) => None,
     }
 }

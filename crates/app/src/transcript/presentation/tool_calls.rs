@@ -248,9 +248,7 @@ pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult
                 format!("Error: {}", visible_tool_error(code, message))
             }
         }
-        hull_core::ToolOutcome::Denied { .. } => {
-            tool_denial_message(result).unwrap_or_else(|| "Tool denied".to_owned())
-        }
+        hull_core::ToolOutcome::Denied { reason } => format!("Tool denied: {reason}"),
         hull_core::ToolOutcome::Unknown { reason } => format!("Unavailable: {reason}"),
         hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
     };
@@ -305,15 +303,6 @@ pub(in crate::transcript) fn hook_tool_result_details_text(result: Option<&ToolR
     }
     let bounded = bounded_text(&text, MAX_HOOK_TOOL_RESULT_CHARS);
     bounded_text(&redact_embedded_urls(&bounded), MAX_HOOK_TOOL_RESULT_CHARS)
-}
-
-pub(in crate::transcript) fn tool_denial_message(result: &ToolResult) -> Option<String> {
-    match result.outcome() {
-        hull_core::ToolOutcome::Denied { reason } => {
-            Some(format!("Tool denied: {}", redact_embedded_urls(reason)))
-        }
-        _ => None,
-    }
 }
 
 pub(in crate::transcript) fn decode_provider_tool_name(name: &str) -> Option<String> {
