@@ -337,7 +337,7 @@ pub const PALETTE_NOTICE_RESERVE_HEIGHT: f32 = 64.0;
 pub const DIALOG_WIDTH: f32 = 420.0;
 
 /// The spacing scale. Any raw padding, margin or gap snaps to one of these
-/// (see `docs/design/patterns.md`, Token scale).
+/// (see `docs/design/ia.md`, Shared patterns).
 pub mod spacing {
     pub const NONE: f32 = 0.0;
     pub const XXXS: f32 = 2.0;

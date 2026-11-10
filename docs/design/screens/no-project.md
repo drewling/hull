@@ -1,32 +1,29 @@
 # No project open
+Job: "Open a project folder so Hull can show its work." The one state shown on Project Home, Inbox and Routines when no project is selected.
+Primary action: **Open folder** (Cmd-O) opens the project-folder picker.
 
-User job: "Open a project folder so Hull can show its work." This is the same state on Project Home, Inbox and Routines when there is no selected project. It is separate from Inbox's per-tab empty states and from runtime load errors.
+## Layout
+```text
+        No project open
+  Choose a folder to add a project.
 
-## Content and order
+        [ Open folder  Cmd-O ]
+   (picker message, inline, error color)
+        Sign in to a provider   (ghost accent)
+```
+Uses the existing empty-state component with no card or illustration. Same copy, order and keys on all three screens. Sign in to a provider opens Settings.
 
-Keep the existing Hull empty-state treatment. Do not add a card, new illustration, or new layout.
+## States
+| State | What shows |
+|---|---|
+| Default | Title, line, Open folder, secondary action. |
+| Loading | The normal loading screen, unchanged. |
+| Load error | The normal load-error screen, unchanged. |
+| Picker cancelled | Nothing changes. |
+| Picker failed | Open folder stays available; the picker's message shows inline between it and the secondary action, in compact error type. Never a dialog or toast. |
+| Project selected | Not this state. Inbox keeps its own per-tab empty states and Project Home its normal states. |
 
-1. Title: "No project open"
-2. Supporting line: "Choose a folder to add a project."
-3. Primary action: **Open folder**, with the existing Cmd+O hint. Opens the existing project-folder picker.
-4. When picker feedback exists, show the existing message inline after Open folder and before the secondary action. Keep its existing error color and compact type. Do not replace it with a dialog or toast.
-5. Secondary action: **Sign in to a provider**, styled as the existing ghost accent action. Opens Settings.
+## Keys
+Open folder takes focus once the state renders, unless the user already moved focus. Enter or Space activates it; Cmd-O opens the picker anywhere. Tab goes to the secondary action after any inline message.
 
-Project Home, Inbox and Routines use the same copy, actions, order, picker feedback, and keyboard behavior. Canceling the picker leaves the state unchanged. A picker failure leaves Open folder available and shows the existing `project_notice` message.
-
-## Keyboard and focus
-
-- When this no-project state becomes active, focus Open folder after it has been rendered.
-- Enter and Space activate it through the standard button behavior. Cmd+O continues to open the folder picker.
-- Do not move focus if the user has already changed it while the state is being rendered.
-- Tab reaches the secondary provider action after the primary action and any inline feedback.
-
-## Boundaries
-
-This state is only for `AppScreen::NoProject`. Keep the current loading and load-error behavior. Keep Inbox's three per-tab empty states unchanged when a project is selected. Project Home's active-project states are unaffected.
-
-## References
-
-- [Gemini agent home](../references/mobbin/15-gemini-agent-home.webp): use as the reference for a clear primary task and project navigation context. Do not copy its web composer or its project-specific content.
-- [Perplexity agent home](../references/mobbin/16-perplexity-agent-home.webp): compare its clear starting point, not its product-specific content.
-- Hull's existing `empty_state` component and theme tokens remain the visual source of truth.
+Reference: [Gemini agent home](../references/mobbin/15-gemini-agent-home.webp), [Perplexity agent home](../references/mobbin/16-perplexity-agent-home.webp)
