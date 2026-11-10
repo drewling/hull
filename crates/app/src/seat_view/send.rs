@@ -7,7 +7,7 @@ impl SeatView {
     pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
         let submitted_draft = self.editor.read(cx).value().to_string();
         let message = submitted_draft.trim().to_owned();
-        if message.is_empty() || self.composer_sending || self.voice.state.is_active() {
+        if message.is_empty() || self.composer_sending || self.dictation_active(cx) {
             return;
         }
         if unknown_run_blocks_send(&self.seat.current_run) {
@@ -58,7 +58,6 @@ impl SeatView {
             target,
             run,
             text,
-            voice_revision: self.voice_revision,
             send_generation: self.composer_send_generation,
         });
     }
@@ -113,8 +112,7 @@ impl SeatView {
     pub(super) fn clear_submitted_draft(&self, pending: &PendingSentDraft, cx: &mut Context<Self>) {
         if self.target != pending.target
             || self.composer_send_generation != pending.send_generation
-            || self.voice_revision != pending.voice_revision
-            || self.voice.state.is_active()
+            || self.dictation_active(cx)
             || self.editor.read(cx).value().as_str() != pending.text
         {
             return;
@@ -134,18 +132,12 @@ impl SeatView {
                     return;
                 }
 
-                let can_clear = entity.update(cx, |view, _| {
+                let can_clear = entity.update(cx, |view, cx| {
                     view.target == pending.target
                         && view.composer_send_generation == pending.send_generation
-                        && view.voice_revision == pending.voice_revision
-                        && !view.voice.state.is_active()
+                        && !view.dictation_active(cx)
                 });
                 if can_clear {
-                    entity.update(cx, |view, _| {
-                        view.voice.state = crate::voice_capture::VoiceState::Idle;
-                        view.voice.context = None;
-                        view.voice.reset_draft();
-                    });
                     editor.update(cx, |editor, editor_cx| {
                         editor.set_value(String::new(), window, editor_cx);
                     });

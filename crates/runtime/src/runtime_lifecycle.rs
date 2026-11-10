@@ -94,8 +94,6 @@ impl Runtime {
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?;
             self.inner.shutting_down.store(true, Ordering::Release);
         }
-        #[cfg(target_os = "macos")]
-        self.inner.voice.cancel_active().await;
         self.stop_routine_scheduler().await?;
         loop {
             let changed = self.inner.changed.notified();

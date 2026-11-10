@@ -4,7 +4,9 @@ use crate::theme::{
     BODY_SIZE, COMPOSER_ACTION_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
     HULL_SPINNER_INLINE_SIZE, META_SIZE, spacing,
 };
-use crate::voice_controls::{VoiceControlHandlers, render_voice_controls};
+use crate::voice_controls::{
+    RecordingCancelVisibility, VoiceControlHandlers, render_voice_controls,
+};
 use gpui::{AnyElement, ClickEvent};
 use gpui_component::{
     Disableable, Icon, IconName, Selectable, Sizable,
@@ -244,9 +246,7 @@ impl Composer {
         };
         let tooltip = if status.stop_active {
             "Stop (Esc)".to_owned()
-        } else if config.send_label == "Send work"
-            && self.rendered_voice_state() == VoiceControlState::Recording
-        {
+        } else if self.is_new_work() && self.voice_state(cx) == VoiceControlState::Recording {
             "Stop recording first".to_owned()
         } else {
             status
@@ -302,29 +302,40 @@ impl Composer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let voice = |action| Some(Self::emit(cx, ComposerEvent::Voice(action)));
-        let handlers = VoiceControlHandlers {
-            record: voice(VoiceAction::Record),
-            stop: voice(VoiceAction::Stop),
-            cancel: voice(VoiceAction::Cancel),
-            discard: voice(VoiceAction::Discard),
-            hold_press: crate::voice_capture::hold_to_talk_enabled(cx)
-                .then(|| Self::emit(cx, ComposerEvent::Voice(VoiceAction::HoldPress))),
-            hold_release: voice(VoiceAction::HoldRelease),
+        let dictation = self.dictation.clone();
+        let voice = |act: fn(&mut Dictation, &mut Window, &mut Context<Dictation>)| {
+            dictation.clone().map(|dictation| {
+                Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    dictation.update(cx, |dictation, cx| act(dictation, window, cx));
+                }) as Listener
+            })
         };
-        let missing = self.status.voice_model_missing;
+        let handlers = VoiceControlHandlers {
+            record: voice(|dictation, _, cx| dictation.begin(cx)),
+            stop: voice(|dictation, _, cx| dictation.stop(cx)),
+            cancel: voice(|dictation, _, cx| dictation.cancel(cx)),
+            discard: voice(Dictation::discard),
+            hold_press: crate::dictation::hold_to_talk_enabled(cx)
+                .then(|| voice(|dictation, _, cx| dictation.hold_press(cx)))
+                .flatten(),
+            hold_release: voice(|dictation, _, cx| dictation.hold_button_release(cx)),
+        };
+        let missing = self
+            .dictation
+            .as_ref()
+            .is_some_and(|dictation| dictation.read(cx).model_missing());
         render_voice_controls(&crate::voice_controls::VoiceControlProps {
             id_prefix: &id("voice"),
-            state: self.status.voice_state,
+            state: self.voice_state(cx),
             preview: crate::voice_controls::VoiceControlPreview::Live,
             status_source: crate::voice_controls::VoiceStatusSource::External,
-            recording_cancel_visibility: if self.status.recording_cancel_hidden {
+            recording_cancel_visibility: if self.is_new_work() {
                 RecordingCancelVisibility::Hidden
             } else {
                 RecordingCancelVisibility::Visible
             },
             status: None,
-            new_work_recording_presentation: self.config.send_label == "Send work",
+            new_work_recording_presentation: self.is_new_work(),
             disabled_reason: missing
                 .then(|| crate::voice_controls::MODEL_MISSING_TOOLTIP.to_owned()),
             shortcut,

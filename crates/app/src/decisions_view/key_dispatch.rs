@@ -79,7 +79,8 @@ impl DecisionsView {
                     window.prevent_default();
                     return true;
                 }
-                self.toggle_voice_capture(cx);
+                self.dictation
+                    .update(cx, |dictation, cx| dictation.toggle(cx));
                 window.prevent_default();
                 true
             }

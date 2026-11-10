@@ -48,7 +48,6 @@ use crate::project_home::{
     NEEDS_YOU_PREVIEW_COUNT, ProjectCostCoverage, ProjectCostSummary, ProjectHomeModel,
     ProjectHomeRow, ProjectHomeSection,
 };
-use crate::voice_capture::VoiceHost;
 
 pub(super) const PROJECT_PAGE_SIZE: usize = if cfg!(test) { 2 } else { 500 };
 
@@ -235,7 +234,6 @@ pub struct AppShell {
     project_event_progress: project_events::ProjectEventProgress,
     capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
-    _activation_subscription: Subscription,
     _contrast_task: Task<()>,
     ui: ShellUiState,
     pub(crate) focus_handle: FocusHandle,
@@ -353,29 +351,6 @@ impl AppShell {
         let destination = initial_destination(&launch);
         let appearance_subscription =
             cx.observe_window_appearance(window, |shell, _window, cx| shell.apply_theme(cx));
-        let activation_subscription = cx.observe_window_activation(window, |shell, window, cx| {
-            if window.is_window_active() {
-                return;
-            }
-            #[cfg(target_os = "macos")]
-            if let Some(composer) = shell.new_work.as_ref() {
-                composer.update(cx, |composer, cx| {
-                    composer.release_hold_to_talk(cx);
-                });
-            }
-            #[cfg(target_os = "macos")]
-            if let Some(seat_view) = shell.seat_view.as_ref() {
-                seat_view.update(cx, |seat_view, cx| {
-                    seat_view.release_hold_to_talk(cx);
-                });
-            }
-            #[cfg(target_os = "macos")]
-            if let Some(inbox) = shell.inbox.as_ref() {
-                inbox.update(cx, |inbox, cx| {
-                    inbox.release_hold_to_talk(cx);
-                });
-            }
-        });
         if !capture_mode {
             let shell = cx.entity().downgrade();
             let window_handle = window.window_handle();
@@ -483,7 +458,6 @@ impl AppShell {
             project_event_progress: project_events::ProjectEventProgress::default(),
             capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
-            _activation_subscription: activation_subscription,
             _contrast_task: contrast_task,
             ui: ShellUiState {
                 increase_contrast,

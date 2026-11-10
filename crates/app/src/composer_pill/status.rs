@@ -55,7 +55,11 @@ impl Composer {
 
     pub(super) fn error_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let theme = cx.hull_theme();
-        let error = self.status.error.clone()?;
+        let error = self.status.error.clone().or_else(|| {
+            self.dictation
+                .as_ref()
+                .and_then(|dictation| dictation.read(cx).message().map(str::to_owned))
+        })?;
         let id_prefix = self.config.id_prefix;
         let retry_id = format!("{id_prefix}.retry");
         let retry = self
@@ -138,7 +142,7 @@ impl Composer {
     fn voice_status_messages(&self, reduce_motion: bool, cx: &App) -> Vec<AnyElement> {
         let theme = cx.hull_theme();
         let id_prefix = self.config.id_prefix;
-        let new_work = self.config.send_label == "Send work";
+        let new_work = self.is_new_work();
         let status_row = |id: String| {
             div()
                 .id(id)
@@ -178,10 +182,14 @@ impl Composer {
             }
             return vec![row.into_any_element()];
         }
-        let Some(text) = self.status.voice_status.clone() else {
+        let Some(text) = self
+            .dictation
+            .as_ref()
+            .and_then(|dictation| dictation.read(cx).status_line(cx))
+        else {
             return Vec::new();
         };
-        let recording = self.rendered_voice_state() == VoiceControlState::Recording;
+        let recording = self.voice_state(cx) == VoiceControlState::Recording;
         if new_work && recording {
             let row = status_row(format!("{id_prefix}.status-recording"))
                 .child(recording_status_dot(reduce_motion, cx))
@@ -203,15 +211,19 @@ impl Composer {
         let theme = cx.hull_theme();
         let mut messages = self.voice_status_messages(reduce_motion, cx);
         let reserve_model_status = self.config.reserve_model_status_line
-            && !(self.config.send_label == "Send work"
-                && self.rendered_voice_state().is_busy()
+            && !(self.is_new_work()
+                && self.voice_state(cx).is_busy()
                 && self.status.model_status.is_none());
         if (reserve_model_status || self.status.model_status.is_some())
             && let Some(model_status) = self.model_status_message(window, cx)
         {
             messages.push(model_status);
         }
-        if let Some(notice) = self.status.notice.clone() {
+        let dictation_notice = self
+            .dictation
+            .as_ref()
+            .and_then(|dictation| dictation.read(cx).notice().map(str::to_owned));
+        if let Some(notice) = self.status.notice.clone().or(dictation_notice) {
             let index = messages.len();
             let loading_notice = notice == crate::runtime_data::model_picker::LOADING_MODEL_STATUS;
             messages.push(

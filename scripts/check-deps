@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Hull crates depend only along core <- store/providers/mcp/voice <- runtime <- app/cli.
+# Hull crates depend only along core <- store/providers/mcp/voice <- runtime <- app/cli;
+# app and cli may also use voice directly (dictation, model install).
 # Surface-only externals stay in hull-app and hull-cli.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -8,7 +9,8 @@ cargo metadata --locked --format-version 1 --no-deps | jq -r '
     "hull-core": [], "hull-store": ["hull-core"], "hull-providers": ["hull-core"],
     "hull-mcp": ["hull-core"], "hull-voice": ["hull-core"],
     "hull-runtime": ["hull-core", "hull-store", "hull-providers", "hull-mcp", "hull-voice"],
-    "hull-cli": ["hull-core", "hull-runtime"], "hull-app": ["hull-core", "hull-runtime"]
+    "hull-cli": ["hull-core", "hull-runtime", "hull-voice"],
+    "hull-app": ["hull-core", "hull-runtime", "hull-voice"]
   };
   def surface_only: ["gpui-pre", "gpui-pre-platform", "gpui-component", "gpui-kit",
                      "tracing-subscriber", "dotenvy", "anyhow", "clap"];

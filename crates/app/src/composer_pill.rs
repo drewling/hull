@@ -10,7 +10,7 @@ use hull_core::SeatModelTarget;
 
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::spacing;
-use crate::voice_controls::{RecordingCancelVisibility, VoiceControlState};
+use crate::{dictation::Dictation, voice_controls::VoiceControlState};
 
 mod chips;
 mod focus;
@@ -94,16 +94,6 @@ pub(crate) enum ModelChipState {
     Unavailable,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum VoiceAction {
-    Record,
-    Stop,
-    Cancel,
-    Discard,
-    HoldPress,
-    HoldRelease,
-}
-
 /// What the parent has to act on; everything else stays inside the composer.
 #[derive(Clone)]
 pub(crate) enum ComposerEvent {
@@ -118,7 +108,6 @@ pub(crate) enum ComposerEvent {
     ModelMenuOpen(bool),
     ModelChanged(SeatModelTarget),
     RecoveryAction(usize),
-    Voice(VoiceAction),
 }
 
 /// Fixed for the life of one composer.
@@ -171,10 +160,6 @@ pub(crate) struct ComposerStatus {
     pub editor_disabled: bool,
     pub progress: Option<String>,
     pub sending: bool,
-    pub voice_state: VoiceControlState,
-    pub voice_status: Option<String>,
-    pub voice_model_missing: bool,
-    pub recording_cancel_hidden: bool,
 }
 
 /// A single-surface, multiline composer. It owns no project, seat, or runtime state.
@@ -182,6 +167,8 @@ pub(crate) struct Composer {
     config: ComposerConfig,
     status: ComposerStatus,
     editor: Entity<TextareaState>,
+    /// Dictates into `editor`. `None` where the composer has no mic, such as Hull chat.
+    dictation: Option<Entity<Dictation>>,
     focus: ComposerPillFocusHandles,
 }
 
@@ -232,8 +219,12 @@ impl Composer {
     pub(crate) fn new(
         config: ComposerConfig,
         editor: Entity<TextareaState>,
+        dictation: Option<Entity<Dictation>>,
         cx: &mut Context<Self>,
     ) -> Self {
+        if let Some(dictation) = &dictation {
+            cx.observe(dictation, |_, _, cx| cx.notify()).detach();
+        }
         let focus = ComposerPillFocusHandles {
             close: cx.focus_handle(),
             project: cx.focus_handle(),
@@ -257,6 +248,7 @@ impl Composer {
             config,
             status: ComposerStatus::default(),
             editor,
+            dictation,
             focus,
         }
     }
@@ -294,8 +286,22 @@ impl Composer {
         &self.focus
     }
 
-    fn rendered_voice_state(&self) -> VoiceControlState {
-        crate::voice_controls::capture_fixture_state().unwrap_or(self.status.voice_state)
+    pub(crate) fn dictation(&self) -> Option<&Entity<Dictation>> {
+        self.dictation.as_ref()
+    }
+
+    fn voice_state(&self, cx: &App) -> VoiceControlState {
+        crate::voice_controls::capture_fixture_state().unwrap_or_else(|| {
+            self.dictation
+                .as_ref()
+                .map_or(VoiceControlState::Hidden, |dictation| {
+                    dictation.read(cx).control_state(cx)
+                })
+        })
+    }
+
+    fn is_new_work(&self) -> bool {
+        self.config.send_label == "Send work"
     }
 
     fn sync_recovery_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -324,7 +330,7 @@ impl Composer {
         presentation: &mut ComposerPillPresentation,
     ) {
         let (config, status) = (&self.config, &self.status);
-        if config.send_label == "Send work" {
+        if self.is_new_work() {
             return;
         }
         presentation.send_accessibility_label = if status.stop_active {
@@ -350,7 +356,7 @@ impl Render for Composer {
         let editor = self.editor.read(cx);
         let ask = editor.value().to_string();
         let editor_focused = editor.focus_handle(cx).is_focused(window);
-        let rendered_voice_state = self.rendered_voice_state();
+        let rendered_voice_state = self.voice_state(cx);
         let voice_busy = rendered_voice_state.is_busy();
         let status = &self.status;
         let composer_focus_active = editor_focused
@@ -382,7 +388,7 @@ impl Render for Composer {
         let examples = self.example_buttons(examples_visible, examples_interactive, window, cx);
         let border = if composer_focus_active {
             theme.accent
-        } else if self.config.send_label == "Send work"
+        } else if self.is_new_work()
             && rendered_voice_state == VoiceControlState::Recording
             && theme.dark
         {

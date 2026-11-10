@@ -10,7 +10,6 @@ use gpui_component::input::TextareaState;
 use crate::{
     composer_pill::{Composer, ComposerConfig, ComposerFocusMode, ComposerStatus, ModelChipState},
     theme::{ActiveHullTheme as _, COMPOSER_MAX_WIDTH, TITLE_SIZE},
-    voice_controls::VoiceControlState,
 };
 
 pub(crate) fn fixture_snapshot(screen: AppScreen) -> AppSnapshot {
@@ -101,6 +100,7 @@ impl NewWorkRecordingFixture {
                     focus_mode: ComposerFocusMode::Modal,
                 },
                 editor,
+                None,
                 cx,
             );
             composer.set_status(
@@ -110,9 +110,6 @@ impl NewWorkRecordingFixture {
                     seat: Some("Auto".to_owned()),
                     model: "Auto".to_owned(),
                     model_chip_state: ModelChipState::Ready,
-                    voice_state: VoiceControlState::Recording,
-                    voice_status: Some("Recording".to_owned()),
-                    recording_cancel_hidden: true,
                     ..ComposerStatus::default()
                 },
                 cx,
