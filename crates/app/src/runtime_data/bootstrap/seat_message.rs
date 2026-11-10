@@ -19,9 +19,7 @@ impl RuntimeProjectData {
             self.clear_seat_transcript_context(seat).await?;
             return Ok(SeatMessageResult::Cleared);
         }
-        if let Some(compact) = hull_runtime::commands::parse_compact_command(&text)
-            .map_err(|error| error.to_string())?
-        {
+        if let Some(compact) = hull_runtime::commands::parse_compact_command(&text) {
             self.compact_seat_context(seat, compact).await?;
             return Ok(SeatMessageResult::Compacted);
         }

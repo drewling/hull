@@ -51,9 +51,9 @@ impl RuntimeTool for AppToolFlowWebSearch {
                             "title": "Fixture search result",
                             "url": "https://example.invalid/search-result",
                             "snippet": "Deterministic App-flow fixture.",
-                            "provider": "DuckDuckGo"
+                            "provider": "Exa"
                         }],
-                        "attempts": [{"provider": "DuckDuckGo", "status": "success"}]
+                        "attempts": [{"provider": "Exa", "status": "success"}]
                     })
                     .to_string(),
                 }],
@@ -454,7 +454,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
     .expect("the deterministic search fixture returns structured output");
     let search_output: Value = serde_json::from_str(search_output).unwrap();
     assert_eq!(search_output["status"], "partial");
-    assert_eq!(search_output["results"][0]["provider"], "DuckDuckGo");
+    assert_eq!(search_output["results"][0]["provider"], "Exa");
     assert_eq!(
         search_output["results"][0]["url"],
         "https://example.invalid/search-result"

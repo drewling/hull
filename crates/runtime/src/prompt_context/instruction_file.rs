@@ -5,8 +5,6 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tokio::io::AsyncReadExt;
 
-// Full pinned-source verification is bounded separately from the visible prompt budget.
-const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
 const READ_CHUNK_BYTES: usize = 8192;
 
 async fn open_regular_source(path: &Path) -> Result<tokio::fs::File, RuntimeError> {
@@ -25,7 +23,7 @@ async fn open_regular_source(path: &Path) -> Result<tokio::fs::File, RuntimeErro
 }
 
 fn validate_source(path: &Path, metadata: &std::fs::Metadata) -> Result<(), RuntimeError> {
-    if !metadata.is_file() || metadata.len() > MAX_SOURCE_BYTES {
+    if !metadata.is_file() || metadata.len() > (crate::MAX_PROJECT_FILE_BYTES as u64) {
         return Err(RuntimeError::PromptInstructionSourceLimit(
             path.to_path_buf(),
         ));
@@ -47,9 +45,10 @@ pub(super) async fn read_instruction_file(
     let mut truncated = false;
     loop {
         // At the limit, read one byte to distinguish EOF from concurrent growth.
-        let read_limit =
-            usize::try_from((MAX_SOURCE_BYTES - total_read + 1).min(READ_CHUNK_BYTES as u64))
-                .unwrap_or(READ_CHUNK_BYTES);
+        let read_limit = usize::try_from(
+            ((crate::MAX_PROJECT_FILE_BYTES as u64) - total_read + 1).min(READ_CHUNK_BYTES as u64),
+        )
+        .unwrap_or(READ_CHUNK_BYTES);
         let read = file
             .read(&mut buffer[..read_limit])
             .await
@@ -58,7 +57,7 @@ pub(super) async fn read_instruction_file(
             break;
         }
         total_read += read as u64;
-        if total_read > MAX_SOURCE_BYTES {
+        if total_read > (crate::MAX_PROJECT_FILE_BYTES as u64) {
             return Err(RuntimeError::PromptInstructionSourceLimit(canonical));
         }
         if expected_hash.is_some() {
@@ -119,7 +118,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("seat.md");
         let file = tokio::fs::File::create(&path).await.unwrap();
-        file.set_len(MAX_SOURCE_BYTES + 1).await.unwrap();
+        file.set_len((crate::MAX_PROJECT_FILE_BYTES as u64) + 1)
+            .await
+            .unwrap();
         let expected = ContentHash::sha256(b"not consulted");
         assert!(matches!(
             read_instruction_file(path, Some(&expected), &mut 0).await,
