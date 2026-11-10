@@ -1,21 +1,27 @@
 use super::*;
-use crate::theme::ActiveHullTheme as _;
+use crate::{
+    components::{empty_state, empty_state_note, error_state, loading_state, page_title},
+    theme::{
+        ActiveHullTheme as _, BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, INBOX_DECISION_ROW_HEIGHT,
+        META_SIZE, spacing,
+    },
+};
+use gpui::{Entity, FontWeight, IntoElement, Render, Window, div, prelude::*, px};
+use gpui_component::{
+    IconName, Sizable,
+    button::{Button, ButtonVariants},
+};
+use hull_core::BriefingKind;
 
-impl AppShell {
-    pub(in crate::shell) fn render_away_content(
-        &mut self,
-        window: &mut Window,
-        shell: &gpui::WeakEntity<AppShell>,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+impl Render for AwayView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        self.focus_away_done_when_pending(window, cx);
-        self.mark_visible_away_snapshot(cx);
-        let content = self.render_away_header(shell, cx);
-        let content = if self.away.interval.is_some() {
-            self.render_loaded_away_content(content, shell, cx)
+        self.focus_done_when_pending(window, cx);
+        let content = self.render_header(cx);
+        let content = if self.interval.is_some() {
+            self.render_loaded(content, cx)
         } else {
-            self.render_unloaded_away_content(content, cx)
+            self.render_unloaded(content, cx)
         };
         div()
             .id("away-briefing-scroll")
@@ -33,12 +39,13 @@ impl AppShell {
                         .child(content),
                 ),
             )
-            .into_any_element()
     }
+}
 
-    fn focus_away_done_when_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.away.focus_done_pending {
-            self.away.focus_done_pending = false;
+impl AwayView {
+    fn focus_done_when_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_done_pending {
+            self.focus_done_pending = false;
             let done_focus = window
                 .with_id("away-briefing-scroll", |window| {
                     window.with_id(std::any::type_name::<Button>(), |window| {
@@ -48,32 +55,11 @@ impl AppShell {
                 })
                 .read(cx)
                 .clone();
-            #[cfg(test)]
-            let _ = self.away.done_focus.replace(done_focus.clone());
-            cx.on_next_frame(window, move |shell, window, cx| {
-                if shell.destination == AppDestination::AwayBriefing {
-                    done_focus.focus(window, cx);
-                }
-            });
+            cx.on_next_frame(window, move |_, window, cx| done_focus.focus(window, cx));
         }
     }
 
-    fn mark_visible_away_snapshot(&self, cx: &mut Context<Self>) {
-        if let Some(snapshot) = self.away.snapshot_high_water
-            && should_mark_snapshot_seen(self.destination, snapshot, &self.away)
-        {
-            let weak = cx.entity().downgrade();
-            cx.defer(move |cx| {
-                let _ = weak.update(cx, |shell, _cx| {
-                    if should_mark_snapshot_seen(shell.destination, snapshot, &shell.away) {
-                        shell.away.seen_snapshot = Some(snapshot);
-                    }
-                });
-            });
-        }
-    }
-
-    fn render_away_header(&self, shell: &gpui::WeakEntity<AppShell>, cx: &gpui::App) -> gpui::Div {
+    fn render_header(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::MD)).child(
             div()
@@ -86,17 +72,10 @@ impl AppShell {
                         .label("Done")
                         .small()
                         .ghost()
-                        .on_click({
-                            let weak = shell.clone();
-                            move |_, window, cx| {
-                                let _ = weak.update(cx, |shell, cx| {
-                                    shell.dismiss_away_briefing(window, cx);
-                                });
-                            }
-                        }),
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(AwayEvent::Dismissed))),
                 ),
         );
-        if let Some(interval) = &self.away.interval {
+        if let Some(interval) = &self.interval {
             let away_since = crate::format::local_month_day_time(interval.started_at);
             let label = match interval.ended {
                 Some(end) => format!(
@@ -112,48 +91,40 @@ impl AppShell {
                     .child(label),
             );
         }
-        if let Some(error) = &self.away.status_error {
+        if let Some(error) = &self.status_error {
             content = content.child(div().text_color(theme.status_waiting).child(error.clone()));
         }
-        content = content.child(
+        content.child(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child("Only recorded activity is shown."),
-        );
-        content
+        )
     }
 
-    fn render_loaded_away_content(
-        &mut self,
-        mut content: gpui::Div,
-        shell: &gpui::WeakEntity<AppShell>,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        #[cfg(any(test, feature = "offscreen-capture"))]
-        let long_reference = self
-            .away
-            .capture_scenario
-            .is_some_and(AwayCaptureScenario::has_long_reference);
-        #[cfg(not(any(test, feature = "offscreen-capture")))]
+    fn render_loaded(&self, mut content: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        #[cfg(feature = "offscreen-capture")]
+        let long_reference = self.capture_long_reference();
+        #[cfg(not(feature = "offscreen-capture"))]
         let long_reference = false;
-        for item in &self.away.items {
-            let project = briefing_project_destination(item.project, &self.project_items);
-            content = content.child(briefing_item(item, shell, long_reference, project, cx));
+        let view = cx.entity();
+        for item in &self.items {
+            let project = project_named(item.project, &self.projects);
+            content = content.child(briefing_item(item, &view, long_reference, project, cx));
         }
-        if self.away.briefing_error.is_some() {
-            let message = if self.away.items.is_empty() {
+        if self.briefing_failed {
+            let message = if self.items.is_empty() {
                 BRIEFING_LOAD_ERROR
             } else {
                 "Some items could not be loaded."
             };
-            content = content.child(self.render_away_retry(message, cx));
-        } else if self.away.briefing_loading {
+            content = content.child(self.render_retry(message, cx));
+        } else if self.briefing_loading {
             content = content.child(loading_state(
                 "Loading what happened while you were away…",
                 cx,
             ));
-        } else if self.away.items.is_empty() && self.away.context.is_some() {
+        } else if self.items.is_empty() && self.context.is_some() {
             content = content.child(empty_state(
                 IconName::Inbox,
                 "Nothing to show from your time away.",
@@ -164,45 +135,33 @@ impl AppShell {
         content
     }
 
-    fn render_unloaded_away_content(
-        &mut self,
-        content: gpui::Div,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        if self.away.briefing_error.is_some() {
-            return content.child(self.render_away_retry(BRIEFING_LOAD_ERROR, cx));
+    fn render_unloaded(&self, content: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        if self.briefing_failed {
+            return content.child(self.render_retry(BRIEFING_LOAD_ERROR, cx));
         }
-        if self.away.returned_interval == ReturnedIntervalState::Checked {
-            return content.child(empty_state(
+        match self.returned {
+            Returned::Checked => content.child(empty_state(
                 IconName::Calendar,
                 "No time away recorded yet.",
                 "Turn on Away when you leave and Hull will brief you here.",
                 cx,
-            ));
-        }
-        if self.away.returned_interval == ReturnedIntervalState::Loading {
-            return content.child(loading_state(
+            )),
+            Returned::Loading => content.child(loading_state(
                 "Loading what happened while you were away…",
                 cx,
-            ));
+            )),
+            Returned::Unchecked => content,
         }
-        content
     }
 
-    fn render_away_retry(
-        &mut self,
-        message: &'static str,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    fn render_retry(&self, message: &'static str, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.hull_theme();
-        let can_retry = self.host_runtime_data().is_some()
-            || cfg!(any(test, feature = "offscreen-capture")) && self.capture_mode;
-        if can_retry {
+        if self.data.is_some() || cfg!(feature = "offscreen-capture") {
             error_state(
                 "away-briefing-retry",
                 message,
-                self.away.briefing_loading,
-                cx.listener(|shell, _, _, cx| shell.retry_away_briefing(cx)),
+                self.briefing_loading,
+                cx.listener(|view, _, _, cx| view.retry(cx)),
                 cx,
             )
             .into_any_element()
@@ -217,9 +176,9 @@ impl AppShell {
 
 fn briefing_item(
     item: &BriefingItem,
-    shell: &gpui::WeakEntity<AppShell>,
+    view: &Entity<AwayView>,
     long_reference: bool,
-    project: Option<&hull_runtime::ProjectListItem>,
+    project: Option<&ProjectListItem>,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
@@ -286,7 +245,7 @@ fn briefing_item(
                 )
                 .child(div().min_w_0().flex_1().truncate().child(kind)),
         );
-    if let Some(actions) = briefing_item_actions(item, shell, project) {
+    if let Some(actions) = briefing_item_actions(item, view, project) {
         heading = heading.child(actions);
     }
     div()
@@ -322,8 +281,8 @@ fn briefing_item(
 
 fn briefing_item_actions(
     item: &BriefingItem,
-    shell: &gpui::WeakEntity<AppShell>,
-    project: Option<&hull_runtime::ProjectListItem>,
+    view: &Entity<AwayView>,
+    project: Option<&ProjectListItem>,
 ) -> Option<gpui::AnyElement> {
     let mut actions = div()
         .flex()
@@ -332,7 +291,7 @@ fn briefing_item_actions(
         .flex_shrink_0();
     let mut has_action = false;
     if let Some(decision) = item.decision {
-        let weak = shell.clone();
+        let view = view.clone();
         let project = item.project;
         let cursor = item.cursor.get();
         actions = actions.child(
@@ -340,16 +299,16 @@ fn briefing_item_actions(
                 .label("Open decision")
                 .small()
                 .secondary()
-                .on_click(move |_, window, cx| {
-                    let _ = weak.update(cx, |shell, cx| {
-                        shell.open_inbox_decision(project, decision, window, cx);
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |_, cx| {
+                        cx.emit(AwayEvent::OpenDecision { project, decision });
                     });
                 }),
         );
         has_action = true;
     }
     if let Some(project) = project {
-        let weak = shell.clone();
+        let view = view.clone();
         let project_id = project.id;
         let project_name = project.name.clone();
         let project_context = format!("Open project {project_name}");
@@ -362,8 +321,11 @@ fn briefing_item_actions(
                 .accessibility_label(project_context.clone())
                 .tooltip(project_context)
                 .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |shell, cx| {
-                        shell.switch_project(project_id, project_name.clone(), cx);
+                    view.update(cx, |_, cx| {
+                        cx.emit(AwayEvent::OpenProject {
+                            id: project_id,
+                            name: project_name.clone(),
+                        });
                     });
                 }),
         );
@@ -372,10 +334,10 @@ fn briefing_item_actions(
     has_action.then(|| actions.into_any_element())
 }
 
-pub(super) fn briefing_project_destination(
-    project: hull_core::ProjectId,
-    projects: &[hull_runtime::ProjectListItem],
-) -> Option<&hull_runtime::ProjectListItem> {
+pub(super) fn project_named(
+    project: ProjectId,
+    projects: &[ProjectListItem],
+) -> Option<&ProjectListItem> {
     projects.iter().find(|candidate| candidate.id == project)
 }
 

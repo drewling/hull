@@ -32,4 +32,5 @@ Centred column, 720 max. Rows are newest first, one list, no paging, one scroll 
 
 ## Keys
 Focus lands on Done on open; Tab goes Done, actionable rows (Open decision, Enter or Space), then Retry. Done returns focus to the previous destination.
+The Hull chat header shows "Away is on" while Away is on; the switch stays in the sidebar footer.
 Reference: [Plane Inbox](../references/mobbin/10-plane-inbox.webp), [Plain overview](../references/mobbin/14-plain-project-overview.webp)
