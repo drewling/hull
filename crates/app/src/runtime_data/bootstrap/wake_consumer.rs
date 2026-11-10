@@ -208,6 +208,3 @@ fn shutdown_requested(stop: &mut oneshot::Receiver<()>) -> bool {
         Ok(()) | Err(tokio::sync::oneshot::error::TryRecvError::Closed)
     )
 }
-
-#[cfg(test)]
-mod tests;

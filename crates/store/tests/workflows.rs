@@ -1,7 +1,6 @@
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentHash, EventCursor, MissionId, ProjectId,
     ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId,
-    WorkHandoffContext,
 };
 use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -46,79 +45,6 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, Que
             title: "Implement a feature".to_owned(),
             outcome: "Feature is usable".to_owned(),
             done_condition: "Public behavior is verified".to_owned(),
-            first_obligation: item,
-            owner,
-            source_revision: None,
-        })
-        .unwrap();
-    (task, item)
-}
-
-fn create_mission_and_slice(store: &Store, project: ProjectId) -> (MissionId, SliceId) {
-    let mission = MissionId::new();
-    store
-        .create_mission(CreateMissionInput {
-            command_id: CommandId::new(),
-            project,
-            mission,
-            name: "Mission".to_owned(),
-            goal: None,
-            done_condition: None,
-        })
-        .unwrap();
-    let slice = SliceId::new();
-    store
-        .create_slice(CreateSliceInput {
-            command_id: CommandId::new(),
-            parent: Scope::new(project, Some(mission), None).unwrap(),
-            slice,
-            name: "Slice".to_owned(),
-        })
-        .unwrap();
-    (mission, slice)
-}
-
-fn assert_contextual_handoff_event(
-    store: &Store,
-    project: ProjectId,
-    task: TaskId,
-    source: QueueItemId,
-    successor: QueueItemId,
-    context: &WorkHandoffContext,
-) {
-    let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    assert!(events.events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::QueueItemHandedOff {
-            task: event_task,
-            source: event_source,
-            successor: event_successor,
-            context: Some(event_context),
-            ..
-        } if *event_task == task
-            && *event_source == source
-            && *event_successor == successor
-            && event_context == context
-    )));
-}
-
-fn create_scoped_work(
-    store: &Store,
-    project: ProjectId,
-    mission: MissionId,
-    slice: SliceId,
-    owner: SeatId,
-) -> (TaskId, QueueItemId) {
-    let task = TaskId::new();
-    let item = QueueItemId::new();
-    store
-        .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
-            task,
-            scope: Scope::new(project, Some(mission), Some(slice)).unwrap(),
-            title: "Scoped task".to_owned(),
-            outcome: "Outcome".to_owned(),
-            done_condition: "Done".to_owned(),
             first_obligation: item,
             owner,
             source_revision: None,
@@ -208,8 +134,6 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
     )));
 }
 
-#[path = "workflows/handoff.rs"]
-mod handoff;
 #[test]
 fn foreign_scope_and_owner_rejections_leave_no_work_events() {
     let directory = TempDir::new().unwrap();
@@ -279,29 +203,6 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
         snapshot.obligations[0].blocked_reason.as_deref(),
         Some("Awaiting input")
     );
-
-    let next_owner = SeatId::new();
-    store
-        .create_seat(
-            CommandId::new(),
-            project,
-            next_owner,
-            "Next owner",
-            "worker",
-        )
-        .unwrap();
-    assert!(matches!(
-        store.handoff(
-            CommandId::new(),
-            task,
-            item,
-            QueueItemId::new(),
-            owner,
-            next_owner,
-            owner,
-        ),
-        Err(StoreError::WorkBlocked)
-    ));
 
     let run = RunId::new();
     let run_context = hull_core::RunContext::new(

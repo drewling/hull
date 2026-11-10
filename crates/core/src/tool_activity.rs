@@ -17,8 +17,7 @@ pub fn classify_tool_name(name: &str) -> ToolActivityCategory {
         "project.create_pod"
         | "project.rename_pod"
         | "project.set_seat_pod"
-        | "project.delegate_work"
-        | "project.handoff_work"
+        | "send_message"
         | "project.complete_work"
         | "project.list_seats"
         | "project.read_seat_plan"
@@ -54,7 +53,7 @@ mod tests {
         );
         assert_eq!(classify_tool_name("shell"), ToolActivityCategory::Shell);
         assert_eq!(
-            classify_tool_name("project.delegate_work"),
+            classify_tool_name("send_message"),
             ToolActivityCategory::Team
         );
         assert_eq!(

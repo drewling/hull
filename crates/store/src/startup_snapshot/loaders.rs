@@ -228,7 +228,7 @@ pub(super) fn load_obligations(
     max_records: usize,
 ) -> Result<Vec<QueueItemSnapshot>, StoreError> {
     let mut statement = transaction.prepare(
-        "SELECT q.id,q.task_id,q.owner,q.state,q.predecessor,q.successor
+        "SELECT q.id,q.task_id,q.owner,q.state
          FROM queue_items q JOIN tasks t ON t.id=q.task_id
          WHERE t.project_id=?1 AND q.state='pending' ORDER BY q.rowid LIMIT ?2",
     )?;
@@ -238,20 +238,16 @@ pub(super) fn load_obligations(
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
             row.get::<_, String>(3)?,
-            row.get::<_, Option<String>>(4)?,
-            row.get::<_, Option<String>>(5)?,
         ))
     })?;
     let mut records = Vec::new();
     for row in rows {
-        let (id, task, owner, state, predecessor, successor) = row?;
+        let (id, task, owner, state) = row?;
         records.push(QueueItemSnapshot {
             id: parse_id(&id)?,
             task: parse_id(&task)?,
             owner: parse_id(&owner)?,
             state,
-            predecessor: predecessor.map(|value| parse_id(&value)).transpose()?,
-            successor: successor.map(|value| parse_id(&value)).transpose()?,
         });
         check_projection_limit(records.len(), max_records)?;
     }
