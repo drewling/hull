@@ -1,6 +1,6 @@
 # Hull app map
 
-Owner: design.designer. Source: GOAL.md and Tayo's direction of 2026-10-23. UI references are the 20 screenshots in [`references/mobbin/`](references/mobbin/README.md). The Reference column names the ones for each screen. They set the bar; they are not mockups to copy. Every UI PR names the job below that it serves.
+Owner: design.designer. Source: GOAL.md and Tayo's direction of 2026-10-23. UI references are the 14 screenshots in [`references/mobbin/`](references/mobbin/README.md). The Reference column names the ones for each screen. They set the bar; they are not mockups to copy. Every UI PR names the job below that it serves.
 
 **Whole screen first.** Before an implementer starts a new screen or a major change to one, the designer posts a one-page spec in `docs/design/screens/` as part of that slice. It covers the job, the one primary action, what is secondary or hidden, the type scale, the states, and a side-by-side against its references. Specs build from the [shared patterns](patterns.md). At each slice acceptance, the designer runs one full-screen pass against the reference for every screen the slice touched and adds what it finds to the fix list in `missions/hull-v1/PROGRESS.md`. This is part of acceptance, not an extra gate.
 
