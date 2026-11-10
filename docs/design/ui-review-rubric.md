@@ -15,4 +15,4 @@ Do the user's job in the running app, inspect the full-screen frame beside the r
 9. **Type and color:** coherent scale, restrained palette and readable contrast.
 10. **Component polish:** finished icons, controls, borders, radii and motion.
 
-Post one concise comment with the scores, a ranked list of all whole-screen gaps below 9, and the verdict. For each gap say what the reference does and what Hull does instead. Record unshown states as not shown rather than inventing fixtures. Re-score after a new commit. Report gaps on untouched screens in their slice progress, not as blockers for this PR.
+Each whole touched screen must score 9 or higher to merge. Post one concise comment with the scores, a ranked list of all whole-screen gaps below 9, and the verdict. For each gap say what the reference does and what Hull does instead. Fix the gaps and re-score after a new commit. Record unshown states as not shown rather than inventing fixtures. Report gaps on untouched screens in their slice progress, not as blockers for this PR.

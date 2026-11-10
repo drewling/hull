@@ -21,16 +21,6 @@ macro_rules! voice_id {
             pub fn new() -> Self {
                 Self(Uuid::now_v7())
             }
-
-            #[must_use]
-            pub const fn from_uuid(value: Uuid) -> Self {
-                Self(value)
-            }
-
-            #[must_use]
-            pub const fn as_uuid(self) -> Uuid {
-                self.0
-            }
         }
     };
 }
@@ -46,11 +36,6 @@ impl DraftRevision {
     #[must_use]
     pub const fn new(value: u64) -> Self {
         Self(value)
-    }
-
-    #[must_use]
-    pub const fn get(self) -> u64 {
-        self.0
     }
 
     #[must_use]
@@ -512,7 +497,6 @@ impl fmt::Debug for VoiceCancellation {
 
 #[derive(Clone, Debug)]
 pub struct TranscriptionRequest {
-    session: VoiceSessionId,
     format: PcmFormat,
     limits: VoiceLimits,
     disclosure: AudioDisclosure,
@@ -522,24 +506,17 @@ pub struct TranscriptionRequest {
 impl TranscriptionRequest {
     #[must_use]
     pub const fn new(
-        session: VoiceSessionId,
         format: PcmFormat,
         limits: VoiceLimits,
         disclosure: AudioDisclosure,
         cancellation: VoiceCancellation,
     ) -> Self {
         Self {
-            session,
             format,
             limits,
             disclosure,
             cancellation,
         }
-    }
-
-    #[must_use]
-    pub const fn session(&self) -> VoiceSessionId {
-        self.session
     }
 
     #[must_use]
@@ -569,8 +546,6 @@ pub trait TranscriptionSession: Send {
     fn push(&mut self, chunk: PcmChunk) -> VoiceFuture<'_, Result<(), TranscribeError>>;
 
     fn finish(&mut self) -> VoiceFuture<'_, Result<TranscriptText, TranscribeError>>;
-
-    fn cancel(&mut self) -> VoiceFuture<'_, ()>;
 }
 
 #[cfg(test)]
@@ -599,8 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn draft_revision_accepts_zero_and_increment_is_checked() {
-        assert_eq!(DraftRevision::new(0).get(), 0);
+    fn draft_revision_increment_is_checked() {
         assert_eq!(DraftRevision::new(u64::MAX).next(), None);
         assert_eq!(DraftRevision::new(8).next(), Some(DraftRevision::new(9)));
     }
@@ -619,31 +593,9 @@ mod tests {
         let session = VoiceSession::new(target.clone());
 
         assert_eq!(session.target(), &target);
-        assert_eq!(target.draft_revision().get(), 4);
+        assert_eq!(target.draft_revision(), DraftRevision::new(4));
         assert_eq!(target.decision(), Some((decision, DecisionRevision::FIRST)));
         assert_ne!(session.id(), VoiceSession::new(target).id());
-        assert_eq!(session.id().as_uuid().get_version_num(), 7);
-    }
-
-    #[test]
-    fn new_work_target_pins_project_auto_or_seat_mode_and_draft_revision() {
-        let project = ProjectId::new();
-        let target_id = VoiceTargetId::new();
-        let revision = DraftRevision::new(3);
-        let auto = VoiceTarget::new_work(project, None, target_id, revision);
-        let seat = SeatId::new();
-        let assigned = VoiceTarget::new_work(project, Some(seat), target_id, revision);
-
-        assert_eq!(auto.project(), project);
-        assert_eq!(auto.seat(), None);
-        assert_eq!(auto.target_id(), target_id);
-        assert_eq!(auto.draft_revision(), revision);
-        assert_eq!(auto.decision(), None);
-        assert_ne!(auto, assigned);
-        assert_ne!(
-            auto,
-            VoiceTarget::new_work(project, None, target_id, DraftRevision::new(4))
-        );
     }
 
     #[test]

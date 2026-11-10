@@ -6,14 +6,14 @@ pub struct TokenUsage {
     pub input: u64,
     pub output: u64,
     /// Provider-reported cached input tokens. `None` means the provider omitted this field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_read: Option<u64>,
     /// Provider-reported cache creation tokens. `None` means the provider omitted this field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_write: Option<u64>,
     /// Provider-reported cache-write lifetime buckets when the response includes them.
-    /// Missing detail remains distinct from a reported zero for historical compatibility.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Missing detail remains distinct from a reported zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_write_details: Option<CacheWriteDetails>,
 }
 

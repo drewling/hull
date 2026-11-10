@@ -65,7 +65,7 @@ UI building rules:
 
 ## Research before building
 
-For code, not screen design, ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, gpui-component, hummingbird, tty7, arbor, zedis, sonora, waku and runner. When unsure how to build something, read how they do it and check current docs, then write our own code. Learn only, never copy. Name what you learned from in the PR body.
+Code references in `~/.openrig/workspace/reference`: zed, zeron, opencode, t3code, openbot, jcode and openrig. Use gpui-component where it fits. When unsure, read references and current docs, then write our own code. Learn only, never copy. Name sources in the PR.
 
 ## Principles
 
