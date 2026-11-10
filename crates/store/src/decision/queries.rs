@@ -268,8 +268,7 @@ impl Store {
                 let mut statement = transaction.prepare(
                     "SELECT payload FROM events
                      WHERE project_id=?1 AND cursor<=?2 AND cursor>?3
-                       AND json_extract(payload,'$.aggregate.kind')='decision'
-                       AND json_extract(payload,'$.aggregate.id')=?4
+                       AND aggregate_kind='decision' AND aggregate_id=?4
                      ORDER BY cursor LIMIT ?5",
                 )?;
                 let rows = statement.query_map(
@@ -362,7 +361,7 @@ impl Store {
                 let mut statement = transaction.prepare(
                     "SELECT payload FROM events
                      WHERE project_id=?1 AND cursor<=?2 AND cursor>?3
-                       AND json_extract(payload,'$.aggregate.kind')='decision'
+                       AND aggregate_kind='decision'
                      ORDER BY cursor LIMIT ?4",
                 )?;
                 let rows = statement.query_map(

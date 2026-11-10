@@ -60,9 +60,7 @@ pub(super) async fn send(
     };
     let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
     if clear {
-        runtime
-            .clear_transcript_context(project, seat_id, CommandId::new())
-            .await?;
+        runtime.clear_transcript_context(project, seat_id).await?;
         return Ok(json!({ "seat": seat_id, "cleared": true }));
     }
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;

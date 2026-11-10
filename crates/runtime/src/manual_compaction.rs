@@ -7,11 +7,10 @@ use crate::{
     },
 };
 use hull_core::{
-    CommandId, Message, ProjectId, SeatId, TerminalReason, TokenUsage, UsageRecord, UsageRoute,
-    UsageStatus,
+    AttemptId, AttemptRouteSnapshot, CommandId, Message, ProjectId, RunId, SeatId, TerminalReason,
+    TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_providers::{Provider, ProviderEffort, RouteId};
-use hull_store::ManualCompactionSource;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -28,10 +27,16 @@ pub struct CompactContextInput {
     pub cancellation: CancellationToken,
 }
 
+struct CompactionTarget {
+    run: RunId,
+    attempt: AttemptId,
+    route: AttemptRouteSnapshot,
+}
+
 struct PreparedManualCompaction {
     route: crate::Route,
     adapter: Arc<dyn Provider>,
-    source: ManualCompactionSource,
+    target: CompactionTarget,
     older: Vec<Message>,
     limits: CompactionLimits,
 }
@@ -58,8 +63,8 @@ impl Runtime {
         let prepared = self.prepare_manual_compaction(&input).await?;
         let (summary, summary_usage) = self
             .summarize_history_prefix(SummaryRequest {
-                run: prepared.source.source_run(),
-                attempt: prepared.source.source_attempt(),
+                run: prepared.target.run,
+                attempt: prepared.target.attempt,
                 route: prepared.route.clone(),
                 adapter: prepared.adapter,
                 older: prepared.older.clone(),
@@ -80,7 +85,7 @@ impl Runtime {
             .prepare_manual_compaction_usage(
                 input.project,
                 input.seat,
-                &prepared.source,
+                &prepared.target,
                 &prepared.route,
                 summary_usage,
             )
@@ -92,12 +97,8 @@ impl Runtime {
             .map(Message::id)
             .ok_or(RuntimeError::ContextCompactionUnavailable)?;
         let summary = summary.with_covered_up_to(covered_through);
-        self.persist_transcript(
-            prepared.source.source_run(),
-            prepared.source.source_attempt(),
-            summary,
-        )
-        .await?;
+        self.persist_transcript(prepared.target.run, prepared.target.attempt, summary)
+            .await?;
 
         let usage_seat = input.seat;
         self.store_call(move |store| store.record_usage(CommandId::new(), usage, usage_seat))
@@ -109,21 +110,25 @@ impl Runtime {
         &self,
         input: &CompactContextInput,
     ) -> Result<PreparedManualCompaction, RuntimeError> {
-        let source = self.capture_compaction_source(input).await?;
-        let sources = source.chat_history_sources().to_vec();
-        let fallback_transcripts = if sources.is_empty() {
-            source.transcript_records().to_vec()
-        } else {
-            Vec::new()
-        };
-        let history = self
-            .filter_cleared_context_history(
-                input.project,
-                input.seat,
-                sources,
-                fallback_transcripts,
-            )
+        let (project, seat) = (input.project, input.seat);
+        let (run, attempt, route) = self
+            .store_call(move |store| store.manual_compaction_target(project, seat))
             .await?;
+        let target = CompactionTarget {
+            run,
+            attempt,
+            route,
+        };
+        let mut entries = self
+            .store_call(move |store| store.completed_chat_history(project, seat, None))
+            .await?;
+        if entries.is_empty() {
+            let records = self
+                .store_call(move |store| store.context_transcripts(seat, run))
+                .await?;
+            entries.push((None, records));
+        }
+        let history = self.chat_history_messages(project, entries).await?;
         if history.is_empty() {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }
@@ -143,31 +148,21 @@ impl Runtime {
         Ok(PreparedManualCompaction {
             route,
             adapter,
-            source,
+            target,
             older,
             limits,
         })
-    }
-
-    async fn capture_compaction_source(
-        &self,
-        input: &CompactContextInput,
-    ) -> Result<ManualCompactionSource, RuntimeError> {
-        let project = input.project;
-        let seat = input.seat;
-        self.store_call(move |store| store.manual_compaction_source(project, seat))
-            .await
     }
 
     async fn prepare_manual_compaction_usage(
         &self,
         project: ProjectId,
         seat: SeatId,
-        source: &ManualCompactionSource,
+        target: &CompactionTarget,
         route: &crate::Route,
         tokens: Option<TokenUsage>,
     ) -> Result<UsageRecord, RuntimeError> {
-        let run = source.source_run();
+        let run = target.run;
         let scope = self
             .store_call(move |store| {
                 store
@@ -179,12 +174,12 @@ impl Runtime {
         Ok(UsageRecord {
             report_key: format!("manual-compaction-{}", CommandId::new()),
             run,
-            attempt: source.source_attempt(),
+            attempt: target.attempt,
             scope,
             seat,
             route: UsageRoute {
-                provider: source.source_attempt_route().provider.clone(),
-                model: source.source_attempt_route().model.clone(),
+                provider: target.route.provider.clone(),
+                model: target.route.model.clone(),
                 price_catalog_revision: Some(crate::PRICE_CATALOG_REVISION.to_owned()),
             },
             tokens,

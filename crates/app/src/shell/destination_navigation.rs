@@ -51,10 +51,6 @@ pub(super) fn initial_destination(
 }
 
 impl AppShell {
-    pub(crate) fn destination_generation(&self) -> u64 {
-        self.destination_generation
-    }
-
     pub(super) fn host_runtime_data(&self) -> Option<crate::runtime_data::RuntimeHostData> {
         self.runtime_host
             .as_ref()
@@ -162,10 +158,20 @@ impl AppShell {
             .as_ref()
             .map(|host| host.data())
             .or_else(|| self.runtime_data.clone().map(|data| data.host_data()));
-        let shell = cx.entity().downgrade();
         if self.settings_view.is_none() {
-            self.settings_view =
-                Some(cx.new(|cx| crate::settings_view::SettingsView::new(shell, window, cx)));
+            let view = cx.new(|cx| crate::settings_view::SettingsView::new(window, cx));
+            self.settings_subscription =
+                Some(
+                    cx.subscribe_in(&view, window, |shell, _, event, window, cx| match event {
+                        crate::settings_view::SettingsEvent::RetryRuntime => {
+                            shell.retry_runtime_host(cx)
+                        }
+                        crate::settings_view::SettingsEvent::ReturnToContext => {
+                            shell.return_from_settings(window, cx);
+                        }
+                    }),
+                );
+            self.settings_view = Some(view);
         }
         self.set_destination(AppDestination::Settings, cx);
         self.selected_index = None;
@@ -231,15 +237,6 @@ impl AppShell {
         true
     }
 
-    pub(crate) fn return_from_settings_if_current(
-        &mut self,
-        expected_generation: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.destination_generation == expected_generation && self.return_from_settings(window, cx)
-    }
-
     pub(super) fn open_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.snapshot.screen == AppScreen::NoProject {
             self.show_project_home(cx);
@@ -255,12 +252,17 @@ impl AppShell {
             .iter()
             .map(|seat| (seat.seat, seat.display_name.clone()))
             .collect();
-        let shell = cx.entity().downgrade();
         if let Some(view) = &self.routines_view {
             view.update(cx, |view, cx| view.set_target(data, seat_names, cx));
         } else {
-            self.routines_view =
-                Some(cx.new(|cx| RoutinesView::new(data, seat_names, shell, window, cx)));
+            let view = cx.new(|cx| RoutinesView::new(data, seat_names, window, cx));
+            self.routines_subscription =
+                Some(cx.subscribe(&view, |shell, _, event, cx| match event {
+                    crate::routines_view::RoutinesEvent::ShowProjectHome => {
+                        shell.show_project_home(cx);
+                    }
+                }));
+            self.routines_view = Some(view);
         }
         self.set_destination(AppDestination::Routines, cx);
         self.selected_index = None;
