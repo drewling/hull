@@ -447,7 +447,6 @@ struct StoreInner {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CommitReceipt {
-    pub first_cursor: Option<EventCursor>,
     pub last_cursor: Option<EventCursor>,
 }
 
@@ -608,12 +607,6 @@ pub enum WakeState {
     Stopped,
 }
 
-#[derive(Clone, Copy)]
-struct AttemptAdmission {
-    owner: SeatId,
-    initial_dispatch_certainty: &'static str,
-}
-
 impl Store {
     #[track_caller]
     fn with_connection<T>(
@@ -665,7 +658,6 @@ fn normalize_project_name(name: &str) -> Result<String, StoreError> {
 
 fn project_receipt(cursor: Option<EventCursor>) -> CommitReceipt {
     CommitReceipt {
-        first_cursor: cursor,
         last_cursor: cursor,
     }
 }

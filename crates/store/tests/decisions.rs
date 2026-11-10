@@ -319,42 +319,36 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
 }
 
 #[test]
-fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
+fn decision_creation_can_start_with_a_lead_as_current_holder() {
     let (_directory, store, project, requester, task, item, owner) = setup();
-    let foreign_project = ProjectId::new();
-    let foreign_seat = SeatId::new();
+    let mut request = request(project, requester, task, item);
+    request.route[0].holder = Actor::User;
+    request.route[1].holder = Actor::Seat(requester);
+
     store
-        .create_project(CommandId::new(), foreign_project, "Foreign project")
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner,
+            request: request.clone(),
+        })
         .unwrap();
-    store
-        .create_seat(
-            CommandId::new(),
-            foreign_project,
-            foreign_seat,
-            "Foreign holder",
-            "worker",
+
+    let record = store
+        .get_decision(Actor::User, &[project], project, request.id)
+        .unwrap();
+    assert_eq!(record.snapshot.request.current_holder(), Some(Actor::User));
+    let inbox = store
+        .decision_inbox_page(
+            Actor::User,
+            &[project],
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            10,
         )
         .unwrap();
-    let mut request = request(project, requester, task, item);
-    request.route[1].holder = Actor::Seat(foreign_seat);
-    let before = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap();
-    let result = store.create_decision(CreateDecisionInput {
-        command_id: CommandId::new(),
-        actor: Actor::Seat(requester),
-        owner,
-        request: request.clone(),
-    });
-    assert!(matches!(result, Err(StoreError::SeatNotFound)));
-    assert!(matches!(
-        store.get_decision(Actor::User, &[project], project, request.id),
-        Err(StoreError::DecisionNotFound)
-    ));
-    let after = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap();
-    assert_eq!(after.events.len(), before.events.len());
+    assert_eq!(inbox.decisions.len(), 1);
+    assert_eq!(inbox.decisions[0].request.id, request.id);
 }
 
 #[test]
@@ -427,6 +421,45 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
     assert_eq!(history_after.events, history_before.events);
 }
 
+#[test]
+fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    let foreign_project = ProjectId::new();
+    let foreign_seat = SeatId::new();
+    store
+        .create_project(CommandId::new(), foreign_project, "Foreign project")
+        .unwrap();
+    store
+        .create_seat(
+            CommandId::new(),
+            foreign_project,
+            foreign_seat,
+            "Foreign holder",
+            "worker",
+        )
+        .unwrap();
+    let mut request = request(project, requester, task, item);
+    request.route[1].holder = Actor::Seat(foreign_seat);
+    let before = store
+        .events_after(project, hull_core::EventCursor::ZERO, 100)
+        .unwrap();
+    let result = store.create_decision(CreateDecisionInput {
+        command_id: CommandId::new(),
+        actor: Actor::Seat(requester),
+        owner,
+        request: request.clone(),
+    });
+    assert!(matches!(result, Err(StoreError::SeatNotFound)));
+    assert!(matches!(
+        store.get_decision(Actor::User, &[project], project, request.id),
+        Err(StoreError::DecisionNotFound)
+    ));
+    let after = store
+        .events_after(project, hull_core::EventCursor::ZERO, 100)
+        .unwrap();
+    assert_eq!(after.events.len(), before.events.len());
+}
+
 #[path = "decisions/resolve_block.rs"]
 mod resolve_block;
 
@@ -453,17 +486,16 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
             user_override_reason: Some("Urgent owner unavailable".to_owned()),
         })
         .unwrap();
-    store
-        .cancel_decision(CancelDecisionInput {
-            command_id: CommandId::new(),
-            decision,
-            expected_revision: DecisionRevision::new(2).unwrap(),
-            actor: Actor::User,
-            owner: None,
-            reason: "Request withdrawn".to_owned(),
-            continuation_wake: None,
-        })
-        .unwrap();
+    let cancel = CancelDecisionInput {
+        command_id: CommandId::new(),
+        decision,
+        expected_revision: DecisionRevision::new(2).unwrap(),
+        actor: Actor::User,
+        owner: None,
+        reason: "Request withdrawn".to_owned(),
+        continuation_wake: None,
+    };
+    store.cancel_decision(cancel).unwrap();
     let history = store
         .decision_history_page(Actor::User, &[project], project, decision, None, 10)
         .unwrap();
@@ -572,4 +604,143 @@ fn inbox_cursor_is_bound_to_actor_projects_and_filter_and_freezes_high_water() {
             )
             .is_err()
     );
+}
+
+#[test]
+fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    let mut projects = vec![project];
+    let mut decision_scopes = vec![(project, requester, task, item, owner)];
+    for index in 0..2 {
+        let scope = create_inbox_project_scope(&store, index);
+        projects.push(scope.0);
+        decision_scopes.push(scope);
+    }
+    for index in 0..498 {
+        let other = ProjectId::new();
+        store
+            .create_project(CommandId::new(), other, &format!("Inbox scope {index}"))
+            .unwrap();
+        projects.push(other);
+    }
+
+    for index in 0..105 {
+        let (project, requester, task, item, owner) =
+            decision_scopes[index % decision_scopes.len()];
+        let mut decision = request(project, requester, task, item);
+        decision.urgency = if index % 2 == 0 {
+            DecisionUrgency::Urgent
+        } else {
+            DecisionUrgency::Normal
+        };
+        store
+            .create_decision(CreateDecisionInput {
+                command_id: CommandId::new(),
+                actor: Actor::Seat(requester),
+                owner,
+                request: decision,
+            })
+            .unwrap();
+    }
+
+    let first = store
+        .decision_inbox_page(
+            Actor::User,
+            &projects,
+            DecisionInboxFilter::InProgressElsewhere,
+            None,
+            100,
+        )
+        .unwrap();
+    assert_eq!(first.decisions.len(), 100);
+    assert!(
+        first.decisions[..53]
+            .iter()
+            .all(|row| row.request.urgency == DecisionUrgency::Urgent)
+    );
+    assert!(
+        first.decisions[53..]
+            .iter()
+            .all(|row| row.request.urgency == DecisionUrgency::Normal)
+    );
+
+    let cursor = first.next.clone();
+    let second = store
+        .decision_inbox_page(
+            Actor::User,
+            &projects,
+            DecisionInboxFilter::InProgressElsewhere,
+            cursor.clone(),
+            100,
+        )
+        .unwrap();
+    assert_eq!(second.decisions.len(), 5);
+    assert!(second.next.is_none());
+    assert!(
+        second
+            .decisions
+            .iter()
+            .all(|row| row.request.urgency == DecisionUrgency::Normal)
+    );
+
+    let mut changed_membership = projects.clone();
+    changed_membership.pop();
+    assert!(matches!(
+        store.decision_inbox_page(
+            Actor::User,
+            &changed_membership,
+            DecisionInboxFilter::InProgressElsewhere,
+            cursor,
+            100,
+        ),
+        Err(StoreError::InvalidDecisionCursor)
+    ));
+
+    let mut unauthorized = projects;
+    unauthorized.push(ProjectId::new());
+    assert!(matches!(
+        store.decision_inbox_page(
+            Actor::User,
+            &unauthorized,
+            DecisionInboxFilter::InProgressElsewhere,
+            None,
+            100,
+        ),
+        Err(StoreError::ProjectNotFound)
+    ));
+}
+
+fn create_inbox_project_scope(
+    store: &Store,
+    index: usize,
+) -> (ProjectId, SeatId, TaskId, QueueItemId, SeatId) {
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    let task = TaskId::new();
+    let item = QueueItemId::new();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            &format!("Decision project {index}"),
+        )
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, requester, "Requester", "worker")
+        .unwrap();
+    store
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Inbox work".to_owned(),
+            outcome: "Answer the question".to_owned(),
+            done_condition: "The choice is recorded".to_owned(),
+            first_obligation: item,
+            owner: requester,
+            source_revision: None,
+        })
+        .unwrap();
+    super::ensure_test_seat(store, project, requester).unwrap();
+    (project, requester, task, item, requester)
 }

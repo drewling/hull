@@ -31,10 +31,10 @@ pub struct CreateHostDelegatedProjectLeadWorkInput {
 impl Store {
     /// Creates user-attributed lead work only from its matching pending host turn.
     ///
-    /// The pending turn text, active project name, project lead, and lead membership are rechecked
-    /// atomically with the task, pinned input, receipt, events, and wake intent. A short name is
-    /// accepted only when its first word identifies one active project. No seat or project identity
-    /// supplied by a model is trusted.
+    /// The pending turn text, selected active project, project lead, and lead membership are
+    /// rechecked atomically with the task, pinned input, receipt, events, and wake intent. No seat
+    /// or project identity supplied by a model is trusted without resolving it to current Store
+    /// state.
     ///
     /// # Errors
     /// Returns an error for a missing, altered, or settled source turn, a stale project, unavailable
@@ -75,16 +75,7 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
 
-            let project_name: Option<String> = transaction
-                .query_row(
-                    "SELECT name FROM projects WHERE id=?1 AND archived_at IS NULL",
-                    [work.scope.project().to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if project_name.as_deref() != Some(input.project_name.as_str()) {
-                return Err(StoreError::InvalidWorkExecutionInput);
-            }
+            validate_active_project_name(&transaction, work.scope.project(), &input.project_name)?;
             validate_scope_parents(&transaction, &work.scope)?;
             if !project_lead::lead_matches(&transaction, work.scope.project(), work.owner)? {
                 return Err(StoreError::ProjectLeadUnavailable);
@@ -95,7 +86,6 @@ impl Store {
             let input_cursor =
                 append_lead_work_events(&transaction, work, artifact, hull_core::Actor::User)?;
             let receipt = CommitReceipt {
-                first_cursor: Some(first),
                 last_cursor: Some(input_cursor),
             };
             transaction.commit()?;
@@ -140,13 +130,30 @@ impl Store {
                 hull_core::Actor::Seat(input.owner),
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(first),
                 last_cursor: Some(input_cursor),
             };
             transaction.commit()?;
             Ok(receipt)
         })
     }
+}
+
+fn validate_active_project_name(
+    transaction: &Transaction<'_>,
+    expected_project: ProjectId,
+    expected_name: &str,
+) -> Result<(), StoreError> {
+    let name: Option<String> = transaction
+        .query_row(
+            "SELECT name FROM projects WHERE id=?1 AND archived_at IS NULL",
+            [expected_project.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if name.as_deref() != Some(expected_name) {
+        return Err(StoreError::InvalidWorkExecutionInput);
+    }
+    Ok(())
 }
 
 fn insert_lead_work_rows(
@@ -287,18 +294,6 @@ mod tests {
     };
 
     #[test]
-    fn literal_project_name_match_keeps_hyphenated_names_together() {
-        assert!(!literal_project_name_match(
-            "Ask the Atlas-Other project lead to review the release",
-            "Atlas"
-        ));
-        assert!(literal_project_name_match(
-            "Ask the Atlas-Other project lead to review the release",
-            "atlas-other"
-        ));
-    }
-
-    #[test]
     fn lead_delegation_pins_authored_input_and_rechecks_revocation_at_mutation() {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("lead-work.sqlite3");
@@ -398,7 +393,7 @@ mod tests {
         let other_project = ProjectId::new();
         let lead = SeatId::new();
         let other_lead = SeatId::new();
-        let source_text = "Please delegate a release review to Atlas.";
+        let source_text = "Please ask the project lead to review release readiness.";
         let command_id = CommandId::new();
         store
             .create_project(CommandId::new(), project, "Atlas Project")
@@ -489,114 +484,7 @@ mod tests {
         );
 
         store
-            .create_project(CommandId::new(), overlapping_project, "Atlas")
-            .unwrap();
-        let overlapping_lead = SeatId::new();
-        store
-            .ensure_project_lead(CommandId::new(), overlapping_project, overlapping_lead)
-            .unwrap();
-        let ambiguous_command = CommandId::new();
-        store
-            .begin_host_conversation_turn(ambiguous_command, source_text)
-            .unwrap();
-        let mut ambiguous_input = input.clone();
-        ambiguous_input.work.command_id = ambiguous_command;
-        ambiguous_input.work.task = TaskId::new();
-        ambiguous_input.work.first_obligation = hull_core::QueueItemId::new();
-        ambiguous_input.execution_input.path = ProjectRelativePath::new(format!(
-            "{project}/work-execution-inputs/{}/ambiguous.json",
-            ambiguous_input.work.task
-        ))
-        .unwrap();
-        ambiguous_input.execution_input.content_hash = ContentHash::sha256(b"ambiguous input");
-        ambiguous_input.wake = hull_core::WakeId::new();
-        assert!(matches!(
-            store.create_host_project_lead_work(&ambiguous_input),
-            Err(StoreError::InvalidWorkExecutionInput)
-        ));
-        assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
-
-        let exact_short_name_source = "Please delegate a release review to Atlas.";
-        let exact_short_name_command = CommandId::new();
-        store
-            .begin_host_conversation_turn(exact_short_name_command, exact_short_name_source)
-            .unwrap();
-        let mut exact_short_name_input = input.clone();
-        exact_short_name_input.work.command_id = exact_short_name_command;
-        exact_short_name_input.work.task = TaskId::new();
-        exact_short_name_input.work.first_obligation = hull_core::QueueItemId::new();
-        exact_short_name_input.work.scope = Scope::new(overlapping_project, None, None).unwrap();
-        exact_short_name_input.work.owner = overlapping_lead;
-        exact_short_name_input.work.outcome = exact_short_name_source.into();
-        exact_short_name_input.source_user_text = exact_short_name_source.into();
-        exact_short_name_input.project_name = "Atlas".into();
-        exact_short_name_input.execution_input.path = ProjectRelativePath::new(format!(
-            "{overlapping_project}/work-execution-inputs/{}/exact-short-name.json",
-            exact_short_name_input.work.task
-        ))
-        .unwrap();
-        exact_short_name_input.execution_input.content_hash =
-            ContentHash::sha256(b"exact short-name input");
-        exact_short_name_input.wake = hull_core::WakeId::new();
-        assert!(
-            store
-                .create_host_project_lead_work(&exact_short_name_input)
-                .is_ok()
-        );
-        assert_eq!(store.pending_wakes(overlapping_project).unwrap().len(), 1);
-
-        let full_name_source = "Please delegate a release review to atlas project.";
-        let full_name_command = CommandId::new();
-        store
-            .begin_host_conversation_turn(full_name_command, full_name_source)
-            .unwrap();
-        let mut full_name_input = input.clone();
-        full_name_input.work.command_id = full_name_command;
-        full_name_input.work.task = TaskId::new();
-        full_name_input.work.first_obligation = hull_core::QueueItemId::new();
-        full_name_input.work.outcome = full_name_source.into();
-        full_name_input.source_user_text = full_name_source.into();
-        full_name_input.execution_input.path = ProjectRelativePath::new(format!(
-            "{project}/work-execution-inputs/{}/full-name.json",
-            full_name_input.work.task
-        ))
-        .unwrap();
-        full_name_input.execution_input.content_hash = ContentHash::sha256(b"full-name input");
-        full_name_input.wake = hull_core::WakeId::new();
-        assert!(
-            store
-                .create_host_project_lead_work(&full_name_input)
-                .is_ok()
-        );
-        assert_eq!(store.pending_wakes(project).unwrap().len(), 2);
-
-        store
-            .create_project(CommandId::new(), ProjectId::new(), "atlas project")
-            .unwrap();
-        let case_variant_command = CommandId::new();
-        store
-            .begin_host_conversation_turn(case_variant_command, full_name_source)
-            .unwrap();
-        let mut case_variant_input = full_name_input.clone();
-        case_variant_input.work.command_id = case_variant_command;
-        case_variant_input.work.task = TaskId::new();
-        case_variant_input.work.first_obligation = hull_core::QueueItemId::new();
-        case_variant_input.execution_input.path = ProjectRelativePath::new(format!(
-            "{project}/work-execution-inputs/{}/case-variant.json",
-            case_variant_input.work.task
-        ))
-        .unwrap();
-        case_variant_input.execution_input.content_hash =
-            ContentHash::sha256(b"case-variant input");
-        case_variant_input.wake = hull_core::WakeId::new();
-        assert!(matches!(
-            store.create_host_project_lead_work(&case_variant_input),
-            Err(StoreError::InvalidWorkExecutionInput)
-        ));
-        assert_eq!(store.pending_wakes(project).unwrap().len(), 2);
-
-        store
-            .complete_host_conversation_turn(command_id, "Recorded for Atlas Project.")
+            .complete_host_conversation_turn(command_id, "Recorded for the project lead.")
             .unwrap();
         assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
     }

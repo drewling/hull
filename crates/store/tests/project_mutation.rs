@@ -157,15 +157,13 @@ fn multiple_file_before_images_are_retained_for_the_same_tool_round() {
             .unwrap();
         assert_eq!(capture.observed_hash, Some(ContentHash::sha256(before)));
         store
-            .complete_project_mutation_snapshots(
+            .complete_project_mutation_snapshot(
                 project,
                 run.run,
                 owner,
                 1,
-                &[ProjectMutationAfterImage {
-                    path: relative.clone(),
-                    after_hash: Some(ContentHash::sha256(after)),
-                }],
+                &relative,
+                &ContentHash::sha256(after),
             )
             .unwrap();
     }
@@ -205,15 +203,13 @@ fn installed_before_images_survive_store_reopen() {
     assert!(capture.newly_captured);
     assert_eq!(capture.observed_hash, Some(ContentHash::sha256(b"before")));
     store
-        .complete_project_mutation_snapshots(
+        .complete_project_mutation_snapshot(
             project,
             run.run,
             owner,
             1,
-            &[ProjectMutationAfterImage {
-                path: path.clone(),
-                after_hash: Some(ContentHash::sha256(b"after")),
-            }],
+            &path,
+            &ContentHash::sha256(b"after"),
         )
         .unwrap();
     finish_run_without_attempt(&store, run.run, owner);
@@ -306,16 +302,7 @@ fn large_before_image_is_restorable_within_the_seat_retention_budget() {
     .unwrap()
     .unwrap();
     store
-        .complete_project_mutation_snapshots(
-            project,
-            run.run,
-            owner,
-            1,
-            &[ProjectMutationAfterImage {
-                path: path.clone(),
-                after_hash: Some(after_hash.clone()),
-            }],
-        )
+        .complete_project_mutation_snapshot(project, run.run, owner, 1, &path, &after_hash)
         .unwrap();
     complete_test_run(&store, &run, owner);
     drop(store);
@@ -370,15 +357,13 @@ fn over_budget_before_image_does_not_block_staged_sibling_write() {
     .unwrap()
     .unwrap();
     store
-        .complete_project_mutation_snapshots(
+        .complete_project_mutation_snapshot(
             project,
             run.run,
             owner,
             1,
-            &[ProjectMutationAfterImage {
-                path: sibling_path.clone(),
-                after_hash: Some(sibling_after_hash.clone()),
-            }],
+            &sibling_path,
+            &sibling_after_hash,
         )
         .unwrap();
 
@@ -445,15 +430,13 @@ fn rejected_conflicting_write_preserves_prior_installed_undo_snapshot() {
     .unwrap()
     .unwrap();
     store
-        .complete_project_mutation_snapshots(
+        .complete_project_mutation_snapshot(
             project,
             run.run,
             owner,
             1,
-            &[ProjectMutationAfterImage {
-                path: small_path.clone(),
-                after_hash: Some(small_after_hash.clone()),
-            }],
+            &small_path,
+            &small_after_hash,
         )
         .unwrap();
 
@@ -595,15 +578,13 @@ fn undo_history_lists_newest_installed_rounds_and_reads_completed_runs() {
             )
             .unwrap();
         store
-            .complete_project_mutation_snapshots(
+            .complete_project_mutation_snapshot(
                 project,
                 run.run,
                 owner,
                 tool_round,
-                &[ProjectMutationAfterImage {
-                    path: path.clone(),
-                    after_hash: Some(ContentHash::sha256(after)),
-                }],
+                &path,
+                &ContentHash::sha256(after),
             )
             .unwrap();
         std::fs::write(project_root.join("notes.txt"), after).unwrap();
