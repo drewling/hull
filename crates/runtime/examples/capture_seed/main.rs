@@ -18,7 +18,7 @@ use hull_core::{
 };
 use hull_runtime::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectLeadState, Runtime,
-    RuntimeCommand, SetSeatPodInput, ShutdownMode,
+    SetSeatPodInput, ShutdownMode,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput, ReplaceSeatTodoPlanInput,
@@ -225,16 +225,16 @@ async fn seed(
     let artifacts = root.join("artifacts");
     let runtime = Runtime::new(store.clone(), artifacts.clone(), vec![], vec![])?;
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: if fixture == CaptureFixture::ProjectHome {
+            if fixture == CaptureFixture::ProjectHome {
                 "Capture project".into()
             } else {
                 "Hull".into()
             },
-            root: root.to_path_buf(),
-        })
+            root.to_path_buf(),
+        )
         .await?;
 
     let (seat_ids, transcript_seat) = create_capture_seats(&runtime, &store, project).await?;
@@ -376,13 +376,13 @@ async fn create_capture_seats(
         let seat = SeatId::new();
         seat_ids.push((*name, seat));
         runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
+            .create_seat(
+                CommandId::new(),
                 project,
                 seat,
-                name: (*name).into(),
-                role: (*role).into(),
-            })
+                (*name).into(),
+                (*role).into(),
+            )
             .await?;
         if let Some(title) = task_title {
             let task = TaskId::new();

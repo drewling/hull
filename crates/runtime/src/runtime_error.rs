@@ -69,8 +69,6 @@ pub enum RuntimeError {
     UnknownTool,
     #[error("tool call arguments do not match the registered schema")]
     InvalidToolArguments,
-    #[error("runtime command reached the wrong dispatcher")]
-    InvalidCommandDispatch,
     #[error("configured pre-dispatch hook failed ({0}); the provider or tool was not dispatched")]
     HookFailed(String),
     #[error("provider exceeded the Runtime tool-round limit")]

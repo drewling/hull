@@ -80,7 +80,6 @@ impl Runtime {
             effort: request.effort,
             retry_interrupted: true,
             decision_retry: Some(request.pin),
-            route_plan: None,
             wake_admission: None,
             tool_dispatch: ToolDispatchMode::Enabled,
             rewrite_pin: None,

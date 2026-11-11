@@ -1,7 +1,7 @@
 use crate::{
     Actor, CommandId, CreateMissionInput, CreatePodInput, CreateSliceInput, CreateWorkInput, PodId,
-    ProjectId, RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeCommand, RuntimeError,
-    SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
+    ProjectId, RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeError, SeatId,
+    SetSeatPodInput, ToolCall, ToolOutcome,
 };
 use hull_core::{
     ContentBlock, Message, MessageId, MissionId, ProjectRelativePath, QueueItemId, Role, Scope,
@@ -206,13 +206,16 @@ pub(super) async fn create_seat(
 
     let call_uuid = call.id().as_uuid();
     let seat = SeatId::from_uuid(call_uuid);
+    let name = arguments.name;
     let created = runtime
-        .submit_store_command(RuntimeCommand::CreateSeat {
-            command_id: CommandId::from_uuid(call_uuid),
-            project,
-            seat,
-            name: arguments.name,
-            role: "worker".into(),
+        .store_call(move |store| {
+            store.create_seat(
+                CommandId::from_uuid(call_uuid),
+                project,
+                seat,
+                &name,
+                "worker",
+            )
         })
         .await;
     if let Err(error) = created {
