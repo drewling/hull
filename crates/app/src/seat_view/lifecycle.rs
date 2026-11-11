@@ -157,23 +157,26 @@ impl SeatView {
                 Err(tokio::sync::oneshot::error::TryRecvError::Empty) => completion.await.ok(),
                 Err(tokio::sync::oneshot::error::TryRecvError::Closed) => None,
             };
-            let succeeded = matches!(&result, Some(Ok(())));
-            let unknown = result.is_none();
+            let succeeded = matches!(&result, Some(Ok(RunState::Completed)));
+            let unknown = result.is_none() || matches!(&result, Some(Ok(RunState::Interrupted)));
             let stopped = matches!(
                 &result,
-                Some(Err(hull_runtime::RuntimeError::Provider(hull_runtime::ProviderError::Cancelled)))
+                Some(Ok(RunState::Cancelled))
+                    | Some(Err(hull_runtime::RuntimeError::Provider(hull_runtime::ProviderError::Cancelled)))
             );
             let failure = match &result {
-                Some(Err(_)) if stopped => None,
+                _ if stopped => None,
+                Some(Ok(RunState::Failed)) => Some("Couldn't get a reply. Try again when you're ready.".to_owned()),
                 Some(Err(error)) => {
                     tracing::warn!(%error, %run, "Seat reply failed");
                     Some("Couldn't get a reply. Try again when you're ready.".to_owned())
                 }
-                None => Some(
+                Some(Ok(RunState::Interrupted)) => Some("Run interrupted. Check the conversation before sending again.".to_owned()),
+                _ if unknown => Some(
                     "Couldn't confirm the run's outcome. Check the conversation before sending again."
                         .to_owned(),
                 ),
-                Some(Ok(())) => None,
+                _ => None,
             };
             if let Some(result) = result {
                 let _ = sender.send(result);

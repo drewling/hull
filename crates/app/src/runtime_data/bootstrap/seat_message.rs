@@ -211,7 +211,7 @@ impl super::RuntimeHostData {
                 }
             };
             // The mounted stream owns the receiver and observes provider or queue failure.
-            let _ = completion_tx.send(result);
+            let _ = completion_tx.send(result.map(|()| hull_core::RunState::Completed));
         });
         loop {
             tokio::select! {

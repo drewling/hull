@@ -659,7 +659,7 @@ impl TranscriptView {
     fn watch_run_stream(
         &mut self,
         mut provisional: broadcast::Receiver<hull_runtime::ProvisionalOutput>,
-        mut completion: tokio::sync::oneshot::Receiver<Result<(), RuntimeError>>,
+        mut completion: tokio::sync::oneshot::Receiver<Result<hull_core::RunState, RuntimeError>>,
         provisional_activity: Option<
             tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
         >,

@@ -496,7 +496,7 @@ fn completed_send_result_keeps_a_newer_attached_stream(test_cx: &mut gpui::TestA
     let newer = RunId::new();
     let (_active_completion, completion) = tokio::sync::oneshot::channel();
     let (finished, old_completion) = tokio::sync::oneshot::channel();
-    finished.send(Ok(())).unwrap();
+    finished.send(Ok(RunState::Completed)).unwrap();
     let started = |run, completion| {
         let (_output, provisional) = tokio::sync::broadcast::channel(8);
         crate::runtime_data::StartedRun {
@@ -585,6 +585,61 @@ async fn failed_run_observation_keeps_the_draft_without_offering_retry(
                 .contains("Check the conversation")
         );
         assert!(view.pending_sent_draft.is_none());
+        assert_eq!(view.editor.read(cx).value(), "keep this draft");
+    });
+}
+
+#[gpui::test]
+async fn observed_stop_preserves_the_draft_and_shows_stopped(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_, data, target, seat) = send_test_fixture(root.path(), &executor);
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            root.path().join("preferences.json"),
+            window,
+            cx,
+        )
+    });
+    let (_, provisional) = data.host_data().subscribe_run_streams();
+    let (finished, completion) = tokio::sync::oneshot::channel();
+    finished.send(Ok(RunState::Cancelled)).unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("keep this draft", window, cx)
+            });
+            view.attach_started_run(
+                crate::runtime_data::StartedRun {
+                    project: target.project,
+                    task: None,
+                    owner: target.seat,
+                    run: RunId::new(),
+                    attempt: hull_core::AttemptId::FIRST,
+                    tool_activity: None,
+                    provisional,
+                    completion,
+                },
+                None,
+                cx,
+            );
+        });
+    });
+    window
+        .condition(&view, |view, _| view.composer_notice.is_some())
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.composer_notice.as_deref(), Some("Stopped"));
+        assert!(view.composer_error.is_none());
         assert_eq!(view.editor.read(cx).value(), "keep this draft");
     });
 }
