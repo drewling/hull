@@ -50,7 +50,7 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Seeds a durable todo plan, completes its run, then verifies runtime restart reads it."
     )]
@@ -137,6 +137,6 @@ mod tests {
 
         host.shutdown_and_join();
         drop(host);
-        let _ = fs::remove_dir_all(root);
+        let _test_result = fs::remove_dir_all(root);
     }
 }

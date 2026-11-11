@@ -198,7 +198,8 @@ impl CommandPalette {
         };
         self.discovery = cx.spawn_in(window, async move |this, cx| {
             let registry = data.discover_commands().await;
-            let _ = this.update_in(cx, |palette, window, cx| {
+            // The view or window may already be closed.
+            this.update_in(cx, |palette, window, cx| {
                 let mut discovered = Vec::new();
                 match registry {
                     Ok(registry) => {
@@ -225,7 +226,8 @@ impl CommandPalette {
                     cx.notify();
                 });
                 cx.notify();
-            });
+            })
+            .ok();
         });
     }
 }

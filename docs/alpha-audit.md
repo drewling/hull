@@ -116,18 +116,6 @@ Format for each item: **ID**, severity, kind, effort. Then the source findings i
 
 Do these first. Most are small, and several stop real damage now.
 
-**P0-12 Clippy reset: drop pedantic, keep a short deny list, use `#[expect]` not `#[allow]`**, medium, simplify, M
-- Merges: TC-07, TC-21, TC-14, RT-27.
-- Evidence: `pedantic = warn` plus `-D warnings` has produced 239 `#[allow]` (too_many_lines 142, too_many_arguments 56, needless_pass_by_value 39, wildcard_imports 10) and zero `#[expect]`. Runtime alone has 20 and 15 with justification prose (`tool_dispatch.rs:97`, `runtime_control.rs:19`). `unused = "deny"` breaks local iteration even though CI already denies warnings. `ci.yml:146` runs `--doc` with zero doctests in the repo.
-- How: remove `pedantic`, keep `all` at warn, and set `unused = "warn"`. Delete the allows that no longer fire in one mechanical PR (about -240 lines). Convert the remaining ones to `#[expect(lint, reason)]` and deny `allow_attributes`. Delete the `--doc` CI line.
-- Depends on: none.
-
-**P0-13 Make the AGENTS Rust rules lints: mod.rs, #[path], unwrap, `let _ =`**, high, rule, M
-- Merges: TC-06, DOC-19, ARCH-25, ARCH-M5, APP-04, APP-22, HE-M3.
-- Evidence: no `mod.rs` or `#[path]` remains in crates. There are 153 production unwrap/expect calls (app 100, runtime 53) and 336 `let _ =`, for example `voice_capture.rs:250,490`, `project_contexts.rs:493`, `panic_log.rs:72`, `bootstrap.rs:735,847,868`, `voice/src/capture.rs:246,250,302` and `oauth_callback.rs:60`. There are 57 `Result<_, String>` in app. Non-macOS cfg branches exist in a macOS-only app (`keychain.rs:15-19`). No clippy.toml exists.
-- How: add `clippy.toml` with `allow-unwrap-in-tests` and `allow-expect-in-tests`. Add a 15-line `ResultExt::log_err()` (Zed util pattern), convert the non-entity `let _ =` calls, write `.ok()` for GPUI entity updates, and delete the non-macOS branches. Set `unwrap_used`, `expect_used` and `let_underscore_must_use` to warn, fix them crate by crate, then flip to deny. Skip `indexing_slicing`. In `bounded_process.rs`, wrap the expected-ESRCH kills in one `kill_group_best_effort`.
-- Depends on: none.
-
 **P0-19 Reference captures for the UX bar**, low, doc, S
 - Evidence: GOAL.md names Claude Code desktop, ChatGPT desktop and t3code as the UX bar, but `docs/design/references/` holds only Mobbin captures. Tracked in issue 3007.
 - How: add captured references for the three apps and point `ia.md` at them.
@@ -137,9 +125,9 @@ Do these first. Most are small, and several stop real damage now.
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
-**P1-02 Delete public APIs and enum variants nothing uses (remainder)**, medium, delete, S
-- Evidence: four Store fns lost their only runtime producer and are exercised by tests only: `accept_work`, `attach_work_evidence`, `set_obligation_blocked`, `cancel_decision` (`scripts/dead-pub` lists them). `generate` still takes a `route_plan` and `generation_setup` still validates and walks it, but nothing builds a multi-route plan since `RuntimeCommand::GenerateRoutes` was deleted, so provider route fallback has no caller and no test.
-- How: delete the four Store fns with their tests in the units that own work tasks (P2-08) and decisions (P2-09), and delete the `route_plan` path or give it a producer when seat model selection is decided. Replace the remaining `RuntimeCommand` enum with direct typed methods.
+**P1-02 Delete unused Store work APIs**, medium, delete, S
+- Evidence: `accept_work`, `attach_work_evidence`, and `set_obligation_blocked` have no runtime producer. The blocker API still supports admission coverage.
+- How: remove unused APIs only when their behavior and tests can be replaced safely.
 - Depends on: none.
 
 **P1-07 Test-only files, seams and ticket names out of production**, medium, fix, M
@@ -157,12 +145,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 ### Phase 2: rewrite and collapse
 
 #### 2a. Store hot paths and store replacement
-
-**P2-03 Away policy as two plain tables, and delete aggregate versioning**, high, rewrite, S
-- Merges: STORE-04, STORE-02.
-- Evidence: `away.rs:138-200` replays every owner-global event on every decision command (`load_presence`). `next_aggregate_version` (`lib.rs:669-686`) runs a MAX over events in 34 call expressions, including every transcript message and usage report. The scan is now an index lookup on `events.aggregate_kind` and `aggregate_id`, so only the versioning itself remains to delete. Nothing outside the store reads the value, and only `away.rs:204,237` reads it inside.
-- How: add a `settings` singleton (away, current interval, revision) and `away_intervals(id, started_at, ended_at)`. Derive blockers at briefing time. Then delete `next_aggregate_version` and the envelope fields aggregate, aggregate_version, correlation, causation and schema_version. `away.rs` and its tests go from about 730 to about 150 LOC.
-- Depends on: none.
 
 **P2-04 Replace the fat event journal with a slim activity log and real columns**, high, rewrite, XL
 - Merges: STORE-03, STORE-19, STORE-22, STORE-30, STORE-M6, ARCH-02.
@@ -268,21 +250,16 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `TurnRequest { seat, project, messages, route_plan, tools_enabled }`, `agent_loop.rs` (about 1.2K LOC) and `fallback.rs` (about 150). Keep `turn_loop.rs` and QueuedSeatMessages (GOAL 5). `lib.rs` keeps the facade only (about 150 LOC), with `runs.rs` and `seat_messages.rs` split out. The engine core is about 2.5K LOC.
 - Depends on: P2-17, P2-25, P2-16.
 
-**P2-25 No source-hash pins on runs**, high, simplify, M
-- Merges: RT-13.
-- Evidence: 113 SourceRevision references in production. Placeholder hashes: `sha256(b"pending route resolution")` (`generation_commands.rs:42-45`), `b"hull-cli-lifecycle-v1"` (`cli/pipe.rs:421`) and `b"project-mcp-config-v1"` (`project_mcp_config.rs:81`).
-- How: record `route_id` and `model` on the run. Read AGENTS.md and instructions fresh each turn. Delete SourceRevision from the Generate, routine and CLI signatures and from `portable_instruction_update` pinning. About -300 LOC in runtime, more in core and store.
-- Depends on: none.
-
 **P2-26 Hook results as a typed transcript entry, not fake tool calls**, medium, simplify, S
 - Merges: RT-17.
 - Evidence: `hook_runtime/audit.rs` writes fake `hull_hook.PreToolUse` calls and filters them back out (`is_hook_audit_message`). `seat_view.rs:44` de-dupes diagnostics. `generation_admission.rs:14` builds stable synthetic IDs.
 - How: add a HookNote entry kind that the prompt builder skips, and build the default system prompt per turn. Delete `audit.rs` and the filters. About -200 LOC.
 - Depends on: none.
 
-**P2-30 Provider route resolution lives in hull-providers**, low, simplify, S
-- Evidence: `load_host_provider_routes_with_sources` in runtime `host_config/provider_routes.rs` builds each adapter with a 140-line match over provider kind and auth mode, and `route_config.rs` (316) holds the route file schema and presets. The credential reference map (`provider-auth.json`) is a second file next to `provider-routes.json`.
-- How: move the route file schema and the adapter match into hull-providers as `resolve(route) -> Arc<dyn Provider>`. Runtime keeps the file path, credential references, summaries and seat-to-route selection. Fold the credential references into `provider-routes.json` if that deletes `auth.rs` metadata code. Skip it if the move is only churn.
+**P2-33 Core types and one time library**, low, simplify, L
+- Merges: CORE-05, CORE-06, ARCH-17.
+- Evidence: `ViewAvailability<T>` has 4 states with 121 uses. chrono is a dependency of all 7 crates, and jiff of core, runtime and app.
+- How: replace ViewAvailability with Option or Result (ToolOutcome::Unknown is gone). Change Timestamp to `jiff::Timestamp` and remove chrono one crate at a time, checking with cargo-tree.
 - Depends on: none.
 
 #### 2c. Tests

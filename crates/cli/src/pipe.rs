@@ -75,11 +75,6 @@ pub async fn run_pipe_prompt(
             summary.provider_name
         )));
     }
-    if route_config.route_source.is_none() {
-        return Err(CliError(
-            "send needs a default route source in provider-routes.json or --source FILE".into(),
-        ));
-    }
     let seat = runtime
         .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
             request_id: CommandId::new(),
@@ -89,18 +84,14 @@ pub async fn run_pipe_prompt(
         })
         .await?;
     let before_usage = pipe_seat_usage(runtime, project, seat).await?;
-    let submitted = Box::pin(send(
-        runtime,
-        project,
-        artifact_root,
-        &seat.to_string(),
-        prompt,
-        None,
-        None,
-        None,
-        None,
-    ))
-    .await?;
+    let command = super::CliCommand::SeatSend {
+        seat: seat.to_string(),
+        text: prompt.to_owned(),
+        route: None,
+        effort: None,
+        max_output_tokens: None,
+    };
+    let submitted = Box::pin(send(runtime, project, artifact_root, &command)).await?;
     let run = parse_id::<RunId>(
         submitted["run"]
             .as_str()
@@ -176,7 +167,9 @@ impl PipeRunLock {
 
 impl Drop for PipeRunLock {
     fn drop(&mut self) {
-        let _ = unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        if unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) } == -1 {
+            tracing::warn!(error = %std::io::Error::last_os_error(), "could not unlock pipe-mode run");
+        }
     }
 }
 
@@ -289,7 +282,6 @@ async fn dispatch_due_foreground_wakes(
                 wake,
                 generate_command_id: CommandId::new(),
                 route: host_routes.default_route.clone(),
-                route_source: host_routes.route_source.clone(),
                 effort: None,
                 max_output_tokens: None,
             })

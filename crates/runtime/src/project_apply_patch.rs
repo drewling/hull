@@ -142,7 +142,10 @@ pub(crate) async fn restore_project_mutation_snapshots(
 }
 
 impl Runtime {
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Patch validation and the ordered application of file mutations share one transaction."
+    )]
     pub(crate) async fn apply_project_patch(
         &self,
         project: ProjectId,
@@ -266,6 +269,7 @@ impl Runtime {
                 Ok(())
             };
             if completion.is_err() {
+                tracing::warn!(%project, %run, "could not complete project mutation snapshot");
                 self.discard_patch_captures(project, context, &captures[index..])
                     .await;
                 return ToolOutcome::Error {
@@ -362,14 +366,7 @@ impl Runtime {
         captures: &[CapturedSnapshot],
     ) {
         for captured in captures.iter().filter(|item| item.capture.newly_captured) {
-            let run = context.run.run;
-            let seat = context.run.owner;
-            let tool_round = context.tool_round;
-            let path = captured.path.clone();
-            let _ = self
-                .store_call(move |store| {
-                    store.discard_project_mutation_capture(project, run, seat, tool_round, &path)
-                })
+            self.discard_capture_if_new(project, context, &captured.path, true)
                 .await;
         }
     }

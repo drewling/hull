@@ -1,7 +1,6 @@
 use super::{
-    AggregateId, CommitReceipt, CreateWorkInput, DomainEvent, ProjectId, RunId, Store, StoreError,
-    append_event, project_lead, validate_run_owner, validate_scope_parents,
-    validate_seat_membership,
+    CommitReceipt, CreateWorkInput, DomainEvent, ProjectId, RunId, Store, StoreError, append_event,
+    project_lead, validate_run_owner, validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{ArtifactRef, SeatId, WakeId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -219,9 +218,6 @@ fn append_lead_work_events(
     append_event(
         transaction,
         &work.scope,
-        AggregateId::Task(work.task),
-        1,
-        work.command_id,
         actor,
         DomainEvent::TaskCreated {
             task: work.task,
@@ -231,9 +227,6 @@ fn append_lead_work_events(
     append_event(
         transaction,
         &work.scope,
-        AggregateId::QueueItem(work.first_obligation),
-        1,
-        work.command_id,
         actor,
         DomainEvent::QueueItemCreated {
             task: work.task,
@@ -244,9 +237,6 @@ fn append_lead_work_events(
     append_event(
         transaction,
         &work.scope,
-        AggregateId::Task(work.task),
-        2,
-        work.command_id,
         actor,
         DomainEvent::WorkIntentRecorded {
             task: work.task,
@@ -258,9 +248,6 @@ fn append_lead_work_events(
     let input_cursor = append_event(
         transaction,
         &work.scope,
-        AggregateId::Task(work.task),
-        3,
-        work.command_id,
         actor,
         DomainEvent::WorkExecutionInputPinned {
             task: work.task,
@@ -386,7 +373,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The regression verifies delegation and project-lead binding within one Store transaction journey."
+    )]
     fn host_delegation_is_bound_to_one_pending_turn_and_current_project_lead() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("host-lead-work.sqlite3")).unwrap();
@@ -485,7 +475,13 @@ mod tests {
         let work_events: Vec<_> = events
             .events
             .iter()
-            .filter(|event| event.correlation == command_id)
+            .filter(|event| {
+                matches!(&event.event,
+                DomainEvent::TaskCreated { task: id, .. }
+                | DomainEvent::QueueItemCreated { task: id, .. }
+                | DomainEvent::WorkIntentRecorded { task: id, .. }
+                | DomainEvent::WorkExecutionInputPinned { task: id, .. } if *id == task)
+            })
             .collect();
         assert_eq!(work_events.len(), 4);
         assert!(

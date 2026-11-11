@@ -145,28 +145,26 @@ async fn completion_fixture(
         test_runtime_with_tools(root.path(), provider, tools)
     };
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Completion tool".into(),
-            root: root.path().to_path_buf(),
-        })
+            "Completion tool".into(),
+            root.path().to_path_buf(),
+        )
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: hull_store::CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Explicit task completion".into(),
-                outcome: "An attributed recorded result".into(),
-                done_condition: "Declare the result".into(),
-                first_obligation: QueueItemId::new(),
-                owner: seat,
-                source_revision: None,
-            },
+        .create_work(hull_store::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Explicit task completion".into(),
+            outcome: "An attributed recorded result".into(),
+            done_condition: "Declare the result".into(),
+            first_obligation: QueueItemId::new(),
+            owner: seat,
+            source_revision: None,
         })
         .await
         .unwrap();
@@ -202,45 +200,43 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
         vec![ToolRegistration::project_cancel_work(project)],
     );
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Cancellation tool".into(),
-            root: root.path().to_path_buf(),
-        })
+            "Cancellation tool".into(),
+            root.path().to_path_buf(),
+        )
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: hull_store::CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Canceled task".into(),
-                outcome: "A durable cancellation reason".into(),
-                done_condition: "Declare the cancellation".into(),
-                first_obligation: QueueItemId::new(),
-                owner: seat,
-                source_revision: None,
-            },
+        .create_work(hull_store::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Canceled task".into(),
+            outcome: "A durable cancellation reason".into(),
+            done_condition: "Declare the cancellation".into(),
+            first_obligation: QueueItemId::new(),
+            owner: seat,
+            source_revision: None,
         })
         .await
         .unwrap();
 
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "Cancel this work",
-            Some(64),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "Cancel this work",
+        Some(64),
+    )
+    .await
+    .unwrap();
 
     let snapshot = runtime.work_snapshot(project, task, 16).await.unwrap();
     let cancellation = snapshot.cancellation.clone().unwrap();
@@ -289,18 +285,18 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         command_id: generation_command_id,
         message_id: user_message_id,
     } = completion_fixture(false, false, false).await;
-    let generation_result = runtime
-        .submit(generate_command(
-            generation_command_id,
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            user_message_id,
-            "Complete the work explicitly",
-            Some(64),
-        ))
-        .await;
+    let generation_result = generate_command(
+        &runtime,
+        generation_command_id,
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        user_message_id,
+        "Complete the work explicitly",
+        Some(64),
+    )
+    .await;
     if let Err(error) = generation_result {
         let run_record = runtime.run_record(Some(project), run).await;
         let work = runtime.work_snapshot(project, task, 16).await;
@@ -325,19 +321,18 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
 #[tokio::test]
 async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
     let fixture = completion_fixture(true, false, false).await;
-    let result = fixture
-        .runtime
-        .submit(generate_command(
-            fixture.command_id,
-            fixture.run,
-            fixture.task,
-            Scope::new(fixture.project, None, None).unwrap(),
-            fixture.seat,
-            fixture.message_id,
-            "Complete the work explicitly",
-            Some(64),
-        ))
-        .await;
+    let result = generate_command(
+        &fixture.runtime,
+        fixture.command_id,
+        fixture.run,
+        fixture.task,
+        Scope::new(fixture.project, None, None).unwrap(),
+        fixture.seat,
+        fixture.message_id,
+        "Complete the work explicitly",
+        Some(64),
+    )
+    .await;
     assert!(matches!(result, Err(RuntimeError::TextOnlyToolCall)));
 
     let snapshot = fixture
@@ -374,20 +369,19 @@ async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
 #[tokio::test]
 async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
     let fixture = completion_fixture(false, true, true).await;
-    fixture
-        .runtime
-        .submit(generate_command(
-            fixture.command_id,
-            fixture.run,
-            fixture.task,
-            Scope::new(fixture.project, None, None).unwrap(),
-            fixture.seat,
-            fixture.message_id,
-            "Complete the work explicitly",
-            Some(64),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &fixture.runtime,
+        fixture.command_id,
+        fixture.run,
+        fixture.task,
+        Scope::new(fixture.project, None, None).unwrap(),
+        fixture.seat,
+        fixture.message_id,
+        "Complete the work explicitly",
+        Some(64),
+    )
+    .await
+    .unwrap();
 
     let snapshot = fixture
         .runtime

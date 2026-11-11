@@ -4,15 +4,7 @@ use gpui::{Context, Entity, EntityId, Render, TestAppContext, VisualTestContext,
 
 fn explicit_target() -> SeatModelTarget {
     SeatModelTarget::Explicit(
-        hull_core::SeatModelRoute::new(
-            "anthropic:haiku",
-            hull_core::SourceRevision::new(
-                hull_core::ProjectRelativePath::new("routes/providers.json")
-                    .expect("valid route path"),
-                hull_core::ContentHash::sha256(b"route config"),
-            ),
-        )
-        .expect("valid route target"),
+        hull_core::SeatModelRoute::new("anthropic:haiku").expect("valid route target"),
     )
 }
 
@@ -176,7 +168,7 @@ fn model_chip_loading_and_unavailable_states_preserve_sign_in_accessibility(
     window.simulate_click(unavailable_chip.center(), gpui::Modifiers::default());
     window.run_until_parked();
     window.update(|_, cx| assert!(!view.read(cx).props.model_menu_open));
-    let _ = window
+    let _test_result = window
         .debug_bounds("model-sign-in-button")
         .expect("explicit unavailable route keeps its sign-in recovery action");
     window.update(|window, cx| {

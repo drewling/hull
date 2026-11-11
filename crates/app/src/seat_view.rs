@@ -130,7 +130,8 @@ impl SeatView {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = data.cancel_run(CommandId::new(), run).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.target != target || this.stop_requested_for != Some((target, run)) {
                     return;
                 }
@@ -144,7 +145,8 @@ impl SeatView {
                     ));
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -168,7 +170,11 @@ impl SeatView {
         )
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Keeps view setup in one path and permits isolated preference-path tests.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "Keeps view setup in one path and permits isolated preference-path tests."
+    )]
     fn new_with_draft_preferences_path(
         data: RuntimeProjectData,
         refresh_project_home: Option<Listener>,
@@ -184,13 +190,7 @@ impl SeatView {
         let transcript_seat = seat.clone();
         let overflow_focus = cx.focus_handle().tab_stop(true);
         let transcript = cx.new(|cx| {
-            crate::transcript::TranscriptView::new(
-                transcript_data,
-                target,
-                &transcript_seat,
-                window,
-                cx,
-            )
+            crate::transcript::TranscriptView::new(transcript_data, target, transcript_seat, cx)
         });
         let todo_view = cx.new(|cx| {
             crate::seat_todo_view::SeatTodoView::new(data.clone(), target, seat.attention, cx)
@@ -310,7 +310,7 @@ impl SeatView {
         let transcript_data = data.clone();
         let transcript_seat = seat.clone();
         self.transcript.update(cx, |transcript, cx| {
-            transcript.set_target(transcript_data, target, &transcript_seat, window, cx);
+            transcript.set_target(transcript_data, target, &transcript_seat, cx);
         });
         self.todo_view.update(cx, |todo_view, cx| {
             todo_view.set_target(data.clone(), target, seat.attention, cx);
@@ -533,9 +533,12 @@ impl SeatView {
                 true
             });
             if restore_focus && updated.unwrap_or(false) {
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    editor.read(cx).focus_handle(cx).focus(window, cx);
-                });
+                // The view or window may already be closed.
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        editor.read(cx).focus_handle(cx).focus(window, cx);
+                    })
+                    .ok();
             }
         }));
         cx.notify();

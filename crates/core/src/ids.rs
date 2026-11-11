@@ -9,8 +9,7 @@ macro_rules! opaque_id {
         pub struct $name(Uuid);
 
         impl $name {
-            // Defaulting an identity to a generated value hides allocation at call sites.
-            #[allow(clippy::new_without_default)]
+            #[expect(clippy::new_without_default, reason = "Defaulting an identity hides allocation at call sites.")]
             #[must_use]
             pub fn new() -> Self {
                 Self(Uuid::now_v7())
@@ -251,10 +250,18 @@ impl<'de> Deserialize<'de> for Timestamp {
 }
 
 impl Timestamp {
-    /// Wall-clock time, clamped to year zero if the system clock precedes the supported range.
+    /// Wall-clock time, clamped to the supported range.
     #[must_use]
     pub fn now() -> Self {
-        Self(jiff::Timestamp::now().max(EARLIEST_TIMESTAMP))
+        let now = std::time::SystemTime::now();
+        let timestamp = jiff::Timestamp::try_from(now).unwrap_or_else(|_| {
+            if now < std::time::UNIX_EPOCH {
+                EARLIEST_TIMESTAMP
+            } else {
+                jiff::Timestamp::MAX
+            }
+        });
+        Self(timestamp.max(EARLIEST_TIMESTAMP))
     }
 
     /// Creation time embedded in a UUIDv7, or `None` for other versions.

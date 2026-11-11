@@ -353,7 +353,10 @@ fn result_row(
         .gap(px(spacing::XS))
         .text_size(px(BODY_SIZE))
         .on_mouse_move(move |_, window, cx| {
-            let _ = hover_palette.update(cx, |palette, cx| palette.hover(path, window, cx));
+            // The view or window may already be closed.
+            hover_palette
+                .update(cx, |palette, cx| palette.hover(path, window, cx))
+                .ok();
         });
     if result.id == PaletteResultId::Command(PaletteCommandId::OpenProject) {
         row = row.child(
@@ -389,7 +392,10 @@ fn result_row(
                 .small()
                 .outline()
                 .on_click(move |_, window, cx| {
-                    let _ = retry_palette.update(cx, |palette, cx| palette.retry(window, cx));
+                    // The view or window may already be closed.
+                    retry_palette
+                        .update(cx, |palette, cx| palette.retry(window, cx))
+                        .ok();
                 }),
         )
     } else if let Availability::Unavailable(reason) = &result.availability
@@ -482,9 +488,7 @@ pub(super) fn footer(
         h_flex()
             .items_center()
             .gap(px(spacing::XS))
-            .child(Kbd::new(
-                Keystroke::parse("enter").expect("valid enter key"),
-            ))
+            .children(Keystroke::parse("enter").ok().map(Kbd::new))
             .child(status)
     });
     let count_label = if result_count == 1 {
@@ -508,11 +512,11 @@ pub(super) fn footer(
             h_flex()
                 .items_center()
                 .gap(px(12.0))
-                .child(Kbd::new(Keystroke::parse("up").expect("valid up key")))
-                .child(Kbd::new(Keystroke::parse("down").expect("valid down key")))
+                .children(Keystroke::parse("up").ok().map(Kbd::new))
+                .children(Keystroke::parse("down").ok().map(Kbd::new))
                 .child("Navigate")
                 .children(enter_action)
-                .child(Kbd::new(Keystroke::parse("esc").expect("valid escape key")))
+                .children(Keystroke::parse("esc").ok().map(Kbd::new))
                 .child("Close"),
         )
         .child(count_label)

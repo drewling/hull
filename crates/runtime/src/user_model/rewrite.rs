@@ -5,8 +5,8 @@ use crate::{
 use hull_core::{
     Actor, AttemptId, BeliefUncertainty, CommandId, ConditionalBelief, ConditionalBeliefInput,
     ContentBlock, EvidenceCursor, EvidenceEpisodeId, ModelDimension, ModelRevision, ModelScope,
-    ModelSource, ModelSourceId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
-    UserModelId, UserModelRevision, UserModelRevisionId, UserModelRevisionInput,
+    ModelSource, ModelSourceId, Role, RunId, Scope, SeatId, TaskId, Timestamp, UserModelId,
+    UserModelRevision, UserModelRevisionId, UserModelRevisionInput,
 };
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{ReplaceUserModelInput, UserModelSnapshot as PersistedUserModelSnapshot};
@@ -40,7 +40,6 @@ pub struct RewriteUserModelInput {
     pub run: RunId,
     pub owner: SeatId,
     pub route: RouteId,
-    pub route_source: SourceRevision,
 }
 
 /// The committed revision from a successful model replacement.
@@ -106,7 +105,10 @@ impl Runtime {
     /// Returns an error when controls or sources do not authorize the request, state changes,
     /// selected evidence exceeds the declared bounds, generation fails, or the returned model is
     /// malformed or unsupported.
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The public rewrite flow keeps scope resolution, source acquisition, generation, and result handling ordered."
+    )]
     pub async fn rewrite_user_model(
         &self,
         input: RewriteUserModelInput,
@@ -180,17 +182,15 @@ impl Runtime {
 
         let project_scope =
             Scope::new(project, None, None).map_err(|_| RuntimeError::InvalidUserModelInput)?;
-        self.generate(
+        self.generate_operation(
             input.command_id,
             input.run,
             Some((project_scope, input.task)),
             input.owner,
             input.route.clone(),
-            input.route_source.clone(),
             messages,
             Some(MAX_REWRITE_OUTPUT_TOKENS),
             Some(ProviderEffort::Low),
-            None,
             None,
             crate::ToolDispatchMode::Disabled,
             Some(pin),

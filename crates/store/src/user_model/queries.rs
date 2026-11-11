@@ -39,7 +39,10 @@ impl super::super::Store {
         clippy::needless_pass_by_value,
         reason = "The Store query accepts an owned scope and one-shot pagination token."
     )]
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The bounded evidence page validates its cursor and byte limits together."
+    )]
     pub fn evidence_page(
         &self,
         model: UserModelId,

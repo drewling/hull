@@ -123,7 +123,6 @@ struct ManagerInner {
     host_id_lock: AsyncMutex<()>,
     lock_root: PathBuf,
     #[cfg(test)]
-    #[allow(dead_code)] // Retains the test TempDir for the manager's lifetime.
     test_lock_root: Option<Arc<tempfile::TempDir>>,
 }
 
@@ -140,14 +139,13 @@ struct Endpoints {
 }
 
 impl Endpoints {
-    fn production() -> Self {
-        // Fixed, checked-in endpoints, not user configuration. Invalid URLs are programmer errors.
-        Self {
-            authorization: Url::parse(AUTHORIZATION_ENDPOINT).expect("valid static URL"),
-            token: Url::parse(TOKEN_ENDPOINT).expect("valid static URL"),
-            jwks: Url::parse(JWKS_ENDPOINT).expect("valid static URL"),
-            discovery: Url::parse(DISCOVERY_ENDPOINT).expect("valid static URL"),
-        }
+    fn production() -> Result<Self, OAuthError> {
+        Ok(Self {
+            authorization: Url::parse(AUTHORIZATION_ENDPOINT).map_err(OAuthError::with_source)?,
+            token: Url::parse(TOKEN_ENDPOINT).map_err(OAuthError::with_source)?,
+            jwks: Url::parse(JWKS_ENDPOINT).map_err(OAuthError::with_source)?,
+            discovery: Url::parse(DISCOVERY_ENDPOINT).map_err(OAuthError::with_source)?,
+        })
     }
 }
 
@@ -180,7 +178,7 @@ impl OpenAiSiwcSessionManager {
             inner: Arc::new(ManagerInner {
                 client,
                 store,
-                endpoints: Endpoints::production(),
+                endpoints: Endpoints::production()?,
                 host_id_lock: AsyncMutex::new(()),
                 lock_root: lock_root.into(),
                 #[cfg(test)]

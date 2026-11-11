@@ -123,11 +123,6 @@ fn window(
     }
 }
 
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    reason = "The public snapshot contract is f32, so a validated normalized fraction is intentionally converted to its display precision."
-)]
 fn normalized_used_fraction(limit: u64, remaining: u64) -> Option<f32> {
     if limit == 0 || remaining > limit {
         return None;

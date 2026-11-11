@@ -135,7 +135,7 @@ fn lead_mission_creation_persists_after_store_reopen() {
         .unwrap()
         .events
         .into_iter()
-        .find(|event| event.aggregate == AggregateId::Mission(mission_input.mission))
+        .find(|event| matches!(event.event, DomainEvent::MissionCreated { mission, .. } if mission == mission_input.mission))
         .expect("lead mission creation must be recorded");
     assert_eq!(event.actor, Actor::Seat(lead));
 
@@ -198,7 +198,7 @@ fn lead_slice_creation_checks_run_owner_and_seat_attribution() {
         .unwrap()
         .events
         .into_iter()
-        .find(|event| event.aggregate == AggregateId::Slice(input.slice))
+        .find(|event| matches!(event.event, DomainEvent::SliceCreated { slice, .. } if slice == input.slice))
         .expect("lead slice creation must be recorded");
     assert_eq!(event.actor, Actor::Seat(lead));
 

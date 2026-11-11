@@ -2,8 +2,7 @@ use super::*;
 use hull_core::{
     ArtifactRef, CommandId, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
     Occurrence, OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath,
-    QueueItemId, Recurrence, RoutineDefinition, RoutineRevision, Scope, SeatId, SourceRevision,
-    TaskId, WakeId,
+    QueueItemId, Recurrence, RoutineDefinition, RoutineRevision, Scope, SeatId, TaskId, WakeId,
 };
 use std::path::PathBuf;
 
@@ -51,10 +50,6 @@ fn fixture() -> Fixture {
             outcome: "routine work completed".to_owned(),
             done_condition: "completion is recorded".to_owned(),
             payload: payload.clone(),
-            source_revision: SourceRevision::new(
-                ProjectRelativePath::new("plans/source.md").unwrap(),
-                ContentHash::sha256(b"source revision"),
-            ),
         },
         recurrence: Recurrence::OneOff { at },
         enabled: true,
@@ -493,7 +488,6 @@ fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
         .collect::<Vec<_>>();
     assert_eq!(deletion_events.len(), 1);
     assert_eq!(deletion_events[0].actor, hull_core::Actor::Seat(seat));
-    assert_eq!(deletion_events[0].correlation, command_id);
 }
 
 #[test]
@@ -529,7 +523,10 @@ fn own_routine_deletion_uses_run_owner_identity() {
 mod scheduled;
 
 #[test]
-#[allow(clippy::too_many_lines)] // One integration test deliberately verifies the complete persisted graph.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The test verifies caller identities and every persisted record for one complete occurrence."
+)]
 fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
     let fixture = fixture();
     let original = fixture.run_now(fixture.input.clone()).unwrap();
@@ -583,8 +580,7 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
             connection
                 .query_row(
                     "SELECT COUNT(*) FROM events
-                     WHERE json_extract(payload,'$.aggregate.kind')='task'
-                       AND json_extract(payload,'$.aggregate.id')=?1
+                     WHERE json_extract(payload,'$.event.data.task')=?1
                        AND json_extract(payload,'$.event.kind')='work_execution_input_pinned'",
                     [fixture.input.occurrence.task.unwrap().to_string()],
                     |row| row.get(0),
@@ -796,10 +792,8 @@ fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
             connection
                 .query_row(
                     "SELECT COUNT(*) FROM events
-                     WHERE (json_extract(payload,'$.aggregate.kind')='task'
-                            AND json_extract(payload,'$.aggregate.id')=?1)
-                        OR (json_extract(payload,'$.aggregate.kind')='queue_item'
-                            AND json_extract(payload,'$.aggregate.id')=?2)",
+                     WHERE json_extract(payload,'$.event.data.task')=?1
+                        OR json_extract(payload,'$.event.data.item')=?2",
                     rusqlite::params![
                         fixture.input.occurrence.task.unwrap().to_string(),
                         fixture.input.occurrence.obligation.unwrap().to_string(),

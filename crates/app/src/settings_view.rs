@@ -469,7 +469,8 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
                         .checked(enabled)
                         .tab_stop(true)
                         .on_change(move |checked, _, cx| {
-                            let _ = weak.update(cx, |view, cx| {
+                            // The view or window may already be closed.
+                            weak.update(cx, |view, cx| {
                                 let result = cx
                                     .global_mut::<crate::voice_preferences::VoicePreferences>()
                                     .set_hold_to_talk(*checked);
@@ -477,7 +478,7 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
                                     (ActionId::Dictate, format!("Could not save Hold to talk: {error}"))
                                 });
                                 cx.notify();
-                            });
+                            }).ok();
                         }),
                 ),
             false,
@@ -727,7 +728,9 @@ fn render_row(
             .on_click({
                 let weak = (*weak).clone();
                 move |_, window, cx| {
-                    let _ = weak.update(cx, |this, cx| this.start_recording(id, window, cx));
+                    // The view or window may already be closed.
+                    weak.update(cx, |this, cx| this.start_recording(id, window, cx))
+                        .ok();
                 }
             }),
         selected,
@@ -755,7 +758,8 @@ fn render_row(
                         .outline()
                         .small()
                         .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |this, cx| this.reset(id, cx));
+                            // The view or window may already be closed.
+                            weak.update(cx, |this, cx| this.reset(id, cx)).ok();
                             cx.stop_propagation();
                         }),
                 ),
@@ -847,7 +851,9 @@ fn render_shortcut_chip(
     let click = {
         let weak = (*weak).clone();
         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| {
-            let _ = weak.update(cx, |this, cx| this.start_recording(id, window, cx));
+            // The view or window may already be closed.
+            weak.update(cx, |this, cx| this.start_recording(id, window, cx))
+                .ok();
         }
     };
     let button = Button::new(format!("shortcut-chip-{}", binding.id.key()))

@@ -1,8 +1,8 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, EventCursor, MissionId,
-    ProjectId, QueueItemId, Scope, SeatId, SliceId, SourceRevision, Store, StoreError, TaskId,
-    Timestamp, append_event, next_aggregate_version, parse_id, parse_timestamp, project_receipt,
-    timestamp_text, validate_project_exists,
+    Actor, ArtifactRef, CommandId, CommitReceipt, DomainEvent, EventCursor, MissionId, ProjectId,
+    QueueItemId, Scope, SeatId, SliceId, SourceRevision, Store, StoreError, TaskId, Timestamp,
+    append_event, parse_id, parse_timestamp, project_receipt, timestamp_text,
+    validate_project_exists,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -210,7 +210,7 @@ impl Store {
     /// earlier receipt, or any database or serialization operation fails.
     pub fn create_project(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         name: &str,
         root: &Path,
@@ -243,9 +243,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Project(project),
-                next_aggregate_version(&transaction, "project", &project.to_string())?,
-                command_id,
                 Actor::User,
                 DomainEvent::ProjectCreated {
                     name: name.clone(),
@@ -381,7 +378,7 @@ impl Store {
     /// Returns an error if the project does not exist, the name is invalid, or persistence fails.
     pub fn rename_project(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         name: &str,
     ) -> Result<CommitReceipt, StoreError> {
@@ -399,9 +396,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Project(project),
-                next_aggregate_version(&transaction, "project", &project.to_string())?,
-                command_id,
                 Actor::User,
                 DomainEvent::ProjectRenamed { name },
             )?;
@@ -418,7 +412,7 @@ impl Store {
     /// Returns an error if the project does not exist or persistence fails.
     pub fn set_project_archived(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         archived: bool,
     ) -> Result<CommitReceipt, StoreError> {
@@ -458,9 +452,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Project(project),
-                next_aggregate_version(&transaction, "project", &project.to_string())?,
-                command_id,
                 Actor::User,
                 DomainEvent::ProjectArchived { archived_at },
             )?;
@@ -477,7 +468,7 @@ impl Store {
     /// Returns an error if either project is missing or archived, or if persistence fails.
     pub fn reorder_project(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         before: Option<ProjectId>,
     ) -> Result<CommitReceipt, StoreError> {
@@ -551,9 +542,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Project(project),
-                next_aggregate_version(&transaction, "project", &project.to_string())?,
-                command_id,
                 Actor::User,
                 DomainEvent::ProjectReordered { before },
             )?;

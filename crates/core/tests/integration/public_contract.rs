@@ -152,6 +152,7 @@ fn timestamp_storage_order_matches_time_and_rejects_negative_years() {
         "1969-12-31T23:59:59.5Z",
         "1970-01-01T00:00:00Z",
         "1970-01-01T00:00:00.1Z",
+        "9999-12-31T23:59:59.999999999Z",
     ];
     let timestamps: Vec<hull_core::Timestamp> = times
         .iter()
@@ -167,4 +168,5 @@ fn timestamp_storage_order_matches_time_and_rejects_negative_years() {
     let negative = "-000001-01-01T00:00:00Z";
     assert!(hull_core::Timestamp::from_utc(negative.parse().unwrap()).is_none());
     assert!(serde_json::from_value::<hull_core::Timestamp>(json!(negative)).is_err());
+    assert!(hull_core::Timestamp::from_utc(jiff::Timestamp::MAX).is_some());
 }
