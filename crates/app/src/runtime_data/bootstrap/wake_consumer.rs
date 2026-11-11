@@ -56,7 +56,6 @@ pub(super) async fn run(
             // host route snapshot is only a compatibility fallback, not a prerequisite or a
             // source of request limits for scheduled work.
             let route = routes.default_route;
-            let route_source = routes.route_source;
             let scan_now = match context.runtime.scheduler_now() {
                 Ok(now) => now,
                 Err(error) => {
@@ -73,7 +72,6 @@ pub(super) async fn run(
                 &context.runtime,
                 project,
                 route,
-                route_source,
                 scan_now,
                 MAX_DUE_WAKE_PAGE_SIZE,
                 &mut stop,
@@ -106,7 +104,6 @@ async fn scan_due_wakes(
     runtime: &Runtime,
     project: ProjectId,
     route: Option<hull_runtime::RouteId>,
-    route_source: Option<hull_core::SourceRevision>,
     scan_now: Timestamp,
     limit: usize,
     stop: &mut oneshot::Receiver<()>,
@@ -130,7 +127,6 @@ async fn scan_due_wakes(
                     wake: wake.clone(),
                     generate_command_id: CommandId::new(),
                     route: route.clone(),
-                    route_source: route_source.clone(),
                     effort: None,
                     max_output_tokens: None,
                 })

@@ -2,8 +2,8 @@ mod diagnostics;
 mod interrupted;
 
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
-    QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, ToolOutcome,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
+    Scope, SeatId, TaskId, ToolOutcome,
 };
 use hull_mcp::StdioServer;
 use hull_providers::{ProviderError, ProviderId, Route, RouteId};
@@ -221,10 +221,6 @@ fn generate_command(project: ProjectId, task: TaskId, owner: SeatId) -> RuntimeC
         scope: Scope::new(project, None, None).unwrap(),
         owner,
         route: RouteId::from(ROUTE),
-        route_source: SourceRevision::new(
-            ProjectRelativePath::new("routes/qa.toml").unwrap(),
-            ContentHash::sha256(b"f5a3 route revision"),
-        ),
         messages: vec![Message::new(
             MessageId::new(),
             Role::User,

@@ -120,19 +120,12 @@ fn authored_instruction_is_readable_from_its_project_scoped_hash_pin() {
 
     assert!(
         authored
-            .payload
             .path
             .as_str()
             .starts_with(&format!("{project}/routines/"))
     );
-    assert_eq!(
-        authored.payload.content_hash,
-        authored.source_revision.content_hash
-    );
-    assert_eq!(authored.payload.path, authored.source_revision.path);
     let loaded =
-        crate::workflows::read_work_execution_input(root.path(), project, &authored.payload)
-            .unwrap();
+        crate::workflows::read_work_execution_input(root.path(), project, &authored).unwrap();
     assert_eq!(loaded.version, 1);
     assert_eq!(
         loaded.messages[0].content(),

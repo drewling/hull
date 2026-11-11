@@ -4,9 +4,8 @@ mod timeouts;
 
 use futures_util::{StreamExt, stream};
 use hull_core::{
-    AttemptId, CommandId, ContentHash, EventCursor, Message, MessageId, ProjectId,
-    ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
-    TaskId, TokenUsage, ToolOutcome,
+    AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, ProviderCallId, QueueItemId,
+    Role, RunId, Scope, SeatId, TaskId, TokenUsage, ToolOutcome,
 };
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
@@ -267,10 +266,6 @@ fn generate_command(h: &Harness, run: RunId) -> RuntimeCommand {
         scope: Scope::new(h.project, None, None).unwrap(),
         owner: h.owner,
         route: h.route.clone(),
-        route_source: SourceRevision::new(
-            ProjectRelativePath::new("routes/process.toml").unwrap(),
-            ContentHash::sha256(b"process route revision"),
-        ),
         messages: vec![Message::new(
             MessageId::new(),
             Role::User,

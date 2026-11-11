@@ -215,8 +215,7 @@ impl RoutinesView {
                     work: PinnedRoutineWork {
                         outcome: author.title,
                         done_condition: "The requested work is complete.".to_owned(),
-                        payload: pins.payload,
-                        source_revision: pins.source_revision,
+                        payload: pins,
                     },
                     recurrence,
                     enabled: true,
