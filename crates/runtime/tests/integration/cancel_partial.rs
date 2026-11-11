@@ -1,0 +1,129 @@
+use hull_core::{CommandId, ContentBlock, Message, MessageId, Role, RunId, RunState, SeatId};
+use hull_providers::{ProviderId, Route, RouteId};
+use hull_runtime::{
+    DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
+    testing::{ScriptedProvider, text_turn},
+};
+use hull_store::Store;
+use std::sync::Arc;
+use tokio::sync::Notify;
+
+fn runtime(root: &std::path::Path, started: Arc<Notify>) -> (Runtime, Arc<ScriptedProvider>) {
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("partial answer")])
+            .with_gate(started, Arc::new(Notify::new())),
+    );
+    let route = Route::new(
+        RouteId::from("primary"),
+        ProviderId::from("primary"),
+        "https://example.invalid",
+        "scripted",
+        None,
+    );
+    let runtime = Runtime::new(
+        Store::open(root.join("store.sqlite")).unwrap(),
+        root.join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: ProviderId::from("primary"),
+            name: "primary".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    (runtime, provider)
+}
+
+fn message(run: RunId) -> DeliverSeatMessageInput {
+    DeliverSeatMessageInput {
+        command_id: CommandId::new(),
+        seat: SeatId::HULL_LEAD,
+        message: Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Hello".into(),
+            }],
+        ),
+        execution: SeatMessageExecution {
+            run,
+            work: None,
+            route: RouteId::from("primary"),
+            max_output_tokens: None,
+        },
+    }
+}
+
+#[tokio::test]
+async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let (runtime, provider) = runtime(root.path(), started.clone());
+    let first = RunId::new();
+    let running = runtime.clone();
+    let generation =
+        tokio::spawn(async move { running.deliver_seat_message(message(first)).await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        runtime.cancel(CommandId::new(), first),
+    )
+    .await
+    .expect("cancellation must finish after finalization")
+    .unwrap();
+    let transcript = runtime
+        .transcript_content_page(None, first, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().any(|block| block.message.role() == Role::Assistant && block.message.content().iter().any(|content| matches!(content, ContentBlock::Text { text } if text == "partial answer"))));
+    assert_eq!(
+        runtime
+            .run_record(None, first)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        RunState::Cancelled
+    );
+    assert!(generation.await.unwrap().is_err());
+    assert_eq!(provider.request_count(), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelled_partial_write_failure_reaches_generation_caller() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let (runtime, _) = runtime(root.path(), started.clone());
+    let run = RunId::new();
+    let running = runtime.clone();
+    let generation = tokio::spawn(async move { running.deliver_seat_message(message(run)).await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    connection.execute_batch("CREATE TRIGGER reject_partial BEFORE INSERT ON transcripts BEGIN SELECT RAISE(ABORT, 'injected transcript failure'); END;").unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        runtime.cancel(CommandId::new(), run),
+    )
+    .await
+    .expect("cancellation must not hang when transcript storage fails")
+    .unwrap();
+    let error = generation
+        .await
+        .unwrap()
+        .err()
+        .expect("the failed transcript must be reported");
+    assert!(!matches!(
+        error,
+        hull_runtime::RuntimeError::Provider(hull_providers::ProviderError::Cancelled)
+    ));
+    assert_eq!(
+        runtime.run_record(None, run).await.unwrap().unwrap().state,
+        RunState::Cancelled
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
