@@ -445,7 +445,6 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
     assert!(!runtime.cancel_seat_message(second).await.unwrap());
     // Admission is published only after active registration, so cancellation can act immediately.
     assert!(runtime.cancel_seat_message(first).await.unwrap());
-    assert!(generation.await.unwrap().is_err());
     let history = runtime
         .transcript_content_page(None, first, None, 100, 65536)
         .await
@@ -466,6 +465,7 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
             .state,
         hull_core::RunState::Cancelled
     );
+    assert!(generation.await.unwrap().is_err());
     assert!(runtime.run_record(None, second).await.unwrap().is_none());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_eq!(provider.request_count(), 1);

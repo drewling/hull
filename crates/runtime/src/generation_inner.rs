@@ -531,10 +531,6 @@ impl Runtime {
                 provider_error.as_ref(),
                 Some(RuntimeError::Provider(ProviderError::Cancelled))
             );
-            if cancellation.is_cancelled() || provider_cancelled {
-                active_run.provider_stopped.store(true, Ordering::Release);
-                active_run.provider_stopped_notify.notify_waiters();
-            }
             let finalization_guard = finalization.lock().await;
 
             let cancelled = cancellation.is_cancelled();

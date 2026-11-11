@@ -19,12 +19,18 @@ pub(super) fn inbox_button(
     cx: &gpui::App,
 ) -> impl IntoElement {
     let theme = cx.hull_theme();
-    let count = match count {
-        super::InboxCountState::Ready(count) => count.to_string(),
-        super::InboxCountState::Loading => "…".to_owned(),
-        super::InboxCountState::Failed => "?".to_owned(),
+    let (count, label) = match count {
+        super::InboxCountState::Ready(count) => (
+            if count > 99 {
+                "99+".to_owned()
+            } else {
+                count.to_string()
+            },
+            format!("Inbox, {count} waiting"),
+        ),
+        super::InboxCountState::Loading => ("…".to_owned(), "Inbox, loading count".to_owned()),
+        super::InboxCountState::Failed => ("?".to_owned(), "Inbox, count unknown".to_owned()),
     };
-    let label = format!("Inbox, {count} waiting");
     div()
         .h(px(SEAT_ROW_HEIGHT))
         .w(px(SIDEBAR_RAIL_WIDTH))
@@ -42,7 +48,7 @@ pub(super) fn inbox_button(
                 .justify_center()
                 .accessibility_label(label.clone())
                 .tooltip(label)
-                .gap_1()
+                .flex_col()
                 .child(
                     Icon::new(IconName::Inbox)
                         .size(px(16.))
