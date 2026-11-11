@@ -72,8 +72,9 @@ fi
 # Run the app as a launchd job. Started from an agent's terminal tree it is sent SIGTERM at launch
 # (exit 143, empty app.log); a launchd job is outside that tree. Removing the job kills it.
 LABEL="hull.capture.$$"
-PLIST=$(mktemp "${TMPDIR:-/tmp}/hull-capture.XXXXXX")
-trap 'launchctl remove "$LABEL" 2>/dev/null || true; rm -f "$PLIST"' EXIT
+JOB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/hull-capture.XXXXXX")
+PLIST="$JOB_DIR/capture.plist"
+trap 'launchctl remove "$LABEL" 2>/dev/null || true; rm -f "$PLIST"; rmdir "$JOB_DIR"' EXIT
 # submit creates a KeepAlive job and can rerun a completed scenario before the poll sees it exit.
 python3 - "$PLIST" "$LABEL" "$OUT" "${APP_ENV_ARGS[@]}" <<'PYTHON'
 import plistlib, sys
