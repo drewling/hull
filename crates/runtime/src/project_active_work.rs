@@ -20,7 +20,7 @@ pub struct ActiveWorkSeatFreshness {
 pub struct ProjectActiveWorkItem {
     pub task: TaskId,
     pub title: String,
-    pub scope: ViewAvailability<hull_core::Scope>,
+    pub scope: Option<hull_core::Scope>,
     /// Persisted cancellation declaration, separate from execution and pending-obligation facts.
     pub cancellation: Option<WorkCancellationRecord>,
     /// Seats whose active execution is observed in this Runtime process.
@@ -292,7 +292,7 @@ mod tests {
                 items: vec![ProjectActiveWorkCandidate {
                     task,
                     title: "Ship feature".to_owned(),
-                    scope: ViewAvailability::Unavailable,
+                    scope: None,
                     cancellation: None,
                     pending_obligations: ViewAvailability::Available(PendingWorkObligations {
                         count: 1,
@@ -381,7 +381,7 @@ mod tests {
         assert_eq!(snapshot.project, project);
         assert_eq!(snapshot.items.len(), 1);
         assert!(!snapshot.has_more);
-        assert_eq!(snapshot.items[0].scope, ViewAvailability::Unavailable);
+        assert_eq!(snapshot.items[0].scope, None);
         assert_eq!(
             snapshot.items[0].pending_obligations,
             ViewAvailability::Available(PendingWorkObligations {

@@ -21,7 +21,7 @@ pub struct ProjectActiveWorkCandidate {
     pub task: TaskId,
     pub title: String,
     /// Absent when the task has no persisted `WorkSnapshot` intent. Do not infer project-only scope.
-    pub scope: ViewAvailability<Scope>,
+    pub scope: Option<Scope>,
     /// Persisted cancellation declaration read with the rest of this page.
     pub cancellation: Option<WorkCancellationRecord>,
     pub pending_obligations: ViewAvailability<PendingWorkObligations>,
@@ -103,7 +103,7 @@ fn load_scope(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
     task: TaskId,
-) -> Result<ViewAvailability<Scope>, StoreError> {
+) -> Result<Option<Scope>, StoreError> {
     let row: Option<(Option<String>, Option<String>)> = transaction
         .query_row(
             "SELECT mission_id,slice_id FROM work_intents WHERE project_id=?1 AND task_id=?2",
@@ -112,13 +112,13 @@ fn load_scope(
         )
         .optional()?;
     let Some((mission_text, slice_text)) = row else {
-        return Ok(ViewAvailability::Unavailable);
+        return Ok(None);
     };
     let mission = mission_text.map(|value| parse_id(&value)).transpose()?;
     let slice = slice_text.map(|value| parse_id(&value)).transpose()?;
     let scope = Scope::new(project, mission, slice)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    Ok(ViewAvailability::Available(scope))
+    Ok(Some(scope))
 }
 
 fn load_pending_obligations(
