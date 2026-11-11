@@ -20,15 +20,8 @@ const MANIFEST_PATH: &str = ".hull/project.json";
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ValidatedProjectDefinition {
     pub root: PathBuf,
-    pub source_hash: ContentHash,
     pub manifest: ProjectDefinitionManifest,
-    pub references: BTreeMap<ProjectRelativePath, HashedReference>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct HashedReference {
-    pub hash: ContentHash,
-    pub bytes: Vec<u8>,
+    pub references: BTreeMap<ProjectRelativePath, ContentHash>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
@@ -152,8 +145,6 @@ pub(crate) fn discover_project_definition(
         serde_json::from_slice(&manifest_bytes).map_err(|_| ProjectDefinitionError::Invalid)?;
     validate_manifest(&manifest)?;
 
-    let mut source_bytes = b"hull-project-definition-v1\0".to_vec();
-    append_sized(&mut source_bytes, MANIFEST_PATH.as_bytes(), &manifest_bytes);
     let mut references = BTreeMap::new();
     for relative in manifest_references(&manifest)? {
         if relative.as_str() == MANIFEST_PATH {
@@ -165,15 +156,11 @@ pub(crate) fn discover_project_definition(
         let bytes = safe_read_relative(&root_handle, &relative, crate::MAX_PROJECT_FILE_BYTES)?;
         std::str::from_utf8(&bytes).map_err(|_| ProjectDefinitionError::InvalidReference)?;
         let hash = ContentHash::sha256(&bytes);
-        references.insert(relative, HashedReference { hash, bytes });
-    }
-    for (path, file) in &references {
-        append_sized(&mut source_bytes, path.as_str().as_bytes(), &file.bytes);
+        references.insert(relative, hash);
     }
 
     Ok(ValidatedProjectDefinition {
         root,
-        source_hash: ContentHash::sha256(&source_bytes),
         manifest,
         references,
     })
@@ -274,7 +261,6 @@ fn store_import_input(
 ) -> Result<ImportProjectDefinition, ProjectDefinitionError> {
     let ValidatedProjectDefinition {
         root,
-        source_hash,
         manifest,
         references,
     } = validated;
@@ -335,7 +321,6 @@ fn store_import_input(
         project: manifest.project.id,
         name: manifest.project.name,
         root,
-        source_hash,
         project_lead_seat_id: manifest.project_lead_seat_id,
         seats,
         pods,
@@ -344,14 +329,14 @@ fn store_import_input(
 }
 
 fn source_revision(
-    references: &BTreeMap<ProjectRelativePath, HashedReference>,
+    references: &BTreeMap<ProjectRelativePath, ContentHash>,
     raw_path: &str,
 ) -> Result<SourceRevision, ProjectDefinitionError> {
     let path = checked_reference(raw_path)?;
     let source = references
         .get(&path)
         .ok_or(ProjectDefinitionError::InvalidReference)?;
-    Ok(SourceRevision::new(path, source.hash.clone()))
+    Ok(SourceRevision::new(path, source.clone()))
 }
 
 /// Reads one persisted source reference without following symlinks and verifies its pinned bytes.
@@ -442,13 +427,6 @@ fn valid_label(label: &str) -> bool {
 
 fn checked_reference(value: &str) -> Result<ProjectRelativePath, ProjectDefinitionError> {
     ProjectRelativePath::new(value.to_owned()).map_err(|_| ProjectDefinitionError::Invalid)
-}
-
-fn append_sized(destination: &mut Vec<u8>, path: &[u8], content: &[u8]) {
-    destination.extend_from_slice(&(path.len() as u64).to_be_bytes());
-    destination.extend_from_slice(path);
-    destination.extend_from_slice(&(content.len() as u64).to_be_bytes());
-    destination.extend_from_slice(content);
 }
 
 fn manifest_references(

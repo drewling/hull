@@ -16,7 +16,6 @@ pub struct ImportProjectDefinition {
     pub name: String,
     /// Canonical local root. This is local Store metadata, not part of the shared manifest.
     pub root: PathBuf,
-    pub source_hash: ContentHash,
     pub project_lead_seat_id: SeatId,
     pub seats: Vec<ImportProjectDefinitionSeat>,
     pub pods: Vec<ImportProjectDefinitionPod>,
@@ -689,22 +688,7 @@ fn designate_project_lead(
         DomainEvent::ProjectLeadDesignated {
             seat: input.project_lead_seat_id,
         },
-    )?;
-    let imported_version = project_version
-        .checked_add(1)
-        .ok_or(StoreError::MalformedRecord)?;
-    let last = append_event(
-        transaction,
-        scope,
-        AggregateId::Project(input.project),
-        imported_version,
-        input.command_id,
-        Actor::User,
-        DomainEvent::PortableProjectDefinitionImported {
-            source_hash: input.source_hash.clone(),
-        },
-    )?;
-    Ok(last)
+    )
 }
 
 fn insert_source(
