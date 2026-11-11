@@ -27,7 +27,7 @@ enum ProcessWait {
     TimedOut,
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Process creation, cancellation, timeouts, output capture, and descendant cleanup share one bounded safety path."
 )]

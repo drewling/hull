@@ -36,7 +36,6 @@ fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool
     })
 }
 
-#[allow(clippy::struct_excessive_bools)] // Menu visibility and deferred refresh are independent of I/O state.
 pub(crate) struct ModelPicker {
     data: RuntimeProjectData,
     seat: Option<SeatId>,

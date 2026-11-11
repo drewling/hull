@@ -227,10 +227,6 @@ pub struct OAuthRouteProfile {
 /// # Errors
 /// Returns an error for unreadable or invalid configuration. Error text intentionally omits
 /// values from the file.
-#[allow(
-    clippy::too_many_lines,
-    reason = "Route validation, provider auth-mode selection, and route/default registration are one atomic configuration load."
-)]
 pub fn load_host_provider_routes(
     data_dir: &Path,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
@@ -241,10 +237,6 @@ pub fn load_host_provider_routes(
     )
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "Route validation, credential-mode selection, and route registration form one configuration transaction."
-)]
 pub(super) fn load_host_provider_routes_with_siwc_policy(
     data_dir: &Path,
     allow_siwc_keychain: bool,
@@ -263,7 +255,7 @@ pub(super) fn load_host_provider_routes_with_siwc_policy(
     )
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Route validation, adapter selection, and route registration must remain one configuration transaction."
 )]

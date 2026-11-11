@@ -34,7 +34,7 @@ pub(super) enum ProviderResponseAction {
     Stop,
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Keep landing-response persistence and stop-hook ordering intact during this pure extraction."
 )]

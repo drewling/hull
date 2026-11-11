@@ -29,9 +29,9 @@ struct StartedToolCall {
 }
 
 impl Runtime {
-    #[allow(
-        clippy::too_many_arguments,
+    #[expect(
         clippy::too_many_lines,
+        clippy::too_many_arguments,
         reason = "Provider event ordering, correlation checks and partial-usage preservation are one stream protocol state machine."
     )]
     #[tracing::instrument(

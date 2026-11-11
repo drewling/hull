@@ -24,10 +24,6 @@ impl Store {
     ///
     /// Returns [`StoreError::WakeNotEligible`] for a missing/terminal wake,
     /// [`StoreError::RevisionConflict`] for a stale retry revision, or a database error.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Keep the wake retry inputs together with the direct seat identity."
-    )]
     pub fn defer_wake(
         &self,
         project: ProjectId,
@@ -98,10 +94,6 @@ impl Store {
     ///
     /// Returns [`StoreError::RevisionConflict`] for a stale wake revision,
     /// [`StoreError::WakeNotEligible`] for a missing or non-pending wake, or a database/record error.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Keep the wake stop inputs together with the direct seat identity."
-    )]
     pub fn stop_wake(
         &self,
         project: ProjectId,

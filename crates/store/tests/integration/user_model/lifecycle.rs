@@ -1,10 +1,6 @@
 use super::*;
 
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "One public workflow verifies bootstrap, durable records, deduplication, and reopen."
-)]
 fn public_store_bootstraps_records_and_deduplicates_across_reopen() {
     let mut fixture = fixture();
     let initial = fixture

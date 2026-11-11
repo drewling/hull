@@ -162,10 +162,6 @@ pub(super) fn configured_connect_timeout(
     Ok(timeout)
 }
 
-#[allow(
-    clippy::unnecessary_wraps,
-    reason = "Serde uses Option to preserve explicit null while this default covers only an omitted field."
-)]
 fn default_stream_idle_timeout_seconds() -> Option<u64> {
     Some(DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS)
 }

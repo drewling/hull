@@ -247,7 +247,7 @@ fn tool_events(
 }
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One acceptance scenario connects app dispatch, shared tool execution, transcript, and saved projection."
 )]

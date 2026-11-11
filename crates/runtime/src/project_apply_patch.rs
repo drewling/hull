@@ -142,7 +142,10 @@ pub(crate) async fn restore_project_mutation_snapshots(
 }
 
 impl Runtime {
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Patch validation and the ordered application of file mutations share one transaction."
+    )]
     pub(crate) async fn apply_project_patch(
         &self,
         project: ProjectId,

@@ -29,7 +29,10 @@ mod routine_cancellation;
 mod tool_effects;
 mod work_outcome;
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The regression covers a failed route change and the next generation together."
+)]
 #[tokio::test]
 async fn failed_pending_route_keeps_the_current_route_available_for_next_generation() {
     let root = tempfile::tempdir().unwrap();
@@ -503,7 +506,10 @@ async fn create_project_and_task(
         .unwrap();
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The test command needs the run, task, scope, owner, message, and route."
+)]
 fn generate_command(
     command_id: CommandId,
     run: RunId,

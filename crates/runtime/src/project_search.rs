@@ -121,9 +121,9 @@ pub(super) async fn glob(
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
+#[expect(
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     reason = "The walk, filtering, and bounded result rendering share one iterator state and error boundary."
 )]
 fn grep_sync(

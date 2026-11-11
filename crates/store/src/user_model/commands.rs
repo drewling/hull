@@ -45,7 +45,10 @@ impl super::super::Store {
         clippy::needless_pass_by_value,
         reason = "Evidence corrections are submitted as one owned Store command."
     )]
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Evidence correction and its events commit atomically."
+    )]
     pub fn correct_user_model_evidence(
         &self,
         input: CorrectUserModelEvidenceInput,
@@ -193,7 +196,10 @@ impl super::super::Store {
         clippy::needless_pass_by_value,
         reason = "Evidence recording is submitted as one owned Store command and committed atomically."
     )]
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Evidence recording and its events commit atomically."
+    )]
     pub fn record_evidence(
         &self,
         input: RecordEvidenceInput,
@@ -409,7 +415,6 @@ impl super::super::Store {
         clippy::needless_pass_by_value,
         reason = "User-model replacement is submitted as one owned Store command."
     )]
-    #[allow(clippy::too_many_lines)]
     pub fn replace_user_model(
         &self,
         input: ReplaceUserModelInput,

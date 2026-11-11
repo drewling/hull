@@ -14,7 +14,10 @@ pub(crate) struct AutomaticCompactionHooks {
 }
 
 impl AutomaticCompactionHooks {
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "This lifecycle keeps its admission or hook execution and persistence steps ordered."
+    )]
     pub(crate) async fn prepare(
         &mut self,
         runtime: &Runtime,
