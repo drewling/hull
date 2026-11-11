@@ -33,15 +33,13 @@ Hull is a fast, light Rust + GPUI macOS app for running teams of AI agents on on
 
 ## Code and safety
 
-- A tool is one family file implementing `RuntimeTool` plus one registration line.
-
 Follow `docs/RUST.md` for the Rust, GPUI, layering, test and machinery rules. In particular:
 
 - No production `unwrap`, `expect`, `panic!` or unchecked indexing; propagate with `?`. Handle ignored results with `.log_err()` or explain why.
 - Files are at most 600 production lines; functions at most 60 lines and 5 arguments. No new `mod.rs` or `#[path]`.
 - Use `#[expect(lint, reason = "...")]`, never `#[allow]`. Libraries use one `thiserror` enum per crate, at most 15 variants; `anyhow` is for binaries only.
 - Dependencies flow core <- store/providers/mcp/voice <- runtime <- app/cli. App never names `hull_store` types, including through `hull_runtime` re-exports.
-- No one-use wrappers, traits, builders or helpers; no speculative API; no public item without a production caller. Use full-word names and comments that explain why.
+- No one-use wrappers, traits, builders or helpers; no speculative API; no public item without a production caller. Use full-word names and comments that explain why. A tool is one family file implementing `RuntimeTool` plus one registration line.
 - Store is synchronous; runtime calls it through `spawn_blocking`. Never hold a lock across `.await`. Cancel with `CancellationToken` or by dropping the GPUI `Task`; no generation/epoch counters.
 - Never print or commit keys/tokens, or send another product's identity, prompt or headers. The Claude subscription request shape is the exception documented in `DECISIONS.md`.
 - Preserve every invariant in `docs/RUST.md#invariants`; removing one needs the owner.
