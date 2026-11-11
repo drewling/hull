@@ -185,8 +185,8 @@ use hull_core::QueueItemId;
 use hull_core::Scope;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId,
-    ProjectId, Role, RunContext, RunId, RunState, SeatId, SourceRevision, TaskId, Timestamp,
-    TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, WakeId,
+    ProjectId, Role, RunContext, RunId, RunState, SeatId, TaskId, Timestamp, TokenUsage, ToolCall,
+    ToolCallId, ToolOutcome, ToolResult, WakeId,
 };
 use hull_mcp::{McpError, McpSession};
 use hull_providers::{ProviderRateLimitWindow, calculate_usage_cost};

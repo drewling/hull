@@ -68,10 +68,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
                 run,
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
                 route: RouteId::from("scripted-route"),
-                route_source: SourceRevision::new(
-                    ProjectRelativePath::new("route.toml").unwrap(),
-                    ContentHash::sha256(b"route"),
-                ),
                 max_output_tokens: Some(1024),
             },
             vec![source_message],
@@ -152,10 +148,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
                 run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), followup_task)),
                 route: RouteId::from("scripted-route"),
-                route_source: SourceRevision::new(
-                    ProjectRelativePath::new("route.toml").unwrap(),
-                    ContentHash::sha256(b"route"),
-                ),
                 max_output_tokens: Some(1024),
             },
             vec![Message::new(
@@ -288,10 +280,6 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
                 run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), verify_task)),
                 route: RouteId::from("scripted-route"),
-                route_source: SourceRevision::new(
-                    ProjectRelativePath::new("route.toml").unwrap(),
-                    ContentHash::sha256(b"route"),
-                ),
                 max_output_tokens: Some(1024),
             },
             vec![Message::new(
@@ -403,10 +391,6 @@ async fn automatic_compaction_decline_preserves_generation() {
                 run,
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
                 route: RouteId::from("scripted-route"),
-                route_source: SourceRevision::new(
-                    ProjectRelativePath::new("route.toml").unwrap(),
-                    ContentHash::sha256(b"route"),
-                ),
                 max_output_tokens: Some(1024),
             },
             vec![source_message],

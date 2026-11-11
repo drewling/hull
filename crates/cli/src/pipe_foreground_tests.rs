@@ -124,8 +124,7 @@ async fn create_due_routine(
                 work: PinnedRoutineWork {
                     outcome: "Reply with hi".into(),
                     done_condition: "A short reply is recorded".into(),
-                    payload: authored.payload,
-                    source_revision: authored.source_revision,
+                    payload: authored,
                 },
                 recurrence: Recurrence::OneOff { at: scheduled_at },
                 enabled: true,

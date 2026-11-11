@@ -360,7 +360,8 @@ impl DecisionsView {
             let result = data
                 .authorized_review_link_activation(projects, project, decision, link)
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 this.complete_review_link_activation(
                     request_id,
                     decision,
@@ -368,7 +369,8 @@ impl DecisionsView {
                     result,
                     cx,
                 );
-            });
+            })
+            .ok();
         })
         .detach();
     }

@@ -40,7 +40,8 @@ impl NewWorkComposer {
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
             let result = data.load_projects(0, super::PROJECT_PAGE_SIZE).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if let Ok(page) = result {
                     this.status.projects = page
                         .projects
@@ -54,7 +55,8 @@ impl NewWorkComposer {
                     );
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -66,7 +68,8 @@ impl NewWorkComposer {
     ) {
         cx.spawn(async move |this, cx| {
             let outcome = data.load_project(selection).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.status.seat_selection != Some(selection) {
                     return;
                 }
@@ -85,7 +88,8 @@ impl NewWorkComposer {
                     );
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
     }

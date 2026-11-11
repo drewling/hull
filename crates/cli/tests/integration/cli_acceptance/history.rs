@@ -45,8 +45,6 @@ async fn successive_queue_less_cli_sends_include_prior_chat_turns() {
             "send".into(),
             "--route".into(),
             "cli-test-route".into(),
-            "--source".into(),
-            "Cargo.toml".into(),
             text.into(),
             "--json".into(),
         ])

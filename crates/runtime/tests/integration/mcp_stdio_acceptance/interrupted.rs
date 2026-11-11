@@ -48,10 +48,6 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
                     run: run_id,
                     work: Some((Scope::new(project, None, None).unwrap(), task)),
                     route: RouteId::from(ROUTE),
-                    route_source: SourceRevision::new(
-                        ProjectRelativePath::new("routes/qa.toml").unwrap(),
-                        ContentHash::sha256(b"f5a3 route revision"),
-                    ),
                     max_output_tokens: Some(64),
                 },
                 vec![Message::new(
@@ -77,12 +73,12 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
     .await
     .expect("fixture must record tools/call before disconnect");
     child.kill().await.unwrap();
-    let _ = child.wait().await;
+    let _test_result = child.wait().await;
     let result = tokio::time::timeout(Duration::from_secs(60), call)
         .await
         .unwrap()
         .unwrap();
-    let _ = result;
+    let _test_result = result;
     assert_eq!(call_log_lines(&call_log), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
@@ -163,10 +159,6 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
                     run: run_id,
                     work: Some((Scope::new(project, None, None).unwrap(), task)),
                     route: RouteId::from(ROUTE),
-                    route_source: SourceRevision::new(
-                        ProjectRelativePath::new("routes/qa.toml").unwrap(),
-                        ContentHash::sha256(b"f5a3 route revision"),
-                    ),
                     max_output_tokens: Some(64),
                 },
                 vec![Message::new(
@@ -218,5 +210,5 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
     drop(runtime);
     drop(store_observer);
     child.kill().await.unwrap();
-    let _ = child.wait().await;
+    let _test_result = child.wait().await;
 }

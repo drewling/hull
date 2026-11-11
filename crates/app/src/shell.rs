@@ -11,7 +11,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[cfg(target_os = "macos")]
 use objc2_app_kit::NSWorkspace;
 
 use hull_core::{CommandId, Message, ProjectId};
@@ -358,12 +357,18 @@ impl AppShell {
                 else {
                     return;
                 };
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    window.activate_window();
-                    let _ = shell.update(cx, |shell, cx| {
-                        shell.open_notified_decision(project, decision, window, cx);
-                    });
-                });
+                // The view or window may already be closed.
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        window.activate_window();
+                        // The view or window may already be closed.
+                        shell
+                            .update(cx, |shell, cx| {
+                                shell.open_notified_decision(project, decision, window, cx);
+                            })
+                            .ok();
+                    })
+                    .ok();
             });
         }
         let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
@@ -532,7 +537,8 @@ impl AppShell {
         });
         self.runtime_bootstrap_task = Some(cx.spawn(async move |this, cx| {
             let result = bootstrap.await;
-            let _ = this.update(cx, |shell, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |shell, cx| {
                 shell.runtime_bootstrap_task = None;
                 match result {
                     Ok(host) => {
@@ -555,7 +561,8 @@ impl AppShell {
                         cx.notify();
                     }
                 }
-            });
+            })
+            .ok();
         }));
         cx.notify();
     }
@@ -615,14 +622,8 @@ fn selected_seat_unavailability(snapshot: &AppSnapshot, seat_id: &str) -> Option
     (!snapshot.seats.iter().any(|seat| seat.id == seat_id)).then_some("Seat was removed")
 }
 
-#[cfg(target_os = "macos")]
 fn system_increase_contrast_enabled() -> bool {
     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn system_increase_contrast_enabled() -> bool {
-    false
 }
 
 fn fixture_increase_contrast(system_setting: bool) -> bool {
@@ -665,12 +666,14 @@ impl AppShell {
                 shell.new_work_notice = Some(notice.clone());
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(6)).await;
-                    let _ = this.update(cx, |shell, cx| {
+                    // The view or window may already be closed.
+                    this.update(cx, |shell, cx| {
                         if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
                             shell.new_work_notice = None;
                             cx.notify();
                         }
-                    });
+                    })
+                    .ok();
                 })
                 .detach();
                 cx.notify();
@@ -706,12 +709,14 @@ impl AppShell {
                     .position(|seat| seat.id == owner.to_string());
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(4)).await;
-                    let _ = this.update(cx, |shell, cx| {
+                    // The view or window may already be closed.
+                    this.update(cx, |shell, cx| {
                         if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
                             shell.new_work_notice = None;
                             cx.notify();
                         }
-                    });
+                    })
+                    .ok();
                 })
                 .detach();
                 cx.notify();

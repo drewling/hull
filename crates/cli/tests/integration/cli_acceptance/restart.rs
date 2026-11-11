@@ -69,8 +69,8 @@ impl RunningHull {
 impl Drop for RunningHull {
     fn drop(&mut self) {
         if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            let _test_result = self.child.kill();
+            let _test_result = self.child.wait();
         }
     }
 }

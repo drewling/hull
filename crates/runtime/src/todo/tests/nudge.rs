@@ -74,10 +74,6 @@ async fn run_plan_fixture(
     )
     .unwrap();
     create_todo_work(&runtime, project, seat, task).await;
-    let route_source = SourceRevision::new(
-        ProjectRelativePath::new("route.toml").unwrap(),
-        ContentHash::sha256(b"todo route"),
-    );
     runtime
         .generate(
             CommandId::new(),
@@ -86,7 +82,6 @@ async fn run_plan_fixture(
                 run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
                 route: route_id,
-                route_source,
                 max_output_tokens: Some(32),
             },
             vec![Message::new(

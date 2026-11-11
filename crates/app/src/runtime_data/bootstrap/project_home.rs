@@ -115,8 +115,8 @@ impl RuntimeProjectData {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
             if let Some((started, release)) = gate {
-                let _ = started.send(());
-                let _ = release.await;
+                let _test_result = started.send(());
+                let _test_result = release.await;
             }
         }
 
@@ -542,6 +542,6 @@ mod tests {
         assert!(retained_seats.iter().any(|seat| seat.seat == original_lead));
         assert!(retained_seats.iter().any(|seat| seat.seat == restored_lead));
         host.shutdown_and_join();
-        let _ = fs::remove_dir_all(root);
+        let _test_result = fs::remove_dir_all(root);
     }
 }

@@ -1,7 +1,7 @@
 use super::{
     CommandId, DueWakePage, HostProviderRouteSettings, ProjectId, ProviderEffort, RouteId, RunId,
-    Runtime, RuntimeError, SourceRevision, StoreError, Timestamp, ToolDispatchMode, WakeFailure,
-    WakeId, WakeIntent, WakeRetryDecision, WakeState, WakeStopReason, wake_backoff, workflows,
+    Runtime, RuntimeError, StoreError, Timestamp, ToolDispatchMode, WakeFailure, WakeId,
+    WakeIntent, WakeRetryDecision, WakeState, WakeStopReason, wake_backoff, workflows,
 };
 use hull_core::{ContentBlock, Message, MessageId, Role};
 use hull_store::QueueItemState;
@@ -73,7 +73,7 @@ mod handoff_message_tests {
 }
 
 /// Trusted host configuration and durable wake identity for one automatic work dispatch.
-/// `route` and `route_source` are a compatibility snapshot used only when the Runtime has no
+/// `route` is a compatibility snapshot used only when the Runtime has no
 /// host route settings. Normal route selection comes from the target seat's persisted selection.
 #[derive(Clone, Debug)]
 pub struct WakeDispatchInput {
@@ -81,7 +81,6 @@ pub struct WakeDispatchInput {
     pub wake: WakeIntent,
     pub generate_command_id: CommandId,
     pub route: Option<RouteId>,
-    pub route_source: Option<SourceRevision>,
     pub effort: Option<ProviderEffort>,
     pub max_output_tokens: Option<u32>,
 }
@@ -190,12 +189,10 @@ impl Runtime {
 
         let mut route_registry = self.route_registry_snapshot()?;
         if route_registry.host_settings.is_none()
-            && let (Some(route), Some(route_source)) =
-                (input.route.as_ref(), input.route_source.as_ref())
+            && let Some(route) = input.route.as_ref()
         {
             route_registry.host_settings = Some(HostProviderRouteSettings {
                 default_route: Some(route.clone()),
-                route_source: Some(route_source.clone()),
                 configured_routes: vec![route.clone()],
                 ..HostProviderRouteSettings::default()
             });
@@ -232,11 +229,7 @@ impl Runtime {
             Err(error) => return Err(error),
         };
         let selected_route_id = RouteId::from(selected_route.route_id.as_str());
-        if !Self::wake_route_ready(
-            &route_registry,
-            &selected_route_id,
-            &selected_route.source_revision,
-        ) {
+        if !Self::wake_route_ready(&route_registry, &selected_route_id) {
             return Ok(WakeDispatchOutcome::Unavailable {
                 wake: wake_id,
                 reason: WakeUnavailableReason::RouteUnavailable,
@@ -369,7 +362,6 @@ impl Runtime {
             Some((scope, task)),
             input.wake.target,
             selected_route_id,
-            selected_route.source_revision.clone(),
             messages,
             input.max_output_tokens,
             input.effort,
@@ -390,18 +382,7 @@ impl Runtime {
         Ok(WakeDispatchOutcome::Dispatched { wake: wake_id })
     }
 
-    fn wake_route_ready(
-        registry: &super::RouteRegistry,
-        route_id: &RouteId,
-        route_source: &hull_core::SourceRevision,
-    ) -> bool {
-        if registry
-            .host_settings
-            .as_ref()
-            .is_some_and(|settings| settings.route_source.as_ref() != Some(route_source))
-        {
-            return false;
-        }
+    fn wake_route_ready(registry: &super::RouteRegistry, route_id: &RouteId) -> bool {
         registry
             .routes
             .get(route_id)

@@ -7,7 +7,6 @@ pub(crate) struct DefaultRoutePresentation {
 
 pub(super) struct ResolvedStartRoute {
     pub(super) route: hull_runtime::RouteId,
-    pub(super) route_source: hull_core::SourceRevision,
     pub(super) defaults: hull_runtime::ProviderRequestDefaults,
 }
 
@@ -88,20 +87,12 @@ impl RuntimeProjectData {
             return Err(sign_in_reason(summary.provider_name));
         }
         let route = summary.id.clone();
-        let route_source = settings
-            .route_source
-            .clone()
-            .ok_or_else(|| "The provider route source is unavailable.".to_owned())?;
         let defaults = settings
             .request_defaults
             .iter()
             .find(|(configured, _)| *configured == route)
             .map(|(_, defaults)| *defaults)
             .unwrap_or_default();
-        Ok(ResolvedStartRoute {
-            route,
-            route_source,
-            defaults,
-        })
+        Ok(ResolvedStartRoute { route, defaults })
     }
 }
