@@ -1,6 +1,6 @@
 use super::*;
 use gpui::SystemNotification;
-use hull_core::{DomainEvent, EventCursor, RunState, ViewAvailability};
+use hull_core::{DomainEvent, EventCursor, RunState, ViewError};
 
 struct ProjectEventProjection<'a> {
     project: ProjectId,
@@ -148,7 +148,7 @@ fn home_projection_covers_page(
     outcome.selection.project() == project
         && outcome.seat_view.as_ref().is_ok_and(|snapshot| {
             snapshot.project == project
-                && snapshot.availability == ViewAvailability::Available(())
+                && snapshot.availability == Ok(())
                 && snapshot.cursor >= page_cursor
         })
         && outcome

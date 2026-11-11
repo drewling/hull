@@ -1,6 +1,6 @@
 use hull_core::{
     AttemptId, CommandId, ContentBlock, EventCursor, ExecutionState, Message, MessageId, ProjectId,
-    QueueItemId, Role, RunId, SeatId, TaskId, ViewAvailability,
+    QueueItemId, Role, RunId, SeatId, TaskId, ViewError,
 };
 use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
 use hull_store::Store;

@@ -365,14 +365,14 @@ mod tests {
                     correlation: command,
                     causation: None,
                     actor,
-                    occurred_at: Timestamp::from_utc(chrono::Utc::now()),
+                    occurred_at: Timestamp::now(),
                     event: DomainEvent::UserModelChanged {
                         change: UserModelChange {
                             command,
                             actor,
                             scope: ModelScope::OwnerGlobal,
                             state_revision: ModelStateRevision::new(1),
-                            occurred_at: Timestamp::from_utc(chrono::Utc::now()),
+                            occurred_at: Timestamp::now(),
                             event: UserModelEvent::ModelSourceRemoved {
                                 source: ModelSourceId::new(),
                             },

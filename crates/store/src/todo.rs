@@ -154,7 +154,7 @@ impl Store {
                     input.seat.to_string(),
                     i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     serde_json::to_string(&plan.items)?,
-                    Timestamp::now().as_utc().to_rfc3339(),
+                    Timestamp::now().as_utc().to_string(),
                     i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;

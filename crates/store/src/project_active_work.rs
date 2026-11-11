@@ -3,7 +3,7 @@ use super::{
     EventCursor, ProjectId, Scope, SeatId, Store, StoreError, TaskId, WorkCancellationRecord,
     current_cursor, parse_id, validate_project_exists,
 };
-use hull_core::ViewAvailability;
+use hull_core::ViewError;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +24,7 @@ pub struct ProjectActiveWorkCandidate {
     pub scope: Option<Scope>,
     /// Persisted cancellation declaration read with the rest of this page.
     pub cancellation: Option<WorkCancellationRecord>,
-    pub pending_obligations: ViewAvailability<PendingWorkObligations>,
+    pub pending_obligations: Result<PendingWorkObligations, ViewError>,
 }
 
 /// Complete candidate set and durable work cursor from the same SQLite read transaction.
@@ -85,7 +85,7 @@ impl Store {
                     title,
                     scope,
                     cancellation,
-                    pending_obligations: ViewAvailability::Available(pending_obligations),
+                    pending_obligations: Ok(pending_obligations),
                 });
             }
             transaction.commit()?;

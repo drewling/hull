@@ -21,7 +21,7 @@ mod wake_consumer;
 pub(crate) use decisions::AnswerSubmissionError;
 use hull_core::{
     Actor, AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, QueueItemId, Role,
-    RunId, Scope, SeatId, SeatView as RuntimeSeatView, TaskId, ViewAvailability,
+    RunId, Scope, SeatId, SeatView as RuntimeSeatView, TaskId, ViewError,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 use hull_runtime::{
@@ -354,7 +354,7 @@ impl RuntimeProjectData {
             .map_err(|_| {
                 "The project lead could not be loaded. Keep this draft and retry.".to_owned()
             })?;
-        if !matches!(snapshot.availability, ViewAvailability::Available(())) {
+        if !matches!(snapshot.availability, Ok(())) {
             return Err("Project seats could not be confirmed. Keep this draft and retry.".into());
         }
         let requested_seat = requested_seat

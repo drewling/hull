@@ -55,9 +55,7 @@ impl Store {
                     project.to_string(),
                     name,
                     role,
-                    created_at
-                        .as_utc()
-                        .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+                    created_at.as_utc().to_string()
                 ],
             )?;
             let scope = Scope::new(project, None, None)

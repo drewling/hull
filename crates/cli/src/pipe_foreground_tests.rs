@@ -154,7 +154,7 @@ async fn routine_wakes_idle_seat() {
     let directory = tempfile::tempdir().expect("temporary foreground data directory");
     let fixture = foreground_fixture(directory.path()).await;
     let now = fixture.runtime.scheduler_now().expect("read Runtime time");
-    let scheduled_at = Timestamp::from_utc(now.as_utc() - chrono::Duration::seconds(1));
+    let scheduled_at = Timestamp::from_utc(now.as_utc() - jiff::SignedDuration::from_secs(1));
     create_due_routine(
         &fixture.runtime,
         fixture.project,
@@ -216,7 +216,7 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick
         .scheduler_now()
         .expect("read Runtime time")
         .as_utc()
-        + chrono::Duration::seconds(1);
+        + jiff::SignedDuration::from_secs(1);
     let scheduled_at = Timestamp::from_utc(scheduled_at);
     create_due_routine(
         &fixture.runtime,

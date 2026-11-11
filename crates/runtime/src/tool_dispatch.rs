@@ -565,7 +565,7 @@ impl Runtime {
                 call.clone(),
                 catalog_revision.clone(),
                 registration.schema().schema_hash.clone(),
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(30)),
+                Timestamp::now() + jiff::SignedDuration::from_secs(30),
             );
             mcp::invoke_mcp_tool(&request, session, cancellation, move || {
                 activity_registry.begin(activity_run, attempt, activity_call)

@@ -84,9 +84,10 @@ pub(super) fn rows(project: ProjectId, indices: std::ops::Range<usize>) -> Vec<B
 }
 
 fn fixed_timestamp(value: &str) -> Option<Timestamp> {
-    chrono::DateTime::parse_from_rfc3339(value)
+    value
+        .parse::<jiff::Timestamp>()
         .ok()
-        .map(|value| Timestamp::from_utc(value.with_timezone(&chrono::Utc)))
+        .map(Timestamp::from_utc)
 }
 
 fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
