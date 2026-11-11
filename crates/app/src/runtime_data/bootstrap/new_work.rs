@@ -53,9 +53,6 @@ fn unavailable_model_reason(reason: Option<SeatModelUnavailableReason>) -> &'sta
         Some(SeatModelUnavailableReason::RouteRemoved) => {
             "The saved provider route is no longer available."
         }
-        Some(SeatModelUnavailableReason::RouteSourceChanged) => {
-            "Provider routing settings changed."
-        }
         Some(SeatModelUnavailableReason::ProviderRegistrationMissing) => {
             "The saved provider is not available."
         }
