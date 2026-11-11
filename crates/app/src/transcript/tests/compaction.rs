@@ -60,11 +60,11 @@ fn adjacent_duplicate_compaction_divider_keeps_both_summary_texts() {
     assert_eq!(compaction_divider(&rows, 0), CompactionDivider::First);
     assert_eq!(compaction_divider(&rows, 1), CompactionDivider::Hidden);
     assert_eq!(
-        compaction_summary_display_text(rows[0].message(), true),
+        compaction_summary_display_text(rows[0].message().unwrap(), true),
         Some("Earlier conversation summary".to_owned())
     );
     assert_eq!(
-        compaction_summary_display_text(rows[1].message(), true),
+        compaction_summary_display_text(rows[1].message().unwrap(), true),
         Some("Earlier conversation summary".to_owned())
     );
 }

@@ -332,8 +332,9 @@ impl TranscriptView {
                             || div().into_any(),
                             |row| {
                                 let outcome = transcript_run_outcome(&rows, &loaded_runs, index);
-                                let message =
-                                    transcript_message_for_display(row.message(), &hook_call_ids);
+                                let message = row.message().and_then(|message| {
+                                    transcript_message_for_display(message, &hook_call_ids)
+                                });
                                 let rendered = message.map(|display_message| match &row.kind {
                                     TranscriptRowKind::Prompt { task, index, .. } => {
                                         render_message_row(
@@ -362,17 +363,14 @@ impl TranscriptView {
                                         &render_context,
                                     )
                                     .into_any(),
+                                    TranscriptRowKind::Outcome => div().into_any(),
                                 });
+                                let muted = render_context.cx.hull_theme().text_muted;
                                 div()
                                     .w_full()
                                     .children(rendered)
                                     .when_some(outcome, |row, outcome| {
-                                        row.child(
-                                            div()
-                                                .text_sm()
-                                                .text_color(cx.hull_theme().text_muted)
-                                                .child(outcome),
-                                        )
+                                        row.child(div().text_sm().text_color(muted).child(outcome))
                                     })
                                     .into_any()
                             },
