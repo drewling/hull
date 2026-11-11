@@ -2,22 +2,14 @@ use super::*;
 use tempfile::TempDir;
 
 fn route(name: &str) -> SeatModelRoute {
-    let source = hull_core::SourceRevision::new(
-        hull_core::ProjectRelativePath::new("hull-cli/provider-routes.json").unwrap(),
-        hull_core::ContentHash::sha256(b"routes configuration v1"),
-    );
-    SeatModelRoute::new(name, source).unwrap()
+    SeatModelRoute::new(name).unwrap()
 }
 
 #[test]
 fn route_identifier_rejects_empty_control_and_unbounded_values() {
-    let source = hull_core::SourceRevision::new(
-        hull_core::ProjectRelativePath::new("hull-cli/provider-routes.json").unwrap(),
-        hull_core::ContentHash::sha256(b"routes"),
-    );
-    assert!(SeatModelRoute::new("  ", source.clone()).is_err());
-    assert!(SeatModelRoute::new("route\nname", source.clone()).is_err());
-    assert!(SeatModelRoute::new("x".repeat(129), source).is_err());
+    assert!(SeatModelRoute::new("  ").is_err());
+    assert!(SeatModelRoute::new("route\nname").is_err());
+    assert!(SeatModelRoute::new("x".repeat(129)).is_err());
 }
 
 #[test]

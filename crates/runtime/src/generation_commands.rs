@@ -1,29 +1,8 @@
 use super::{Runtime, RuntimeError, ToolDispatchMode};
 use crate::generation_payload;
-use hull_core::{
-    CommandId, ContentHash, Message, ProjectRelativePath, RunId, Scope, SeatId, SourceRevision,
-    TaskId,
-};
+use hull_core::{CommandId, Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{CommitReceipt, WakeGenerateAdmission};
-
-/// An inert route pin for admission that resolves the route from the seat's saved selection.
-///
-/// This project-relative placeholder gives the common payload hash a stable identity before route
-/// resolution. Admission replaces it with the exact host-local provider-routes snapshot and it is
-/// never persisted as route provenance.
-pub(crate) fn seat_selection_placeholder_route() -> Result<(RouteId, SourceRevision), RuntimeError>
-{
-    let source_path = ProjectRelativePath::new("hull-cli/provider-routes.json")
-        .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
-    Ok((
-        RouteId::from("seat-model-selection"),
-        SourceRevision::new(
-            source_path,
-            ContentHash::sha256(b"pending route resolution"),
-        ),
-    ))
-}
 
 impl Runtime {
     /// Generates a fresh turn using the seat's saved route selection, applying any pending target
@@ -43,14 +22,12 @@ impl Runtime {
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
     ) -> Result<(), RuntimeError> {
-        let (route, route_source) = seat_selection_placeholder_route()?;
         self.generate(
             CommandId::new(),
             run,
             Some((scope, task)),
             owner,
-            route,
-            route_source,
+            RouteId::from("seat-model-selection"),
             messages,
             max_output_tokens,
             effort,
@@ -75,7 +52,6 @@ impl Runtime {
         work: Option<(Scope, TaskId)>,
         owner: SeatId,
         route_id: RouteId,
-        route_source: SourceRevision,
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
@@ -94,9 +70,7 @@ impl Runtime {
             work,
             owner,
             route_id,
-            route_source,
             messages,
-            portable_instruction_source: None,
             max_output_tokens,
             effort,
             decision_retry: None,
@@ -139,7 +113,6 @@ impl Runtime {
             execution.work,
             input.seat,
             execution.route,
-            execution.route_source,
             vec![input.message],
             execution.max_output_tokens,
             None,

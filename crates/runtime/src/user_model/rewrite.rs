@@ -3,8 +3,8 @@ use crate::{Runtime, RuntimeError, RuntimeInner, UserModelRewriteDispatchPin};
 use hull_core::{
     Actor, AttemptId, BeliefUncertainty, CommandId, ConditionalBelief, ConditionalBeliefInput,
     ContentBlock, EvidenceCursor, EvidenceEpisodeId, ModelDimension, ModelRevision, ModelScope,
-    ModelSource, ModelSourceId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
-    UserModelId, UserModelRevision, UserModelRevisionId, UserModelRevisionInput,
+    ModelSource, ModelSourceId, Role, RunId, Scope, SeatId, TaskId, Timestamp, UserModelId,
+    UserModelRevision, UserModelRevisionId, UserModelRevisionInput,
 };
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{ReplaceUserModelInput, UserModelSnapshot as PersistedUserModelSnapshot};
@@ -38,7 +38,6 @@ pub struct RewriteUserModelInput {
     pub run: RunId,
     pub owner: SeatId,
     pub route: RouteId,
-    pub route_source: SourceRevision,
 }
 
 /// The committed revision from a successful model replacement.
@@ -183,7 +182,6 @@ impl Runtime {
             Some((project_scope, input.task)),
             input.owner,
             input.route.clone(),
-            input.route_source.clone(),
             messages,
             Some(MAX_REWRITE_OUTPUT_TOKENS),
             Some(ProviderEffort::Low),

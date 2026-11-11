@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, CommandId, CommitReceipt, ContentHash, DomainEvent, EventCursor, MissionId,
-    ProjectId, ProjectRelativePath, Scope, SeatId, SliceId, Store, StoreError, Timestamp,
-    append_event, next_aggregate_version, normalize_project_name, parse_id,
+    Actor, CommandId, CommitReceipt, ContentHash, DomainEvent, EventCursor, MissionId, ProjectId,
+    ProjectRelativePath, Scope, SeatId, SliceId, Store, StoreError, Timestamp, append_event,
+    normalize_project_name, parse_id,
 };
 use hull_core::PodId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -523,9 +523,6 @@ fn insert_project(
     append_event(
         transaction,
         scope,
-        AggregateId::Project(input.project),
-        1,
-        input.command_id,
         Actor::User,
         DomainEvent::ProjectCreated {
             name: name.to_owned(),
@@ -561,9 +558,6 @@ fn insert_definition_seat(
     append_event(
         transaction,
         scope,
-        AggregateId::Seat(seat.id),
-        1,
-        input.command_id,
         Actor::User,
         DomainEvent::SeatCreated {
             seat: seat.id,
@@ -593,9 +587,6 @@ fn insert_definition_pod(
     append_event(
         transaction,
         scope,
-        AggregateId::Pod(pod.id),
-        1,
-        input.command_id,
         Actor::User,
         DomainEvent::PodCreated {
             pod: pod.id,
@@ -614,9 +605,6 @@ fn insert_definition_pod(
         append_event(
             transaction,
             scope,
-            AggregateId::Seat(*member),
-            2,
-            input.command_id,
             Actor::User,
             DomainEvent::SeatPodChanged {
                 seat: *member,
@@ -653,9 +641,6 @@ fn insert_definition_mission(
     append_event(
         transaction,
         scope,
-        AggregateId::Mission(mission.id),
-        1,
-        input.command_id,
         Actor::User,
         DomainEvent::MissionCreated {
             mission: mission.id,
@@ -686,9 +671,6 @@ fn insert_definition_mission(
         append_event(
             transaction,
             scope,
-            AggregateId::Slice(slice.id),
-            1,
-            input.command_id,
             Actor::User,
             DomainEvent::SliceCreated {
                 mission: mission.id,
@@ -712,28 +694,18 @@ fn designate_project_lead(
             input.project_lead_seat_id.to_string()
         ],
     )?;
-    let project_version =
-        next_aggregate_version(transaction, "project", &input.project.to_string())?;
+
     append_event(
         transaction,
         scope,
-        AggregateId::Project(input.project),
-        project_version,
-        input.command_id,
         Actor::User,
         DomainEvent::ProjectLeadDesignated {
             seat: input.project_lead_seat_id,
         },
     )?;
-    let imported_version = project_version
-        .checked_add(1)
-        .ok_or(StoreError::MalformedRecord)?;
     let last = append_event(
         transaction,
         scope,
-        AggregateId::Project(input.project),
-        imported_version,
-        input.command_id,
         Actor::User,
         DomainEvent::PortableProjectDefinitionImported {
             source_hash: input.source_hash.clone(),

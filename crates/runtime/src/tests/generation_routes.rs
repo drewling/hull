@@ -35,10 +35,6 @@ async fn provider_failure_is_persisted_without_a_transcript() {
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"route"),
-            ),
             messages: Vec::new(),
             effort: None,
             max_output_tokens: Some(16),
@@ -99,10 +95,6 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"route"),
-            ),
             messages: Vec::new(),
             effort: None,
             max_output_tokens: Some(16),
@@ -169,10 +161,6 @@ async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             route: RouteId::from("not-configured"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"route"),
-            ),
             messages: Vec::new(),
             effort: None,
             max_output_tokens: Some(16),
@@ -185,7 +173,7 @@ async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation
 }
 
 #[tokio::test]
-async fn refreshed_route_source_rejects_generation_before_dispatch_or_run_creation() {
+async fn generation_records_the_resolved_route_and_model() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![durable_answer()]));
     let runtime = test_runtime_with(root.path(), provider.clone());
@@ -193,11 +181,6 @@ async fn refreshed_route_source_rejects_generation_before_dispatch_or_run_creati
     let seat = SeatId::new();
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    let before = runtime.snapshot(project).await.unwrap().cursor;
-    let old_source = SourceRevision::new(
-        ProjectRelativePath::new("routes.toml").unwrap(),
-        ContentHash::sha256(b"old route settings"),
-    );
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("scripted-route")),
@@ -210,28 +193,29 @@ async fn refreshed_route_source_rejects_generation_before_dispatch_or_run_creati
         })
         .unwrap();
 
-    let result = runtime
+    let run = RunId::new();
+    runtime
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
-            run: RunId::new(),
+            run,
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             route: RouteId::from("scripted-route"),
-            route_source: old_source,
             messages: Vec::new(),
             effort: None,
             max_output_tokens: Some(16),
         })
-        .await;
-
-    assert!(matches!(
-        result,
-        Err(RuntimeError::ProviderRouteSettingsChanged)
-    ));
-    assert_eq!(provider.request_count(), 0);
-    let after = runtime.snapshot(project).await.unwrap().cursor;
-    assert_eq!(after, before);
+        .await
+        .unwrap();
+    assert_eq!(provider.request_count(), 1);
+    let record = runtime
+        .run_record(Some(project), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.route_id, "scripted-route");
+    assert_eq!(record.model, "test-model");
 }
 
 #[tokio::test]
@@ -263,10 +247,6 @@ async fn usage_rows_store_the_uncached_input_the_provider_reported_whatever_the_
                 scope: Scope::new(project, None, None).unwrap(),
                 owner: seat,
                 route: RouteId::from("scripted-route"),
-                route_source: SourceRevision::new(
-                    ProjectRelativePath::new("route.toml").unwrap(),
-                    ContentHash::sha256(b"route"),
-                ),
                 messages: Vec::new(),
                 effort: None,
                 max_output_tokens: Some(16),

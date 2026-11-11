@@ -58,7 +58,8 @@ impl UserModelView {
             let outcome = data
                 .set_user_model_controls(model, scope, state, next)
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.selection != selection {
                     return;
                 }
@@ -68,7 +69,8 @@ impl UserModelView {
                     this.notice = Some("Changed elsewhere. Showing the latest.".into());
                 }
                 this.reload(cx);
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -179,7 +181,8 @@ impl UserModelView {
         }
         cx.spawn(async move |this, cx| {
             let outcome = data.update_user_model(model, scope, expected_state).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.selection != selection {
                     return;
                 }
@@ -194,7 +197,7 @@ impl UserModelView {
                     Err(error) => format!("{error} Check the project, then try Update now again."),
                 });
                 this.reload(cx);
-            });
+            }).ok();
         })
         .detach();
     }

@@ -14,8 +14,6 @@ CREATE TABLE events(
     event_id TEXT NOT NULL UNIQUE,
     project_id TEXT REFERENCES projects(id),
     payload TEXT NOT NULL,
-    aggregate_kind TEXT GENERATED ALWAYS AS (json_extract(payload,'$.aggregate.kind')) VIRTUAL,
-    aggregate_id TEXT GENERATED ALWAYS AS (json_extract(payload,'$.aggregate.id')) VIRTUAL,
     CHECK(COALESCE(
         (project_id IS NULL AND json_type(payload,'$.scope')='object' AND json(json_extract(payload,'$.scope'))='{"kind":"owner_global"}')
         OR
@@ -126,6 +124,25 @@ CREATE TABLE away_interval_blockers(
     event_cursor INTEGER NOT NULL REFERENCES events(cursor),
     PRIMARY KEY(interval_id,event_cursor)
 );
+CREATE TABLE settings(
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    away INTEGER NOT NULL CHECK(away IN (0,1)),
+    current_interval TEXT,
+    revision INTEGER NOT NULL CHECK(revision>0),
+    CHECK((away=0 AND current_interval IS NULL) OR (away=1 AND current_interval IS NOT NULL))
+);
+INSERT INTO settings(singleton,away,current_interval,revision) VALUES(1,0,NULL,1);
+CREATE TABLE away_intervals(
+    id TEXT PRIMARY KEY,
+    started_at TEXT NOT NULL,
+    start_cursor INTEGER NOT NULL REFERENCES events(cursor),
+    start_revision INTEGER NOT NULL,
+    ended_at TEXT,
+    end_cursor INTEGER REFERENCES events(cursor),
+    end_revision INTEGER,
+    CHECK((ended_at IS NULL AND end_cursor IS NULL AND end_revision IS NULL) OR
+          (ended_at IS NOT NULL AND end_cursor IS NOT NULL AND end_revision IS NOT NULL))
+);
 CREATE TABLE routine_occurrences(
     project_id TEXT NOT NULL REFERENCES projects(id),
     occurrence_id TEXT NOT NULL UNIQUE,
@@ -167,19 +184,6 @@ CREATE TABLE runs(
     CHECK((project_id IS NULL)=(task_id IS NULL))
 );
 CREATE UNIQUE INDEX one_running_run_per_seat ON runs(seat_id) WHERE state='running';
-CREATE TABLE seat_todo_plans(
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    seat_id TEXT NOT NULL REFERENCES seats(id),
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    items_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    event_cursor INTEGER NOT NULL REFERENCES events(cursor),
-    PRIMARY KEY(project_id,seat_id)
-);
-CREATE TABLE seat_turn_limits(
-    seat_id TEXT PRIMARY KEY REFERENCES seats(id) ON DELETE CASCADE,
-    max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds > 0)
-);
 CREATE TABLE seats(
     id TEXT PRIMARY KEY,
     project_id TEXT REFERENCES projects(id),
@@ -194,6 +198,9 @@ CREATE TABLE seats(
     working_directory_revision INTEGER NOT NULL DEFAULT 0 CHECK(working_directory_revision >= 0),
     working_directory_path TEXT,
     context_start_id INTEGER NOT NULL DEFAULT 0,
+    max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds >= 0),
+    todo_revision INTEGER NOT NULL DEFAULT 0 CHECK(todo_revision >= 0),
+    todo_items_json TEXT NOT NULL DEFAULT '[]',
     CHECK((id='00000000-0000-4000-8000-000000000001' AND project_id IS NULL) OR (id!='00000000-0000-4000-8000-000000000001' AND project_id IS NOT NULL))
 );
 CREATE TABLE slices(
@@ -358,7 +365,6 @@ CREATE TABLE work_outcomes(
 CREATE INDEX decision_snapshots_by_inbox ON decision_snapshots(project_id,state,urgency,created_at,decision_id,cursor);
 CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_id,cursor,decision_id);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
-CREATE INDEX events_by_aggregate ON events(aggregate_kind,aggregate_id,cursor);
 CREATE UNIQUE INDEX one_pending_queue_item_per_task ON queue_items(task_id) WHERE state='pending';
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
 CREATE INDEX project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);

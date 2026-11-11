@@ -348,10 +348,6 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
     create_project_and_task(&runtime, project, seat, task).await;
     let scope = Scope::new(project, None, None).unwrap();
     let failed_run = RunId::new();
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("route.toml").unwrap(),
-        ContentHash::sha256(b"route"),
-    );
     let admission = runtime
         .store_call(move |store| {
             store.admit_generate(
@@ -366,7 +362,6 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
                     route_id: "route".to_owned(),
                     model: "model".to_owned(),
                 },
-                &[source],
                 hull_store::GenerateAdmissionOptions::default(),
             )
         })

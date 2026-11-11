@@ -4,9 +4,8 @@ use super::{
 };
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, AggregateId, AnswerOrigin, CommandId, DecisionHopState, DecisionQuestionKind,
-    DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, RunState, Scope, Timestamp,
-    WakeId,
+    Actor, AnswerOrigin, CommandId, DecisionHopState, DecisionQuestionKind, DecisionRevision,
+    DecisionSnapshot, DecisionState, DomainEvent, RunState, Scope, Timestamp, WakeId,
 };
 use rusqlite::{TransactionBehavior, params};
 
@@ -113,9 +112,6 @@ impl Store {
             let decision_cursor = crate::append_event(
                 &transaction,
                 &request.scope,
-                AggregateId::Decision(request.id),
-                request.revision.get(),
-                input.command_id,
                 Actor::Seat(input.owner),
                 DomainEvent::DecisionCreated {
                     snapshot: snapshot.clone(),
@@ -229,9 +225,6 @@ impl Store {
             let cursor = crate::append_event(
                 &transaction,
                 &scope,
-                AggregateId::Decision(input.decision),
-                next_revision.get(),
-                input.command_id,
                 input.actor,
                 DomainEvent::DecisionRouteAdvanced {
                     snapshot: snapshot.clone(),
@@ -336,9 +329,6 @@ impl Store {
             let decision_cursor = crate::append_event(
                 &transaction,
                 &scope,
-                AggregateId::Decision(answer.decision),
-                next_revision.get(),
-                answer.command,
                 answer.actor,
                 DomainEvent::DecisionAnswered {
                     snapshot: Box::new(snapshot.clone()),
@@ -360,17 +350,10 @@ impl Store {
                 if changed != 1 {
                     return Err(StoreError::DecisionBlockerChanged);
                 }
-                let queue_version = crate::next_aggregate_version(
-                    &transaction,
-                    "queue_item",
-                    &pin.item.to_string(),
-                )?;
+
                 crate::append_event(
                     &transaction,
                     &scope,
-                    AggregateId::QueueItem(pin.item),
-                    queue_version,
-                    answer.command,
                     answer.actor,
                     DomainEvent::ObligationUnblocked { task: pin.task, item: pin.item },
                 )?;
@@ -397,9 +380,6 @@ impl Store {
                 crate::append_event(
                     &transaction,
                     &scope,
-                    AggregateId::Task(task),
-                    crate::next_aggregate_version(&transaction, "task", &task.to_string())?,
-                    answer.command,
                     answer.actor,
                     DomainEvent::WakeRequested { wake, task },
                 )?;
@@ -442,13 +422,9 @@ impl Store {
                 None
             };
             cancel_decision_snapshot(&mut snapshot)?;
-            let revision = snapshot.request.revision;
             let cursor = crate::append_event(
                 &transaction,
                 &snapshot.request.scope,
-                AggregateId::Decision(input.decision),
-                revision.get(),
-                input.command_id,
                 input.actor,
                 DomainEvent::DecisionCancelled {
                     snapshot: snapshot.clone(),
@@ -495,7 +471,7 @@ fn cancel_decision_snapshot(snapshot: &mut DecisionSnapshot) -> Result<(), Store
 fn append_cancelled_block_wake(
     transaction: &rusqlite::Transaction<'_>,
     snapshot: &DecisionSnapshot,
-    command_id: CommandId,
+    _command_id: CommandId,
     actor: Actor,
     wake: Option<WakeId>,
     continuation_context: Option<&str>,
@@ -518,14 +494,10 @@ fn append_cancelled_block_wake(
     if changed != 1 {
         return Err(StoreError::DecisionBlockerChanged);
     }
-    let queue_version =
-        crate::next_aggregate_version(transaction, "queue_item", &pin.item.to_string())?;
+
     crate::append_event(
         transaction,
         &snapshot.request.scope,
-        AggregateId::QueueItem(pin.item),
-        queue_version,
-        command_id,
         actor,
         DomainEvent::ObligationUnblocked {
             task: pin.task,
@@ -545,9 +517,6 @@ fn append_cancelled_block_wake(
     crate::append_event(
         transaction,
         &snapshot.request.scope,
-        AggregateId::Task(pin.task),
-        crate::next_aggregate_version(transaction, "task", &pin.task.to_string())?,
-        command_id,
         actor,
         DomainEvent::WakeRequested {
             wake,

@@ -53,7 +53,9 @@ impl Sidebar {
             let outcome = data
                 .load_project_list_snapshot(offset, PROJECT_PAGE_SIZE)
                 .await;
-            let _ = this.update(cx, |sidebar, cx| sidebar.finish_page(outcome, cx));
+            // The view or window may already be closed.
+            this.update(cx, |sidebar, cx| sidebar.finish_page(outcome, cx))
+                .ok();
         }));
         cx.notify();
     }

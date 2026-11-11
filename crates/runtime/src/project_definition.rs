@@ -551,13 +551,6 @@ fn open_project_root(
     Ok((root, handle))
 }
 
-#[cfg(not(unix))]
-fn open_project_root(
-    _selected_root: &Path,
-) -> Result<(PathBuf, std::fs::File), ProjectDefinitionError> {
-    Err(ProjectDefinitionError::InvalidReference)
-}
-
 #[cfg(unix)]
 fn safe_read_relative(
     root: &std::fs::File,
@@ -634,15 +627,6 @@ fn open_failure(relative: &ProjectRelativePath) -> ProjectDefinitionError {
     } else {
         ProjectDefinitionError::InvalidReference
     }
-}
-
-#[cfg(not(unix))]
-fn safe_read_relative(
-    _root: &std::fs::File,
-    _relative: &ProjectRelativePath,
-    _max_bytes: usize,
-) -> Result<Vec<u8>, ProjectDefinitionError> {
-    Err(ProjectDefinitionError::InvalidReference)
 }
 
 #[cfg(test)]

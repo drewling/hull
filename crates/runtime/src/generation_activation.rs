@@ -115,13 +115,14 @@ pub(super) async fn activate_prepared(
     let active =
         register_active_run_or_cleanup(runtime, run, owner, scope.as_ref().map(Scope::project))
             .await?;
-    let _ = runtime.inner.admitted.send(RunAdmitted {
+    // Admission observers are optional and may have disconnected.
+    drop(runtime.inner.admitted.send(RunAdmitted {
         project: scope.as_ref().map(Scope::project),
         task,
         run,
         attempt,
         owner,
-    });
+    }));
 
     Ok(Box::new(GenerationActivation {
         _tool_activity: tool_activity,

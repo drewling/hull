@@ -2,8 +2,8 @@ use super::*;
 use crate::{ProviderRegistration, Runtime, RuntimeCommand, SeatTurnLimit};
 use futures_util::stream;
 use hull_core::{
-    AttemptId, ContentBlock, Message, MessageId, ProjectId, ProjectRelativePath, Role, RunContext,
-    RunId, Scope, SeatId, SourceRevision, TaskId, TodoStatus, ToolCallId,
+    AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId, Scope, SeatId,
+    TaskId, TodoStatus, ToolCallId,
 };
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
@@ -460,10 +460,6 @@ async fn generate_todo_run_with_message(
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             route,
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"todo route"),
-            ),
             messages: vec![Message::new(
                 MessageId::new(),
                 Role::User,
