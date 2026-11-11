@@ -77,14 +77,21 @@ unused = "warn"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 # `pedantic` removed: it produced ~239 #[allow]s and little signal. Keep the one pedantic lint we want.
-too_many_lines = "warn"            # threshold in clippy.toml; strict target in scripts/ratchet/clippy.toml
+too_many_lines = "allow"           # Scoped #[expect] and the ratchet enable this debt lint.
+too_many_arguments = "allow"
+fn_params_excessive_bools = "allow"
+struct_excessive_bools = "allow"
 await_holding_lock = "deny"
 await_holding_refcell_ref = "deny"
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
 mod_module_files = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+let_underscore_must_use = "deny"
 # Promoted when their count reaches 0:
-# unwrap_used, expect_used, panic, indexing_slicing, let_underscore_must_use,
-# let_underscore_future, allow_attributes, allow_attributes_without_reason, disallowed_methods
+# panic, indexing_slicing,
+# let_underscore_future, allow_attributes_without_reason, disallowed_methods
+allow_attributes = "deny"
 

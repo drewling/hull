@@ -475,11 +475,3 @@ fn review_file_activation(
 
     ReviewLinkActivation::FinderReveal { path }
 }
-
-#[cfg(not(target_os = "macos"))]
-fn review_file_activation(
-    _root: &std::path::Path,
-    _relative: &hull_core::ProjectRelativePath,
-) -> ReviewLinkActivation {
-    ReviewLinkActivation::Unavailable(ReviewLinkUnavailableReason::CouldNotOpen)
-}

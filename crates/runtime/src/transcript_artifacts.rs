@@ -198,8 +198,11 @@ pub(crate) fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), Runt
             .map_err(artifact_write_cause)?;
         Ok(())
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
+    if result.is_err()
+        && let Err(error) = fs::remove_file(temporary)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(kind = ?error.kind(), "could not remove temporary transcript artifact");
     }
     result
 }

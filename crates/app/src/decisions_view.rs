@@ -80,7 +80,10 @@ enum ConfirmationButtonFocus {
     Approve,
 }
 
-#[allow(clippy::struct_excessive_bools)] // Focus and detail visibility are independent UI facts.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent focus and detail-visibility facts drive separate inbox interactions."
+)]
 pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
@@ -283,11 +286,14 @@ impl DecisionsView {
             if !is_editor_command {
                 return;
             }
-            let _ = weak_view.update(cx, |this, cx| {
-                if this.handle_inbox_editor_key(&event, window, cx) {
-                    cx.stop_propagation();
-                }
-            });
+            // The view or window may already be closed.
+            weak_view
+                .update(cx, |this, cx| {
+                    if this.handle_inbox_editor_key(&event, window, cx) {
+                        cx.stop_propagation();
+                    }
+                })
+                .ok();
         });
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {

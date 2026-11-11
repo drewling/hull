@@ -1,7 +1,10 @@
 use super::*;
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The regression checks hook records and generation context after compaction."
+)]
 async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_generation() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");

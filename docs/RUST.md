@@ -10,8 +10,8 @@ Each rule names its check. "ratchet" means a `scripts/check` count that may only
   `tests.rs`, `tests/*.rs` or `test_support.rs` so size counts skip them.
 - Function: at most 60 lines, at most 5 arguments, at most 1 bool parameter; structs at most 2 bool fields.
   Check: `clippy:too_many_lines` / `too_many_arguments` / `fn_params_excessive_bools` /
-  `struct_excessive_bools` ratchet (strict config in `scripts/ratchet/clippy.toml`). CI's hard gate
-  is 100 lines / 7 args until the ratchet reaches 0.
+  `struct_excessive_bools` ratchet (strict config in `scripts/ratchet/clippy.toml`); Clippy
+  thresholds match the ratchet targets.
 - Split a large file by feature (`inbox/{model,view,detail}.rs`), not by technical layer.
 - Crate README: at most 15 lines (review).
 
@@ -33,13 +33,13 @@ Each rule names its check. "ratchet" means a `scripts/check` count that may only
 
 ## Panics and ignored results
 - No `unwrap`, `expect`, `panic!`, or indexing that can panic in production. Tests may.
-  Check: `clippy:unwrap_used|expect_used|panic|indexing_slicing` ratchet; deny at 0.
+  Check: `unwrap_used|expect_used` deny; `clippy:panic|indexing_slicing` ratchet.
 - Never `let _ =` on a `Result` or future. Use `.log_err()` (one 15-line `ResultExt` per crate that
   needs it), `if let Err(error) = ... { tracing::warn!(...) }`, or `.ok()` with a comment for a
   gpui `update` on a released entity. Best-effort process kills go through one
   `kill_group_best_effort` that ignores ESRCH and warns on anything else.
-  Check: `clippy:let_underscore_must_use|let_underscore_future` ratchet.
-- Suppress a lint only with `#[expect(lint, reason = "...")]`. Check: `clippy:allow_attributes`,
+  Check: `let_underscore_must_use` deny; `clippy:let_underscore_future` ratchet.
+- Suppress a lint only with `#[expect(lint, reason = "...")]`. Check: `allow_attributes` deny,
   `allow_attributes_without_reason` ratchet.
 
 ## Async and threads

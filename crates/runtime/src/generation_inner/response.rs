@@ -34,7 +34,7 @@ pub(super) enum ProviderResponseAction {
     Stop,
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Keep landing-response persistence and stop-hook ordering intact during this pure extraction."
 )]
@@ -146,11 +146,10 @@ pub(super) async fn run(
         }
         let mut diagnostics = Vec::new();
         runtime
-            .persist_hook_diagnostic(
+            .persist_hook_text(
                 context,
                 attempt,
-                "Stop hook",
-                "continuation was not admitted because the remaining turn budget is exhausted",
+                "Hook diagnostic from Stop hook: continuation was not admitted because the remaining turn budget is exhausted".into(),
                 &mut diagnostics,
             )
             .await?;

@@ -115,8 +115,8 @@ impl RuntimeProjectData {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
             if let Some((started, release)) = gate {
-                let _ = started.send(());
-                let _ = release.await;
+                let _test_result = started.send(());
+                let _test_result = release.await;
             }
         }
 
@@ -333,14 +333,13 @@ mod tests {
     use super::super::tests::block_on_without_tokio;
     use super::super::{ProjectRootRecoveryOutcome, ProjectSelection, RuntimeHost};
     use hull_core::CommandId;
-    use hull_runtime::RuntimeCommand;
     use std::fs;
     use uuid::Uuid;
 
     #[tokio::test]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
-        reason = "Keeps the full root-recovery lifecycle in one end-to-end test"
+        reason = "Keeps the full root-recovery lifecycle in one end-to-end test."
     )]
     async fn project_home_retries_missing_and_unavailable_roots_before_recovery() {
         let temp = tempfile::tempdir().expect("fixture directory is created");
@@ -356,12 +355,12 @@ mod tests {
             .expect("baseline project context opens");
         let secondary_project = hull_core::ProjectId::new();
         data.runtime
-            .submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
-                project: secondary_project,
-                name: "Secondary".to_owned(),
-                root: secondary_root.clone(),
-            })
+            .create_project(
+                CommandId::new(),
+                secondary_project,
+                "Secondary".to_owned(),
+                secondary_root.clone(),
+            )
             .await
             .expect("secondary project is created");
         fs::remove_dir_all(&secondary_root).expect("secondary root is removed");
@@ -463,21 +462,17 @@ mod tests {
         let data = host.data();
         let secondary_project = hull_core::ProjectId::new();
         data.runtime
-            .submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
-                project: secondary_project,
-                name: "Secondary".to_owned(),
-                root: secondary_root.clone(),
-            })
+            .create_project(
+                CommandId::new(),
+                secondary_project,
+                "Secondary".to_owned(),
+                secondary_root.clone(),
+            )
             .await
             .expect("secondary project is created");
         fs::remove_dir_all(&secondary_root).expect("secondary root is removed");
         data.runtime
-            .submit(RuntimeCommand::ArchiveProject {
-                command_id: CommandId::new(),
-                project: secondary_project,
-                archived: true,
-            })
+            .archive_project(CommandId::new(), secondary_project, true)
             .await
             .expect("secondary project is archived");
 
@@ -547,6 +542,6 @@ mod tests {
         assert!(retained_seats.iter().any(|seat| seat.seat == original_lead));
         assert!(retained_seats.iter().any(|seat| seat.seat == restored_lead));
         host.shutdown_and_join();
-        let _ = fs::remove_dir_all(root);
+        let _test_result = fs::remove_dir_all(root);
     }
 }

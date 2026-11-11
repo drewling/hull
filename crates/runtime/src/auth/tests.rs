@@ -89,15 +89,15 @@ async fn cancelling_logout_waiter_does_not_skip_metadata_cleanup() {
         "route-a".to_owned(),
         move |actual_reference| async move {
             assert_eq!(actual_reference, reference);
-            let _ = started_tx.send(());
-            let _ = finish_rx.await;
+            let _test_result = started_tx.send(());
+            let _test_result = finish_rx.await;
             Ok(())
         },
     );
 
     started_rx.await.unwrap();
     drop(task);
-    let _ = finish_tx.send(());
+    let _test_result = finish_tx.send(());
 
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         loop {

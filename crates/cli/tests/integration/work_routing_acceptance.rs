@@ -9,12 +9,12 @@ use hull_cli::{self as cli, CliCommand, parse_args};
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, CommandId, ContentBlock, ContentHash,
     DecisionResponsePayload, DecisionValue, Message, MessageId, ProjectId, ProjectRelativePath,
-    QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp, WakeId,
+    QueueItemId, Role, RunId, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WakeDispatchInput,
-    WakeDispatchOutcome, WorkExecutionInputV1,
+    ProviderRegistration, Runtime, ShutdownMode, WakeDispatchInput, WakeDispatchOutcome,
+    WorkExecutionInputV1,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use hull_store::{AnswerDecisionInput, CreateWorkInput, DecisionInboxFilter, Store};
@@ -41,19 +41,22 @@ fn work_create_reports_when_the_app_holds_the_project_store() {
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The binary acceptance test verifies queued creation and the resulting status through one CLI journey."
+)]
 async fn work_commands_report_queued_creation_and_status_from_binary() {
     let directory = TempDir::new().unwrap();
     let (runtime, project) = cli::open_runtime(directory.path()).await.unwrap();
     let seat = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "CLI acceptance seat".into(),
-            role: "implementer".into(),
-        })
+            "CLI acceptance seat".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

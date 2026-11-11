@@ -26,7 +26,8 @@ pub(super) struct GenerationActivation {
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) rewrite_pin: Option<UserModelRewriteDispatchPin>,
     pub(super) has_tools: bool,
-    pub(super) candidate_routes: Vec<(Route, ProviderRegistration)>,
+    pub(super) route: Route,
+    pub(super) provider: ProviderRegistration,
     pub(super) admission_receipt: CommitReceipt,
     pub(super) context: RunContext,
     pub(super) transcript_history: Vec<Message>,
@@ -39,7 +40,10 @@ pub(super) struct GenerationActivation {
     pub(super) _active_guard: ActiveRunGuard,
 }
 
-#[allow(clippy::too_many_lines)] // Keep durable admission, event publication, and active-run handoff ordered.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Admission, event publication, and active-run handoff must stay ordered."
+)]
 pub(super) async fn activate_prepared(
     runtime: &Runtime,
     prepared: PreparedGenerationAdmission,
@@ -70,7 +74,7 @@ pub(super) async fn activate_prepared(
     let PreparedGenerationRoutes {
         route,
         has_tools,
-        candidate_routes,
+        provider,
         ..
     } = prepared_routes;
     let GenerateAdmission {
@@ -94,10 +98,13 @@ pub(super) async fn activate_prepared(
         {
             Ok(attempt) => attempt,
             Err(error) => {
-                if let Some(scope) = scope {
-                    let _ = runtime
+                if let Some(scope) = scope
+                    && runtime
                         .cleanup_failed_attempt_admission(scope.project(), run, owner)
-                        .await;
+                        .await
+                        .is_err()
+                {
+                    tracing::warn!(%run, "could not clean up failed attempt admission");
                 }
                 return Err(error);
             }
@@ -107,13 +114,14 @@ pub(super) async fn activate_prepared(
     };
     runtime.inner.tool_activity.set_attempt(run, attempt);
     let tool_activity = runtime.inner.tool_activity.finish_guard(run);
-    let _ = runtime.inner.admitted.send(RunAdmitted {
+    // Admission observers are optional and may have disconnected.
+    drop(runtime.inner.admitted.send(RunAdmitted {
         project: scope.as_ref().map(Scope::project),
         task,
         run,
         attempt,
         owner,
-    });
+    }));
 
     let active = register_active_run(
         runtime,
@@ -136,7 +144,8 @@ pub(super) async fn activate_prepared(
         tool_dispatch,
         rewrite_pin,
         has_tools,
-        candidate_routes,
+        route,
+        provider,
         admission_receipt,
         context,
         transcript_history,
