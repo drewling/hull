@@ -20,7 +20,7 @@ use std::{
 
 use http::{HeaderName, HeaderValue};
 use hull_core::{
-    ContentBlock, ContentHash, McpCall, ProjectId, ToolOutcome, ToolResult, ToolSchema,
+    ContentBlock, ContentHash, McpCall, ProjectId, Timestamp, ToolOutcome, ToolResult, ToolSchema,
 };
 use rmcp::{
     ClientHandler, ClientLifecycleMode, ClientServiceExt, Peer, RoleClient,
@@ -382,7 +382,7 @@ impl McpSession {
         F: FnOnce() -> G + Send,
         G: Send,
     {
-        let remaining = call.deadline.as_utc() - chrono::Utc::now();
+        let remaining = call.deadline.as_utc() - Timestamp::now().as_utc();
         let timeout = remaining
             .to_std()
             .map_err(|source| McpError::caused(McpError::DeadlineBeforeDispatch, source))?;

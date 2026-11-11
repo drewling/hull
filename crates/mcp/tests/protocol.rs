@@ -41,7 +41,7 @@ fn make_call(project: ProjectId, catalog: ContentHash, schema: ContentHash, text
         ToolCall::new(ToolCallId::new(), "echo", json!({ "text": text })).unwrap(),
         catalog,
         schema,
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(30)),
+        Timestamp::from_utc(Timestamp::now().as_utc() + Duration::from_secs(30)),
     )
 }
 
@@ -139,6 +139,15 @@ async fn stdio_connects_and_invokes_one_tool() {
     assert_eq!(catalog.tools.len(), 1);
     let schema = tool_schema(&catalog.tools, "echo");
     let call = make_call(project, catalog.revision, schema, "hello from Hull");
+    let mut expired = call.clone();
+    expired.deadline = Timestamp::from_utc(Timestamp::now().as_utc() - Duration::from_secs(1));
+    let error = session
+        .invoke_with_dispatch_hook(&expired, &CancellationToken::new(), || ())
+        .await
+        .unwrap_err();
+    assert!(matches!(error, hull_mcp::McpError::Caused { context, .. }
+        if matches!(*context, hull_mcp::McpError::DeadlineBeforeDispatch)));
+    assert_eq!(log_lines(&call_log), 0);
     let result = session
         .invoke_with_dispatch_hook(&call, &CancellationToken::new(), || ())
         .await
