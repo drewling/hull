@@ -26,21 +26,24 @@ pub(super) struct GenerationActivation {
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) rewrite_pin: Option<UserModelRewriteDispatchPin>,
     pub(super) has_tools: bool,
-    pub(super) candidate_routes: Vec<(Route, ProviderRegistration)>,
+    pub(super) route: Route,
+    pub(super) provider: ProviderRegistration,
     pub(super) admission_receipt: CommitReceipt,
     pub(super) context: RunContext,
     pub(super) transcript_history: Vec<Message>,
     pub(super) prior_chat_history: Vec<Message>,
     pub(super) prior_transcript_sequence: u64,
     pub(super) default_system_message: Message,
-    pub(super) default_system_is_persisted: bool,
     pub(super) cancellation: CancellationToken,
     pub(super) finalization: Arc<AsyncMutex<()>>,
     pub(super) active_run: ActiveRun,
     pub(super) _active_guard: ActiveRunGuard,
 }
 
-#[allow(clippy::too_many_lines)] // Keep durable admission, event publication, and active-run handoff ordered.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Admission, event publication, and active-run handoff must stay ordered."
+)]
 pub(super) async fn activate_prepared(
     runtime: &Runtime,
     prepared: PreparedGenerationAdmission,
@@ -71,7 +74,7 @@ pub(super) async fn activate_prepared(
     let PreparedGenerationRoutes {
         route,
         has_tools,
-        candidate_routes,
+        provider,
         ..
     } = prepared_routes;
     let GenerateAdmission {
@@ -79,14 +82,11 @@ pub(super) async fn activate_prepared(
         context,
     } = admission;
 
-    let (default_system_message, default_system_is_persisted) = default_system_message(
-        &transcript_history,
-        if scope.is_some() {
-            DEFAULT_SEAT_SYSTEM_PROMPT
-        } else {
-            crate::tools::host::HULL_LEAD_PROMPT
-        },
-    );
+    let default_system_message = default_system_message(if scope.is_some() {
+        DEFAULT_SEAT_SYSTEM_PROMPT
+    } else {
+        crate::tools::host::HULL_LEAD_PROMPT
+    });
     let reservation = reserve_run(runtime, run)?;
     let attempt = if retry_interrupted {
         let (route_id, model) = (route.id.as_str().to_owned(), route.model.clone());
@@ -98,10 +98,13 @@ pub(super) async fn activate_prepared(
         {
             Ok(attempt) => attempt,
             Err(error) => {
-                if let Some(scope) = scope {
-                    let _ = runtime
+                if let Some(scope) = scope
+                    && runtime
                         .cleanup_failed_attempt_admission(scope.project(), run, owner)
-                        .await;
+                        .await
+                        .is_err()
+                {
+                    tracing::warn!(%run, "could not clean up failed attempt admission");
                 }
                 return Err(error);
             }
@@ -111,13 +114,14 @@ pub(super) async fn activate_prepared(
     };
     runtime.inner.tool_activity.set_attempt(run, attempt);
     let tool_activity = runtime.inner.tool_activity.finish_guard(run);
-    let _ = runtime.inner.admitted.send(RunAdmitted {
+    // Admission observers are optional and may have disconnected.
+    drop(runtime.inner.admitted.send(RunAdmitted {
         project: scope.as_ref().map(Scope::project),
         task,
         run,
         attempt,
         owner,
-    });
+    }));
 
     let active = register_active_run(
         runtime,
@@ -140,14 +144,14 @@ pub(super) async fn activate_prepared(
         tool_dispatch,
         rewrite_pin,
         has_tools,
-        candidate_routes,
+        route,
+        provider,
         admission_receipt,
         context,
         transcript_history,
         prior_chat_history,
         prior_transcript_sequence,
         default_system_message,
-        default_system_is_persisted,
         cancellation: active.cancellation,
         finalization: active.finalization,
         active_run: active.active_run,
@@ -155,24 +159,14 @@ pub(super) async fn activate_prepared(
     }))
 }
 
-fn default_system_message(transcript_history: &[Message], prompt: &str) -> (Message, bool) {
-    let message = transcript_history
-        .iter()
-        .find(|message| is_single_text_system_message(message, prompt))
-        .cloned()
-        .unwrap_or_else(|| {
-            Message::new(
-                MessageId::new(),
-                Role::System,
-                vec![ContentBlock::Text {
-                    text: prompt.to_owned(),
-                }],
-            )
-        });
-    let persisted = transcript_history
-        .iter()
-        .any(|candidate| candidate.id() == message.id());
-    (message, persisted)
+fn default_system_message(prompt: &str) -> Message {
+    Message::new(
+        MessageId::new(),
+        Role::System,
+        vec![ContentBlock::Text {
+            text: prompt.to_owned(),
+        }],
+    )
 }
 
 /// Returns whether a message is Runtime's built-in seat system prompt.
@@ -314,10 +308,9 @@ mod tests {
             }],
         );
         let history = [mixed_system.clone(), mixed_user.clone(), warning];
-        let (current, persisted) = default_system_message(&history, DEFAULT_SEAT_SYSTEM_PROMPT);
+        let current = default_system_message(DEFAULT_SEAT_SYSTEM_PROMPT);
         let projected = transcript_without_builtin_prompt(&history);
 
-        assert!(!persisted);
         assert_ne!(current.id(), mixed_system.id());
         assert_eq!(projected.len(), 2);
         assert_eq!(projected[0].id(), mixed_system.id());

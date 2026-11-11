@@ -429,8 +429,8 @@ pub(in crate::routines_view) fn make_recurrence(
 pub(in crate::routines_view) fn recurrence_time(recurrence: &Recurrence) -> String {
     let time = match recurrence {
         Recurrence::OneOff { at } => {
-            let local = at.as_utc().with_timezone(&chrono::Local);
-            return local.format("%H:%M").to_string();
+            let local = at.as_utc().to_zoned(jiff::tz::TimeZone::system());
+            return local.strftime("%H:%M").to_string();
         }
         Recurrence::Daily { at_local, .. } | Recurrence::Weekly { at_local, .. } => at_local,
     };

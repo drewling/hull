@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One HTTP error scenario checks status mapping, source classification, and redaction together."
 )]

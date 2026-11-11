@@ -3,7 +3,7 @@ use crate::{
     tools::{RuntimeTool, tool_error},
 };
 use futures_util::StreamExt;
-use hull_core::{ContentBlock, ContentHash, ToolCall, ToolOutcome, ToolSchema};
+use hull_core::{ContentBlock, ContentHash, Timestamp, ToolCall, ToolOutcome, ToolSchema};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -211,7 +211,7 @@ where
         status: "ok",
         original_url: redact_url(original),
         final_url: redact_url(&page.final_url),
-        retrieved_at: chrono::Utc::now().to_rfc3339(),
+        retrieved_at: Timestamp::now().as_utc().to_string(),
         content_type,
         markdown: format!("{SAFETY_NOTE}{markdown}"),
         truncated: truncated || body_truncated,

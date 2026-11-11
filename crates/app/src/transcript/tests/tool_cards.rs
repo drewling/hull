@@ -192,14 +192,6 @@ fn file_tool_card_preview_suppresses_empty_failed_invalid_and_hook_results() {
     )
     .expect("tool call construction accepts untrusted paths");
     assert!(tool_file_card_details(&invalid_path, None).is_none());
-
-    let hook_call = ToolCall::new(
-        ToolCallId::new(),
-        "hull_hook.PreToolUse",
-        serde_json::json!({}),
-    )
-    .expect("valid hook tool call");
-    assert!(tool_file_card_details(&hook_call, None).is_none());
 }
 
 #[test]
@@ -232,28 +224,14 @@ fn file_tool_card_path_and_preview_stay_bounded() {
 #[test]
 fn transcript_rows_summarize_hook_events_and_hide_file_hashes() {
     let hash = "ab".repeat(32);
-    let hook_call = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::ToolCall(
-            ToolCall::new(
-                ToolCallId::new(),
-                "hull_hook.PreToolUse",
-                serde_json::json!({}),
-            )
-            .unwrap(),
-        )],
-    );
-    assert_eq!(transcript_display_message(&hook_call), None);
-
     let hook = Message::new(
         MessageId::new(),
-        Role::System,
+        Role::HookNote,
         vec![ContentBlock::Text {
             text: "Hook diagnostic from project hooks.json: PreToolUse hook 'policy gate' failed (exit 1)".to_owned(),
         }],
     );
-    assert_eq!(transcript_display_message(&hook), None);
+    assert!(transcript_display_message(&hook).is_some());
 
     let hook_exit = Message::new(
         MessageId::new(),
@@ -263,11 +241,9 @@ fn transcript_rows_summarize_hook_events_and_hide_file_hashes() {
                 .to_owned(),
         }],
     );
-    assert_eq!(transcript_display_message(&hook_exit), None);
-    assert!(transcript_message_for_display(&hook, &std::collections::HashSet::new()).is_none());
-    assert!(
-        transcript_message_for_display(&hook_exit, &std::collections::HashSet::new()).is_none()
-    );
+    assert!(transcript_display_message(&hook_exit).is_some());
+    assert!(transcript_message_for_display(&hook).is_some());
+    assert!(transcript_message_for_display(&hook_exit).is_some());
 
     let write = Message::new(
         MessageId::new(),
@@ -298,13 +274,13 @@ fn transcript_rows_summarize_hook_events_and_hide_file_hashes() {
 fn transcript_shows_invalid_json_hook_diagnostics() {
     let message = Message::new(
         MessageId::new(),
-        Role::System,
+        Role::HookNote,
         vec![ContentBlock::Text {
             text: "Hook diagnostic from project hooks.json: hook process output was not valid JSON"
                 .to_owned(),
         }],
     );
-    assert!(transcript_message_for_display(&message, &std::collections::HashSet::new()).is_some());
+    assert!(transcript_message_for_display(&message).is_some());
     assert_eq!(
         transcript_display_message(&message),
         Some(("Hook", "Invalid JSON output".to_owned()))
@@ -312,14 +288,12 @@ fn transcript_shows_invalid_json_hook_diagnostics() {
 
     let contextual = Message::new(
         MessageId::new(),
-        Role::System,
+        Role::HookNote,
         vec![ContentBlock::Text {
             text: "Hook diagnostic from project hooks.json: UserPromptSubmit hook 'policy prompt' failed (exit 1); hook process output was not valid JSON".to_owned(),
         }],
     );
-    assert!(
-        transcript_message_for_display(&contextual, &std::collections::HashSet::new()).is_some()
-    );
+    assert!(transcript_message_for_display(&contextual).is_some());
     assert_eq!(
         transcript_display_message(&contextual),
         Some(("Hook", "Invalid JSON output".to_owned()))

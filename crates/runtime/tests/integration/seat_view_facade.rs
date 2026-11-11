@@ -1,8 +1,8 @@
 use hull_core::{
     AttemptId, CommandId, ContentBlock, EventCursor, ExecutionState, Message, MessageId, ProjectId,
-    QueueItemId, Role, RunId, SeatId, TaskId, ViewAvailability,
+    QueueItemId, Role, RunId, SeatId, TaskId,
 };
-use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
 
@@ -18,22 +18,22 @@ fn make_runtime(directory: &TempDir, database: &std::path::Path) -> Runtime {
 
 async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Seat view acceptance".into(),
-            root: std::env::temp_dir(),
-        })
+            "Seat view acceptance".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        })
+            "Builder".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
 }

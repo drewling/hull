@@ -1,11 +1,10 @@
 mod cancellation;
 
 use super::{
-    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
-    QueueItemId, RunId, SeatId, Store, StoreError, TaskId, Timestamp, append_event,
-    increment_work_revision, next_aggregate_version, parse_id, timestamp_text,
-    validate_evidence_obligation, validate_run_attempt_owner, validate_work_not_cancelled,
-    validate_work_revision, work_scope,
+    Actor, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId, QueueItemId,
+    RunId, SeatId, Store, StoreError, TaskId, Timestamp, append_event, increment_work_revision,
+    parse_id, timestamp_text, validate_evidence_obligation, validate_run_attempt_owner,
+    validate_work_not_cancelled, validate_work_revision, work_scope,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -14,7 +13,6 @@ pub const MAX_WORK_OUTCOME_EVIDENCE_REFS: usize = 32;
 const MAX_WORK_OUTCOME_PAYLOAD_BYTES: usize = 64 * 1024;
 
 struct WorkOutcomeDeclaration {
-    command_id: CommandId,
     task: TaskId,
     item: QueueItemId,
     run: RunId,
@@ -54,10 +52,13 @@ impl Store {
     ///
     /// Returns an error when the run, attempt, owner, revision, final obligation, evidence,
     /// or result is invalid, or when persistence fails.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The declaration binds the outcome to its work revision and run identity."
+    )]
     pub fn declare_work_completed(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         task: TaskId,
         item: QueueItemId,
         run: RunId,
@@ -69,7 +70,6 @@ impl Store {
     ) -> Result<CommitReceipt, StoreError> {
         validate_result(&result, &evidence)?;
         let declaration = WorkOutcomeDeclaration {
-            command_id,
             task,
             item,
             run,
@@ -202,9 +202,6 @@ fn persist_declaration(
     append_event(
         transaction,
         scope,
-        AggregateId::Task(declaration.task),
-        next_aggregate_version(transaction, "task", &declaration.task.to_string())?,
-        declaration.command_id,
         Actor::Seat(declaration.owner),
         DomainEvent::WorkOutcomeDeclared {
             task: declaration.task,
@@ -217,9 +214,6 @@ fn persist_declaration(
     let close_cursor = append_event(
         transaction,
         scope,
-        AggregateId::QueueItem(declaration.item),
-        next_aggregate_version(transaction, "queue_item", &declaration.item.to_string())?,
-        declaration.command_id,
         Actor::Seat(declaration.owner),
         DomainEvent::QueueItemClosed {
             task: declaration.task,

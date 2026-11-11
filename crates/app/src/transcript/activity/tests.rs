@@ -1,10 +1,10 @@
 use super::{RunId, SeatViewTarget, ToolActivityPhase, ToolActivitySnapshot, TranscriptView};
 use crate::runtime_data::RuntimeProjectData;
 use hull_core::{AttemptId, CommandId, ProjectId, SeatId};
-use hull_runtime::{Runtime, RuntimeCommand, Store};
+use hull_runtime::{Runtime, Store};
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises ordered activity transitions on the mounted production consumer."
 )]
@@ -25,25 +25,23 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
         .expect("executor");
     let project = ProjectId::new();
     let seat_id = SeatId::new();
-    for command in [
-        RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+    executor
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Activity".into(),
-            root: scratch.path().to_owned(),
-        },
-        RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+            "Activity".into(),
+            scratch.path().to_owned(),
+        ))
+        .expect("fixture project");
+    executor
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
-            seat: seat_id,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        },
-    ] {
-        executor
-            .block_on(runtime.submit(command))
-            .expect("fixture command");
-    }
+            seat_id,
+            "Builder".into(),
+            "implementer".into(),
+        ))
+        .expect("fixture seat");
     let seat = executor
         .block_on(runtime.seat_view_snapshot(project, 10))
         .expect("seat snapshot")
@@ -58,7 +56,7 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
         seat: seat_id,
     };
     let (view, window) =
-        cx.add_window_view(move |window, cx| TranscriptView::new(data, target, &seat, window, cx));
+        cx.add_window_view(move |_, cx| TranscriptView::new(data, target, seat, cx));
     let run = RunId::new();
     let attempt = AttemptId::FIRST;
     window.update(|_, cx| {

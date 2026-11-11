@@ -18,7 +18,7 @@ use hull_core::{
 };
 use hull_runtime::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectLeadState, Runtime,
-    RuntimeCommand, SetSeatPodInput, ShutdownMode,
+    SetSeatPodInput, ShutdownMode,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput, ReplaceSeatTodoPlanInput,
@@ -138,7 +138,13 @@ fn main() -> ExitCode {
         eprintln!("{error}");
         return ExitCode::from(2);
     }
-    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("capture_seed: could not start runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     match runtime.block_on(seed(&root, fixture)) {
         Ok(summary) => {
             println!("{summary}");
@@ -199,7 +205,10 @@ fn print_usage() {
     );
 }
 
-#[allow(clippy::too_many_lines)] // Keep one fixture's setup, population, and teardown in lifecycle order.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep one fixture's setup, population, and teardown in lifecycle order."
+)]
 async fn seed(
     root: &std::path::Path,
     fixture: CaptureFixture,
@@ -219,16 +228,16 @@ async fn seed(
     let artifacts = root.join("artifacts");
     let runtime = Runtime::new(store.clone(), artifacts.clone(), vec![], vec![])?;
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: if fixture == CaptureFixture::ProjectHome {
+            if fixture == CaptureFixture::ProjectHome {
                 "Capture project".into()
             } else {
                 "Hull".into()
             },
-            root: root.to_path_buf(),
-        })
+            root.to_path_buf(),
+        )
         .await?;
 
     let (seat_ids, transcript_seat) = create_capture_seats(&runtime, &store, project).await?;
@@ -370,13 +379,13 @@ async fn create_capture_seats(
         let seat = SeatId::new();
         seat_ids.push((*name, seat));
         runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
+            .create_seat(
+                CommandId::new(),
                 project,
                 seat,
-                name: (*name).into(),
-                role: (*role).into(),
-            })
+                (*name).into(),
+                (*role).into(),
+            )
             .await?;
         if let Some(title) = task_title {
             let task = TaskId::new();
@@ -488,7 +497,7 @@ fn seed_failed_project_run(
     Ok(())
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "The capture seed creates one coherent transcript fixture through the public Store API."
 )]
@@ -639,7 +648,7 @@ fn seed_question(
     question: &str,
     options: &[&str],
 ) -> Result<DecisionRequest, Box<dyn std::error::Error>> {
-    let created_at = Timestamp::from_utc(chrono::Utc::now());
+    let created_at = Timestamp::now();
     let request = DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,

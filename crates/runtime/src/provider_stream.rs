@@ -16,8 +16,6 @@ pub(super) struct ProviderTurn {
     pub(super) unrequested_tool_calls: Vec<ToolCallId>,
     /// True once provider text or tool-call activity has begun.
     pub(super) activity_started: bool,
-    /// True once the provider has started, streamed, or completed any tool call.
-    pub(super) tool_activity_started: bool,
 }
 
 struct StartedToolCall {
@@ -29,9 +27,9 @@ struct StartedToolCall {
 }
 
 impl Runtime {
-    #[allow(
-        clippy::too_many_arguments,
+    #[expect(
         clippy::too_many_lines,
+        clippy::too_many_arguments,
         reason = "Provider event ordering, correlation checks and partial-usage preservation are one stream protocol state machine."
     )]
     #[tracing::instrument(
@@ -105,12 +103,13 @@ impl Runtime {
                     turn.activity_started |= !delta.is_empty();
                     turn.text.push_str(&delta);
                     if publish_provisional {
-                        let _ = self.inner.provisional.send(ProvisionalOutput {
+                        // Provisional output has no durable observer requirement.
+                        drop(self.inner.provisional.send(ProvisionalOutput {
                             run,
                             attempt,
                             sequence,
                             text: delta,
-                        });
+                        }));
                     }
                 }
                 Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),
@@ -123,7 +122,6 @@ impl Runtime {
                     name,
                 })) => {
                     turn.activity_started = true;
-                    turn.tool_activity_started = true;
                     if name.trim().is_empty()
                         || pending
                             .values()
@@ -164,7 +162,6 @@ impl Runtime {
                 }
                 Some(Ok(ProviderEvent::ToolCallArgumentsDelta { index, fragment })) => {
                     turn.activity_started = true;
-                    turn.tool_activity_started = true;
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
@@ -186,7 +183,6 @@ impl Runtime {
                     arguments,
                 })) => {
                     turn.activity_started = true;
-                    turn.tool_activity_started = true;
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
@@ -288,6 +284,5 @@ fn empty_turn() -> ProviderTurn {
         tool_calls: Vec::new(),
         unrequested_tool_calls: Vec::new(),
         activity_started: false,
-        tool_activity_started: false,
     }
 }

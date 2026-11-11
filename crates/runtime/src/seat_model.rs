@@ -25,7 +25,6 @@ pub enum SeatModelUnavailableReason {
     HostRouteSettingsUnavailable,
     NoHostDefault,
     RouteRemoved,
-    RouteSourceChanged,
     ProviderRegistrationMissing,
 }
 
@@ -92,7 +91,7 @@ impl Runtime {
     }
 
     /// Saves a configured route or a reset to the host default using last-request-wins semantics.
-    /// Explicit route targets must still match the current host configuration revision.
+    /// Explicit route targets must name a currently configured route.
     ///
     /// # Errors
     /// Returns an error if authorization fails, the expected revision is stale, the target is
@@ -145,19 +144,12 @@ pub(crate) fn resolve_target_route(
         .host_settings
         .as_ref()
         .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
-    let source_revision = settings
-        .route_source
-        .as_ref()
-        .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
     let route_id = match target {
         SeatModelTarget::HostDefault => settings
             .default_route
             .as_ref()
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
         SeatModelTarget::Explicit(route) => {
-            if &route.source_revision != source_revision {
-                return Err(RuntimeError::SeatModelRouteUnavailable);
-            }
             let Some(configured_route) =
                 registry.routes.get(&RouteId::from(route.route_id.as_str()))
             else {
@@ -177,7 +169,6 @@ pub(crate) fn resolve_target_route(
     }
     Ok(SeatModelRoute {
         route_id: route_id.as_str().to_owned(),
-        source_revision: source_revision.clone(),
     })
 }
 
@@ -188,20 +179,12 @@ pub(crate) fn resolve_target_status(
     let Some(settings) = registry.host_settings.as_ref() else {
         return unavailable(SeatModelUnavailableReason::HostRouteSettingsUnavailable);
     };
-    let Some(source_revision) = settings.route_source.as_ref() else {
-        return unavailable(SeatModelUnavailableReason::HostRouteSettingsUnavailable);
-    };
     let route_id = match target {
         SeatModelTarget::HostDefault => match settings.default_route.as_ref() {
             Some(route) => route.clone(),
             None => return unavailable(SeatModelUnavailableReason::NoHostDefault),
         },
-        SeatModelTarget::Explicit(route) => {
-            if &route.source_revision != source_revision {
-                return unavailable(SeatModelUnavailableReason::RouteSourceChanged);
-            }
-            RouteId::from(route.route_id.as_str())
-        }
+        SeatModelTarget::Explicit(route) => RouteId::from(route.route_id.as_str()),
     };
     let Some(route) = registry.routes.get(&route_id) else {
         return unavailable(SeatModelUnavailableReason::RouteRemoved);

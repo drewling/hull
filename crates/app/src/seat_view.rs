@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
-use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewAvailability};
+use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewError};
 
 use crate::{
     composer_pill::{Composer, ComposerConfig, ComposerFocusMode, Listener},
@@ -57,8 +57,8 @@ fn unknown_run_send_message(seat_name: &str) -> String {
     format!("Can't tell if {seat_name} is busy right now. Sending is paused.")
 }
 
-fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>) -> bool {
-    matches!(current_run, ViewAvailability::Unknown)
+fn unknown_run_blocks_send(current_run: &Result<Option<RunId>, ViewError>) -> bool {
+    matches!(current_run, Err(ViewError::Unknown))
 }
 
 pub(crate) struct SeatView {
@@ -112,7 +112,7 @@ impl SeatView {
 
     fn active_run(&self) -> Option<RunId> {
         match &self.seat.current_run {
-            ViewAvailability::Available(Some(run)) => Some(*run),
+            Ok(Some(run)) => Some(*run),
             _ => None,
         }
     }
@@ -130,7 +130,8 @@ impl SeatView {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = data.cancel_run(CommandId::new(), run).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.target != target || this.stop_requested_for != Some((target, run)) {
                     return;
                 }
@@ -144,7 +145,8 @@ impl SeatView {
                     ));
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -168,7 +170,11 @@ impl SeatView {
         )
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Keeps view setup in one path and permits isolated preference-path tests.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "Keeps view setup in one path and permits isolated preference-path tests."
+    )]
     fn new_with_draft_preferences_path(
         data: RuntimeProjectData,
         refresh_project_home: Option<Listener>,
@@ -184,13 +190,7 @@ impl SeatView {
         let transcript_seat = seat.clone();
         let overflow_focus = cx.focus_handle().tab_stop(true);
         let transcript = cx.new(|cx| {
-            crate::transcript::TranscriptView::new(
-                transcript_data,
-                target,
-                &transcript_seat,
-                window,
-                cx,
-            )
+            crate::transcript::TranscriptView::new(transcript_data, target, transcript_seat, cx)
         });
         let todo_view = cx.new(|cx| {
             crate::seat_todo_view::SeatTodoView::new(data.clone(), target, seat.attention, cx)
@@ -310,7 +310,7 @@ impl SeatView {
         let transcript_data = data.clone();
         let transcript_seat = seat.clone();
         self.transcript.update(cx, |transcript, cx| {
-            transcript.set_target(transcript_data, target, &transcript_seat, window, cx);
+            transcript.set_target(transcript_data, target, &transcript_seat, cx);
         });
         self.todo_view.update(cx, |todo_view, cx| {
             todo_view.set_target(data.clone(), target, seat.attention, cx);
@@ -347,7 +347,7 @@ impl SeatView {
             self.composer_error = draft_error;
         }
         self.data = data;
-        if !target_changed && let ViewAvailability::Available(current_run) = &seat.current_run {
+        if !target_changed && let Ok(current_run) = &seat.current_run {
             if self.stop_requested_for.is_some_and(|(stop_target, run)| {
                 stop_target != target || Some(run) != *current_run
             }) {
@@ -533,9 +533,12 @@ impl SeatView {
                 true
             });
             if restore_focus && updated.unwrap_or(false) {
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    editor.read(cx).focus_handle(cx).focus(window, cx);
-                });
+                // The view or window may already be closed.
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        editor.read(cx).focus_handle(cx).focus(window, cx);
+                    })
+                    .ok();
             }
         }));
         cx.notify();

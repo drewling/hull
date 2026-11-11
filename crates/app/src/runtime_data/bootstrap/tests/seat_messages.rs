@@ -78,13 +78,13 @@ fn malformed_registered_prompt_arguments_do_not_reach_the_provider() {
     let result = fixture.executor.block_on(async {
         fixture
             .runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project: fixture.project,
-                seat: fixture.owner,
-                name: "Reviewer".into(),
-                role: "worker".into(),
-            })
+            .create_seat(
+                CommandId::new(),
+                fixture.project,
+                fixture.owner,
+                "Reviewer".into(),
+                "worker".into(),
+            )
             .await
             .unwrap();
         let seat = fixture
@@ -221,13 +221,13 @@ fn compaction_failure_keeps_uncertain_outcome_guidance() {
     let fixture = ComposerStartFixture::new();
     fixture
         .executor
-        .block_on(fixture.runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project: fixture.project,
-            seat: fixture.owner,
-            name: "Compact test".into(),
-            role: "worker".into(),
-        }))
+        .block_on(fixture.runtime.create_seat(
+            CommandId::new(),
+            fixture.project,
+            fixture.owner,
+            "Compact test".into(),
+            "worker".into(),
+        ))
         .unwrap();
 
     let seat = fixture
@@ -268,13 +268,13 @@ fn routine_intent_starts_with_the_project_lead_and_keeps_target_as_preference() 
         let requested_seat = SeatId::new();
         fixture
             .runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project: fixture.project,
-                seat: requested_seat,
-                name: "Support triage".to_owned(),
-                role: "worker".to_owned(),
-            })
+            .create_seat(
+                CommandId::new(),
+                fixture.project,
+                requested_seat,
+                "Support triage".to_owned(),
+                "worker".to_owned(),
+            )
             .await
             .unwrap();
         let lead = fixture
@@ -353,13 +353,13 @@ fn seat_message_run_id_matches_its_completed_runtime_event() {
     fixture.executor.block_on(async {
         fixture
             .runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project: fixture.project,
-                seat: fixture.owner,
-                name: "Builder".to_owned(),
-                role: "worker".to_owned(),
-            })
+            .create_seat(
+                CommandId::new(),
+                fixture.project,
+                fixture.owner,
+                "Builder".to_owned(),
+                "worker".to_owned(),
+            )
             .await
             .unwrap();
         let seat = fixture

@@ -199,21 +199,16 @@ impl Runtime {
         let framed = framed_text(&sender, &text);
         let run = RunId::new();
         let execution = match work {
-            Some((project, task)) => {
-                let (route, route_source) =
-                    crate::generation_commands::seat_selection_placeholder_route()?;
-                SeatMessageExecution {
-                    run,
-                    work: Some((
-                        Scope::new(project, None, None)
-                            .map_err(|_| RuntimeError::InvalidSeatMessage)?,
-                        task,
-                    )),
-                    route,
-                    route_source,
-                    max_output_tokens: None,
-                }
-            }
+            Some((project, task)) => SeatMessageExecution {
+                run,
+                work: Some((
+                    Scope::new(project, None, None)
+                        .map_err(|_| RuntimeError::InvalidSeatMessage)?,
+                    task,
+                )),
+                route: crate::RouteId::from("seat-model-selection"),
+                max_output_tokens: None,
+            },
             None => self.hull_lead_execution(run)?,
         };
         let input = DeliverSeatMessageInput {
@@ -361,15 +356,13 @@ impl Runtime {
         let settings = registry
             .host_settings
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
-        let (Some(route), Some(route_source)) = (settings.default_route, settings.route_source)
-        else {
+        let Some(route) = settings.default_route else {
             return Err(RuntimeError::SeatModelRouteUnavailable);
         };
         Ok(SeatMessageExecution {
             run,
             work: None,
             route,
-            route_source,
             max_output_tokens: None,
         })
     }

@@ -1,13 +1,10 @@
 use super::*;
 use gpui::{Modifiers, Render, div};
-use hull_core::{
-    ContentHash, ProjectRelativePath, QueueItemId, RunId, RunState, Scope, SourceRevision,
-    ViewAvailability,
-};
+use hull_core::{QueueItemId, RunId, RunState, Scope, ViewError};
 use hull_runtime::Store;
 use hull_runtime::testing::{ScriptedProvider, text_turn};
 use hull_runtime::{ProviderId, Route, RouteId};
-use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{ProviderRegistration, Runtime, ShutdownMode};
 use std::sync::Arc;
 use tempfile::TempDir;
 use tokio::sync::Notify;

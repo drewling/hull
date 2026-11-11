@@ -57,7 +57,12 @@ impl RuntimeHost {
                     .thread_name("hull-tokio")
                     .build()
                 else {
-                    let _ = ready_tx.send(Err("Runtime executor could not start".to_owned()));
+                    if ready_tx
+                        .send(Err("Runtime executor could not start".to_owned()))
+                        .is_err()
+                    {
+                        tracing::debug!("Runtime startup receiver was dropped");
+                    }
                     return;
                 };
                 let InitializedRuntime {
@@ -68,7 +73,9 @@ impl RuntimeHost {
                 } = match initialize_runtime(&tokio, &root) {
                     Ok(initialized) => initialized,
                     Err(error) => {
-                        let _ = ready_tx.send(Err(error));
+                        if ready_tx.send(Err(error)).is_err() {
+                            tracing::debug!("Runtime startup receiver was dropped");
+                        }
                         return;
                     }
                 };
@@ -108,8 +115,12 @@ impl RuntimeHost {
                 {
                     tokio.block_on(async {
                         tracker.close_and_drain().await;
-                        let _ = wake_stop_tx.send(());
-                        let _ = wake_consumer.await;
+                        if wake_stop_tx.send(()).is_err() {
+                            tracing::debug!("Wake consumer already stopped");
+                        }
+                        if wake_consumer.await.is_err() {
+                            tracing::error!("App wake consumer stopped unexpectedly");
+                        }
                         project_contexts.shutdown().await;
                     });
                     return;
@@ -158,10 +169,10 @@ impl RuntimeHost {
     #[cfg(test)]
     pub(super) fn shutdown_and_join(&mut self) {
         if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
+            let _test_result = stop.send(());
         }
         if let Some(driver) = self.driver.take() {
-            let _ = driver.join();
+            let _test_result = driver.join();
         }
     }
 }
@@ -172,25 +183,36 @@ pub(super) async fn stop_host_and_drain(
     wake_stop: oneshot::Sender<()>,
     wake_consumer: tokio::task::JoinHandle<()>,
 ) {
-    let _ = stop.await;
+    if stop.await.is_err() {
+        tracing::debug!("Runtime shutdown sender was dropped");
+    }
     tracker.close_and_drain().await;
-    let _ = wake_stop.send(());
-    if let Err(error) = wake_consumer.await {
-        tracing::error!(%error, "app wake consumer stopped unexpectedly");
+    if wake_stop.send(()).is_err() {
+        tracing::debug!("Wake consumer already stopped");
+    }
+    if wake_consumer.await.is_err() {
+        tracing::error!("App wake consumer stopped unexpectedly");
     }
 }
 
 impl Drop for RuntimeHost {
     fn drop(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
+        if let Some(stop) = self.stop.take()
+            && stop.send(()).is_err()
+        {
+            tracing::debug!("Runtime driver already stopped");
         }
-        if let Some(driver) = self.driver.take() {
-            let _ = thread::Builder::new()
+        if let Some(driver) = self.driver.take()
+            && thread::Builder::new()
                 .name("hull-runtime-reaper".to_owned())
                 .spawn(move || {
-                    let _ = driver.join();
-                });
+                    if driver.join().is_err() {
+                        tracing::error!("Runtime driver thread panicked");
+                    }
+                })
+                .is_err()
+        {
+            tracing::error!("Could not start runtime driver reaper");
         }
     }
 }
@@ -305,21 +327,9 @@ fn recover_selected_project(
 }
 
 fn app_data_dir() -> Result<PathBuf, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let home =
-            std::env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
-        Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
-            return Ok(PathBuf::from(data).join("hull"));
-        }
-        let home =
-            std::env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
-        Ok(PathBuf::from(home).join(".local/share/hull"))
-    }
+    let home =
+        std::env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
+    Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
 }
 
 fn load_saved_project_id(root: &Path) -> Option<ProjectId> {

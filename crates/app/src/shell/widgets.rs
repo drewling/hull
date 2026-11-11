@@ -125,9 +125,11 @@ fn loading_main(
                                                 .h(px(CONTROL_HEIGHT))
                                                 .rounded(px(CONTROL_RADIUS))
                                                 .on_click(move |_, window, cx| {
-                                                    let _ = weak.update(cx, |shell, cx| {
+                                                    // The view or window may already be closed.
+                                                    weak.update(cx, |shell, cx| {
                                                         shell.open_new_work(window, cx);
-                                                    });
+                                                    })
+                                                    .ok();
                                                 }),
                                         ),
                                     ),
@@ -352,9 +354,12 @@ pub(super) fn no_project_empty_state(
                 .ghost()
                 .text_color(theme.accent)
                 .on_click(move |_, window, cx| {
-                    let _ = settings.update(cx, |shell, cx| {
-                        shell.open_settings_from_interaction(window, cx);
-                    });
+                    // The view or window may already be closed.
+                    settings
+                        .update(cx, |shell, cx| {
+                            shell.open_settings_from_interaction(window, cx);
+                        })
+                        .ok();
                 })
         })
 }
@@ -513,11 +518,14 @@ pub(super) fn project_rename_overlay(
                                 .label("Cancel")
                                 .ghost()
                                 .on_click(move |_, _, cx| {
-                                    let _ = cancel_shell.update(cx, |shell, cx| {
-                                        shell.rename_project = None;
-                                        shell.project_notice = None;
-                                        cx.notify();
-                                    });
+                                    // The view or window may already be closed.
+                                    cancel_shell
+                                        .update(cx, |shell, cx| {
+                                            shell.rename_project = None;
+                                            shell.project_notice = None;
+                                            cx.notify();
+                                        })
+                                        .ok();
                                 }),
                         )
                         .child(
@@ -525,7 +533,8 @@ pub(super) fn project_rename_overlay(
                                 .label("Save")
                                 .primary()
                                 .on_click(move |_, _, cx| {
-                                    let _ = weak.update(cx, AppShell::commit_project_rename);
+                                    // The view or window may already be closed.
+                                    weak.update(cx, AppShell::commit_project_rename).ok();
                                 }),
                         ),
                 ),

@@ -26,7 +26,7 @@ fn cancelling_a_running_run_ends_it_once() {
         .unwrap()
         .events
         .into_iter()
-        .filter(|event| event.correlation == cancel_command)
+        .filter(|event| matches!(event.event, hull_core::DomainEvent::RunTransitioned { run: event_run, state: hull_core::RunState::Cancelled } if event_run == run))
         .collect::<Vec<_>>();
     assert_eq!(cancelled_events.len(), 1);
     assert!(matches!(

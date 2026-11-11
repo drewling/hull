@@ -4,11 +4,11 @@ use super::{
 };
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
 use hull_core::{CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId};
-use hull_runtime::{Runtime, RuntimeCommand, Store};
+use hull_runtime::{Runtime, Store};
 use std::time::Duration;
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises both rendered copy actions and their feedback lifetime."
 )]
@@ -24,21 +24,21 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         .build()
         .unwrap();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Copy test".into(),
-            root: std::env::temp_dir(),
-        }))
+            "Copy test".into(),
+            std::env::temp_dir(),
+        ))
         .unwrap();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
-            seat: seat_id,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        }))
+            seat_id,
+            "Builder".into(),
+            "implementer".into(),
+        ))
         .unwrap();
     let seat = executor
         .block_on(runtime.seat_view_snapshot(project, 10))
@@ -58,8 +58,8 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
     let clock = test_cx.executor();
     let run = RunId::new();
     let key = TranscriptMessageKey::Block { run, sequence: 1 };
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let mut view = TranscriptView::new(data, target, &seat, window, cx);
+    let (view, window) = test_cx.add_window_view(move |_, cx| {
+        let mut view = TranscriptView::new(data, target, seat, cx);
         view.error = None;
         view.run = Some(run);
         view.rows = vec![TranscriptRow {

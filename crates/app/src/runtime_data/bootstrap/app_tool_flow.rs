@@ -6,8 +6,8 @@ use hull_core::{
 };
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
 use hull_runtime::{
-    ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
-    RuntimeCommand, ShutdownMode, ToolRegistration, host_config::host_tool_registrations,
+    ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode,
+    ToolRegistration, host_config::host_tool_registrations,
 };
 use hull_runtime::{CreateWorkInput, Store};
 use hull_runtime::{
@@ -73,7 +73,7 @@ fn app_tool_flow_web_search() -> ToolRegistration {
 }
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One acceptance scenario connects app dispatch, shared tool execution, transcript, and saved projection."
 )]
@@ -189,12 +189,12 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
     )
     .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "App tool flow".into(),
-            root: project_root.clone(),
-        })
+            "App tool flow".into(),
+            project_root.clone(),
+        )
         .await
         .unwrap();
 
@@ -396,7 +396,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
 }
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One regression scenario exercises app dispatch and cross-seat Runtime admission with a local fake shell task."
 )]
@@ -440,23 +440,23 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
     )
     .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Parallel seat test".into(),
-            root: project_root.clone(),
-        })
+            "Parallel seat test".into(),
+            project_root.clone(),
+        )
         .await
         .unwrap();
     for (seat, name, role) in [(seat_a, "Seat A", "lead"), (seat_b, "Seat B", "worker")] {
         runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
+            .create_seat(
+                CommandId::new(),
                 project,
                 seat,
-                name: name.to_owned(),
-                role: role.to_owned(),
-            })
+                name.to_owned(),
+                role.to_owned(),
+            )
             .await
             .unwrap();
     }
@@ -672,7 +672,7 @@ fn app_runtime_host_hook_veto_child_process() {
             assert!(transcript_dump.contains("Loopback control reached"));
         } else {
             assert!(transcript_dump.contains("Prompt blocked by configured hook"));
-            assert!(transcript_dump.contains("hull_hook.UserPromptSubmitComplete: vetoed"));
+            assert!(transcript_dump.contains("UserPromptSubmit: vetoed"));
         }
     });
     host.shutdown_and_join();

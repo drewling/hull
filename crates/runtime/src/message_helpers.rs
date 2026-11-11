@@ -1,12 +1,11 @@
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 pub(crate) fn has_hook_completion(messages: &[Message]) -> bool {
     messages.iter().any(|message| {
-        message.role() == Role::System
+        message.role() == Role::HookNote
             && message.content().iter().any(|block| {
                 matches!(block, ContentBlock::Text { text }
-                    if text.starts_with("hull_hook.SessionStartComplete:"))
+                    if text.starts_with("SessionStart: completed"))
             })
     })
 }
@@ -14,7 +13,7 @@ pub(crate) fn has_hook_completion(messages: &[Message]) -> bool {
 pub(crate) fn hook_diagnostic_message(source: &str, detail: &str) -> Message {
     Message::new(
         MessageId::new(),
-        Role::System,
+        Role::HookNote,
         vec![ContentBlock::Text {
             text: format!("Hook diagnostic from {source}: {detail}"),
         }],

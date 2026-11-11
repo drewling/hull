@@ -1,9 +1,9 @@
 use crate::{
-    AuthoredRoutineInput, CommandId, ContentBlock, CreateRoutineInput, RoutineLastRunState,
-    RoutineListItem, RoutineListPage, Runtime, RuntimeError, ToolExecutionContext, ToolOutcome,
+    CommandId, ContentBlock, CreateRoutineInput, RoutineLastRunState, RoutineListItem,
+    RoutineListPage, Runtime, RuntimeError, ToolExecutionContext, ToolOutcome,
 };
 use hull_core::{
-    MessageId, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, PausedRange,
+    ArtifactRef, MessageId, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, PausedRange,
     PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId,
     Timestamp, ValidatedZone,
 };
@@ -122,7 +122,7 @@ fn format_routine_item(item: RoutineListItem) -> String {
                 RoutineLastRunState::Ok => "completed",
                 RoutineLastRunState::Failed => "failed",
             };
-            format!("{state} at {} UTC", last_run.at.as_utc().to_rfc3339())
+            format!("{state} at {} UTC", last_run.at.as_utc())
         },
     );
     format!(
@@ -288,8 +288,7 @@ pub(crate) async fn create_routine(
         work: PinnedRoutineWork {
             outcome: arguments.title,
             done_condition: "The routine's requested work is complete and verified.".into(),
-            payload: authored.payload,
-            source_revision: authored.source_revision,
+            payload: authored,
         },
         recurrence,
         enabled: true,
@@ -376,8 +375,7 @@ pub(crate) async fn create_own_routine(
             work: PinnedRoutineWork {
                 outcome: arguments.title,
                 done_condition: "The routine's requested work is complete and verified.".into(),
-                payload: authored.payload,
-                source_revision: authored.source_revision,
+                payload: authored,
             },
             recurrence: Recurrence::OneOff { at },
             enabled: true,
@@ -437,11 +435,11 @@ pub(crate) async fn create_own_routine(
 
 async fn pin_then_submit_own_routine<F, Fut>(
     cancellation: &CancellationToken,
-    pin: impl Future<Output = Result<AuthoredRoutineInput, RuntimeError>>,
+    pin: impl Future<Output = Result<ArtifactRef, RuntimeError>>,
     submit: F,
 ) -> ToolOutcome
 where
-    F: FnOnce(AuthoredRoutineInput) -> Fut,
+    F: FnOnce(ArtifactRef) -> Fut,
     Fut: Future<Output = ToolOutcome>,
 {
     let Ok(authored) = pin.await else {
@@ -488,7 +486,7 @@ fn recurrence_label(recurrence: &Recurrence) -> String {
     match recurrence {
         Recurrence::OneOff { at } => format!(
             "one-time at {} UTC (an absolute instant, with no recurring time zone)",
-            at.as_utc().to_rfc3339()
+            at.as_utc()
         ),
         Recurrence::Daily { at_local, zone } => {
             format!("daily at {at_local} in {}", zone.name())
@@ -521,10 +519,7 @@ fn next_run_label(due: &NextDue) -> String {
     let Some(resolved_at) = due.resolved_at else {
         return match &due.nominal {
             NominalScheduledOccurrenceKey::OneOff { at, .. } => {
-                format!(
-                    "unresolved one-time instant {} UTC",
-                    at.as_utc().to_rfc3339()
-                )
+                format!("unresolved one-time instant {} UTC", at.as_utc())
             }
             NominalScheduledOccurrenceKey::Recurring {
                 local, zone_name, ..
@@ -533,14 +528,11 @@ fn next_run_label(due: &NextDue) -> String {
     };
     match &due.nominal {
         NominalScheduledOccurrenceKey::OneOff { .. } => {
-            format!("{} UTC", resolved_at.as_utc().to_rfc3339())
+            format!("{} UTC", resolved_at.as_utc())
         }
         NominalScheduledOccurrenceKey::Recurring {
             local, zone_name, ..
-        } => format!(
-            "{local} in {zone_name} ({} UTC)",
-            resolved_at.as_utc().to_rfc3339()
-        ),
+        } => format!("{local} in {zone_name} ({} UTC)", resolved_at.as_utc()),
     }
 }
 
@@ -594,13 +586,11 @@ mod tests {
         CreateRoutineArguments, created_without_readback, format_own_routines,
         persisted_confirmation, pin_then_submit_own_routine, recurrence,
     };
-    use crate::{
-        AuthoredRoutineInput, ContentBlock, RoutineListItem, RoutineListPage, ToolOutcome,
-    };
+    use crate::{ContentBlock, RoutineListItem, RoutineListPage, ToolOutcome};
     use hull_core::{
         ArtifactRef, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
         PinnedRoutineWork, ProjectId, ProjectRelativePath, Recurrence, RoutineDefinition,
-        RoutineId, RoutineRevision, Scope, SeatId, SourceRevision, Timestamp, ValidatedZone,
+        RoutineId, RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
     };
     use std::sync::{
         Arc,
@@ -611,22 +601,16 @@ mod tests {
 
     #[tokio::test]
     async fn stop_during_own_routine_input_pinning_prevents_submission() {
-        let authored = AuthoredRoutineInput {
-            payload: ArtifactRef {
-                path: ProjectRelativePath::new(".hull/work-inputs/pinned.json").unwrap(),
-                content_hash: ContentHash::sha256(b"pinned instruction"),
-                media_type: Some("application/json".into()),
-            },
-            source_revision: SourceRevision::new(
-                ProjectRelativePath::new(".hull/work-inputs/pinned.json").unwrap(),
-                ContentHash::sha256(b"pinned instruction"),
-            ),
+        let authored = ArtifactRef {
+            path: ProjectRelativePath::new(".hull/work-inputs/pinned.json").unwrap(),
+            content_hash: ContentHash::sha256(b"pinned instruction"),
+            media_type: Some("application/json".into()),
         };
         let cancellation = CancellationToken::new();
         let (pin_started_tx, pin_started_rx) = oneshot::channel();
         let (resume_pin_tx, resume_pin_rx) = oneshot::channel();
         let pin = async move {
-            let _ = pin_started_tx.send(());
+            let _test_result = pin_started_tx.send(());
             resume_pin_rx.await.unwrap();
             Ok(authored)
         };
@@ -725,7 +709,7 @@ mod tests {
         let mut definition = routine_definition(project, target);
         let zone = ValidatedZone::parse("America/Chicago").unwrap();
         let local: jiff::civil::DateTime = "2026-11-06T09:30:00".parse().unwrap();
-        let resolved_at = Timestamp::from_utc("2026-11-06T15:30:00Z".parse().unwrap());
+        let resolved_at = Timestamp::from_utc("2026-11-06T15:30:00Z".parse().unwrap()).unwrap();
         let due = hull_core::NextDue {
             nominal: NominalScheduledOccurrenceKey::Recurring {
                 routine: definition.id,
@@ -746,7 +730,7 @@ mod tests {
         assert!(confirmation.contains(&format!("Persisted target seat ID: {target}.")));
         assert!(confirmation.contains("weekly on Monday, Friday at 09:30:00 in America/Chicago"));
         assert!(confirmation.contains("2026-11-06T09:30:00 in America/Chicago"));
-        assert!(confirmation.contains(&format!("{} UTC)", resolved_at.as_utc().to_rfc3339())));
+        assert!(confirmation.contains(&format!("{} UTC)", resolved_at.as_utc())));
 
         let mut unresolved_definition = definition.clone();
         let unresolved_due = NextDue {
@@ -794,11 +778,10 @@ mod tests {
                 outcome: "Review support tickets".into(),
                 done_condition: "The requested review is complete".into(),
                 payload: ArtifactRef {
-                    path: path.clone(),
+                    path,
                     content_hash: ContentHash::sha256(b"routine payload"),
                     media_type: Some("application/json".into()),
                 },
-                source_revision: SourceRevision::new(path, ContentHash::sha256(b"source")),
             },
             recurrence: Recurrence::Daily {
                 at_local: "09:30".parse().unwrap(),
