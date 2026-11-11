@@ -194,21 +194,20 @@ pub(super) async fn send(
         .write_task_execution_input_artifact(project, task, vec![message.clone()])
         .await?;
     if let Err(error) = runtime
-        .submit(RuntimeCommand::CreateTaskWithInput {
-            command_id: command,
+        .create_task_with_input(
+            command,
             project,
             task,
-            title: text
-                .lines()
+            text.lines()
                 .next()
                 .unwrap_or("CLI request")
                 .chars()
                 .take(160)
                 .collect(),
-            queue_item: None,
-            owner: seat_id,
+            None,
+            seat_id,
             input,
-        })
+        )
         .await
     {
         return Err(CliError(format!(

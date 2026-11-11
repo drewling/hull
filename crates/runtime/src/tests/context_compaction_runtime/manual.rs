@@ -59,15 +59,15 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTaskWithInput {
-            command_id: CommandId::new(),
+        .create_task_with_input(
+            CommandId::new(),
             project,
             task,
-            title: "finish the migration plan".into(),
-            queue_item: None,
-            owner: seat,
-            input: authored_input,
-        })
+            "finish the migration plan".into(),
+            None,
+            seat,
+            authored_input,
+        )
         .await
         .unwrap();
 

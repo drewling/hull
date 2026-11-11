@@ -278,15 +278,15 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
     input.media_type = Some("application/json".into());
     persist_artifact(&artifacts, &input, &input_bytes);
     runtime
-        .submit(RuntimeCommand::CreateTaskWithInput {
-            command_id: CommandId::new(),
+        .create_task_with_input(
+            CommandId::new(),
             project,
             task,
-            title: "Ask before continuing".into(),
-            queue_item: None,
-            owner: seat,
+            "Ask before continuing".into(),
+            None,
+            seat,
             input,
-        })
+        )
         .await
         .unwrap();
     let route_source = SourceRevision::new(

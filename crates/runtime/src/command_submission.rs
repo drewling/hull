@@ -1,6 +1,6 @@
 use super::{
-    Actor, AnswerDecisionInput, ArtifactRef, CommandId, CommitReceipt, ManualAnswerLearningStatus,
-    ModelScope, ProjectId, Runtime, RuntimeCommand, RuntimeError, StoreError, TaskId, workflows,
+    Actor, AnswerDecisionInput, ArtifactRef, CommandId, ManualAnswerLearningStatus, ModelScope,
+    ProjectId, Runtime, RuntimeError, StoreError, TaskId, workflows,
 };
 use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue, QueueItemId, SeatId};
 use std::{fs, path::PathBuf};
@@ -243,39 +243,6 @@ impl Runtime {
         }
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "This exhaustively routes direct Store commands; task-input validation is delegated below."
-    )]
-    pub(super) async fn submit_store_command(
-        &self,
-        command: RuntimeCommand,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        if let RuntimeCommand::CreateTaskWithInput {
-            command_id,
-            project,
-            task,
-            title,
-            queue_item,
-            owner,
-            input,
-        } = command
-        {
-            return self
-                .create_task_with_input(hull_store::CreateTaskWithInput {
-                    command_id,
-                    project,
-                    task,
-                    title,
-                    queue_item,
-                    owner,
-                    input,
-                })
-                .await;
-        }
-        Err(RuntimeError::InvalidCommandDispatch)
-    }
-
     /// Creates a project task and its initial obligation.
     ///
     /// # Errors
@@ -298,39 +265,45 @@ impl Runtime {
         Ok(())
     }
 
-    async fn create_task_with_input(
+    /// Atomically creates a task and pins its validated execution input.
+    ///
+    /// # Errors
+    /// Returns an error if the input or task cannot be saved.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The atomic operation requires these fields"
+    )]
+    pub async fn create_task_with_input(
         &self,
-        creation: hull_store::CreateTaskWithInput,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        let hull_store::CreateTaskWithInput {
-            command_id,
-            project,
-            task,
-            title,
-            queue_item,
-            owner,
-            input,
-        } = creation;
+        command_id: CommandId,
+        project: ProjectId,
+        task: TaskId,
+        title: String,
+        queue_item: Option<QueueItemId>,
+        owner: SeatId,
+        input: ArtifactRef,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         let artifact_root = self.inner.artifact_root.clone();
         let artifact = input.clone();
         self.blocking_call(move || {
             workflows::read_work_execution_input(&artifact_root, project, &artifact)
         })
         .await?;
-        let receipt = self
-            .store_call(move |store| {
-                store.create_task_with_input(hull_store::CreateTaskWithInput {
-                    command_id,
-                    project,
-                    task,
-                    title,
-                    queue_item,
-                    owner,
-                    input,
-                })
+        self.store_call(move |store| {
+            store.create_task_with_input(hull_store::CreateTaskWithInput {
+                command_id,
+                project,
+                task,
+                title,
+                queue_item,
+                owner,
+                input,
             })
-            .await?;
-        Ok(receipt)
+        })
+        .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
     }
 
     /// Pins a validated execution input to a work item.
