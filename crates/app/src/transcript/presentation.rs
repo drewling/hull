@@ -6,6 +6,8 @@ mod message_content;
 mod research;
 mod tool_calls;
 
+#[cfg(test)]
+pub(super) use message_content::TranscriptCode;
 use message_content::{
     TranscriptRenderContext, message_copy_accessibility_label, render_message_content,
     render_provisional, role_label,
@@ -550,30 +552,44 @@ fn render_plain_message_row(
         },
         cx,
     );
+    let user_message = message.role() == Role::User;
     let row = div()
-        .w_full()
+        .when(!user_message, |row| row.w_full())
+        .when(user_message, |row| {
+            row.max_w(gpui::relative(0.85))
+                .rounded(px(crate::theme::SURFACE_RADIUS))
+                .border_1()
+                .border_color(cx.hull_theme().border)
+                .bg(cx.hull_theme().raised)
+        })
         .flex()
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
         .px(px(crate::theme::spacing::MD))
         .py(px(crate::theme::spacing::SM));
-    row.child(
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(render_message_row_labels(
-                role,
-                key,
-                expanded,
-                research_result.as_ref(),
-                inbox_question.as_ref(),
-                render_context,
-            ))
-            .child(message_copy),
-    )
-    .child(rendered_message)
+    let row = row
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(render_message_row_labels(
+                    role,
+                    key,
+                    expanded,
+                    research_result.as_ref(),
+                    inbox_question.as_ref(),
+                    render_context,
+                ))
+                .child(message_copy),
+        )
+        .child(rendered_message);
+    div()
+        .w_full()
+        .flex()
+        .when(user_message, |row| row.justify_end())
+        .child(row)
 }
 
 fn render_compaction_summary_row(

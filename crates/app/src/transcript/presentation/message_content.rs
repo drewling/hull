@@ -11,7 +11,13 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::transcript) enum TranscriptSegment {
     Text(String),
-    Code(String),
+    Code(TranscriptCode),
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::transcript) struct TranscriptCode {
+    pub(in crate::transcript) language: Option<String>,
+    pub(in crate::transcript) text: String,
 }
 
 pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSegment> {
@@ -46,7 +52,15 @@ pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSe
         } else if code.ends_with('\n') {
             code.truncate(code.len() - 1);
         }
-        segments.push(TranscriptSegment::Code(code));
+        let language = lines[index]
+            .trim_start()
+            .get(fence_length..)
+            .and_then(|info| info.split_whitespace().next())
+            .map(str::to_owned);
+        segments.push(TranscriptSegment::Code(TranscriptCode {
+            language,
+            text: code,
+        }));
         index = closing + 1;
     }
 
@@ -110,7 +124,7 @@ pub(super) fn render_message_content(
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let mut message_content = div()
-        .w_full()
+        .when(role != "You", |content| content.w_full())
         .flex()
         .flex_col()
         .gap(px(crate::theme::spacing::SM));
@@ -147,7 +161,7 @@ pub(super) fn render_message_content(
             TranscriptSegment::Text(text) if !text.is_empty() => {
                 message_content = message_content.child(
                     div()
-                        .w_full()
+                        .when(role != "You", |content| content.w_full())
                         .text_size(px(crate::theme::BODY_SIZE))
                         .text_color(if role == "Summary" {
                             context.cx.hull_theme().text_muted
@@ -175,7 +189,7 @@ pub(super) fn render_message_content(
 fn render_code_block(
     key: TranscriptMessageKey,
     code_index: usize,
-    code: String,
+    code: TranscriptCode,
     role: &str,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
@@ -189,7 +203,7 @@ fn render_code_block(
     let copy_action = crate::components::copy_button(
         id,
         code_copy_accessibility_label(role, code_index),
-        code.clone(),
+        code.text.clone(),
         copied,
         {
             let weak = context.weak.clone();
@@ -200,7 +214,7 @@ fn render_code_block(
         context.cx,
     );
     let scroll = context.code_scroll_controls.get(&target);
-    let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
+    let code_view = render_code_viewport(key, code_index, role, code.text, scroll, context);
 
     div()
         .w_full()
@@ -222,7 +236,7 @@ fn render_code_block(
                         .text_size(px(crate::theme::META_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(context.cx.hull_theme().text_muted)
-                        .child("Code"),
+                        .child(code.language.unwrap_or_else(|| "Code".to_owned())),
                 )
                 .child(copy_action),
         )

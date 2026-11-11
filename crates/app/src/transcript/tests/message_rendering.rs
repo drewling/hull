@@ -87,7 +87,10 @@ fn transcript_fences_preserve_unclosed_text_and_parse_tilde_crlf_blocks() {
         transcript_segments("before\r\n~~~~rust\r\nline\r\n~~~~~\r\nafter\r\n"),
         vec![
             TranscriptSegment::Text("before\r\n".to_owned()),
-            TranscriptSegment::Code("line".to_owned()),
+            TranscriptSegment::Code(super::super::presentation::TranscriptCode {
+                language: Some("rust".to_owned()),
+                text: "line".to_owned(),
+            }),
             TranscriptSegment::Text("after\r\n".to_owned()),
         ]
     );

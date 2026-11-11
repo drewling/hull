@@ -123,10 +123,10 @@ impl TranscriptView {
                     presentation::TranscriptSegment::Text(text) => {
                         (text, role == "Assistant", None)
                     }
-                    presentation::TranscriptSegment::Code(text) => {
+                    presentation::TranscriptSegment::Code(code) => {
                         let index = code_index;
                         code_index += 1;
-                        (text, false, Some(index))
+                        (code.text, false, Some(index))
                     }
                 };
                 let rich = markdown.then(|| cx.new(|cx| TextViewState::markdown(&text, cx)));
