@@ -23,10 +23,7 @@ pub use provider::{
 };
 pub(crate) use route::parse_retry_after;
 pub use route::{CredentialRef, FailureKind, ProviderId, Route, RouteId};
-pub use route_config::{
-    ProviderKind, RouteAuth, RouteEntry, RouteFile, configured_connect_timeout,
-    configured_stream_idle_timeout, valid_endpoint, valid_model_id,
-};
+pub use route_config::{ProviderKind, RouteAuth, RouteEntry, RouteFile, valid_endpoint};
 pub use route_resolver::{RouteSession, resolve_route};
 pub(crate) use sse::SseDecoder;
 #[cfg(feature = "test-support")]

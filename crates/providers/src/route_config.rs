@@ -145,7 +145,7 @@ fn default_connect_timeout_seconds() -> u64 {
     DEFAULT_CONNECT_TIMEOUT_SECONDS
 }
 
-pub fn configured_connect_timeout(seconds: u64) -> Result<Duration, crate::ProviderError> {
+pub(super) fn configured_connect_timeout(seconds: u64) -> Result<Duration, crate::ProviderError> {
     if seconds == 0 {
         return Err(crate::ProviderError::InvalidRequest);
     }
@@ -164,7 +164,7 @@ fn default_stream_idle_timeout_seconds() -> Option<u64> {
     Some(DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS)
 }
 
-pub fn configured_stream_idle_timeout(
+pub(super) fn configured_stream_idle_timeout(
     seconds: Option<u64>,
 ) -> Result<Option<Duration>, crate::ProviderError> {
     let Some(seconds) = seconds else {
@@ -205,7 +205,7 @@ fn valid_token(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
-pub fn valid_model_id(provider: ProviderKind, value: &str) -> bool {
+fn valid_model_id(provider: ProviderKind, value: &str) -> bool {
     if matches!(provider, ProviderKind::ChatCompletions) {
         // Local and hosted servers name models freely, such as `llama3.2:latest`.
         return !value.is_empty()
@@ -285,3 +285,6 @@ fn is_openai_endpoint(value: &str) -> bool {
 fn is_anthropic_endpoint(value: &str) -> bool {
     value.trim_end_matches('/') == "https://api.anthropic.com"
 }
+
+#[cfg(test)]
+mod tests;

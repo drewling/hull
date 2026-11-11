@@ -4,10 +4,6 @@ mod route_config;
 mod runtime_open;
 pub(crate) use hull_providers::valid_endpoint;
 use hull_providers::{ProviderKind, RouteAuth, RouteSession, resolve_route};
-#[cfg(test)]
-use hull_providers::{RouteEntry, valid_model_id};
-#[cfg(test)]
-use hull_providers::{configured_connect_timeout, configured_stream_idle_timeout};
 use route_config::{read_route_config, read_routes};
 pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 
