@@ -545,7 +545,11 @@ async fn valid_access_token_preserves_keychain_access_denial_without_exposing_de
         .user_agent(HULL_USER_AGENT)
         .build()
         .unwrap();
-    let sessions = AnthropicOAuthSessionManager::with_parts(client, store, Endpoints::production());
+    let sessions = AnthropicOAuthSessionManager::with_parts(
+        client,
+        store,
+        Endpoints::production().expect("production endpoints"),
+    );
 
     let Err(error) = sessions.valid_access_token(&reference).await else {
         panic!("Keychain denial must reach the caller");

@@ -2,7 +2,6 @@
 
 use std::{
     collections::HashMap,
-    fmt::Write as _,
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -52,7 +51,7 @@ fn lock_path(lock_root: &Path, provider: &str, credential_ref: &str) -> PathBuf 
     let digest = Sha256::digest(credential_ref.as_bytes());
     let mut filename = String::with_capacity(digest.len() * 2);
     for byte in digest {
-        let _ = write!(&mut filename, "{byte:02x}");
+        filename.push_str(&format!("{byte:02x}"));
     }
     lock_root.join(provider).join(format!("{filename}.lock"))
 }
