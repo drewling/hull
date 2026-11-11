@@ -49,13 +49,6 @@ impl ComposerStartFixture {
             ProjectRelativePath::new("routes/composer-start-proof.toml").unwrap(),
             ContentHash::sha256(b"composer start route"),
         );
-        let route = Route::new(
-            route_id.clone(),
-            ProviderId::from("composer-start-proof-provider"),
-            "https://example.invalid",
-            "fixture-model",
-            Some(CredentialRef::from("fixture-credential")),
-        );
         let provider_started = Arc::new(tokio::sync::Notify::new());
         let provider_release = Arc::new(tokio::sync::Notify::new());
         let provider = Arc::new(
@@ -63,30 +56,8 @@ impl ComposerStartFixture {
                 .with_input_tokens(1)
                 .with_gate(provider_started.clone(), provider_release.clone()),
         );
-        let store = Store::open(root.join("hull.sqlite")).unwrap();
-        let runtime = Runtime::new(
-            store.clone(),
-            root.join("artifacts"),
-            vec![route],
-            vec![ProviderRegistration {
-                id: ProviderId::from("composer-start-proof-provider"),
-                name: "Start proof provider".into(),
-                adapter: provider.clone(),
-            }],
-        )
-        .unwrap();
-        let executor = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        executor
-            .block_on(runtime.create_project(
-                CommandId::new(),
-                project,
-                "Start proof".into(),
-                root.clone(),
-            ))
-            .unwrap();
+        let (runtime, store, executor) =
+            Self::runtime(&root, project, route_id.clone(), provider.clone());
         let route_settings = HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
             route_source: Some(source),
@@ -104,17 +75,7 @@ impl ComposerStartFixture {
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .unwrap();
-        let data = RuntimeProjectData {
-            host: super::super::RuntimeHostData::for_test(
-                runtime.clone(),
-                executor.handle().clone(),
-                project,
-                route_settings,
-            ),
-            project,
-            project_name: "Start proof".into(),
-            root_recovery_test_gate: Arc::new(std::sync::Mutex::new(None)),
-        };
+        let data = Self::project_data(runtime.clone(), &executor, project, route_settings);
         Self {
             executor,
             runtime,
@@ -128,6 +89,65 @@ impl ComposerStartFixture {
             provider_started,
             provider_release,
             _temp_dir: temp_dir,
+        }
+    }
+
+    fn runtime(
+        root: &std::path::Path,
+        project: ProjectId,
+        route_id: RouteId,
+        provider: Arc<ScriptedProvider>,
+    ) -> (Runtime, Store, tokio::runtime::Runtime) {
+        let route = Route::new(
+            route_id,
+            ProviderId::from("composer-start-proof-provider"),
+            "https://example.invalid",
+            "fixture-model",
+            Some(CredentialRef::from("fixture-credential")),
+        );
+        let store = Store::open(root.join("hull.sqlite")).unwrap();
+        let runtime = Runtime::new(
+            store.clone(),
+            root.join("artifacts"),
+            vec![route],
+            vec![ProviderRegistration {
+                id: ProviderId::from("composer-start-proof-provider"),
+                name: "Start proof provider".into(),
+                adapter: provider,
+            }],
+        )
+        .unwrap();
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        executor
+            .block_on(runtime.create_project(
+                CommandId::new(),
+                project,
+                "Start proof".into(),
+                root.to_path_buf(),
+            ))
+            .unwrap();
+        (runtime, store, executor)
+    }
+
+    fn project_data(
+        runtime: Runtime,
+        executor: &tokio::runtime::Runtime,
+        project: ProjectId,
+        route_settings: HostProviderRouteSettings,
+    ) -> RuntimeProjectData {
+        RuntimeProjectData {
+            host: super::super::RuntimeHostData::for_test(
+                runtime,
+                executor.handle().clone(),
+                project,
+                route_settings,
+            ),
+            project,
+            project_name: "Start proof".into(),
+            root_recovery_test_gate: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 

@@ -6,7 +6,7 @@ use crate::launch::AppLaunch;
 use crate::routines_view::RoutinesView;
 use crate::user_model_view::UserModelView;
 
-use super::{AppScreen, AppShell};
+use super::AppShell;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::shell) enum AppDestination {
@@ -68,8 +68,7 @@ impl AppShell {
         }
         if self.destination != destination {
             self.destination_generation = self.destination_generation.wrapping_add(1);
-            self.no_project_open_folder_focus_pending = self.snapshot.screen
-                == AppScreen::NoProject
+            self.no_project_open_folder_focus_pending = self.snapshot.project_name.is_none()
                 && (destination == AppDestination::ProjectHome || destination.is_inbox());
         }
         if self.destination.is_inbox()
@@ -249,7 +248,7 @@ impl AppShell {
     }
 
     pub(super) fn open_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.snapshot.screen == AppScreen::NoProject {
+        if self.snapshot.project_name.is_none() {
             self.show_project_home(cx);
             return;
         }
@@ -259,7 +258,8 @@ impl AppShell {
             return;
         };
         let seat_names = self
-            .runtime_seats
+            .snapshot
+            .seats
             .iter()
             .map(|seat| (seat.seat, seat.display_name.clone()))
             .collect();

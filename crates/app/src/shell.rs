@@ -7,6 +7,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, tooltip::Tooltip};
+use hull_core::SeatView;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,7 +17,6 @@ use objc2_app_kit::NSWorkspace;
 use hull_core::{CommandId, Message, ProjectId};
 
 use crate::{
-    fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot},
     launch::AppLaunch,
     palette::CommandPalette,
     theme::{
@@ -27,6 +27,7 @@ use crate::{
         TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
         TITLEBAR_WINDOWED_LEADING_INSET, spacing,
     },
+    view_model::{AppSeatStatus, SeatRoster},
 };
 
 use crate::hull_conversation::HullConversationView;
@@ -128,7 +129,7 @@ pub struct AppShell {
     destination_generation: u64,
     settings_return: Option<SettingsReturnState>,
     window_title_is_settings: bool,
-    snapshot: AppSnapshot,
+    snapshot: SeatRoster,
     capture_mode: bool,
     away: Entity<crate::away::AwayView>,
     sidebar: Entity<Sidebar>,
@@ -150,9 +151,8 @@ pub struct AppShell {
     _rename_subscription: Subscription,
     project_notice: Option<String>,
     portable_import_notice: Option<PortableImportNotice>,
-    runtime_seats: Vec<hull_core::SeatView>,
     pending_run_stream: Option<PendingRunStream>,
-    started_seat_to_select: Option<String>,
+    started_seat_to_select: Option<hull_core::SeatId>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
     seat_view_target: Option<SeatViewTarget>,
     runtime_bootstrap_task: Option<Task<()>>,
@@ -252,8 +252,8 @@ impl AppShell {
                 .update(cx, |away, cx| away.connect(data, briefing_open, cx));
         }
         if self.runtime_data.is_none() {
-            self.snapshot = AppSnapshot {
-                screen: AppScreen::NoProject,
+            self.snapshot = SeatRoster {
+                availability: crate::view_model::RosterAvailability::Available,
                 project_name: None,
                 seats: Vec::new(),
             };
@@ -308,9 +308,9 @@ impl AppShell {
         let snapshot = launch
             .fixture
             .clone()
-            .unwrap_or_else(|| AppSnapshot::loading("Hull".to_owned()));
+            .unwrap_or_else(|| SeatRoster::loading("Hull".to_owned()));
         #[cfg(not(any(test, feature = "offscreen-capture")))]
-        let snapshot = AppSnapshot::loading("Hull".to_owned());
+        let snapshot = SeatRoster::loading("Hull".to_owned());
         #[cfg(any(test, feature = "offscreen-capture"))]
         let capture_mode = launch.fixture.is_some();
         #[cfg(not(any(test, feature = "offscreen-capture")))]
@@ -319,7 +319,7 @@ impl AppShell {
         let capture_new_work_recording = if launch
             .fixture
             .as_ref()
-            .is_some_and(|snapshot| snapshot.screen == AppScreen::Populated)
+            .is_some_and(|snapshot| !snapshot.seats.is_empty())
             && crate::voice_controls::capture_fixture_state()
                 == Some(crate::voice_controls::VoiceControlState::Recording)
         {
@@ -380,7 +380,7 @@ impl AppShell {
         let window_handle = window.window_handle();
         let main_content_focus = cx.focus_handle();
         let no_project_open_folder_focus = cx.focus_handle().tab_stop(true);
-        let no_project_open_folder_focus_pending = snapshot.screen == AppScreen::NoProject;
+        let no_project_open_folder_focus_pending = snapshot.project_name.is_none();
         let project_home_title_focus = cx.focus_handle().tab_stop(true);
         let project_completed_work_focus = cx.focus_handle().tab_stop(true);
         let overlay_focus_handle = cx.focus_handle();
@@ -440,7 +440,6 @@ impl AppShell {
             _rename_subscription: rename_subscription,
             project_notice: None,
             portable_import_notice: None,
-            runtime_seats: Vec::new(),
             pending_run_stream: None,
             started_seat_to_select: None,
             seat_view: None,
@@ -560,7 +559,7 @@ impl AppShell {
                         if let Some(view) = &shell.settings_view {
                             view.update(cx, |view, cx| view.set_runtime_state(None, false, cx));
                         }
-                        shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
+                        shell.snapshot = SeatRoster::load_error("Hull".to_owned());
                         shell.set_destination(AppDestination::Inbox, cx);
                         cx.notify();
                     }
@@ -605,8 +604,9 @@ impl AppShell {
         if let Some(offset) = (1..=count).find(|offset| {
             let index = (self.rail_index + *offset) % count;
             matches!(
-                self.snapshot.seats[index].status,
-                crate::fixtures::AppSeatStatus::Waiting | crate::fixtures::AppSeatStatus::Failed
+                crate::view_model::app_seat_status_for_view(&self.snapshot.seats[index]),
+                crate::view_model::AppSeatStatus::Waiting
+                    | crate::view_model::AppSeatStatus::Failed
             )
         }) {
             let index = (self.rail_index + offset) % count;
@@ -628,8 +628,11 @@ impl AppShell {
     }
 }
 
-fn selected_seat_unavailability(snapshot: &AppSnapshot, seat_id: &str) -> Option<&'static str> {
-    (!snapshot.seats.iter().any(|seat| seat.id == seat_id)).then_some("Seat was removed")
+fn selected_seat_unavailability(
+    snapshot: &SeatRoster,
+    seat_id: hull_core::SeatId,
+) -> Option<&'static str> {
+    (!snapshot.seats.iter().any(|seat| seat.seat == seat_id)).then_some("Seat was removed")
 }
 
 fn system_increase_contrast_enabled() -> bool {
@@ -714,12 +717,12 @@ impl AppShell {
                             run: started.run,
                             authored_message: started.authored_message,
                         });
-                        shell.started_seat_to_select = Some(owner.to_string());
+                        shell.started_seat_to_select = Some(owner);
                         shell.selected_index = shell
                             .snapshot
                             .seats
                             .iter()
-                            .position(|seat| seat.id == owner.to_string());
+                            .position(|seat| seat.seat == owner);
                         shell.sync_seat_view(window, cx);
                         cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(Duration::from_secs(4)).await;
@@ -769,12 +772,12 @@ impl AppShell {
         }
         self.set_destination(AppDestination::Seats, cx);
         self.pending_run_stream = None;
-        self.started_seat_to_select = Some(owner.to_string());
+        self.started_seat_to_select = Some(owner);
         self.selected_index = self
             .snapshot
             .seats
             .iter()
-            .position(|seat| seat.id == owner.to_string());
+            .position(|seat| seat.seat == owner);
         self.sync_seat_view(window, cx);
         cx.notify();
     }
