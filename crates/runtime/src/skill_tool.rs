@@ -1,4 +1,4 @@
-use std::future::Future;
+use std::{fmt::Write as _, future::Future};
 
 use hull_core::{ContentBlock, ToolOutcome};
 use tokio_util::sync::CancellationToken;
@@ -72,18 +72,16 @@ pub(super) fn list(
     if page.entries.is_empty() {
         text.push_str("No skills found.\n");
     }
+    // Formatting into a String cannot fail.
     for entry in page.entries {
         let scope = match entry.scope {
             SkillScope::Project => "project",
             SkillScope::User => "user",
         };
-        text.push_str(&format!(
-            "- {} [{scope}]: {}\n",
-            entry.name, entry.description
-        ));
+        let _ = writeln!(text, "- {} [{scope}]: {}", entry.name, entry.description);
     }
     if page.omitted > 0 {
-        text.push_str(&format!("[{} more skills omitted]\n", page.omitted));
+        let _ = writeln!(text, "[{} more skills omitted]", page.omitted);
     }
     if page.discovery_incomplete {
         text.push_str(

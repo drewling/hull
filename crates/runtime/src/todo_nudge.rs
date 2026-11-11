@@ -1,6 +1,7 @@
 //! Bounded, labelled projection of the authoritative saved todo plan into provider context.
 
 use hull_core::{ContentBlock, Message, MessageId, Role, TodoPlan, TodoStatus};
+use std::fmt::Write as _;
 
 pub(super) const SAVED_PLAN_ITEM_WINDOW: usize = 12;
 
@@ -28,6 +29,7 @@ pub(super) fn unfinished_plan_nudge(plan: &TodoPlan) -> Option<Message> {
                 .copied()
                 .filter(|item| matches!(item.status, TodoStatus::Pending)),
         );
+    // Formatting into a String cannot fail.
     for item in prioritized.take(SAVED_PLAN_ITEM_WINDOW) {
         let status = match item.status {
             TodoStatus::InProgress => "active",
@@ -35,19 +37,21 @@ pub(super) fn unfinished_plan_nudge(plan: &TodoPlan) -> Option<Message> {
             TodoStatus::Completed | TodoStatus::Cancelled => continue,
         };
         if let Some(reason) = item.blocked_reason.as_deref() {
-            text.push_str(&format!(
-                "- {status} [id={}]: {:?} [blocked: {reason:?}]\n",
+            let _ = writeln!(
+                text,
+                "- {status} [id={}]: {:?} [blocked: {reason:?}]",
                 item.id, item.title
-            ));
+            );
         } else {
-            text.push_str(&format!("- {status} [id={}]: {:?}\n", item.id, item.title));
+            let _ = writeln!(text, "- {status} [id={}]: {:?}", item.id, item.title);
         }
     }
     if unfinished.len() > SAVED_PLAN_ITEM_WINDOW {
-        text.push_str(&format!(
-            "- {} more unfinished items are saved. Use the todo action `read` to see the whole plan.\n",
+        let _ = writeln!(
+            text,
+            "- {} more unfinished items are saved. Use the todo action `read` to see the whole plan.",
             unfinished.len() - SAVED_PLAN_ITEM_WINDOW
-        ));
+        );
     }
 
     Some(Message::new(
