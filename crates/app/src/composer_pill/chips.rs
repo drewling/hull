@@ -9,8 +9,9 @@ use crate::voice_controls::{
 };
 use gpui::{AnyElement, ClickEvent};
 use gpui_component::{
-    Disableable, Icon, IconName, Selectable, Sizable,
+    Disableable, Icon, IconName, Selectable, Sizable, Size,
     button::{Button, ButtonVariants},
+    progress::ProgressCircle,
 };
 
 impl Composer {
@@ -172,8 +173,56 @@ impl Composer {
                 self.voice_control_group(&id, dictate_shortcut, window, cx),
                 gpui::ParentElement::child,
             )
+            .when_some(
+                self.context_usage_control(&id, window, cx),
+                gpui::ParentElement::child,
+            )
             .child(send_button)
             .into_any_element()
+    }
+
+    fn context_usage_control(
+        &self,
+        id: &impl Fn(&str) -> String,
+        window: &Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let usage = self.status.context_usage?;
+        let (percent, details) = super::context_usage_details(usage);
+        let theme = cx.hull_theme();
+        let color = match percent {
+            Some(percent) if percent >= 95 => theme.status_error,
+            Some(percent) if percent >= 80 => theme.status_waiting,
+            _ => theme.accent,
+        };
+        let label = percent.map_or_else(|| "?".to_owned(), |value| format!("{value}%"));
+        let ring = ProgressCircle::new(id("context-usage-ring"))
+            .value(percent.unwrap_or_default() as f32)
+            .color(color)
+            .with_size(Size::Medium)
+            .accessibility_label(details.clone());
+        let click_handler: Listener = Rc::new(|_, _, _| {});
+        let button = Button::new(id("context-usage"))
+            .accessibility_id(id("context-usage"))
+            .accessibility_label(details.clone())
+            .tooltip(details)
+            .icon(ring)
+            .label(label)
+            .small()
+            .ghost()
+            .tab_stop(false)
+            .on_click(|_, _, _| {})
+            .into_any_element();
+        Some(
+            Self::focusable_control(
+                button,
+                &self.focus.context_usage,
+                window,
+                &click_handler,
+                cx,
+            )
+            .into_any_element(),
+        )
     }
 
     pub(super) fn toolbar(

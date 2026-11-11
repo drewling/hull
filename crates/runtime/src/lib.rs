@@ -270,6 +270,18 @@ pub struct ProvisionalOutput {
     pub attempt: AttemptId,
     pub sequence: u64,
     pub text: String,
+    pub context_usage: Option<ContextUsage>,
+}
+
+/// Provider-reported prompt occupancy for the latest response in a run.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ContextUsage {
+    /// Prompt tokens, including cache reads and writes, when every input category is known.
+    pub used_tokens: Option<u64>,
+    /// Published context capacity for an exact cataloged provider/model pair.
+    pub context_window_tokens: Option<u32>,
+    /// Cache hit percentage when the provider reported both cached-input categories.
+    pub cache_hit_percent: Option<u64>,
 }
 
 /// A Generate command whose running state and owner seat are durably admitted.

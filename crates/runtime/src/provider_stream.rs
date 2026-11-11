@@ -110,10 +110,27 @@ impl Runtime {
                             attempt,
                             sequence,
                             text: delta,
+                            context_usage: None,
                         });
                     }
                 }
-                Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),
+                Some(Ok(ProviderEvent::Usage(usage))) => {
+                    turn.tokens = Some(usage);
+                    if publish_provisional {
+                        sequence = sequence.saturating_add(1);
+                        let _ = self.inner.provisional.send(ProvisionalOutput {
+                            run,
+                            attempt,
+                            sequence,
+                            text: String::new(),
+                            context_usage: Some(crate::provider_usage::context_usage(
+                                route.provider.as_str(),
+                                &route.model,
+                                usage,
+                            )),
+                        });
+                    }
+                }
                 Some(Ok(ProviderEvent::RateLimitWindow(window))) => {
                     self.observe_rate_limit_window(&route_id, window);
                 }

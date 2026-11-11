@@ -82,6 +82,7 @@ impl TranscriptView {
             .as_ref()
             .is_some_and(|current| current.attempt != snapshot.attempt)
         {
+            self.context_usage = None;
             apply_activity_attempt_change(
                 &mut self.provisional_text,
                 &mut self.provisional_attempt,

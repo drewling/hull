@@ -91,6 +91,7 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
     let task = TaskId::new();
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
+    let mut provisional = runtime.subscribe_provisional();
     let result = runtime
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
@@ -112,6 +113,16 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
         result,
         Err(RuntimeError::Provider(ProviderError::Protocol))
     ));
+    let usage_event = provisional.try_recv().unwrap();
+    assert!(usage_event.text.is_empty());
+    assert_eq!(
+        usage_event.context_usage,
+        Some(ContextUsage {
+            used_tokens: Some(7),
+            context_window_tokens: None,
+            cache_hit_percent: Some(0),
+        })
+    );
     let events = runtime
         .events_after(project, EventCursor::ZERO)
         .await

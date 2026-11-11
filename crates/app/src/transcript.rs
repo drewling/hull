@@ -83,6 +83,7 @@ pub(crate) struct TranscriptView {
     provisional_text: String,
     provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
+    context_usage: Option<hull_runtime::ContextUsage>,
     stream_task: Option<Task<()>>,
     active_run_waiting: bool,
     tool_activity: Option<hull_runtime::ToolActivitySnapshot>,
@@ -459,6 +460,10 @@ impl TranscriptView {
             && self.run.is_none()
     }
 
+    pub(crate) fn context_usage(&self) -> Option<hull_runtime::ContextUsage> {
+        self.context_usage
+    }
+
     pub(crate) fn new(
         data: RuntimeHostData,
         target: SeatViewTarget,
@@ -496,6 +501,7 @@ impl TranscriptView {
             provisional_text: String::new(),
             provisional_attempt: None,
             provisional_sequence: 0,
+            context_usage: None,
             stream_task: None,
             active_run_waiting: false,
             tool_activity: None,
@@ -562,6 +568,7 @@ impl TranscriptView {
         self.provisional_text.clear();
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
+        self.context_usage = None;
         self.stream_task = None;
         self.active_run_waiting = false;
         self.tool_activity = None;
@@ -663,6 +670,7 @@ impl TranscriptView {
         self.provisional_text.clear();
         self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
+        self.context_usage = None;
         self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
         self.tool_activity_task = None;
         self.tool_activity = initial_activity;
@@ -687,6 +695,7 @@ impl TranscriptView {
     ) {
         self.stream_task = Some(cx.spawn(async move |this, cx| loop {
             tokio::select! {
+                biased;
                 event = provisional.recv() => match event {
                     Ok(event) => {
                         let activity_attempt = provisional_activity.as_ref().and_then(|activity| {
@@ -742,6 +751,7 @@ impl TranscriptView {
         if self.target != target || self.run != Some(run) {
             return;
         }
+        let previous_attempt = self.provisional_attempt;
         if !append_provisional_output(
             &mut self.provisional_text,
             &mut self.provisional_attempt,
@@ -755,6 +765,12 @@ impl TranscriptView {
             },
         ) {
             return;
+        }
+        if previous_attempt != Some(event.attempt) {
+            self.context_usage = None;
+        }
+        if let Some(context_usage) = event.context_usage {
+            self.context_usage = Some(context_usage);
         }
         if !event.text.is_empty() {
             self.active_run_waiting = false;
@@ -774,6 +790,7 @@ impl TranscriptView {
         self.provisional_text.clear();
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
+        self.context_usage = None;
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;

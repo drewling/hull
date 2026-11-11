@@ -250,6 +250,11 @@ impl SeatView {
             sending: self.composer_sending,
             stop_active: self.target.project.is_none() && self.active_run().is_some(),
             stop_disabled: self.stop_requested_for.is_some(),
+            context_usage: self
+                .target
+                .project
+                .is_none()
+                .then(|| self.transcript.read(cx).context_usage().unwrap_or_default()),
             ..ComposerStatus::default()
         };
         self.composer

@@ -1,7 +1,32 @@
 use hull_core::{AttemptId, ResponseUsage, RunId, Scope, SeatId, TokenUsage};
 use hull_providers::ProviderRateLimitWindow;
 
-use super::{ProviderId, RouteId, Runtime, RuntimeError, calculate_usage_cost};
+use super::{ContextUsage, ProviderId, RouteId, Runtime, RuntimeError, calculate_usage_cost};
+
+pub(crate) fn context_usage(provider: &str, model: &str, tokens: TokenUsage) -> ContextUsage {
+    let used_tokens = tokens
+        .cache_read
+        .zip(tokens.cache_write)
+        .and_then(|(cache_read, cache_write)| {
+            tokens
+                .input
+                .checked_add(cache_read)?
+                .checked_add(cache_write)
+        })
+        .filter(|tokens| *tokens > 0);
+    let cache_hit_percent = used_tokens.and_then(|prompt| {
+        tokens
+            .cache_read
+            .and_then(|cached| u64::try_from(u128::from(cached) * 100 / u128::from(prompt)).ok())
+    });
+
+    ContextUsage {
+        used_tokens,
+        context_window_tokens: hull_providers::model_info_for(provider, model)
+            .map(|info| info.context_window_tokens),
+        cache_hit_percent,
+    }
+}
 
 /// Current in-memory rate-limit view for one configured OAuth route.
 #[derive(Clone, Debug, PartialEq)]
@@ -130,5 +155,61 @@ impl Runtime {
         let route_windows = observations.entry(route.clone()).or_default();
         route_windows.retain(|observed| observed.kind != window.kind);
         route_windows.push(window);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::context_usage;
+    use crate::TokenUsage;
+
+    #[test]
+    fn context_usage_sums_reported_prompt_categories_and_uses_exact_model_capacity() {
+        let usage = context_usage(
+            "openai",
+            hull_providers::DEFAULT_OPENAI_MODEL,
+            TokenUsage {
+                input: 50,
+                output: 20,
+                cache_read: Some(40),
+                cache_write: Some(10),
+                cache_write_details: None,
+            },
+        );
+
+        assert_eq!(usage.used_tokens, Some(100));
+        assert_eq!(usage.context_window_tokens, Some(1_050_000));
+        assert_eq!(usage.cache_hit_percent, Some(40));
+    }
+
+    #[test]
+    fn context_usage_stays_unknown_when_provider_omits_input_categories_or_model_limit() {
+        let missing_cache = context_usage(
+            "openai",
+            hull_providers::DEFAULT_OPENAI_MODEL,
+            TokenUsage {
+                input: 50,
+                output: 20,
+                cache_read: None,
+                cache_write: Some(0),
+                cache_write_details: None,
+            },
+        );
+        assert_eq!(missing_cache.used_tokens, None);
+        assert_eq!(missing_cache.cache_hit_percent, None);
+
+        let unknown_model = context_usage(
+            "openai",
+            "unlisted-model",
+            TokenUsage {
+                input: 50,
+                output: 20,
+                cache_read: Some(0),
+                cache_write: Some(0),
+                cache_write_details: None,
+            },
+        );
+        assert_eq!(unknown_model.used_tokens, Some(50));
+        assert_eq!(unknown_model.context_window_tokens, None);
     }
 }
