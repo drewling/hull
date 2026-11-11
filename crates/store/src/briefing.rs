@@ -8,10 +8,10 @@ mod projection;
 
 use projection::BriefingProjection;
 
-use crate::away::{AWAY_BLOCKER_SNAPSHOT_BYTE_LIMIT, load_presence};
+use crate::away::load_presence;
 use crate::{
-    MAX_PROJECT_LIST_LIMIT, MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError, WorkEvidenceRecord,
-    current_cursor, parse_id, work_snapshot::MAX_WORK_EVIDENCE_BYTES,
+    MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError, WorkEvidenceRecord, current_cursor,
+    parse_id, work_snapshot::MAX_WORK_EVIDENCE_BYTES,
 };
 
 const MAX_BRIEFING_EVIDENCE: usize = MAX_WORK_OUTCOME_EVIDENCE_REFS;
@@ -174,37 +174,14 @@ fn load_blocked_task_carry_in(
     interval: AwayIntervalId,
     start: EventCursor,
 ) -> Result<Vec<BriefingItem>, StoreError> {
-    let limit = i64::try_from(MAX_PROJECT_LIST_LIMIT + 1)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let item_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES + 16 * 1024)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let snapshot_byte_limit = i64::try_from(AWAY_BLOCKER_SNAPSHOT_BYTE_LIMIT)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let bounded: bool = transaction.query_row(
-        "SELECT length(CAST(blockers_json AS BLOB))<=?2 AND json_type(blockers_json)='array'
-         FROM away_intervals WHERE id=?1",
-        params![interval.to_string(), snapshot_byte_limit],
-        |row| row.get(0),
-    )?;
-    if !bounded {
-        return Err(StoreError::LimitExceeded);
-    }
     let mut statement = transaction.prepare(
-        "SELECT CASE WHEN length(CAST(value AS BLOB))<=?2 THEN value END
-         FROM away_intervals, json_each(blockers_json)
-         WHERE away_intervals.id=?1 LIMIT ?3",
+        "SELECT value FROM away_intervals, json_each(blockers_json)
+         WHERE away_intervals.id=?1",
     )?;
-    let rows = statement.query_map(
-        params![interval.to_string(), item_byte_limit, limit],
-        |row| row.get::<_, Option<String>>(0),
-    )?;
+    let rows = statement.query_map([interval.to_string()], |row| row.get::<_, String>(0))?;
     let mut tasks = Vec::new();
     for row in rows {
-        let json = row?.ok_or(StoreError::LimitExceeded)?;
-        tasks.push(serde_json::from_str::<BlockerSnapshot>(&json)?);
-    }
-    if tasks.len() > MAX_PROJECT_LIST_LIMIT {
-        return Err(StoreError::LimitExceeded);
+        tasks.push(serde_json::from_str::<BlockerSnapshot>(&row?)?);
     }
     tasks
         .into_iter()
