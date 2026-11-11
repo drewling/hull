@@ -447,6 +447,9 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
     let mut provider_call_ids = HashMap::new();
 
     for message in request.messages() {
+        if message.role() == Role::HookNote {
+            continue;
+        }
         if message.role() == Role::System {
             for block in message.content() {
                 match block {
@@ -507,6 +510,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
             // System messages are extracted above and continue before this mapping.
             // Keep the defensive error if this loop is changed later.
             Role::System => return Err(ProviderError::Protocol),
+            Role::HookNote => return Err(ProviderError::Protocol),
         };
         messages.push(json!({"role":role, "content":content}));
     }

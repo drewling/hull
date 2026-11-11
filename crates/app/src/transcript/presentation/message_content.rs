@@ -343,6 +343,7 @@ pub(super) fn render_provisional(text: &str, cx: &gpui::App) -> gpui::Div {
 pub(super) fn role_label(role: Role) -> &'static str {
     match role {
         Role::System => "System",
+        Role::HookNote => "Hook",
         Role::User => "You",
         Role::Assistant => "Assistant",
         Role::Tool => "Tool",

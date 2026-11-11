@@ -59,6 +59,9 @@ fn request_input(request: &ProviderRequest, siwc: bool) -> Result<Vec<Value>, Pr
     let mut call_ids = BTreeMap::new();
     let mut provider_ids = BTreeSet::new();
     for message in request.messages() {
+        if message.role() == Role::HookNote {
+            continue;
+        }
         for block in message.content() {
             match block {
                 ContentBlock::Text { text } => {
@@ -68,6 +71,7 @@ fn request_input(request: &ProviderRequest, siwc: bool) -> Result<Vec<Value>, Pr
                     input.push(json!({
                         "role": match message.role() {
                             Role::System => "system",
+                            Role::HookNote => return Err(ProviderError::InvalidRequest),
                             Role::User => "user",
                             Role::Assistant => "assistant",
                             Role::Tool => return Err(ProviderError::InvalidRequest),

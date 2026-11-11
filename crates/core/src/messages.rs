@@ -6,6 +6,7 @@ use serde_json::Value as JsonValue;
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     System,
+    HookNote,
     User,
     Assistant,
     Tool,

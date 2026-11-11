@@ -168,6 +168,9 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
     let mut provider_ids = BTreeMap::new();
     let mut messages = Vec::new();
     for message in request.messages() {
+        if message.role() == Role::HookNote {
+            continue;
+        }
         let mut text = Vec::new();
         let mut tool_calls = Vec::new();
         for block in message.content() {
@@ -208,6 +211,7 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
         }
         let role = match message.role() {
             Role::System => "system",
+            Role::HookNote => return Err(ProviderError::InvalidRequest),
             Role::User => "user",
             Role::Assistant => "assistant",
             Role::Tool if text.is_empty() => continue,

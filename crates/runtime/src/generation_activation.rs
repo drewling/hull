@@ -155,24 +155,17 @@ pub(super) async fn activate_prepared(
     }))
 }
 
-fn default_system_message(transcript_history: &[Message], prompt: &str) -> (Message, bool) {
-    let message = transcript_history
-        .iter()
-        .find(|message| is_single_text_system_message(message, prompt))
-        .cloned()
-        .unwrap_or_else(|| {
-            Message::new(
-                MessageId::new(),
-                Role::System,
-                vec![ContentBlock::Text {
-                    text: prompt.to_owned(),
-                }],
-            )
-        });
-    let persisted = transcript_history
-        .iter()
-        .any(|candidate| candidate.id() == message.id());
-    (message, persisted)
+fn default_system_message(_transcript_history: &[Message], prompt: &str) -> (Message, bool) {
+    (
+        Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: prompt.to_owned(),
+            }],
+        ),
+        false,
+    )
 }
 
 /// Returns whether a message is Runtime's built-in seat system prompt.

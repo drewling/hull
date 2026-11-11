@@ -8,8 +8,15 @@ async fn prepare_session_start(
     runtime: &Runtime,
     activation: &mut generation_activation::GenerationActivation,
 ) -> Result<(), RuntimeError> {
-    let prior_hook_calls = hook_runtime::hook_audit_call_ids(&activation.transcript_history);
-    let hooks_already_ran = !prior_hook_calls.is_empty();
+    let hooks_already_ran = activation.transcript_history.iter().any(|message| {
+        message.role() == Role::HookNote
+            && message.content().iter().any(|block| {
+                matches!(
+                    block,
+                    ContentBlock::Text { text } if text.starts_with("SessionStart:")
+                )
+            })
+    });
     if let Some(paths) = activation
         .context
         .project()
