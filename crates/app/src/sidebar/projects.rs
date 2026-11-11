@@ -287,7 +287,6 @@ mod tests {
     use gpui::AppContext as _;
     use hull_core::{CommandId, ProjectId};
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
-    use std::time::{Duration, Instant};
 
     fn runtime_with_projects(
         root: &std::path::Path,
@@ -316,28 +315,13 @@ mod tests {
         Runtime::new(store, root.join("artifacts"), vec![], vec![]).expect("Runtime starts")
     }
 
-    fn wait_until(
-        executor: &tokio::runtime::Runtime,
-        test_cx: &mut gpui::TestAppContext,
-        mut done: impl FnMut(&mut gpui::TestAppContext) -> bool,
-    ) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !done(test_cx) {
-            executor.block_on(async { tokio::time::sleep(Duration::from_millis(10)).await });
-            test_cx.run_until_parked();
-            assert!(
-                Instant::now() < deadline,
-                "sidebar did not apply the change in 5 seconds"
-            );
-        }
-    }
-
     #[gpui::test]
-    fn projects_created_and_renamed_elsewhere_refresh_the_paged_list(
+    async fn projects_created_and_renamed_elsewhere_refresh_the_paged_list(
         test_cx: &mut gpui::TestAppContext,
     ) {
+        test_cx.executor().allow_parking();
         let root = tempfile::tempdir().expect("test data directory");
-        let executor = tokio::runtime::Builder::new_current_thread()
+        let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .expect("executor starts");
@@ -351,11 +335,22 @@ mod tests {
         );
         let sidebar = test_cx.new(|_| Sidebar::new(Vec::new()));
         sidebar.update(test_cx, |sidebar, cx| sidebar.reload(data.host_data(), cx));
-        wait_until(&executor, test_cx, |cx| {
-            sidebar.read_with(cx, |sidebar, _| {
-                sidebar.projects().len() == PROJECT_PAGE_SIZE
-            })
-        });
+        crate::notification_test_support::wait_for_view(
+            test_cx,
+            &sidebar,
+            std::time::Duration::from_secs(5),
+            |sidebar, _| {
+                if sidebar.projects().len() == PROJECT_PAGE_SIZE {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "project page has {} rows",
+                        sidebar.projects().len()
+                    ))
+                }
+            },
+        )
+        .await;
         executor
             .block_on(runtime.submit(RuntimeCommand::CreateProject {
                 command_id: CommandId::new(),
@@ -371,14 +366,23 @@ mod tests {
                 name: "Renamed elsewhere".to_owned(),
             }))
             .expect("project is renamed outside the sidebar");
-        wait_until(&executor, test_cx, |cx| {
-            sidebar.read_with(cx, |sidebar, _| {
-                sidebar
+        crate::notification_test_support::wait_for_view(
+            test_cx,
+            &sidebar,
+            std::time::Duration::from_secs(5),
+            |sidebar, _| {
+                if sidebar
                     .projects()
                     .iter()
                     .any(|project| project.id == selected && project.name == "Renamed elsewhere")
-            })
-        });
+                {
+                    Ok(())
+                } else {
+                    Err("externally renamed project has not refreshed".to_owned())
+                }
+            },
+        )
+        .await;
         sidebar.read_with(test_cx, |sidebar, _| {
             assert_eq!(sidebar.projects().len(), PROJECT_PAGE_SIZE);
             assert_eq!(sidebar.next_offset, Some(PROJECT_PAGE_SIZE));

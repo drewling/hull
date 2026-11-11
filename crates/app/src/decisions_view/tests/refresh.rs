@@ -5,7 +5,7 @@ use super::*;
     clippy::too_many_lines,
     reason = "Exercises retained Inbox content through a real Runtime outage and mounted refresh."
 )]
-fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
+async fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::runtime_data::{RuntimeProjectData, test_support};
@@ -61,24 +61,7 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     });
     let view = view_slot.borrow().clone().expect("mounted Inbox view");
 
-    let wait_for_status = |window: &mut gpui::VisualTestContext, expected| {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            executor.block_on(async {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            });
-            window.run_until_parked();
-            let actual = window.update(|_, cx| view.read(cx).state.status);
-            if actual == expected {
-                return;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "Inbox load did not settle: expected {expected:?}, got {actual:?}"
-            );
-        }
-    };
-    wait_for_status(window, crate::decisions::InboxStatus::Ready);
+    wait_for_status(window, &view, crate::decisions::InboxStatus::Ready).await;
     let initial = window.update(|_, cx| {
         let view = view.read(cx);
         (
@@ -164,7 +147,7 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
             inbox.state.answer_in_flight,
         );
     });
-    wait_for_status(window, crate::decisions::InboxStatus::Failed);
+    wait_for_status(window, &view, crate::decisions::InboxStatus::Failed).await;
 
     let failed = window.update(|_, cx| {
         let view = view.read(cx);
@@ -208,7 +191,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
     use crate::runtime_data::{RuntimeProjectData, test_support};
     use hull_core::{CommandId, DecisionState, ProjectId};
     use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -256,15 +239,19 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
     macro_rules! wait_until {
         ($description:expr, $predicate:expr) => {{
             let predicate = $predicate;
-            let deadline = Instant::now() + Duration::from_secs(5);
-            loop {
-                if window.update(|_, cx| predicate(view.read(cx))) {
-                    break;
-                }
-                assert!(Instant::now() < deadline, "{}", $description);
-                window.executor().timer(Duration::from_millis(10)).await;
-                window.run_until_parked();
-            }
+            crate::notification_test_support::wait_for_view(
+                window,
+                &view,
+                Duration::from_secs(5),
+                |view, _| {
+                    if predicate(view) {
+                        Ok(())
+                    } else {
+                        Err($description.to_owned())
+                    }
+                },
+            )
+            .await;
         }};
     }
 
@@ -356,4 +343,27 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         assert_eq!(view.state.rows.len(), 0);
         assert!(view.state.next.is_none());
     });
+}
+
+async fn wait_for_status(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<DecisionsView>,
+    expected: crate::decisions::InboxStatus,
+) {
+    crate::notification_test_support::wait_for_view(
+        window,
+        view,
+        std::time::Duration::from_secs(5),
+        |view, _| {
+            let actual = view.state.status;
+            if actual == expected {
+                Ok(())
+            } else {
+                Err(format!(
+                    "Inbox load did not settle: expected {expected:?}, got {actual:?}"
+                ))
+            }
+        },
+    )
+    .await;
 }
