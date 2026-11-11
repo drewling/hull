@@ -13,8 +13,7 @@ use crate::runtime_data::{
     ProjectSelection,
 };
 use hull_core::{
-    DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot, UsageTotals,
-    ViewAvailability,
+    DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot, UsageTotals, ViewError,
 };
 use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot, ProjectLeadDesignation};
 use hull_runtime::{PodRecord, ProjectMissionSnapshot, ProjectRecord};
@@ -138,7 +137,7 @@ pub(crate) struct ProjectCostSummary {
 
 impl ProjectCostSummary {
     fn from_snapshot(snapshot: &SeatViewSnapshot) -> Option<Self> {
-        if snapshot.availability != ViewAvailability::Available(()) {
+        if snapshot.availability != Ok(()) {
             return None;
         }
         Some(snapshot.seats.iter().fold(
@@ -603,13 +602,13 @@ impl ProjectHomeModel {
                 carry_active_work_seat_facts(&mut incoming, current);
             } else {
                 for item in &mut incoming.items {
-                    item.observed_active_seat_ids = ViewAvailability::Unknown;
-                    item.observed_active_seat_ids_coverage = ViewAvailability::Unknown;
-                    item.recorded_running_seat_ids = ViewAvailability::Unknown;
-                    item.recorded_running_seat_ids_coverage = ViewAvailability::Unknown;
+                    item.observed_active_seat_ids = Err(ViewError::Unknown);
+                    item.observed_active_seat_ids_coverage = Err(ViewError::Unknown);
+                    item.recorded_running_seat_ids = Err(ViewError::Unknown);
+                    item.recorded_running_seat_ids_coverage = Err(ViewError::Unknown);
                 }
                 if let Some(freshness) = self.active_work_seat_freshness {
-                    incoming.seat_snapshot = ViewAvailability::Available(freshness);
+                    incoming.seat_snapshot = Ok(freshness);
                 }
             }
             self.active_work_cursor = Some(incoming.work_cursor);
@@ -674,7 +673,7 @@ impl ProjectHomeModel {
         roster_context: &mut SeatRosterContext,
     ) {
         self.seats = match seat_view {
-            Ok(snapshot) if snapshot.availability == ViewAvailability::Available(()) => {
+            Ok(snapshot) if snapshot.availability == Ok(()) => {
                 self.cost = ProjectCostSummary::from_snapshot(&snapshot);
                 for seat in &snapshot.seats {
                     roster_context
@@ -731,8 +730,8 @@ impl ProjectHomeModel {
                         let requester = decision.request.origin.requester;
                         let waiting_seconds = observed_at
                             .as_utc()
-                            .signed_duration_since(decision.request.created_at.as_utc())
-                            .num_seconds()
+                            .duration_since(decision.request.created_at.as_utc())
+                            .as_secs()
                             .max(0);
                         NeedsYouRow {
                             decision,
@@ -752,7 +751,7 @@ impl ProjectHomeModel {
     /// preserving roster roles and the independent project-home sections.
     pub(crate) fn apply_seat_snapshot(&mut self, snapshot: &SeatViewSnapshot) -> bool {
         if snapshot.project != self.project
-            || snapshot.availability != ViewAvailability::Available(())
+            || snapshot.availability != Ok(())
             || snapshot
                 .seats
                 .iter()

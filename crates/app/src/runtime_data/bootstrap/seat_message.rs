@@ -1,5 +1,5 @@
 use super::{RuntimeProjectData, SeatMessageResult, StartedRun, message_blocks};
-use hull_core::{AttemptId, CommandId, Message, MessageId, Role, RunId, ViewAvailability};
+use hull_core::{AttemptId, CommandId, Message, MessageId, Role, RunId};
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
 use tokio::sync::oneshot;
 
@@ -23,7 +23,7 @@ impl RuntimeProjectData {
             self.compact_seat_context(seat, compact).await?;
             return Ok(SeatMessageResult::Compacted);
         }
-        if !matches!(&seat.current_task, ViewAvailability::Available(Some(_))) {
+        if !matches!(&seat.current_task, Ok(Some(_))) {
             return self.start_seat_work(seat, text, instruction, run).await;
         }
 
@@ -38,7 +38,7 @@ impl RuntimeProjectData {
         instruction: Option<String>,
         run: RunId,
     ) -> Result<SeatMessageResult, String> {
-        let ViewAvailability::Available(Some(task)) = seat.current_task else {
+        let Ok(Some(task)) = seat.current_task else {
             return Err("This seat has no current task. Try again after it reloads.".to_owned());
         };
         let context = self.project_runtime_context(self.project).await?;

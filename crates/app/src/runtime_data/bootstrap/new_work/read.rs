@@ -1,5 +1,5 @@
 use gpui::{Context, Window};
-use hull_core::{CommandId, ProjectId, ViewAvailability};
+use hull_core::{CommandId, ProjectId};
 
 use super::{NewWorkComposer, RosterAuthority, WorkDraft};
 
@@ -74,12 +74,11 @@ impl NewWorkComposer {
                     return;
                 }
                 if let Ok(snapshot) = outcome.result {
-                    this.status.roster_authority =
-                        if matches!(snapshot.availability, ViewAvailability::Available(())) {
-                            RosterAuthority::Authoritative
-                        } else {
-                            RosterAuthority::Unknown
-                        };
+                    this.status.roster_authority = if matches!(snapshot.availability, Ok(())) {
+                        RosterAuthority::Authoritative
+                    } else {
+                        RosterAuthority::Unknown
+                    };
                     this.status.seats = snapshot.seats;
                 } else {
                     this.status.roster_authority = RosterAuthority::Unknown;

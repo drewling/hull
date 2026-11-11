@@ -160,7 +160,7 @@ async fn assert_active_work_task(
     if let Some(expected_count) = expected_pending_count {
         assert!(matches!(
             item.map(|candidate| &candidate.pending_obligations),
-            Some(ViewAvailability::Available(pending)) if pending.count == expected_count
+            Some(Ok(pending)) if pending.count == expected_count
         ));
     } else {
         assert!(item.is_none());

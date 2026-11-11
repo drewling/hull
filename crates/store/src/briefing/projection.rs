@@ -258,7 +258,7 @@ fn answer_detail(
         hull_core::DecisionResponsePayload::Reject { reason } => reason.clone(),
         hull_core::DecisionResponsePayload::Approve => Some("Approved".to_owned()),
         hull_core::DecisionResponsePayload::Defer { until } => {
-            until.map(|until| format!("Deferred until {}", until.as_utc().to_rfc3339()))
+            until.map(|until| format!("Deferred until {}", until.as_utc()))
         }
     };
     let mut unique = Vec::new();

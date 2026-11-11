@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
-use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewAvailability};
+use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewError};
 
 use crate::{
     composer_pill::{Composer, ComposerConfig, ComposerFocusMode, Listener},
@@ -57,8 +57,8 @@ fn unknown_run_send_message(seat_name: &str) -> String {
     format!("Can't tell if {seat_name} is busy right now. Sending is paused.")
 }
 
-fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>) -> bool {
-    matches!(current_run, ViewAvailability::Unknown)
+fn unknown_run_blocks_send(current_run: &Result<Option<RunId>, ViewError>) -> bool {
+    matches!(current_run, Err(ViewError::Unknown))
 }
 
 pub(crate) struct SeatView {
@@ -112,7 +112,7 @@ impl SeatView {
 
     fn active_run(&self) -> Option<RunId> {
         match &self.seat.current_run {
-            ViewAvailability::Available(Some(run)) => Some(*run),
+            Ok(Some(run)) => Some(*run),
             _ => None,
         }
     }
@@ -347,7 +347,7 @@ impl SeatView {
             self.composer_error = draft_error;
         }
         self.data = data;
-        if !target_changed && let ViewAvailability::Available(current_run) = &seat.current_run {
+        if !target_changed && let Ok(current_run) = &seat.current_run {
             if self.stop_requested_for.is_some_and(|(stop_target, run)| {
                 stop_target != target || Some(run) != *current_run
             }) {

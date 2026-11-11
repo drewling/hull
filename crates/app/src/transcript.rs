@@ -20,7 +20,7 @@ use gpui_component::{
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TaskId, ToolCallId,
-    ToolResult, TranscriptCursor, ViewAvailability,
+    ToolResult, TranscriptCursor, ViewError,
 };
 use hull_runtime::{
     RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
@@ -839,11 +839,11 @@ impl TranscriptView {
 
 fn current_run(seat: &RuntimeSeatView) -> Option<RunId> {
     match &seat.current_run {
-        ViewAvailability::Available(Some(run)) => Some(*run),
-        ViewAvailability::Available(None)
-        | ViewAvailability::Unavailable
-        | ViewAvailability::Unsupported
-        | ViewAvailability::Unknown => None,
+        Ok(Some(run)) => Some(*run),
+        Ok(None)
+        | Err(ViewError::Unavailable)
+        | Err(ViewError::Unsupported)
+        | Err(ViewError::Unknown) => None,
     }
 }
 
