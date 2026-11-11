@@ -108,7 +108,7 @@ fn malformed_registered_prompt_arguments_do_not_reach_the_provider() {
         Err(error)
             if error == "Command arguments could not be read. Check the quoting and required arguments."
     ));
-    assert!(fixture.requested.lock().unwrap().is_none());
+    assert_eq!(fixture.provider.request_count(), 0);
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
@@ -307,7 +307,7 @@ fn routine_intent_starts_with_the_project_lead_and_keeps_target_as_preference() 
         )
         .await
         .expect("the project lead receives the prompt");
-        let observed = fixture.requested.lock().unwrap().clone().unwrap();
+        let observed = fixture.requested_text().unwrap();
         assert!(observed.contains("Routine intent"), "{observed}");
         assert!(
             observed.contains("Never guess missing or ambiguous schedule details"),
