@@ -58,7 +58,6 @@ impl Runtime {
             prior_chat_history,
             prior_transcript_sequence,
             default_system_message,
-            default_system_is_persisted,
             cancellation,
             finalization,
             active_run,
@@ -591,7 +590,6 @@ impl Runtime {
             if completed
                 && !was_cancelled
                 && finalization_error.is_none()
-                && !default_system_is_persisted
                 && let Err(error) = self
                     .persist_transcript(run, attempt, default_system_message.clone())
                     .await

@@ -225,6 +225,13 @@ fn transcript_message_without_paired_results(
     run: RunId,
     pairs: &TranscriptToolPairs,
 ) -> Option<Message> {
+    if message.role() == Role::Tool
+        && let [ContentBlock::ToolResult(result)] = message.content()
+        && pairs.paired_results.contains(&(run, result.call_id()))
+        && presentation::transcript_display_message(message).is_some_and(|(role, _)| role == "Hook")
+    {
+        return Some(message.clone());
+    }
     let content = message
         .content()
         .iter()

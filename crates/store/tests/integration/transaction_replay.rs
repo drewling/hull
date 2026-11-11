@@ -121,14 +121,14 @@ fn opening_schema_77_quarantines_unknown_hook_tool_calls_before_prompt_history()
     assert_eq!(active_version, 78);
 
     let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v77.bak")).unwrap();
-    let legacy_message: String = backup
+    let preserved_message: String = backup
         .query_row(
             "SELECT message_json FROM transcripts WHERE run_id=?1",
             [run.to_string()],
             |row| row.get(0),
         )
         .unwrap();
-    assert!(legacy_message.contains("hull_hook.PreToolUse"));
+    assert!(preserved_message.contains("hull_hook.PreToolUse"));
 }
 
 fn run_decision_request(

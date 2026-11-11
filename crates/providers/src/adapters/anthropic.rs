@@ -447,9 +447,6 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
     let mut provider_call_ids = HashMap::new();
 
     for message in request.messages() {
-        if message.role() == Role::HookNote {
-            continue;
-        }
         if message.role() == Role::System {
             for block in message.content() {
                 match block {

@@ -138,10 +138,11 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
     assert_eq!(provider.request_count(), 0);
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::ToolResult(result)
-                if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "process_timeout"))
-        })
+        message.role() == Role::HookNote
+            && message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text }
+                    if text.contains("UserPromptSubmit hook") && text.contains("timed out after 1s"))
+            })
     }));
     assert!(hook_transcript_text(&transcript).contains("UserPromptSubmit: failed"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -374,10 +375,11 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
     assert_eq!(fs::read_to_string(marker).unwrap(), "started");
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::ToolResult(result)
-                if matches!(result.outcome(), ToolOutcome::Cancelled))
-        })
+        message.role() == Role::HookNote
+            && message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text }
+                    if text.starts_with("Stop:") && text.contains("cancelled"))
+            })
     }));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
