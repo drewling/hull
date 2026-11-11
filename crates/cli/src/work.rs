@@ -1,7 +1,7 @@
 use super::{CliError, ROSTER_LIMIT, parse_id};
 use hull_core::{
     Actor, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId, RunState, Scope,
-    SeatId, SeatViewSnapshot, SourceRevision, TaskId, ViewError,
+    SeatId, SeatViewSnapshot, SourceRevision, TaskId,
 };
 use hull_runtime::ProviderEffort;
 use hull_runtime::{CreateWorkInput, QueueItemState};

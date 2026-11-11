@@ -50,15 +50,15 @@ fn copy_active_work_seat_facts(
         });
         item.observed_active_seat_ids_coverage = source_item
             .map_or(Err(ViewError::Unknown), |source| {
-                source.observed_active_seat_ids_coverage.clone()
+                source.observed_active_seat_ids_coverage
             });
         item.recorded_running_seat_ids = source_item.map_or(Err(ViewError::Unknown), |source| {
             source.recorded_running_seat_ids.clone()
         });
         item.recorded_running_seat_ids_coverage = source_item
             .map_or(Err(ViewError::Unknown), |source| {
-                source.recorded_running_seat_ids_coverage.clone()
+                source.recorded_running_seat_ids_coverage
             });
     }
-    target.seat_snapshot = source.seat_snapshot.clone();
+    target.seat_snapshot = source.seat_snapshot;
 }

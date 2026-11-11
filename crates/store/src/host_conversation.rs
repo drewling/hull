@@ -1,5 +1,5 @@
 use crate::{Store, StoreError};
-use hull_core::CommandId;
+use hull_core::{CommandId, Timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub const MAX_HOST_CONVERSATION_TEXT_BYTES: usize = 64 * 1024;

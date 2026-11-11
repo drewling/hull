@@ -215,7 +215,7 @@ fn project_seats_for_task(
         return TaskSeatIds::unavailable(Err(ViewError::Unknown));
     }
     if snapshot.availability != Ok(()) {
-        return TaskSeatIds::unavailable(snapshot.availability.clone());
+        return TaskSeatIds::unavailable(snapshot.availability);
     }
     let mut active_seats = Vec::new();
     let mut unknown = false;

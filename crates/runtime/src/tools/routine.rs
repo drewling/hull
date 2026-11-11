@@ -488,7 +488,7 @@ fn recurrence_label(recurrence: &Recurrence) -> String {
     match recurrence {
         Recurrence::OneOff { at } => format!(
             "one-time at {} UTC (an absolute instant, with no recurring time zone)",
-            at.as_utc().to_string()
+            at.as_utc()
         ),
         Recurrence::Daily { at_local, zone } => {
             format!("daily at {at_local} in {}", zone.name())

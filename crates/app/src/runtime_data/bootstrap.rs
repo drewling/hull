@@ -21,7 +21,7 @@ mod wake_consumer;
 pub(crate) use decisions::AnswerSubmissionError;
 use hull_core::{
     Actor, AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, QueueItemId, Role,
-    RunId, Scope, SeatId, SeatView as RuntimeSeatView, TaskId, ViewError,
+    RunId, Scope, SeatId, SeatView as RuntimeSeatView, TaskId,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 use hull_runtime::{

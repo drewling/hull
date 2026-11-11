@@ -5,7 +5,6 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
-use hull_core::ViewError;
 
 use crate::{
     composer_pill::{
