@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
-    QueueItemId, RunId, SeatId, Store, StoreError, TaskId, Timestamp, WorkEvidenceRecord,
-    append_event, increment_work_revision, next_aggregate_version, parse_id, timestamp_text,
+    RunId, SeatId, Store, StoreError, TaskId, Timestamp, WorkEvidenceRecord, append_event,
+    increment_work_revision, next_aggregate_version, parse_id, timestamp_text,
     validate_evidence_obligation, validate_run_attempt_owner, validate_work_revision, work_scope,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 struct WorkCancellationDeclaration {
     command_id: CommandId,
     task: TaskId,
-    item: QueueItemId,
+    item: TaskId,
     run: RunId,
     attempt: AttemptId,
     expected_work_revision: u64,
@@ -35,7 +35,7 @@ impl Store {
         &self,
         command_id: CommandId,
         task: TaskId,
-        item: QueueItemId,
+        item: TaskId,
         run: RunId,
         attempt: AttemptId,
         expected_work_revision: u64,
@@ -135,7 +135,7 @@ fn validate_declaration(
         let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
         let attached = evidence
             .iter()
-            .any(|record| record.item == declaration.item && record.artifact == *reference);
+            .any(|record| record.task == declaration.task && record.artifact == *reference);
         if !attached {
             return Err(StoreError::WorkEvidenceMismatch);
         }

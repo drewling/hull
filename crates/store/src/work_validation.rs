@@ -1,5 +1,5 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, CommandId, DomainEvent, EventCursor, ProjectId, QueueItemId,
+    Actor, AggregateId, ArtifactRef, CommandId, DomainEvent, EventCursor, ProjectId,
     QueueItemState, Scope, SeatId, StoreError, TaskId, Timestamp, append_event,
     next_aggregate_version, parse_id, timestamp_text, validate_project_exists,
 };
@@ -119,7 +119,7 @@ pub(super) fn validate_work_not_cancelled(
 pub(super) fn validate_evidence_obligation(
     transaction: &Transaction<'_>,
     task: TaskId,
-    item: QueueItemId,
+    item: TaskId,
     owner: SeatId,
 ) -> Result<(), StoreError> {
     let row: Option<(String, String, String, Option<String>)> = transaction
@@ -198,13 +198,10 @@ pub(super) fn increment_work_revision(
 
 pub(super) fn insert_work_evidence(
     transaction: &Transaction<'_>,
-    scope: &Scope,
-    command_id: CommandId,
     task: TaskId,
-    item: QueueItemId,
     artifact: &ArtifactRef,
     actor: Actor,
-) -> Result<EventCursor, StoreError> {
+) -> Result<(), StoreError> {
     let attached_at = Timestamp::now();
     let evidence_json: String = transaction.query_row(
         "SELECT evidence_json FROM tasks WHERE id=?1",
@@ -215,27 +212,11 @@ pub(super) fn insert_work_evidence(
     if evidence.iter().any(|record| record.artifact == *artifact) {
         return Err(StoreError::WorkEvidenceMismatch);
     }
-    let aggregate_version = next_aggregate_version(transaction, "task", &task.to_string())?;
-    let cursor = append_event(
-        transaction,
-        scope,
-        AggregateId::Task(task),
-        aggregate_version,
-        command_id,
-        actor,
-        DomainEvent::WorkEvidenceAttached {
-            task,
-            item,
-            artifact: artifact.clone(),
-        },
-    )?;
     let evidence = serde_json::json!({
         "task": task,
-        "item": item,
         "artifact": artifact,
         "actor": actor,
         "attached_at": attached_at,
-        "event_cursor": cursor.get(),
     });
     let updated = transaction.execute(
         "UPDATE tasks SET evidence_json=json_insert(evidence_json,'$[#]',json(?2)) WHERE id=?1",
@@ -244,7 +225,7 @@ pub(super) fn insert_work_evidence(
     if updated != 1 {
         return Err(StoreError::MalformedRecord);
     }
-    Ok(cursor)
+    Ok(())
 }
 
 pub(super) fn load_work_artifacts(

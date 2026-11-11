@@ -7,7 +7,6 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
         .set_task_blocked(
             CommandId::new(),
             task,
-            1,
             owner,
             Some("Needs a decision".to_owned()),
         )
@@ -41,7 +40,6 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
     let pin = record.snapshot.blocker_pin.unwrap();
     assert_eq!(pin.task, task);
     assert_eq!(pin.item, item);
-    assert_eq!(pin.queue_version, 2);
     assert_eq!(pin.owner, requester);
 
     let wake = WakeId::new();
@@ -73,7 +71,6 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
     assert!(answer_context.contains("Proceed with the reviewed remediation"));
     let work = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(work.obligations[0].blocked_reason, None);
-    assert_eq!(work.obligations[0].queue_version, 3);
 }
 
 #[test]
@@ -83,7 +80,6 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
         .set_task_blocked(
             CommandId::new(),
             task,
-            1,
             owner,
             Some("Needs a decision".to_owned()),
         )

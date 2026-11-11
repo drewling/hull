@@ -51,7 +51,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         })
         .await
         .unwrap();
-    let obligation = QueueItemId::new();
+    let obligation = TaskId::new();
     runtime
         .submit(RuntimeCommand::CreateWork {
             input: CreateWorkInput {

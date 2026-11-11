@@ -1,8 +1,8 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, CreateMissionInput,
-    CreateSliceInput, CreateWorkInput, DomainEvent, ProjectId, QueueItemId, RunId, Scope, SeatId,
-    Store, StoreError, TaskId, append_event, parse_id, validate_project_exists,
-    validate_scope_parents, validate_seat_membership,
+    CreateSliceInput, CreateWorkInput, DomainEvent, ProjectId, RunId, Scope, SeatId, Store,
+    StoreError, TaskId, append_event, parse_id, validate_project_exists, validate_scope_parents,
+    validate_seat_membership,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -12,7 +12,7 @@ pub struct CreateTaskWithInput {
     pub project: ProjectId,
     pub task: TaskId,
     pub title: String,
-    pub queue_item: Option<QueueItemId>,
+    pub queue_item: Option<TaskId>,
     pub owner: SeatId,
     pub input: ArtifactRef,
 }
@@ -265,7 +265,7 @@ impl Store {
         project: ProjectId,
         task: TaskId,
         title: &str,
-        queue_item: QueueItemId,
+        queue_item: TaskId,
         owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
         self.with_connection(|connection| {

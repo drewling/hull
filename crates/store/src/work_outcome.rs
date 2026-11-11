@@ -2,8 +2,8 @@ mod cancellation;
 
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
-    QueueItemId, RunId, SeatId, Store, StoreError, TaskId, Timestamp, WorkEvidenceRecord,
-    append_event, increment_work_revision, next_aggregate_version, parse_id, timestamp_text,
+    RunId, SeatId, Store, StoreError, TaskId, Timestamp, WorkEvidenceRecord, append_event,
+    increment_work_revision, next_aggregate_version, parse_id, timestamp_text,
     validate_evidence_obligation, validate_run_attempt_owner, validate_work_not_cancelled,
     validate_work_revision, work_scope,
 };
@@ -16,7 +16,7 @@ const MAX_WORK_OUTCOME_PAYLOAD_BYTES: usize = 64 * 1024;
 struct WorkOutcomeDeclaration {
     command_id: CommandId,
     task: TaskId,
-    item: QueueItemId,
+    item: TaskId,
     run: RunId,
     attempt: AttemptId,
     expected_work_revision: u64,
@@ -59,7 +59,7 @@ impl Store {
         &self,
         command_id: CommandId,
         task: TaskId,
-        item: QueueItemId,
+        item: TaskId,
         run: RunId,
         attempt: AttemptId,
         expected_work_revision: u64,
@@ -160,7 +160,7 @@ fn validate_declaration(
         let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
         let attached = evidence
             .iter()
-            .any(|record| record.item == declaration.item && record.artifact == *reference);
+            .any(|record| record.task == declaration.task && record.artifact == *reference);
         if !attached {
             return Err(StoreError::WorkEvidenceMismatch);
         }
@@ -180,7 +180,7 @@ fn persist_declaration(
     )?;
     let declared_at = Timestamp::now();
     let changed = transaction.execute(
-        "UPDATE tasks SET outcome_revision=?4,outcome_source_item_id=?1,outcome_result=?5,outcome_actor_json=?6,outcome_declared_at=?7,outcome_evidence_json=?8,state='completed',version=version+1 WHERE item_id=?1 AND id=?2 AND owner=?3 AND state='pending' AND blocked_reason IS NULL",
+        "UPDATE tasks SET outcome_revision=?4,outcome_source_item_id=?1,outcome_result=?5,outcome_actor_json=?6,outcome_declared_at=?7,outcome_evidence_json=?8,state='completed' WHERE item_id=?1 AND id=?2 AND owner=?3 AND state='pending' AND blocked_reason IS NULL",
         params![
             declaration.item.to_string(),
             declaration.task.to_string(),

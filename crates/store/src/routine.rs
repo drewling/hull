@@ -6,8 +6,8 @@ use super::{
     validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{
-    Occurrence, OccurrenceDisposition, OccurrenceFailureReason, OccurrenceId, QueueItemId,
-    RoutineDefinition, RoutineId, RoutineRevision, RunId, RunState, SeatId, TaskId, WakeId,
+    Occurrence, OccurrenceDisposition, OccurrenceFailureReason, OccurrenceId, RoutineDefinition,
+    RoutineId, RoutineRevision, RunId, RunState, SeatId, TaskId, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -229,7 +229,7 @@ pub struct RoutineLastRun {
     pub routine: RoutineId,
     pub occurrence: OccurrenceId,
     pub task: TaskId,
-    pub obligation: QueueItemId,
+    pub obligation: TaskId,
     pub run: RunId,
     pub state: RoutineLastRunState,
     pub at: Timestamp,

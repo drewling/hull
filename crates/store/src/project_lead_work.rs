@@ -280,7 +280,7 @@ mod tests {
                 project,
                 lead_task,
                 "Lead task",
-                hull_core::QueueItemId::new(),
+                hull_core::TaskId::new(),
                 lead,
             )
             .unwrap();
@@ -292,7 +292,7 @@ mod tests {
         let run = start_lead_run(&store, project, lead, lead_task);
 
         let task = TaskId::new();
-        let first_obligation = hull_core::QueueItemId::new();
+        let first_obligation = hull_core::TaskId::new();
         let command_id = CommandId::new();
         let artifact = ArtifactRef {
             path: ProjectRelativePath::new(format!(
@@ -334,7 +334,7 @@ mod tests {
             .unwrap();
         let mut stale_input = input.clone();
         stale_input.work.task = TaskId::new();
-        stale_input.work.first_obligation = hull_core::QueueItemId::new();
+        stale_input.work.first_obligation = hull_core::TaskId::new();
         stale_input.work.command_id = CommandId::new();
         assert!(matches!(
             store.create_project_lead_work(&stale_input),
@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(turn.state, super::super::HostConversationTurnState::Pending);
 
         let task = TaskId::new();
-        let first_obligation = hull_core::QueueItemId::new();
+        let first_obligation = hull_core::TaskId::new();
         let input = CreateHostDelegatedProjectLeadWorkInput {
             work: CreateWorkInput {
                 command_id,

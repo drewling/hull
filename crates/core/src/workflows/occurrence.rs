@@ -1,5 +1,5 @@
 use super::{OccurrenceId, RoutineId, RoutineRevision};
-use crate::{CommandId, QueueItemId, RunId, TaskId, Timestamp, WakeId};
+use crate::{CommandId, RunId, TaskId, Timestamp, WakeId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -34,7 +34,7 @@ pub struct Occurrence {
     pub timing: OccurrenceTiming,
     pub disposition: OccurrenceDisposition,
     pub task: Option<TaskId>,
-    pub obligation: Option<QueueItemId>,
+    pub obligation: Option<TaskId>,
     pub wake: Option<WakeId>,
     pub run: Option<RunId>,
     pub created_at: Timestamp,

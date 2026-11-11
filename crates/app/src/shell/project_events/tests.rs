@@ -76,7 +76,7 @@ fn create_routed_decision(
         .expect("decision requester is created");
 
     let task = hull_core::TaskId::new();
-    let obligation = hull_core::QueueItemId::new();
+    let obligation = hull_core::TaskId::new();
     executor
         .block_on(runtime.submit(RuntimeCommand::CreateWork {
             input: hull_runtime::CreateWorkInput {

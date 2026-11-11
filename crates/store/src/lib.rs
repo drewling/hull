@@ -4,9 +4,9 @@ pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, ContentHash, DomainEvent, EventCursor,
-    EventEnvelope, Message, MissionId, ProjectId, ProjectRelativePath, QueueItemId, RunContext,
-    RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
-    SliceId, SourceRevision, TaskId, Timestamp, WakeId,
+    EventEnvelope, Message, MissionId, ProjectId, ProjectRelativePath, RunContext, RunId, RunState,
+    Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SliceId,
+    SourceRevision, TaskId, Timestamp, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 pub use seat_context::ChatHistory;
@@ -400,7 +400,7 @@ pub struct CommitReceipt {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct QueueItemSnapshot {
-    pub id: QueueItemId,
+    pub id: TaskId,
     pub task: TaskId,
     pub owner: SeatId,
     pub state: String,
@@ -449,7 +449,7 @@ pub struct RunRecord {
     pub route_id: String,
     pub model: String,
     pub error: Option<String>,
-    pub source_queue_item_id: Option<QueueItemId>,
+    pub source_queue_item_id: Option<TaskId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

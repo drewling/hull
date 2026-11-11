@@ -1,6 +1,6 @@
 use hull_core::{
     Actor, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, PresenceMode, ProjectId,
-    QueueItemId, Scope, SeatId, SetPresenceInput, TaskId,
+    Scope, SeatId, SetPresenceInput, TaskId,
 };
 use hull_store::{CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -18,9 +18,9 @@ fn create_project(store: &Store, name: &str) -> ProjectId {
     project
 }
 
-fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, QueueItemId) {
+fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, TaskId) {
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     store
         .create_work(CreateWorkInput {
             command_id: CommandId::new(),

@@ -156,8 +156,6 @@ fn load_work_evidence(
     transaction: &rusqlite::Transaction<'_>,
     project: hull_core::ProjectId,
     task: TaskId,
-    item: hull_core::QueueItemId,
-    completion_cursor: EventCursor,
 ) -> Result<Vec<ArtifactRef>, StoreError> {
     let evidence_byte_limit = i64::try_from(MAX_BRIEFING_EVIDENCE_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
@@ -179,32 +177,17 @@ fn load_work_evidence(
         return Err(StoreError::ProjectNotFound);
     }
     let evidence_json = evidence_json.ok_or(StoreError::LimitExceeded)?;
-    let records: Vec<serde_json::Value> = serde_json::from_str(&evidence_json)?;
-    let completion_cursor = completion_cursor.get();
-    let item_text = item.to_string();
+    let records: Vec<crate::WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
     let mut evidence = Vec::new();
     for record in records {
-        if record.get("item").and_then(serde_json::Value::as_str) != Some(&item_text) {
+        if record.task != task {
             continue;
         }
-        let Some(cursor) = record
-            .get("event_cursor")
-            .and_then(serde_json::Value::as_u64)
-        else {
-            return Err(StoreError::MalformedRecord);
-        };
-        if cursor > completion_cursor {
-            continue;
-        }
-        let artifact = record
-            .get("artifact")
-            .cloned()
-            .ok_or(StoreError::MalformedRecord)?;
-        let encoded = serde_json::to_string(&artifact)?;
+        let encoded = serde_json::to_string(&record.artifact)?;
         if encoded.len() > MAX_BRIEFING_EVIDENCE_BYTES || evidence.len() == MAX_BRIEFING_EVIDENCE {
             return Err(StoreError::LimitExceeded);
         }
-        evidence.push((encoded, serde_json::from_value(artifact)?));
+        evidence.push((encoded, record.artifact));
     }
     evidence.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(evidence.into_iter().map(|(_, artifact)| artifact).collect())

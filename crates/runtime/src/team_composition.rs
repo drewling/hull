@@ -4,8 +4,8 @@ use crate::{
     SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
 use hull_core::{
-    ContentBlock, Message, MessageId, MissionId, ProjectRelativePath, QueueItemId, Role, Scope,
-    SliceId, TaskId, WakeId,
+    ContentBlock, Message, MessageId, MissionId, ProjectRelativePath, Role, Scope, SliceId, TaskId,
+    WakeId,
 };
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -344,7 +344,7 @@ async fn create_first_instruction_work(
         &call_uuid,
         b"seat-first-message-command",
     ));
-    let obligation = QueueItemId::from_uuid(uuid::Uuid::new_v5(
+    let obligation = TaskId::from_uuid(uuid::Uuid::new_v5(
         &call_uuid,
         b"seat-first-message-obligation",
     ));

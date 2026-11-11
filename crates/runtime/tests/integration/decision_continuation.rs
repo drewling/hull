@@ -1,8 +1,8 @@
 use hull_core::{
     Actor, BlockedWorkContext, CommandId, DecisionHopState, DecisionId, DecisionOption,
     DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, ProjectId, QueueItemId,
-    ReviewLink, Scope, SeatId, TaskId, Timestamp,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, ProjectId, ReviewLink,
+    Scope, SeatId, TaskId, Timestamp,
 };
 use hull_runtime::{DecisionReadContext, Runtime, RuntimeCommand, RuntimeError};
 use hull_store::{
@@ -53,9 +53,9 @@ async fn create_project_and_seat_at_root(
         .unwrap();
 }
 
-fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, QueueItemId, SeatId) {
+fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, TaskId, SeatId) {
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     store
         .create_work(CreateWorkInput {
             command_id: CommandId::new(),
@@ -76,7 +76,7 @@ fn decision_request(
     project: ProjectId,
     requester: SeatId,
     task: TaskId,
-    item: QueueItemId,
+    item: TaskId,
     created_at: Timestamp,
 ) -> DecisionRequest {
     DecisionRequest {

@@ -29,7 +29,7 @@ pub(crate) fn valid_project_event_page(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{CommandId, QueueItemId, Scope, SeatId, TaskId};
+    use hull_core::{CommandId, Scope, SeatId, TaskId};
     use hull_runtime::{Runtime, ShutdownMode, Store};
     use std::{path::Path, time::Duration};
     use tempfile::TempDir;
@@ -41,7 +41,7 @@ mod tests {
                 project,
                 TaskId::new(),
                 "Project event validation",
-                QueueItemId::new(),
+                TaskId::new(),
                 seat,
             )
             .expect("task creates");

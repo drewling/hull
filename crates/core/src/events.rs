@@ -1,6 +1,6 @@
 use crate::{
     ArtifactRef, AttemptId, AwayPolicyEvent, CommandId, DecisionAnswer, DecisionId,
-    DecisionRequest, EventCursor, EventId, Message, ProjectId, ProjectRelativePath, QueueItemId,
+    DecisionRequest, EventCursor, EventId, Message, ProjectId, ProjectRelativePath,
     RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope, SeatId, TaskId, Timestamp,
     TodoPlan, UserModelChange, UserModelId,
 };
@@ -83,8 +83,7 @@ pub enum AggregateId {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DecisionBlockerPin {
     pub task: TaskId,
-    pub item: QueueItemId,
-    pub queue_version: u64,
+    pub item: TaskId,
     pub owner: SeatId,
 }
 
@@ -201,21 +200,16 @@ pub enum DomainEvent {
     TaskUnblocked {
         task: crate::TaskId,
     },
-    WorkEvidenceAttached {
-        task: crate::TaskId,
-        item: crate::QueueItemId,
-        artifact: crate::ArtifactRef,
-    },
     WorkOutcomeDeclared {
         task: TaskId,
-        item: QueueItemId,
+        item: TaskId,
         revision: u64,
         result: String,
         evidence: Vec<ArtifactRef>,
     },
     WorkCancellationDeclared {
         task: TaskId,
-        item: QueueItemId,
+        item: TaskId,
         run: RunId,
         attempt: AttemptId,
         revision: u64,

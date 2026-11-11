@@ -191,7 +191,7 @@ mod tests {
         let project = ProjectId::new();
         let seat = SeatId::new();
         let task = hull_core::TaskId::new();
-        let source_item = hull_core::QueueItemId::new();
+        let source_item = hull_core::TaskId::new();
         store
             .create_project(
                 CommandId::new(),

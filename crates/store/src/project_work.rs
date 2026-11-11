@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, EventCursor, MissionId,
-    ProjectId, QueueItemId, Scope, SeatId, SliceId, SourceRevision, Store, StoreError, TaskId,
-    Timestamp, append_event, next_aggregate_version, parse_id, parse_timestamp, project_receipt,
+    ProjectId, Scope, SeatId, SliceId, SourceRevision, Store, StoreError, TaskId, Timestamp,
+    append_event, next_aggregate_version, parse_id, parse_timestamp, project_receipt,
     timestamp_text, validate_project_exists,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -114,7 +114,7 @@ pub struct CreateWorkInput {
     pub title: String,
     pub outcome: String,
     pub done_condition: String,
-    pub first_obligation: QueueItemId,
+    pub first_obligation: TaskId,
     pub owner: SeatId,
     pub source_revision: Option<SourceRevision>,
 }
@@ -129,17 +129,15 @@ pub enum QueueItemState {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WorkObligationRecord {
-    pub id: QueueItemId,
+    pub id: TaskId,
     pub owner: SeatId,
     pub state: QueueItemState,
-    pub queue_version: u64,
     pub blocked_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WorkEvidenceRecord {
     pub task: TaskId,
-    pub item: QueueItemId,
     pub artifact: ArtifactRef,
     pub actor: Actor,
     pub attached_at: Timestamp,
@@ -151,7 +149,7 @@ pub struct WorkOutcomeRecord {
     pub result: String,
     pub actor: Actor,
     pub declared_at: Timestamp,
-    pub source_item: QueueItemId,
+    pub source_item: TaskId,
     pub evidence: Vec<ArtifactRef>,
     pub current: bool,
 }
@@ -162,7 +160,7 @@ pub struct WorkCancellationRecord {
     pub reason: String,
     pub actor: Actor,
     pub declared_at: Timestamp,
-    pub source_item: QueueItemId,
+    pub source_item: TaskId,
     pub source_run: hull_core::RunId,
     pub source_attempt: hull_core::AttemptId,
     pub evidence: Vec<ArtifactRef>,

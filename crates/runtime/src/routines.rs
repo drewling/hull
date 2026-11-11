@@ -2,7 +2,7 @@ use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, NominalRange,
     NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
-    OccurrenceResolution, OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId, Role,
+    OccurrenceResolution, OccurrenceTiming, ProjectId, ProjectRelativePath, Role,
     RoutineDefinition, RoutineId, RunId, SkipReason, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
@@ -218,7 +218,7 @@ fn prepare_scheduled_input(
     let (task, obligation, wake) = if is_candidate {
         (
             Some(TaskId::new()),
-            Some(QueueItemId::new()),
+            Some(TaskId::new()),
             Some(WakeId::new()),
         )
     } else {

@@ -1,7 +1,6 @@
 use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
-    ArtifactRef, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, QueueItemId,
-    SeatId, TaskId,
+    ArtifactRef, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, SeatId, TaskId,
 };
 use hull_store::{CommitReceipt, WorkSnapshot};
 use std::{
@@ -120,7 +119,7 @@ impl Runtime {
         command_id: CommandId,
         project_hint: ProjectId,
         task: TaskId,
-        item: QueueItemId,
+        item: TaskId,
         expected_work_revision: u64,
         owner: SeatId,
         evidence: Vec<ArtifactRef>,

@@ -12,7 +12,7 @@ fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRu
             project,
             task,
             "Manage the team",
-            hull_core::QueueItemId::new(),
+            hull_core::TaskId::new(),
             lead,
         )
         .unwrap();

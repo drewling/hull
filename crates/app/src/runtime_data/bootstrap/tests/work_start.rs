@@ -70,7 +70,7 @@ fn completed_new_work_closes_only_its_project_obligation() {
         let other_project = ProjectId::new();
         let other_owner = SeatId::new();
         let other_task = TaskId::new();
-        let other_item = hull_core::QueueItemId::new();
+        let other_item = hull_core::TaskId::new();
         fixture
             .runtime
             .submit(RuntimeCommand::CreateProject {

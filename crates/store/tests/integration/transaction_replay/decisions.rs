@@ -93,7 +93,7 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
     let owner = SeatId::new();
     let (run, attempt, _, _) = start_attempt_with_source(&store, project, owner);
     let foreign_task = TaskId::new();
-    let foreign_source = QueueItemId::new();
+    let foreign_source = TaskId::new();
     store
         .create_work(CreateWorkInput {
             command_id: CommandId::new(),

@@ -76,7 +76,7 @@ impl ProjectEventSubscription {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{CommandId, DomainEvent, QueueItemId, SeatId, TaskId};
+    use hull_core::{CommandId, DomainEvent, SeatId, TaskId};
     use hull_store::Store;
     use std::{path::Path, time::Duration};
     use tempfile::TempDir;
@@ -107,7 +107,7 @@ mod tests {
                 project,
                 task,
                 "Review changes",
-                QueueItemId::new(),
+                TaskId::new(),
                 seat,
             )
             .expect("task creates");
@@ -123,7 +123,7 @@ mod tests {
                     project,
                     task,
                     "Review changes",
-                    QueueItemId::new(),
+                    TaskId::new(),
                     seat,
                 )
             })

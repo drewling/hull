@@ -4,8 +4,8 @@ use hull_core::{
     Actor, ArtifactRef, AttemptId, BlockedWorkContext, CommandId, ContentHash, DecisionHopState,
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState,
-    DecisionUrgency, EventCursor, MissionId, ProjectId, ProjectRelativePath, QueueItemId, RunId,
-    RunState, RunStopReason, Scope, SeatId, SourceRevision, TaskId, Timestamp, WakeId,
+    DecisionUrgency, EventCursor, MissionId, ProjectId, ProjectRelativePath, RunId, RunState,
+    RunStopReason, Scope, SeatId, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
     CancelDecisionInput, CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput,
@@ -32,9 +32,9 @@ fn create_run(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (TaskId, QueueItemId, hull_store::NewRun) {
+) -> (TaskId, TaskId, hull_store::NewRun) {
     let task = TaskId::new();
-    let source_item = QueueItemId::new();
+    let source_item = TaskId::new();
     super::ensure_test_seat(store, project, owner).unwrap();
     store
         .create_work(CreateWorkInput {
@@ -68,7 +68,7 @@ fn start_attempt_with_source(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (RunId, AttemptId, TaskId, QueueItemId) {
+) -> (RunId, AttemptId, TaskId, TaskId) {
     let (task, source_item, context) = create_run(store, project, owner);
     let run = context.id;
     store.begin_run(&context).unwrap();
@@ -80,7 +80,7 @@ fn run_decision_request(
     project: ProjectId,
     owner: SeatId,
     task: TaskId,
-    source_item: QueueItemId,
+    source_item: TaskId,
 ) -> DecisionRequest {
     let now = Timestamp::now();
     DecisionRequest {
@@ -127,7 +127,7 @@ fn task_input_creation_persists_the_exact_artifact() {
     let owner = SeatId::new();
     super::ensure_test_seat(&store, project, owner).unwrap();
     let task = TaskId::new();
-    let queue_item = QueueItemId::new();
+    let queue_item = TaskId::new();
     let command = CommandId::new();
     let input = ArtifactRef {
         path: ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
@@ -172,7 +172,7 @@ fn failed_task_input_creation_leaves_no_partial_task() {
     let project = create_project(&store);
     let owner = SeatId::new();
     super::ensure_test_seat(&store, project, owner).unwrap();
-    let occupied_queue_item = QueueItemId::new();
+    let occupied_queue_item = TaskId::new();
     store
         .create_task(
             CommandId::new(),
@@ -350,7 +350,7 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
             project,
             task,
             "Seat message admission",
-            QueueItemId::new(),
+            TaskId::new(),
             owner,
         )
         .unwrap();

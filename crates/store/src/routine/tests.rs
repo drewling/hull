@@ -2,8 +2,7 @@ use super::*;
 use hull_core::{
     ArtifactRef, CommandId, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
     Occurrence, OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath,
-    QueueItemId, Recurrence, RoutineDefinition, RoutineRevision, Scope, SeatId, SourceRevision,
-    TaskId, WakeId,
+    Recurrence, RoutineDefinition, RoutineRevision, Scope, SeatId, SourceRevision, TaskId, WakeId,
 };
 use std::path::PathBuf;
 
@@ -80,7 +79,7 @@ fn fixture() -> Fixture {
     let command_id = CommandId::new();
     let requested_at = Timestamp::now();
     let task = TaskId::new();
-    let obligation = QueueItemId::new();
+    let obligation = TaskId::new();
     let wake = WakeId::new();
     let occurrence = Occurrence {
         id: OccurrenceId::new(),
@@ -295,7 +294,7 @@ fn scheduled_input(
             },
             disposition: OccurrenceDisposition::Pending,
             task: Some(TaskId::new()),
-            obligation: Some(QueueItemId::new()),
+            obligation: Some(TaskId::new()),
             wake: Some(WakeId::new()),
             run: None,
             created_at: scheduled_at,
@@ -681,7 +680,7 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     };
     task_collision.occurrence.id = OccurrenceId::new();
     task_collision.occurrence.task = created.task;
-    task_collision.occurrence.obligation = Some(QueueItemId::new());
+    task_collision.occurrence.obligation = Some(TaskId::new());
     task_collision.occurrence.wake = Some(WakeId::new());
     assert!(matches!(
         fixture.run_now(task_collision),
@@ -709,7 +708,7 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     };
     wake_collision.occurrence.id = OccurrenceId::new();
     wake_collision.occurrence.task = Some(TaskId::new());
-    wake_collision.occurrence.obligation = Some(QueueItemId::new());
+    wake_collision.occurrence.obligation = Some(TaskId::new());
     wake_collision.occurrence.wake = created.wake;
     assert!(matches!(
         fixture.run_now(wake_collision),
@@ -723,7 +722,7 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     };
     occurrence_collision.occurrence.id = created.id;
     occurrence_collision.occurrence.task = Some(TaskId::new());
-    occurrence_collision.occurrence.obligation = Some(QueueItemId::new());
+    occurrence_collision.occurrence.obligation = Some(TaskId::new());
     occurrence_collision.occurrence.wake = Some(WakeId::new());
     assert!(matches!(
         fixture.run_now(occurrence_collision),

@@ -19,7 +19,7 @@ pub struct GenerateAdmission {
 pub struct WakeGenerateAdmission {
     pub wake: WakeId,
     pub input: ArtifactRef,
-    pub expected_source_queue_item: Option<hull_core::QueueItemId>,
+    pub expected_source_queue_item: Option<hull_core::TaskId>,
 }
 
 /// Optional inputs persisted as part of the Generate admission transaction.

@@ -82,9 +82,7 @@ fn wait_for_routine_rows(
 
 #[test]
 fn accepted_run_stays_queued_until_its_occurrence_is_projected() {
-    use hull_core::{
-        CommandId, OccurrenceId, ProjectId, QueueItemId, RoutineId, RunId, TaskId, Timestamp,
-    };
+    use hull_core::{CommandId, OccurrenceId, ProjectId, RoutineId, RunId, TaskId, Timestamp};
     use hull_runtime::{RoutineLastRun, RoutineLastRunState};
 
     let project = ProjectId::new();
@@ -101,7 +99,7 @@ fn accepted_run_stays_queued_until_its_occurrence_is_projected() {
         routine,
         occurrence: OccurrenceId::new(),
         task: TaskId::new(),
-        obligation: QueueItemId::new(),
+        obligation: TaskId::new(),
         run: RunId::new(),
         state: RoutineLastRunState::Ok,
         at: Timestamp::now(),
@@ -743,7 +741,7 @@ fn declared_result_requires_matching_project_task_and_source_item() {
     let routine = hull_core::RoutineId::new();
     let occurrence = hull_core::OccurrenceId::new();
     let task = hull_core::TaskId::new();
-    let obligation = hull_core::QueueItemId::new();
+    let obligation = hull_core::TaskId::new();
     let run = hull_core::RunId::new();
     let last_run = hull_runtime::RoutineLastRun {
         project,
@@ -775,11 +773,7 @@ fn declared_result_requires_matching_project_task_and_source_item() {
         super::DeclaredResultValue::NoDeclaration
     );
     assert_eq!(
-        value(
-            project,
-            task,
-            Some(("newer", hull_core::QueueItemId::new()))
-        ),
+        value(project, task, Some(("newer", hull_core::TaskId::new()))),
         super::DeclaredResultValue::DifferentSource
     );
     assert_eq!(

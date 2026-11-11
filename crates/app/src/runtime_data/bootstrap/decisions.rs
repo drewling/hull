@@ -309,7 +309,7 @@ pub(super) mod tests {
         let project = data.project();
         let seat = SeatId::new();
         let task = TaskId::new();
-        let item = QueueItemId::new();
+        let item = TaskId::new();
         let (mut snapshot, mut answer) = crate::decisions::test_support::fixture();
         let setup = data.executor.spawn(async move {
             runtime

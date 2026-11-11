@@ -208,7 +208,7 @@ async fn leave_missing_lead_history_input(
                 title: "Unrelated historical work".into(),
                 outcome: "A separate result".into(),
                 done_condition: "This work has run".into(),
-                first_obligation: hull_core::QueueItemId::new(),
+                first_obligation: hull_core::TaskId::new(),
                 owner: lead,
                 source_revision: None,
             },

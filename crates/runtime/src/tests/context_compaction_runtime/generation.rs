@@ -273,7 +273,7 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
             project,
             task: verify_task,
             title: "verify the saved plan after restart".into(),
-            queue_item: QueueItemId::new(),
+            queue_item: TaskId::new(),
             owner: seat,
         })
         .await

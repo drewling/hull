@@ -1,7 +1,7 @@
 use hull_core::{
     Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionRequest,
     DecisionRevision, DecisionSnapshot, DecisionState, DecisionUrgency, DomainEvent, EventCursor,
-    EventEnvelope, ProjectId, QueueItemId, RunId, RunStopReason, SeatId, TaskId, Timestamp, WakeId,
+    EventEnvelope, ProjectId, RunId, RunStopReason, SeatId, TaskId, Timestamp, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -218,7 +218,7 @@ fn validate_linked_work(
     transaction: &Transaction<'_>,
     request: &DecisionRequest,
     task: TaskId,
-    item: QueueItemId,
+    item: TaskId,
 ) -> Result<(), StoreError> {
     let scope = crate::work_scope(transaction, task)?;
     if scope != request.scope {
@@ -240,17 +240,17 @@ fn load_blocker_pin(
     transaction: &Transaction<'_>,
     request: &DecisionRequest,
     task: TaskId,
-    item: QueueItemId,
+    item: TaskId,
 ) -> Result<DecisionBlockerPin, StoreError> {
     validate_linked_work(transaction, request, task, item)?;
-    let row: Option<(String, String, Option<String>, i64)> = transaction
+    let row: Option<(String, String, Option<String>)> = transaction
         .query_row(
-            "SELECT owner,state,blocked_reason,version FROM tasks WHERE item_id=?1 AND id=?2",
+            "SELECT owner,state,blocked_reason FROM tasks WHERE item_id=?1 AND id=?2",
             params![item.to_string(), task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((owner_text, state, reason, version)) = row else {
+    let Some((owner_text, state, reason)) = row else {
         return Err(StoreError::WorkObligationNotFound);
     };
     if state != "pending"
@@ -261,13 +261,7 @@ fn load_blocker_pin(
         return Err(StoreError::WorkBlocked);
     }
     let owner = crate::parse_id::<SeatId>(&owner_text)?;
-    Ok(DecisionBlockerPin {
-        task,
-        item,
-        queue_version: u64::try_from(version)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        owner,
-    })
+    Ok(DecisionBlockerPin { task, item, owner })
 }
 
 fn save_snapshot(
@@ -363,21 +357,17 @@ fn validate_pinned_blocker(
     let pin = snapshot
         .blocker_pin
         .ok_or(StoreError::DecisionBlockerChanged)?;
-    let current: Option<(String, String, Option<String>, i64)> = transaction
+    let current: Option<(String, String, Option<String>)> = transaction
         .query_row(
-            "SELECT owner,state,blocked_reason,version FROM tasks WHERE item_id=?1 AND id=?2",
+            "SELECT owner,state,blocked_reason FROM tasks WHERE item_id=?1 AND id=?2",
             params![pin.item.to_string(), pin.task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((owner, state, reason, version)) = current else {
+    let Some((owner, state, reason)) = current else {
         return Err(StoreError::DecisionBlockerChanged);
     };
-    if owner != pin.owner.to_string()
-        || state != "pending"
-        || reason.is_none()
-        || u64::try_from(version).ok() != Some(pin.queue_version)
-    {
+    if owner != pin.owner.to_string() || state != "pending" || reason.is_none() {
         return Err(StoreError::DecisionBlockerChanged);
     }
     Ok(())

@@ -1,19 +1,18 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent,
-    MAX_PROJECT_ROSTER_LIMIT, ProjectId, QueueItemId, Scope, SeatId, Store, StoreError, TaskId,
-    Timestamp, WorkSnapshot, append_event, increment_work_revision, insert_work_evidence,
-    load_work_artifacts, next_aggregate_version, parse_id, timestamp_text,
-    validate_evidence_obligation, validate_work_not_cancelled, validate_work_revision, work_scope,
-    work_snapshot,
+    MAX_PROJECT_ROSTER_LIMIT, ProjectId, Scope, SeatId, Store, StoreError, TaskId, Timestamp,
+    WorkSnapshot, append_event, increment_work_revision, insert_work_evidence, load_work_artifacts,
+    next_aggregate_version, parse_id, timestamp_text, validate_evidence_obligation,
+    validate_work_not_cancelled, validate_work_revision, work_scope, work_snapshot,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
-    /// Changes the blocker on one active task with task-version compare-and-swap.
+    /// Changes the blocker on one active task.
     ///
     /// # Errors
     ///
-    /// Returns an error for an invalid owner, task, or task version.
+    /// Returns an error for an invalid owner or task.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "Blocker updates are submitted as one owned Store command."
@@ -22,20 +21,19 @@ impl Store {
         &self,
         command_id: CommandId,
         task: TaskId,
-        expected_task_version: u64,
         owner: SeatId,
         reason: Option<String>,
     ) -> Result<CommitReceipt, StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let row: Option<(String, String, String, String, i64, Option<String>)> = transaction
+            let row: Option<(String, String, String, String, Option<String>)> = transaction
                 .query_row(
-                    "SELECT project_id,id,owner,state,version,blocked_reason FROM tasks WHERE id=?1",
+                    "SELECT project_id,id,owner,state,blocked_reason FROM tasks WHERE id=?1",
                     [task.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
                 )
                 .optional()?;
-            let Some((project_text, task_text, owner_text, state, version, old_reason)) = row else {
+            let Some((project_text, task_text, owner_text, state, old_reason)) = row else {
                 return Err(StoreError::WorkObligationNotFound);
             };
             if parse_id::<TaskId>(&task_text)? != task {
@@ -47,10 +45,6 @@ impl Store {
             if state != "pending" {
                 return Err(StoreError::TaskNotFound);
             }
-            let current_version = u64::try_from(version).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            if current_version != expected_task_version {
-                return Err(StoreError::RevisionConflict);
-            }
             let project = parse_id::<ProjectId>(&project_text)?;
             let scope = work_scope(&transaction, task)?;
             if scope.project() != project {
@@ -59,8 +53,8 @@ impl Store {
             let mut last_cursor = None;
             if old_reason != reason {
                 transaction.execute(
-                    "UPDATE tasks SET blocked_reason=?2,blocked_event_cursor=CASE WHEN ?2 IS NULL THEN NULL ELSE blocked_event_cursor END,version=version+1 WHERE id=?1 AND version=?3",
-                    params![task.to_string(), reason, version],
+                    "UPDATE tasks SET blocked_reason=?2,blocked_event_cursor=CASE WHEN ?2 IS NULL THEN NULL ELSE blocked_event_cursor END WHERE id=?1 AND state='pending'",
+                    params![task.to_string(), reason],
                 )?;
                 let aggregate_version =
                     next_aggregate_version(&transaction, "task", &task.to_string())?;
@@ -113,7 +107,7 @@ impl Store {
         &self,
         command_id: CommandId,
         task: TaskId,
-        item: QueueItemId,
+        item: TaskId,
         expected_work_revision: u64,
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
@@ -130,17 +124,14 @@ impl Store {
             for artifact in &evidence {
                 insert_work_evidence(
                     &transaction,
-                    &scope,
-                    command_id,
                     task,
-                    item,
                     artifact,
                     Actor::Seat(owner),
                 )?;
             }
             increment_work_revision(&transaction, task, expected_work_revision)?;
             let changed = transaction.execute(
-                "UPDATE tasks SET state='completed',version=version+1 WHERE item_id=?1 AND id=?2 AND owner=?3 AND state='pending' AND blocked_reason IS NULL",
+                "UPDATE tasks SET state='completed' WHERE item_id=?1 AND id=?2 AND owner=?3 AND state='pending' AND blocked_reason IS NULL",
                 params![item.to_string(), task.to_string(), owner.to_string()],
             )?;
             if changed != 1 {
