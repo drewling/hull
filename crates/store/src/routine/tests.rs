@@ -528,6 +528,11 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
     let fixture = fixture();
     let original = fixture.run_now(fixture.input.clone()).unwrap();
     assert_eq!(original, fixture.input.occurrence);
+    let definition = fixture
+        .store
+        .routine(fixture.project, fixture.input.routine)
+        .unwrap()
+        .unwrap();
 
     for (table, column, id) in [
         (
@@ -536,8 +541,8 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
             fixture.input.occurrence.task.unwrap().to_string(),
         ),
         (
-            "queue_items",
-            "id",
+            "tasks",
+            "item_id",
             fixture.input.occurrence.obligation.unwrap().to_string(),
         ),
         (
@@ -553,24 +558,42 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
     ] {
         assert_eq!(persisted_count(&fixture.store, table, column, &id), 1);
     }
+    let persisted_task: (String, String, String, String, String) = fixture
+        .store
+        .with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT item_id,owner,outcome,done_condition,execution_input_json FROM tasks WHERE id=?1",
+                    [fixture.input.occurrence.task.unwrap().to_string()],
+                    |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
+                )
+                .map_err(StoreError::from)
+        })
+        .unwrap();
     assert_eq!(
-        persisted_count(
-            &fixture.store,
-            "work_intents",
-            "task_id",
-            &fixture.input.occurrence.task.unwrap().to_string(),
-        ),
-        1
+        persisted_task.0,
+        fixture.input.occurrence.obligation.unwrap().to_string()
     );
+    assert_eq!(persisted_task.1, definition.target.to_string());
+    assert_eq!(persisted_task.2, definition.work.outcome);
+    assert_eq!(persisted_task.3, definition.work.done_condition);
     assert_eq!(
-        persisted_count(
-            &fixture.store,
-            "work_execution_inputs",
-            "task_id",
-            &fixture.input.occurrence.task.unwrap().to_string(),
-        ),
-        1
+        serde_json::from_str::<ArtifactRef>(&persisted_task.4).unwrap(),
+        fixture.payload
     );
+    let replaced_table_count: i64 = fixture
+        .store
+        .with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('queue_items','work_intents','work_execution_inputs','work_evidence','work_outcomes','work_acceptances','work_cancellations')",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(StoreError::from)
+        })
+        .unwrap();
+    assert_eq!(replaced_table_count, 0);
     let pinned_event_count: i64 = fixture
         .store
         .with_connection(|connection| {
@@ -587,23 +610,6 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
         })
         .unwrap();
     assert_eq!(pinned_event_count, 1);
-    let persisted_payload: String = fixture
-        .store
-        .with_connection(|connection| {
-            connection
-                .query_row(
-                    "SELECT artifact_json FROM work_execution_inputs WHERE task_id=?1",
-                    [fixture.input.occurrence.task.unwrap().to_string()],
-                    |row| row.get(0),
-                )
-                .map_err(StoreError::from)
-        })
-        .unwrap();
-    assert_eq!(
-        serde_json::from_str::<ArtifactRef>(&persisted_payload).unwrap(),
-        fixture.payload
-    );
-
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
     assert_eq!(persisted_occurrence(&reopened, original.id), original);
@@ -752,8 +758,8 @@ fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
             fixture.input.occurrence.task.unwrap().to_string(),
         ),
         (
-            "queue_items",
-            "id",
+            "tasks",
+            "item_id",
             fixture.input.occurrence.obligation.unwrap().to_string(),
         ),
         (
@@ -770,16 +776,6 @@ fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
             "routine_occurrences",
             "command_id",
             fixture.input.command_id.to_string(),
-        ),
-        (
-            "work_intents",
-            "task_id",
-            fixture.input.occurrence.task.unwrap().to_string(),
-        ),
-        (
-            "work_execution_inputs",
-            "task_id",
-            fixture.input.occurrence.task.unwrap().to_string(),
         ),
     ] {
         assert_eq!(persisted_count(&fixture.store, table, column, &id), 0);

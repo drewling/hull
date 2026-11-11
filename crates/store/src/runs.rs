@@ -487,12 +487,7 @@ pub(crate) fn is_queue_less_execution_task(
 ) -> Result<bool, StoreError> {
     transaction
         .query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM work_execution_inputs AS inputs
-                WHERE inputs.task_id=?1
-                  AND NOT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1)
-                  AND NOT EXISTS(SELECT 1 FROM work_intents WHERE task_id=?1)
-            )",
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND execution_input_json IS NOT NULL AND item_id IS NULL AND outcome IS NULL)",
             [task.to_string()],
             |row| row.get(0),
         )
@@ -509,7 +504,7 @@ pub(crate) fn execution_source_queue_item_id(
     }
     validate_unblocked_pending_obligation(transaction, task, owner)?;
     let item: String = transaction.query_row(
-        "SELECT id FROM queue_items WHERE task_id=?1 AND owner=?2 AND state='pending'",
+        "SELECT item_id FROM tasks WHERE id=?1 AND owner=?2 AND state='pending' AND item_id IS NOT NULL",
         params![task.to_string(), owner.to_string()],
         |row| row.get(0),
     )?;
@@ -525,13 +520,7 @@ fn completed_outcome_matches_source(
     let outcome_actor = serde_json::to_string(&hull_core::Actor::Seat(owner))?;
     transaction
         .query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM work_outcomes o
-                JOIN queue_items q ON q.id=o.source_item_id AND q.task_id=o.task_id
-                WHERE o.task_id=?1 AND o.source_item_id=?2 AND o.actor_json=?3
-                  AND q.owner=?4 AND q.state='completed'
-                  AND length(trim(o.result))>0
-            )",
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND outcome_source_item_id=?2 AND outcome_actor_json=?3 AND owner=?4 AND state='completed' AND length(trim(outcome_result))>0)",
             params![
                 task.to_string(),
                 source_item,
@@ -551,7 +540,7 @@ fn validate_source_lineage(
 ) -> Result<(), StoreError> {
     let current_item: Option<(String, String)> = transaction
         .query_row(
-            "SELECT id,owner FROM queue_items WHERE task_id=?1 AND state='pending'",
+            "SELECT item_id,owner FROM tasks WHERE id=?1 AND item_id IS NOT NULL AND state='pending'",
             [task.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )

@@ -67,7 +67,7 @@ fn load_header(
 ) -> Result<SnapshotHeader, StoreError> {
     let row: Option<SnapshotHeaderRow> = transaction
             .query_row(
-                "SELECT t.project_id,t.title,w.mission_id,w.slice_id,w.source_revision_json,w.outcome,w.done_condition,w.revision FROM work_intents w JOIN tasks t ON t.id=w.task_id WHERE w.task_id=?1",
+                "SELECT project_id,title,mission_id,slice_id,source_revision_json,outcome,done_condition,revision FROM tasks WHERE id=?1 AND outcome IS NOT NULL",
                 [task.to_string()],
                 |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
             )
@@ -114,7 +114,7 @@ fn load_obligations(
     let query_limit = i64::try_from(limit.saturating_add(1))
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let mut statement = transaction.prepare(
-        "SELECT id,owner,state,version,blocked_reason FROM queue_items WHERE task_id=?1 ORDER BY rowid LIMIT ?2",
+        "SELECT item_id,owner,state,version,blocked_reason FROM tasks WHERE id=?1 AND item_id IS NOT NULL LIMIT ?2",
     )?;
     let obligations = statement
         .query_map(params![task.to_string(), query_limit], |row| {
@@ -154,44 +154,16 @@ fn load_evidence(
     task: TaskId,
     limit: usize,
 ) -> Result<Vec<WorkEvidenceRecord>, StoreError> {
-    let query_limit = i64::try_from(limit.saturating_add(1))
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let mut statement = transaction.prepare(
-        "SELECT item_id,artifact_json,actor_json,attached_at FROM work_evidence WHERE task_id=?1 ORDER BY rowid LIMIT ?2",
+    let evidence_json: String = transaction.query_row(
+        "SELECT evidence_json FROM tasks WHERE id=?1",
+        [task.to_string()],
+        |row| row.get(0),
     )?;
-    statement
-        .query_map(params![task.to_string(), query_limit], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })?
-        .map(|row| {
-            let (item, artifact, actor, attached_at) = row?;
-            Ok(WorkEvidenceRecord {
-                task,
-                item: parse_id(&item).map_err(to_sql_conversion_error)?,
-                artifact: serde_json::from_str(&artifact).map_err(|error| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        1,
-                        rusqlite::types::Type::Text,
-                        Box::new(error),
-                    )
-                })?,
-                actor: serde_json::from_str(&actor).map_err(|error| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        2,
-                        rusqlite::types::Type::Text,
-                        Box::new(error),
-                    )
-                })?,
-                attached_at: parse_timestamp(&attached_at).map_err(to_sql_conversion_error)?,
-            })
-        })
-        .collect::<Result<Vec<_>, rusqlite::Error>>()
-        .map_err(StoreError::from)
+    let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
+    if evidence.len() > limit {
+        return Err(StoreError::LimitExceeded);
+    }
+    Ok(evidence)
 }
 
 fn load_acceptance(
@@ -200,7 +172,7 @@ fn load_acceptance(
 ) -> Result<Option<WorkAcceptanceRecord>, StoreError> {
     let row: Option<(i64, String, String, String, Option<i64>)> = transaction
         .query_row(
-            "SELECT revision,actor_json,accepted_at,evidence_json,outcome_revision FROM work_acceptances WHERE task_id=?1",
+            "SELECT acceptance_revision,acceptance_actor_json,accepted_at,acceptance_evidence_json,acceptance_outcome_revision FROM tasks WHERE id=?1 AND acceptance_revision IS NOT NULL",
             [task.to_string()],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
         )
@@ -235,7 +207,7 @@ fn load_completion(
     type CompletionRow = (i64, String, String, String, String, String);
     let row: Option<CompletionRow> = transaction
         .query_row(
-            "SELECT revision,result,actor_json,declared_at,source_item_id,evidence_json FROM work_outcomes WHERE task_id=?1",
+            "SELECT outcome_revision,outcome_result,outcome_actor_json,outcome_declared_at,outcome_source_item_id,outcome_evidence_json FROM tasks WHERE id=?1 AND outcome_revision IS NOT NULL",
             [task.to_string()],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)),
         )
@@ -266,7 +238,7 @@ pub(super) fn load_cancellation(
     type CancellationRow = (i64, String, String, String, String, String, u32, String);
     let row: Option<CancellationRow> = transaction
         .query_row(
-            "SELECT revision,reason,actor_json,declared_at,source_item_id,source_run_id,source_attempt,evidence_json FROM work_cancellations WHERE task_id=?1",
+            "SELECT cancellation_revision,cancellation_reason,cancellation_actor_json,cancellation_declared_at,cancellation_source_item_id,cancellation_source_run_id,cancellation_source_attempt,cancellation_evidence_json FROM tasks WHERE id=?1 AND cancellation_revision IS NOT NULL",
             [task.to_string()],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
         )
@@ -300,7 +272,7 @@ fn load_execution_input(
 ) -> Result<Option<hull_core::WorkExecutionInputPin>, StoreError> {
     let row: Option<(i64, String)> = transaction
         .query_row(
-            "SELECT revision,artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+            "SELECT execution_input_revision,execution_input_json FROM tasks WHERE id=?1 AND project_id=?2 AND execution_input_json IS NOT NULL",
             params![task.to_string(), project.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )

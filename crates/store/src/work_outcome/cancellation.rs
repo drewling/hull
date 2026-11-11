@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
-    QueueItemId, RunId, SeatId, Store, StoreError, TaskId, Timestamp, append_event,
-    increment_work_revision, next_aggregate_version, parse_id, timestamp_text,
+    QueueItemId, RunId, SeatId, Store, StoreError, TaskId, Timestamp, WorkEvidenceRecord,
+    append_event, increment_work_revision, next_aggregate_version, parse_id, timestamp_text,
     validate_evidence_obligation, validate_run_attempt_owner, validate_work_revision, work_scope,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -111,7 +111,7 @@ fn validate_declaration(
         return Err(StoreError::WrongOwner);
     }
     let pending_count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM queue_items WHERE task_id=?1 AND state='pending'",
+        "SELECT COUNT(*) FROM tasks WHERE id=?1 AND item_id IS NOT NULL AND state='pending'",
         [declaration.task.to_string()],
         |row| row.get(0),
     )?;
@@ -119,8 +119,7 @@ fn validate_declaration(
         return Err(StoreError::WorkIncomplete);
     }
     let already_declared: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM work_outcomes WHERE task_id=?1)
-            OR EXISTS(SELECT 1 FROM work_cancellations WHERE task_id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND (outcome_revision IS NOT NULL OR cancellation_revision IS NOT NULL))",
         [declaration.task.to_string()],
         |row| row.get(0),
     )?;
@@ -128,12 +127,15 @@ fn validate_declaration(
         return Err(StoreError::InvalidTransition);
     }
     for reference in &declaration.evidence {
-        let encoded = serde_json::to_string(reference)?;
-        let attached: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM work_evidence WHERE task_id=?1 AND item_id=?2 AND json(artifact_json)=json(?3))",
-            params![declaration.task.to_string(), declaration.item.to_string(), encoded],
+        let evidence_json: String = transaction.query_row(
+            "SELECT evidence_json FROM tasks WHERE id=?1",
+            [declaration.task.to_string()],
             |row| row.get(0),
         )?;
+        let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
+        let attached = evidence
+            .iter()
+            .any(|record| record.item == declaration.item && record.artifact == *reference);
         if !attached {
             return Err(StoreError::WorkEvidenceMismatch);
         }
@@ -153,7 +155,7 @@ fn persist_declaration(
     )?;
     let declared_at = Timestamp::now();
     transaction.execute(
-        "INSERT INTO work_cancellations(task_id,source_item_id,source_run_id,source_attempt,revision,reason,actor_json,declared_at,evidence_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "UPDATE tasks SET cancellation_source_item_id=?2,cancellation_source_run_id=?3,cancellation_source_attempt=?4,cancellation_revision=?5,cancellation_reason=?6,cancellation_actor_json=?7,cancellation_declared_at=?8,cancellation_evidence_json=?9 WHERE id=?1",
         params![
             declaration.task.to_string(),
             declaration.item.to_string(),

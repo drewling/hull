@@ -28,33 +28,12 @@ fn persist_routine_work(
     let payload = work.payload.clone();
 
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title) VALUES(?1,?2,?3)",
-        params![task.to_string(), project.to_string(), title],
-    )?;
-    transaction.execute(
-        "INSERT INTO queue_items(id,task_id,owner,state) VALUES(?1,?2,?3,'pending')",
-        params![
-            obligation.to_string(),
-            task.to_string(),
-            definition.target.to_string()
-        ],
-    )?;
-    transaction.execute(
-        "INSERT INTO work_intents(task_id,project_id,mission_id,slice_id,outcome,done_condition,source_revision_json,revision)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,1)",
-        params![
-            task.to_string(),
-            project.to_string(),
-            scope.mission().map(|id| id.to_string()),
-            scope.slice().map(|id| id.to_string()),
-            work.outcome,
-            work.done_condition,
-            serde_json::to_string(&Some(work.source_revision.clone()))?,
-        ],
-    )?;
-    transaction.execute(
-        "INSERT INTO work_execution_inputs(task_id,project_id,revision,artifact_json) VALUES(?1,?2,1,?3)",
-        params![task.to_string(), project.to_string(), serde_json::to_string(&payload)?],
+        "INSERT INTO tasks(id,project_id,title,item_id,owner,mission_id,slice_id,outcome,done_condition,source_revision_json,execution_input_revision,execution_input_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,?11)",
+        params![task.to_string(), project.to_string(), title, obligation.to_string(),
+            definition.target.to_string(), scope.mission().map(|id| id.to_string()),
+            scope.slice().map(|id| id.to_string()), work.outcome, work.done_condition,
+            serde_json::to_string(&Some(work.source_revision.clone()))?, serde_json::to_string(&payload)?],
     )?;
     transaction.execute(
         "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
@@ -191,7 +170,7 @@ impl Store {
             let wake = input.occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
             let identifiers_exist: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)
-                     OR EXISTS(SELECT 1 FROM queue_items WHERE id=?2)
+                     OR EXISTS(SELECT 1 FROM tasks WHERE item_id=?2)
                      OR EXISTS(SELECT 1 FROM wake_intents WHERE id=?3)
                      OR EXISTS(SELECT 1 FROM routine_occurrences WHERE occurrence_id=?4)",
                 rusqlite::params![
@@ -324,7 +303,7 @@ impl Store {
                 };
                 let identifiers_exist: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)
-                         OR EXISTS(SELECT 1 FROM queue_items WHERE id=?2)
+                         OR EXISTS(SELECT 1 FROM tasks WHERE item_id=?2)
                          OR EXISTS(SELECT 1 FROM wake_intents WHERE id=?3)
                          OR EXISTS(SELECT 1 FROM routine_occurrences WHERE occurrence_id=?4)",
                     params![task.to_string(), obligation.to_string(), wake.to_string(), occurrence.id.to_string()],

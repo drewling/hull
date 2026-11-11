@@ -1,6 +1,6 @@
 use hull_core::{
     Actor, ArtifactRef, AwayBriefing, AwayBriefingInput, BriefingItem, BriefingKind, DecisionId,
-    EventCursor, EventEnvelope, RunId, TaskId,
+    EventCursor, EventEnvelope, ProjectId, RunId, TaskId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -9,7 +9,7 @@ mod projection;
 use projection::BriefingProjection;
 
 use crate::away::load_presence;
-use crate::{Store, StoreError, current_cursor};
+use crate::{Store, StoreError, current_cursor, parse_id};
 
 const MAX_BRIEFING_EVIDENCE: usize = 32;
 const MAX_BRIEFING_EVIDENCE_BYTES: usize = 1024 * 1024;
@@ -158,37 +158,43 @@ fn load_work_evidence(
     item: hull_core::QueueItemId,
     completion_cursor: EventCursor,
 ) -> Result<Vec<ArtifactRef>, StoreError> {
-    let mut statement = transaction.prepare(
-        "SELECT CASE WHEN length(CAST(e.artifact_json AS BLOB))<=?6 THEN e.artifact_json END FROM work_evidence e JOIN tasks t ON t.id=e.task_id JOIN queue_items q ON q.id=e.item_id AND q.task_id=e.task_id WHERE e.task_id=?1 AND e.item_id=?2 AND t.project_id=?3 AND e.event_cursor IS NOT NULL AND e.event_cursor<=?4 ORDER BY e.artifact_json LIMIT ?5",
+    let (stored_project, evidence_json): (String, String) = transaction.query_row(
+        "SELECT project_id,evidence_json FROM tasks WHERE id=?1",
+        [task.to_string()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let rows = statement.query_map(
-        params![
-            task.to_string(),
-            item.to_string(),
-            project.to_string(),
-            to_i64(completion_cursor)?,
-            i64::try_from(MAX_BRIEFING_EVIDENCE + 1)
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-            i64::try_from(MAX_BRIEFING_EVIDENCE_BYTES)
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-        ],
-        |row| row.get::<_, Option<String>>(0),
-    )?;
-    let mut evidence = Vec::new();
-    for row in rows {
-        if evidence.len() == MAX_BRIEFING_EVIDENCE {
-            return Err(StoreError::LimitExceeded);
-        }
-        let encoded = row?.ok_or(StoreError::LimitExceeded)?;
-        if encoded.len() > MAX_BRIEFING_EVIDENCE_BYTES {
-            return Err(StoreError::LimitExceeded);
-        }
-        evidence.push(
-            serde_json::from_str(&encoded)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        );
+    if parse_id::<ProjectId>(&stored_project)? != project {
+        return Err(StoreError::ProjectNotFound);
     }
-    Ok(evidence)
+    let records: Vec<serde_json::Value> = serde_json::from_str(&evidence_json)?;
+    let completion_cursor = completion_cursor.get();
+    let item_text = item.to_string();
+    let mut evidence = Vec::new();
+    for record in records {
+        if record.get("item").and_then(serde_json::Value::as_str) != Some(&item_text) {
+            continue;
+        }
+        let Some(cursor) = record
+            .get("event_cursor")
+            .and_then(serde_json::Value::as_u64)
+        else {
+            return Err(StoreError::MalformedRecord);
+        };
+        if cursor > completion_cursor {
+            continue;
+        }
+        let artifact = record
+            .get("artifact")
+            .cloned()
+            .ok_or(StoreError::MalformedRecord)?;
+        let encoded = serde_json::to_string(&artifact)?;
+        if encoded.len() > MAX_BRIEFING_EVIDENCE_BYTES || evidence.len() == MAX_BRIEFING_EVIDENCE {
+            return Err(StoreError::LimitExceeded);
+        }
+        evidence.push((encoded, serde_json::from_value(artifact)?));
+    }
+    evidence.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(evidence.into_iter().map(|(_, artifact)| artifact).collect())
 }
 
 fn decision_evidence(

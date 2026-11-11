@@ -31,7 +31,7 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let row: Option<(String, String, String, String, i64, Option<String>)> = transaction
                 .query_row(
-                    "SELECT t.project_id,q.task_id,q.owner,q.state,q.version,q.blocked_reason FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1",
+                    "SELECT project_id,id,owner,state,version,blocked_reason FROM tasks WHERE item_id=?1",
                     [item.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
                 )
@@ -60,7 +60,7 @@ impl Store {
             let mut last_cursor = None;
             if old_reason != reason {
                 transaction.execute(
-                    "UPDATE queue_items SET blocked_reason=?2,blocked_event_cursor=CASE WHEN ?2 IS NULL THEN NULL ELSE blocked_event_cursor END,version=version+1 WHERE id=?1 AND version=?3",
+                    "UPDATE tasks SET blocked_reason=?2,blocked_event_cursor=CASE WHEN ?2 IS NULL THEN NULL ELSE blocked_event_cursor END,version=version+1 WHERE item_id=?1 AND version=?3",
                     params![item.to_string(), reason, version],
                 )?;
                 let aggregate_version = next_aggregate_version(
@@ -87,7 +87,7 @@ impl Store {
                 )?;
                 if reason.is_some() {
                     transaction.execute(
-                        "UPDATE queue_items SET blocked_event_cursor=?2 WHERE id=?1",
+                        "UPDATE tasks SET blocked_event_cursor=?2 WHERE item_id=?1",
                         params![
                             item.to_string(),
                             i64::try_from(cursor.get())
@@ -187,7 +187,7 @@ impl Store {
             }
             increment_work_revision(&transaction, task, expected_work_revision)?;
             let changed = transaction.execute(
-                "UPDATE queue_items SET state='completed',version=version+1 WHERE id=?1 AND task_id=?2 AND owner=?3 AND state='pending' AND blocked_reason IS NULL",
+                "UPDATE tasks SET state='completed',version=version+1 WHERE item_id=?1 AND id=?2 AND owner=?3 AND state='pending' AND blocked_reason IS NULL",
                 params![item.to_string(), task.to_string(), owner.to_string()],
             )?;
             if changed != 1 {
@@ -246,14 +246,14 @@ impl Store {
             let scope = work_scope(&transaction, task)?;
             let last_state: String = transaction
                 .query_row(
-                    "SELECT state FROM queue_items WHERE task_id=?1 ORDER BY rowid DESC LIMIT 1",
+                    "SELECT state FROM tasks WHERE id=?1 AND item_id IS NOT NULL",
                     [task.to_string()],
                     |row| row.get(0),
                 )
                 .optional()?
                 .ok_or(StoreError::WorkObligationNotFound)?;
             let has_pending_obligation: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1 AND state='pending')",
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND state='pending' AND item_id IS NOT NULL)",
                 [task.to_string()],
                 |row| row.get(0),
             )?;
@@ -269,7 +269,7 @@ impl Store {
                 .ok_or(StoreError::MalformedRecord)?;
             let declared_outcome_revision: Option<i64> = transaction
                 .query_row(
-                    "SELECT revision FROM work_outcomes WHERE task_id=?1",
+                    "SELECT outcome_revision FROM tasks WHERE id=?1",
                     [task.to_string()],
                     |row| row.get(0),
                 )
@@ -278,21 +278,14 @@ impl Store {
                 .filter(|value| u64::try_from(*value).ok() == Some(expected_work_revision));
             let accepted_at = Timestamp::now();
             transaction.execute(
-                "INSERT INTO work_acceptances(task_id,revision,actor_json,accepted_at,evidence_json,outcome_revision) VALUES(?1,?2,?3,?4,?5,?6)",
+                "UPDATE tasks SET acceptance_revision=?2,acceptance_actor_json=?3,accepted_at=?4,acceptance_evidence_json=?5,acceptance_outcome_revision=?6,revision=?2 WHERE id=?1 AND revision=?7 AND acceptance_revision IS NULL",
                 params![
                     task.to_string(),
                     i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     serde_json::to_string(&actor)?,
                     timestamp_text(accepted_at),
                     serde_json::to_string(&evidence)?,
-                    outcome_revision
-                ],
-            )?;
-            transaction.execute(
-                "UPDATE work_intents SET revision=?2 WHERE task_id=?1 AND revision=?3",
-                params![
-                    task.to_string(),
-                    i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    outcome_revision,
                     i64::try_from(expected_work_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                 ],
             )?;
@@ -365,7 +358,7 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let task_project: Option<(String, bool)> = transaction
                 .query_row(
-                    "SELECT t.project_id,EXISTS(SELECT 1 FROM work_intents w WHERE w.task_id=t.id) FROM tasks t WHERE t.id=?1",
+                    "SELECT project_id,outcome IS NOT NULL FROM tasks WHERE id=?1",
                     [task.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
@@ -381,7 +374,7 @@ impl Store {
             }
             let current: Option<i64> = transaction
                 .query_row(
-                    "SELECT revision FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+                    "SELECT execution_input_revision FROM tasks WHERE id=?1 AND project_id=?2 AND execution_input_json IS NOT NULL",
                     params![task.to_string(), project.to_string()],
                     |row| row.get(0),
                 )
@@ -396,10 +389,7 @@ impl Store {
             let revision = current_revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
             let artifact_json = serde_json::to_string(&artifact)?;
             transaction.execute(
-                "INSERT INTO work_execution_inputs(task_id,project_id,revision,artifact_json)
-                 VALUES(?1,?2,?3,?4)
-                 ON CONFLICT(task_id) DO UPDATE SET project_id=excluded.project_id,
-                    revision=excluded.revision,artifact_json=excluded.artifact_json",
+                "UPDATE tasks SET execution_input_revision=?3,execution_input_json=?4 WHERE id=?1 AND project_id=?2",
                 params![
                     task.to_string(),
                     project.to_string(),
