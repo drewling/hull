@@ -41,7 +41,7 @@ pub(super) fn paint(
             paint_square(
                 window,
                 origin,
-                Square {
+                &Square {
                     left: (x - CELL_SIZE) * scale,
                     top: (y - CELL_SIZE) * scale,
                     size: style.cell_size,
@@ -59,7 +59,7 @@ pub(super) fn paint(
         paint_square(
             window,
             origin,
-            Square {
+            &Square {
                 left: (mover.x - CELL_SIZE) * scale,
                 top: (mover.y - CELL_SIZE) * scale,
                 size: style.cell_size,
@@ -82,7 +82,7 @@ struct Square {
 fn paint_square(
     window: &mut Window,
     origin: gpui::Point<gpui::Pixels>,
-    square: Square,
+    square: &Square,
     color: Hsla,
 ) {
     let center_x = square.left + square.size * 0.5;
