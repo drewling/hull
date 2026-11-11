@@ -28,6 +28,7 @@ pub(super) fn project_home_completed_work(
         ProjectHomeSection::Failed(_) => {
             let theme = cx.hull_theme();
             let weak = shell.clone();
+            let offset = model.completed_work_offset;
             let status = model.acceptance_notice.as_ref().map_or_else(
                 || "Couldn't load completed results".to_owned(),
                 |notice| format!("{notice}. Couldn't load completed results"),
@@ -51,9 +52,17 @@ pub(super) fn project_home_completed_work(
                                 .label("Retry")
                                 .small()
                                 .ghost()
-                                .on_click(move |_, _, cx| {
+                                .on_click(move |_, window, cx| {
                                     // The view may have been closed before the click.
-                                    weak.update(cx, AppShell::request_project_home_load).ok();
+                                    weak.update(cx, |shell, cx| {
+                                        shell.project_completed_work_focus.focus(window, cx);
+                                        if let Some(home) = shell.project_home.as_mut() {
+                                            home.acceptance_notice = None;
+                                            home.acceptance_error = None;
+                                        }
+                                        shell.load_completed_work_page(offset, cx);
+                                    })
+                                    .ok();
                                 }),
                         ),
                     cx,
@@ -64,7 +73,7 @@ pub(super) fn project_home_completed_work(
         }
         ProjectHomeSection::Ready(items) => items,
     };
-    if items.is_empty() && model.completed_work_offset == 0 {
+    if items.is_empty() && model.completed_work_offset == 0 && !focus.is_focused(window) {
         return div().into_any_element();
     }
     let theme = cx.hull_theme();
