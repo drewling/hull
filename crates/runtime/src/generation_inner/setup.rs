@@ -1,6 +1,6 @@
 use crate::{
     ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, generation_activation,
-    has_hook_completion, hook_runtime, hooks, latest_user_prompt,
+    has_hook_completion, hooks, latest_user_prompt,
 };
 use hull_core::{ProjectId, RunId, SeatId, ToolSchema};
 

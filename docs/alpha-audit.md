@@ -274,12 +274,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: record `route_id` and `model` on the run. Read AGENTS.md and instructions fresh each turn. Delete SourceRevision from the Generate, routine and CLI signatures and from `portable_instruction_update` pinning. About -300 LOC in runtime, more in core and store.
 - Depends on: none.
 
-**P2-26 Hook results as a typed transcript entry, not fake tool calls**, medium, simplify, S
-- Merges: RT-17.
-- Evidence: `hook_runtime/audit.rs` writes fake `hull_hook.PreToolUse` calls and filters them back out (`is_hook_audit_message`). `seat_view.rs:44` de-dupes diagnostics. `generation_admission.rs:14` builds stable synthetic IDs.
-- How: add a HookNote entry kind that the prompt builder skips, and build the default system prompt per turn. Delete `audit.rs` and the filters. About -200 LOC.
-- Depends on: none.
-
 **P2-30 Provider route resolution lives in hull-providers**, low, simplify, S
 - Evidence: `load_host_provider_routes_with_sources` in runtime `host_config/provider_routes.rs` builds each adapter with a 140-line match over provider kind and auth mode, and `route_config.rs` (316) holds the route file schema and presets. The credential reference map (`provider-auth.json`) is a second file next to `provider-routes.json`.
 - How: move the route file schema and the adapter match into hull-providers as `resolve(route) -> Arc<dyn Provider>`. Runtime keeps the file path, credential references, summaries and seat-to-route selection. Fold the credential references into `provider-routes.json` if that deletes `auth.rs` metadata code. Skip it if the move is only churn.

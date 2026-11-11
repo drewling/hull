@@ -56,7 +56,7 @@ fn render_tool_call_card(
         .tool_pairs
         .results
         .get(&(message_key.run(), call.id()));
-    let (tool_name, host_name) = tool_call_card_name(call.name(), result);
+    let (tool_name, host_name) = tool_name_display(call.name());
     let file_details = tool_file_card_details(call, result);
     let (status, status_color) = tool_call_status(result, cx);
     let id = format!(
@@ -265,13 +265,6 @@ pub(in crate::transcript) fn decode_provider_tool_name(name: &str) -> Option<Str
     String::from_utf8(bytes)
         .ok()
         .filter(|decoded| !decoded.is_empty() && !decoded.chars().any(char::is_control))
-}
-
-pub(in crate::transcript) fn tool_call_card_name(
-    name: &str,
-    result: Option<&ToolResult>,
-) -> (String, Option<String>) {
-    tool_name_display(name)
 }
 
 pub(in crate::transcript) fn tool_file_card_details(

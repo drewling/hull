@@ -168,9 +168,6 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
     let mut provider_ids = BTreeMap::new();
     let mut messages = Vec::new();
     for message in request.messages() {
-        if message.role() == Role::HookNote {
-            continue;
-        }
         let mut text = Vec::new();
         let mut tool_calls = Vec::new();
         for block in message.content() {
