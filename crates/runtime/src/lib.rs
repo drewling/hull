@@ -606,9 +606,6 @@ impl Runtime {
                 self.store_call(move |store| store.advance_decision_route(input))
                     .await
             }
-            RuntimeCommand::AnswerDecision(input) => {
-                self.submit_answer_decision_inner(input).await.map(|_| ())
-            }
             RuntimeCommand::CompleteWorkWithEvidence {
                 command_id,
                 project,

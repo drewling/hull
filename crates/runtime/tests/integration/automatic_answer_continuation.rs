@@ -444,7 +444,7 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
     let h = Box::pin(harness()).await;
     let answer = automatic_answer(&h);
     h.runtime
-        .submit(RuntimeCommand::AnswerDecision(answer))
+        .answer_decision_with_learning(answer)
         .await
         .unwrap();
 

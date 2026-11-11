@@ -1,6 +1,6 @@
 use crate::{
-    Actor, AdvanceDecisionRouteInput, AnswerDecisionInput, ArtifactRef, CommandId,
-    CreateDecisionInput, ProjectId, RunId, TaskId,
+    Actor, AdvanceDecisionRouteInput, ArtifactRef, CommandId, CreateDecisionInput, ProjectId,
+    RunId, TaskId,
 };
 use hull_core::{Message, QueueItemId, Scope, SeatId, SourceRevision};
 use hull_providers::{ProviderEffort, RouteId};
@@ -72,7 +72,6 @@ pub enum RuntimeCommand {
     },
     CreateDecision(CreateDecisionInput),
     AdvanceDecisionRoute(AdvanceDecisionRouteInput),
-    AnswerDecision(AnswerDecisionInput),
     Generate {
         command_id: CommandId,
         run: RunId,
