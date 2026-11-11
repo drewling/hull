@@ -19,7 +19,7 @@ fn unavailable_model_update_is_project_only_and_creates_no_task() {
         "Rebuilding is available for this project only."
     );
 
-    fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
+    fixture.data.route_settings.route_summaries[0].authentication_configured = false;
     let missing_auth = fixture.executor.block_on(fixture.data.update_user_model(
         model,
         ModelScope::Project(fixture.project),

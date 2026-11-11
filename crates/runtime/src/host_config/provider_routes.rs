@@ -128,7 +128,8 @@ pub struct ConfiguredRouteSummary {
     pub model: String,
     pub provider_name: &'static str,
     pub oauth_provider: Option<AuthProvider>,
-    pub has_credential_metadata: bool,
+    /// Credential metadata exists, or the route explicitly needs no credentials.
+    pub authentication_configured: bool,
 }
 
 /// A Store-backed Runtime opened with the host's configured provider routes.
@@ -395,7 +396,9 @@ fn load_host_provider_routes_with_sources(
                 }
                 _ => return Err(HostProviderConfigError::Invalid),
             };
-        let has_credential_metadata = credential_ref.is_some();
+        let authentication_configured = credential_ref.is_some()
+            || (matches!(entry.provider, ProviderKind::ChatCompletions)
+                && entry.api_key_env.is_none());
         let route = Route::new(
             route_id.clone(),
             provider_id.clone(),
@@ -405,7 +408,7 @@ fn load_host_provider_routes_with_sources(
         );
         // Only validated local metadata establishes this condition. Generic provider failures
         // and expired access-token timestamps must not be reclassified as missing sign-in.
-        let adapter = if oauth_provider.is_some() && !has_credential_metadata {
+        let adapter = if oauth_provider.is_some() && !authentication_configured {
             Arc::new(super::missing_oauth_profile::MissingOAuthProfile::new(
                 route.clone(),
                 adapter,
@@ -424,7 +427,7 @@ fn load_host_provider_routes_with_sources(
                 ProviderKind::ChatCompletions => "OpenAI-compatible",
             },
             oauth_provider,
-            has_credential_metadata,
+            authentication_configured,
         });
         providers.push(ProviderRegistration {
             id: provider_id,

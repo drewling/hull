@@ -26,9 +26,9 @@ pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSe
     let mut plain_text = String::new();
     let mut index = 0;
 
-    while index < lines.len() {
-        let Some((marker, fence_length)) = opening_fence(lines[index]) else {
-            plain_text.push_str(lines[index]);
+    while let Some(line) = lines.get(index) {
+        let Some((marker, fence_length)) = opening_fence(line) else {
+            plain_text.push_str(line);
             index += 1;
             continue;
         };
@@ -52,7 +52,7 @@ pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSe
         } else if code.ends_with('\n') {
             code.truncate(code.len() - 1);
         }
-        let language = lines[index]
+        let language = line
             .trim_start()
             .get(fence_length..)
             .and_then(|info| info.split_whitespace().next())

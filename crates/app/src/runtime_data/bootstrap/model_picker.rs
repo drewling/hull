@@ -535,7 +535,7 @@ mod tests {
                 model: "gpt-test".to_owned(),
                 provider_name: "OpenAI",
                 oauth_provider: None,
-                has_credential_metadata: false,
+                authentication_configured: false,
             }],
             ..HostProviderRouteSettings::default()
         };

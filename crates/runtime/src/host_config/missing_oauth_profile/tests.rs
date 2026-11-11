@@ -42,7 +42,7 @@ async fn missing_oauth_metadata_fails_before_credentials_or_network() {
         .unwrap();
         let request = || ProviderRequest::new(routes.routes[0].clone(), vec![], vec![], None);
         let adapter = &routes.providers[0].adapter;
-        assert!(!routes.route_summaries[0].has_credential_metadata);
+        assert!(!routes.route_summaries[0].authentication_configured);
         let error = adapter
             .stream(request(), CancellationToken::new())
             .await

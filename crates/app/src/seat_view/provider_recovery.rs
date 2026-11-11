@@ -591,7 +591,7 @@ mod tests {
                 &ProviderRecoveryStatus::Configured {
                     route_id: RouteId::from("openai_siwc"),
                     provider_name: "OpenAI",
-                    has_credential_metadata: true,
+                    authentication_configured: true,
                 },
                 &[],
                 None,
@@ -607,7 +607,7 @@ mod tests {
                 &ProviderRecoveryStatus::Configured {
                     route_id: RouteId::from("custom_api_key_route"),
                     provider_name: "Custom provider",
-                    has_credential_metadata: false,
+                    authentication_configured: false,
                 },
                 &[],
                 None,
@@ -710,7 +710,7 @@ mod tests {
         let current_status = ProviderRecoveryStatus::Configured {
             route_id: selected_route,
             provider_name: "OpenAI",
-            has_credential_metadata: true,
+            authentication_configured: true,
         };
         let feedback = selection_outcome(
             ProviderRouteSelectionOutcome::SelectionChanged {

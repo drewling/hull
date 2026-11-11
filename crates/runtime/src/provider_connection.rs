@@ -32,7 +32,7 @@ pub enum ProviderRecoveryStatus {
     Configured {
         route_id: RouteId,
         provider_name: &'static str,
-        has_credential_metadata: bool,
+        authentication_configured: bool,
     },
     Unavailable {
         reason: &'static str,
@@ -129,7 +129,7 @@ impl HostProviderRouteSettings {
             };
         };
         if let Some(provider) = route.oauth_provider
-            && !route.has_credential_metadata
+            && !route.authentication_configured
         {
             return ProviderRecoveryStatus::CredentialsMissing {
                 route_id: route.id.clone(),
@@ -140,7 +140,7 @@ impl HostProviderRouteSettings {
         ProviderRecoveryStatus::Configured {
             route_id: route.id.clone(),
             provider_name: route.provider_name,
-            has_credential_metadata: route.has_credential_metadata,
+            authentication_configured: route.authentication_configured,
         }
     }
 }

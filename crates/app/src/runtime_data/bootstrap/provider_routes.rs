@@ -20,7 +20,7 @@ impl RuntimeHostData {
         let settings = self.current_route_settings();
         match settings.and_then(|settings| Self::resolve_default_route_with_settings(&settings)) {
             Ok(route) => DefaultRoutePresentation {
-                disabled_reason: (!route.has_credential_metadata)
+                disabled_reason: (!route.authentication_configured)
                     .then(|| sign_in_reason(route.provider_name)),
             },
             Err(reason) => DefaultRoutePresentation {
@@ -84,7 +84,7 @@ impl RuntimeHostData {
             .ok_or_else(|| {
                 "The default provider route is not available. Check provider settings.".to_owned()
             })?;
-        if !summary.has_credential_metadata {
+        if !summary.authentication_configured {
             return Err(sign_in_reason(summary.provider_name));
         }
         let route = summary.id.clone();

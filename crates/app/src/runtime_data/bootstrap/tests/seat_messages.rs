@@ -57,7 +57,7 @@ fn project_free_send_admits_streams_and_queues_before_completion() {
             model: "model".into(),
             provider_name: "OpenAI",
             oauth_provider: None,
-            has_credential_metadata: true,
+            authentication_configured: true,
         }],
     };
     runtime

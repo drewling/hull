@@ -352,7 +352,7 @@ fn loads_default_route_without_persisting_credentials() {
     assert_eq!(routes.route_summaries.len(), 1);
     assert_eq!(routes.route_summaries[0].model, "gpt-6");
     assert_eq!(routes.route_summaries[0].provider_name, "OpenAI");
-    assert!(routes.route_summaries[0].has_credential_metadata);
+    assert!(routes.route_summaries[0].authentication_configured);
     assert_eq!(
         routes.request_defaults[0].1.effort,
         Some(ProviderEffort::Low)
@@ -640,7 +640,7 @@ fn scratch_capture_with_oauth_metadata_does_not_initialize_siwc_keychain() {
     .unwrap();
 
     assert!(routes.routes[0].credential.is_some());
-    assert!(routes.route_summaries[0].has_credential_metadata);
+    assert!(routes.route_summaries[0].authentication_configured);
     assert!(!directory.path().join("oauth-refresh-locks").exists());
 }
 
@@ -679,6 +679,12 @@ fn chat_completions_route_takes_endpoint_and_key_variable_from_a_preset() {
     assert_eq!(routes.routes.len(), 3);
     assert_eq!(routes.routes[0].endpoint(), "http://localhost:11434/v1");
     assert!(routes.routes[0].credential.is_none());
+    assert!(
+        routes
+            .route_summaries
+            .first()
+            .is_some_and(|summary| summary.authentication_configured)
+    );
     assert_eq!(
         routes.routes[1].endpoint(),
         "https://api.groq.com/openai/v1"

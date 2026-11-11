@@ -401,7 +401,7 @@ async fn configured_work_route(data_dir: &Path) -> Result<Option<CliWorkRoute>, 
     else {
         return Ok(None);
     };
-    if !summary.has_credential_metadata {
+    if !summary.authentication_configured {
         return Ok(None);
     }
     let Some(source) = config.route_source else {

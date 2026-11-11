@@ -164,7 +164,7 @@ impl ComposerStartFixture {
                 model: "fixture-model".into(),
                 provider_name: "OpenAI",
                 oauth_provider: None,
-                has_credential_metadata: true,
+                authentication_configured: true,
             }],
         };
         runtime

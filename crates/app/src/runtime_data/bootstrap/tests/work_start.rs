@@ -6,7 +6,7 @@ fn default_route_presentation_reports_missing_auth_metadata() {
     let presentation = fixture.data.default_route_presentation();
     assert!(presentation.disabled_reason.is_none());
 
-    fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
+    fixture.data.route_settings.route_summaries[0].authentication_configured = false;
     let presentation = fixture.data.default_route_presentation();
     assert_eq!(
         presentation.disabled_reason.as_deref(),
@@ -36,7 +36,7 @@ fn project_load_error_keeps_runtime_cause_without_exposing_it_in_ui_copy() {
 #[test]
 fn missing_route_credentials_reject_start_before_creating_a_seat() {
     let mut fixture = ComposerStartFixture::new();
-    fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
+    fixture.data.route_settings.route_summaries[0].authentication_configured = false;
 
     let result = fixture.executor.block_on(
         fixture
