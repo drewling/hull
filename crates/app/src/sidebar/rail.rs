@@ -1,3 +1,4 @@
+use crate::view_model::app_seat_status_for_view;
 use gpui::{
     AnyElement, FontWeight, IntoElement, ParentElement, Styled, WeakEntity, div, prelude::*, px,
     uniform_list,
@@ -6,12 +7,12 @@ use gpui_component::{Icon, IconName};
 
 use super::rows::status_dot;
 use super::{Active, Sidebar, SidebarEvent, SidebarProps};
-use crate::fixtures::AppSeatStatus;
 use crate::hull_row::HullRow;
 use crate::theme::{
     ActiveHullTheme as _, META_SIZE, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_AVATAR_SIZE,
     SIDEBAR_RAIL_BUTTON, SIDEBAR_RAIL_WIDTH,
 };
+use crate::view_model::AppSeatStatus;
 
 pub(super) fn inbox_button(active: bool, cx: &gpui::App) -> impl IntoElement {
     let theme = cx.hull_theme();
@@ -59,20 +60,13 @@ pub(super) fn seat_list(
         range
             .map(|index| {
                 let seat = &seats[index];
-                let selected = selected_seat == Some(index);
+                let selected = selected_seat == Some(seat.seat);
                 let focused = ring && in_seats && rail_index == index;
                 div()
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(rail_seat_row(
-                        index,
-                        seat.status,
-                        &seat.name,
-                        (selected, focused),
-                        &weak,
-                        cx,
-                    ))
+                    .child(rail_seat_row(seat, (selected, focused), &weak, cx))
                     .into_any_element()
             })
             .collect::<Vec<AnyElement>>()
@@ -82,14 +76,15 @@ pub(super) fn seat_list(
 }
 
 fn rail_seat_row(
-    index: usize,
-    status: AppSeatStatus,
-    name: &str,
+    seat: &hull_core::SeatView,
     (selected, keyboard_focused): (bool, bool),
     weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
 ) -> impl IntoElement + 'static {
     let theme = cx.hull_theme();
+    let name = seat.display_name.as_str();
+    let status = app_seat_status_for_view(seat);
+    let seat_id = seat.seat;
     let initial = name
         .chars()
         .find(|character| character.is_alphanumeric())
@@ -99,7 +94,7 @@ fn rail_seat_row(
         );
     let label = format!("{name}, {} status", status.label().to_lowercase());
     let open = weak.clone();
-    HullRow::new(("seat-rail", index))
+    HullRow::new(format!("seat-rail-{seat_id}"))
         .selected(selected || keyboard_focused)
         .focusable()
         .size(px(SIDEBAR_RAIL_BUTTON))
@@ -139,5 +134,5 @@ fn rail_seat_row(
                     )
                 }),
         )
-        .on_click(move |_, _, cx| Sidebar::send(&open, SidebarEvent::OpenSeat(index), cx))
+        .on_click(move |_, _, cx| Sidebar::send(&open, SidebarEvent::OpenSeat(seat_id), cx))
 }

@@ -1,21 +1,12 @@
 use crate::format::relative_age;
 use hull_core::{
     AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatView, SeatViewSnapshot,
-    Timestamp, ViewError,
+    Timestamp,
 };
 use std::collections::HashMap;
 
 #[cfg(any(test, feature = "offscreen-capture"))]
-pub(crate) use crate::capture_fixtures::fixture_snapshot;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AppScreen {
-    NoProject,
-    Loading,
-    LoadError,
-    NoSeats,
-    Populated,
-}
+pub(crate) use crate::capture_fixtures::{CaptureState, fixture_snapshot};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AppSeatStatus {
@@ -41,86 +32,63 @@ impl AppSeatStatus {
 }
 
 #[derive(Clone, Debug)]
-pub struct AppSeat {
-    pub id: String,
-    pub name: String,
-    pub current_task: Option<String>,
-    pub pod: Option<String>,
-    pub status: AppSeatStatus,
-    pub age: String,
-    pub activity_detail: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct AppSnapshot {
-    pub screen: AppScreen,
+pub struct SeatRoster {
     pub project_name: Option<String>,
-    pub seats: Vec<AppSeat>,
+    pub availability: RosterAvailability,
+    pub seats: Vec<SeatView>,
 }
 
-impl AppSnapshot {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RosterAvailability {
+    Loading,
+    Available,
+    Unavailable,
+}
+
+impl SeatRoster {
     pub fn loading(project_name: String) -> Self {
         Self {
-            screen: AppScreen::Loading,
             project_name: Some(project_name),
+            availability: RosterAvailability::Loading,
             seats: Vec::new(),
         }
     }
 
     pub fn load_error(project_name: String) -> Self {
         Self {
-            screen: AppScreen::LoadError,
             project_name: Some(project_name),
+            availability: RosterAvailability::Unavailable,
             seats: Vec::new(),
         }
     }
 
     pub fn from_runtime(project_name: String, snapshot: SeatViewSnapshot) -> Self {
-        if snapshot.availability != Ok(()) {
-            return Self::load_error(project_name);
-        }
-        let observed_at = Timestamp::now();
-        let mut pod_labels = HashMap::new();
-        let seats = snapshot
-            .seats
-            .into_iter()
-            .map(|seat| {
-                let status = app_seat_status_for_view(&seat);
-                let (age, activity_detail) = format_last_activity(seat.last_activity, observed_at);
-                let pod = match seat.pod {
-                    Ok(Some(pod)) => {
-                        let next = format!("Pod {}", pod_labels.len() + 1);
-                        Some(pod_labels.entry(pod).or_insert(next).clone())
-                    }
-                    _ => None,
-                };
-                AppSeat {
-                    id: seat.seat.to_string(),
-                    name: seat.display_name,
-                    current_task: match seat.current_task {
-                        Ok(Some(task)) => Some(task.title),
-                        Ok(None)
-                        | Err(ViewError::Unavailable)
-                        | Err(ViewError::Unsupported)
-                        | Err(ViewError::Unknown) => None,
-                    },
-                    pod,
-                    status,
-                    age,
-                    activity_detail,
-                }
-            })
-            .collect::<Vec<_>>();
+        let availability = if snapshot.availability.is_ok() {
+            RosterAvailability::Available
+        } else {
+            RosterAvailability::Unavailable
+        };
         Self {
-            screen: if seats.is_empty() {
-                AppScreen::NoSeats
-            } else {
-                AppScreen::Populated
-            },
             project_name: Some(project_name),
-            seats,
+            availability,
+            seats: if availability == RosterAvailability::Available {
+                snapshot.seats
+            } else {
+                Vec::new()
+            },
         }
     }
+}
+
+pub(crate) fn pod_labels(seats: &[SeatView]) -> HashMap<hull_core::PodId, String> {
+    let mut labels = HashMap::new();
+    for seat in seats {
+        if let Ok(Some(pod)) = seat.pod {
+            let next = format!("Pod {}", labels.len() + 1);
+            labels.entry(pod).or_insert(next);
+        }
+    }
+    labels
 }
 
 pub(crate) fn app_seat_status_for_view(seat: &SeatView) -> AppSeatStatus {
@@ -150,7 +118,10 @@ pub(crate) fn app_seat_status_for_view(seat: &SeatView) -> AppSeatStatus {
     }
 }
 
-fn format_last_activity(activity: LastActivity, observed_at: Timestamp) -> (String, String) {
+pub(crate) fn format_last_activity(
+    activity: LastActivity,
+    observed_at: Timestamp,
+) -> (String, String) {
     match activity {
         LastActivity::NeverActive => ("Not started".to_owned(), "Never active".to_owned()),
         LastActivity::At(at) => {

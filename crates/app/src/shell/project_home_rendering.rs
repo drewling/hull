@@ -450,7 +450,7 @@ fn project_seat_state_counts(
     seat_state_counts(
         seats
             .iter()
-            .map(|seat| crate::fixtures::app_seat_status_for_view(&seat.view)),
+            .map(|seat| crate::view_model::app_seat_status_for_view(&seat.view)),
     )
 }
 
