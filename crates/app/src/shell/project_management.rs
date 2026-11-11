@@ -316,7 +316,7 @@ impl AppShell {
             return;
         }
         let Some(data) = self.runtime_data.clone() else {
-            self.snapshot = AppSnapshot::loading("Hull".to_owned());
+            self.snapshot = SeatRoster::loading("Hull".to_owned());
             self.start_runtime_host(cx);
             return;
         };
@@ -339,7 +339,7 @@ impl AppShell {
         };
         let window_handle = self.window_handle;
         self.load_in_flight = true;
-        self.snapshot = AppSnapshot::loading(data.project_name().to_owned());
+        self.snapshot = SeatRoster::loading(data.project_name().to_owned());
         let task = cx.spawn(async move |this, cx| {
             let outcome = data.load_project(selection).await;
             cx.update_window(window_handle, |_, window, app| {
@@ -367,11 +367,10 @@ impl AppShell {
                 let previously_selected = self
                     .selected_index
                     .and_then(|index| self.snapshot.seats.get(index))
-                    .map(|seat| seat.id.clone());
+                    .map(|seat| seat.seat);
                 self.snapshot =
                     if let Ok(snapshot) = outcome.result {
-                        self.runtime_seats.clone_from(&snapshot.seats);
-                        AppSnapshot::from_runtime(
+                        SeatRoster::from_runtime(
                             self.runtime_data.as_ref().map_or_else(
                                 || "Hull".to_owned(),
                                 |data| data.project_name().to_owned(),
@@ -379,8 +378,7 @@ impl AppShell {
                             snapshot,
                         )
                     } else {
-                        self.runtime_seats.clear();
-                        AppSnapshot::load_error(self.runtime_data.as_ref().map_or_else(
+                        SeatRoster::load_error(self.runtime_data.as_ref().map_or_else(
                             || "Hull".to_owned(),
                             |data| data.project_name().to_owned(),
                         ))
@@ -388,7 +386,7 @@ impl AppShell {
                 self.selected_index = selected_seat_position(
                     &self.snapshot.seats,
                     &mut self.started_seat_to_select,
-                    previously_selected.as_deref(),
+                    previously_selected,
                 );
                 self.rail_index = self
                     .selected_index
@@ -426,7 +424,7 @@ impl AppShell {
                 if available {
                     shell.start_project_load(selection, cx);
                 } else {
-                    shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
+                    shell.snapshot = SeatRoster::load_error("Hull".to_owned());
                     cx.notify();
                 }
             })

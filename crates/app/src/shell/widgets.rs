@@ -3,6 +3,7 @@ use crate::components::{page_title, section_heading};
 use crate::format::truncate_seat_name;
 use crate::theme::ActiveHullTheme as _;
 use gpui::StatefulInteractiveElement;
+use hull_core::SeatView;
 
 pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
     if fullscreen {
@@ -74,7 +75,7 @@ pub(super) fn sidebar_overlay(
 }
 
 fn loading_main(
-    snapshot: &AppSnapshot,
+    snapshot: &SeatRoster,
     scroll_handle: &gpui::ScrollHandle,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
@@ -233,21 +234,21 @@ pub(super) fn loading_section_placeholder(
 }
 
 pub(super) fn main_region(
-    snapshot: &AppSnapshot,
+    snapshot: &SeatRoster,
     loading_scroll_handle: &gpui::ScrollHandle,
     project_notice: Option<&str>,
     cx: &mut Context<AppShell>,
 ) -> gpui::Div {
     let theme = cx.hull_theme();
-    let content = match snapshot.screen {
-        AppScreen::NoProject => no_project_empty_state(project_notice, cx),
-        AppScreen::Loading => {
-            div()
-                .flex_1()
-                .h_full()
-                .child(loading_main(snapshot, loading_scroll_handle, cx))
-        }
-        AppScreen::LoadError => div()
+    let content = if snapshot.project_name.is_none() {
+        no_project_empty_state(project_notice, cx)
+    } else if snapshot.availability == crate::view_model::RosterAvailability::Loading {
+        div()
+            .flex_1()
+            .h_full()
+            .child(loading_main(snapshot, loading_scroll_handle, cx))
+    } else if snapshot.availability != crate::view_model::RosterAvailability::Available {
+        div()
             .flex_1()
             .w_full()
             .flex()
@@ -281,17 +282,19 @@ pub(super) fn main_region(
                 "Retry",
                 cx.listener(|this, _, _, cx| this.request_project_load(cx)),
                 cx,
-            ))),
-        AppScreen::NoSeats => empty_state(
+            )))
+    } else if snapshot.seats.is_empty() {
+        empty_state(
             "No seats yet",
             "Seats appear here after they join this project.",
             cx,
-        ),
-        AppScreen::Populated => empty_state(
+        )
+    } else {
+        empty_state(
             "Select a seat",
             "Choose a seat from the sidebar to view its activity.",
             cx,
-        ),
+        )
     };
     div()
         .flex_1()
@@ -365,14 +368,15 @@ pub(super) fn no_project_empty_state(
 }
 
 pub(super) fn detail_header(
-    seat: &AppSeat,
+    seat: &SeatView,
+    pod: Option<String>,
     layout: DetailLayout,
     fullscreen: bool,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
-    let pod = seat.pod.as_deref().unwrap_or("Ungrouped");
-    let name = truncate_seat_name(&seat.name, layout.name_limit);
+    let pod = pod.unwrap_or_else(|| "Ungrouped".to_owned());
+    let name = truncate_seat_name(&seat.display_name, layout.name_limit);
     let pane_start = if layout.rail_mode {
         SIDEBAR_RAIL_WIDTH
     } else if layout.sidebar_visible {

@@ -1,3 +1,4 @@
+use hull_core::SeatView;
 mod list;
 mod menu;
 mod projects;
@@ -21,7 +22,6 @@ use hull_runtime::ProjectListItem;
 
 use crate::away::footer::{AwayFooterLayout, AwayFooterState};
 use crate::decisions::InboxCountState;
-use crate::fixtures::AppSeat;
 use crate::runtime_data::RuntimeHostData;
 use crate::theme::{ActiveHullTheme as _, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH};
 
@@ -33,7 +33,7 @@ pub(crate) enum SidebarEvent {
     RenameProject(ProjectId),
     ArchiveProject { id: ProjectId, archived: bool },
     OpenRoutines(ProjectId),
-    OpenSeat(usize),
+    OpenSeat(hull_core::SeatId),
     OpenHullChat,
     OpenSettings,
     ShowAwayBriefing,
@@ -61,7 +61,7 @@ pub(crate) enum Active {
 pub(crate) enum SeatList {
     Loading,
     Unavailable,
-    Ready(Vec<AppSeat>),
+    Ready(Vec<SeatView>),
 }
 
 /// Where keyboard focus sits in a wide window.
@@ -79,7 +79,7 @@ pub(crate) struct SidebarProps {
     pub project_name: String,
     pub selected_project: Option<ProjectId>,
     pub active: Active,
-    pub selected_seat: Option<usize>,
+    pub selected_seat: Option<hull_core::SeatId>,
     pub rail_index: usize,
     pub keyboard_navigation: bool,
     pub narrow_detail_focus: bool,
