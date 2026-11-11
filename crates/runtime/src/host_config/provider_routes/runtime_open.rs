@@ -27,12 +27,7 @@ pub async fn open_project_free_host_runtime(
     })?;
     if !tokio::fs::metadata(&host_cwd)
         .await
-        .map_err(|_| {
-            OpenHostRuntimeError::Runtime(RuntimeError::LoginShellEnvironment(
-                "data directory unavailable",
-            ))
-        })?
-        .is_dir()
+        .is_ok_and(|metadata| metadata.is_dir())
     {
         return Err(OpenHostRuntimeError::Runtime(
             RuntimeError::LoginShellEnvironment("data directory unavailable"),

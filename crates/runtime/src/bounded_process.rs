@@ -27,6 +27,7 @@ pub(super) struct ProcessRunConfig {
     pub(super) capture_error_output: bool,
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum ProcessScope<'a> {
     Run {
         authority: ProcessAuthority,
