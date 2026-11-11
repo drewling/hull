@@ -10,6 +10,7 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let call_log = root.path().join("http-calls.jsonl");
+    let call_socket = tokio::net::UnixDatagram::bind(call_log.with_extension("sock")).unwrap();
     let (mut child, endpoint) = start_http_fixture(root.path(), &call_log).await;
     let project = ProjectId::new();
     let registration = McpServerRegistration::streamable_http(
@@ -64,9 +65,12 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
         let runtime = runtime.clone();
         async move { runtime.submit(command()).await }
     });
-    super::super::eventually(Duration::from_secs(60), || call_log_lines(&call_log) > 0)
+    let mut notice = [0; 6];
+    tokio::time::timeout(Duration::from_secs(60), call_socket.recv(&mut notice))
         .await
-        .expect("fixture must record tools/call before disconnect");
+        .expect("fixture must record tools/call before disconnect")
+        .unwrap();
+    assert_eq!(&notice, b"called");
     child.kill().await.unwrap();
     let _ = child.wait().await;
     let result = tokio::time::timeout(Duration::from_secs(60), call)
@@ -117,6 +121,7 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let call_log = root.path().join("http-calls.jsonl");
+    let call_socket = tokio::net::UnixDatagram::bind(call_log.with_extension("sock")).unwrap();
     let (mut child, endpoint) = start_http_fixture(root.path(), &call_log).await;
     let project = ProjectId::new();
     let registration = McpServerRegistration::streamable_http(
@@ -171,9 +176,12 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
         let runtime = runtime.clone();
         async move { runtime.submit(make_generate()).await }
     });
-    super::super::eventually(Duration::from_secs(60), || call_log_lines(&call_log) > 0)
+    let mut notice = [0; 6];
+    tokio::time::timeout(Duration::from_secs(60), call_socket.recv(&mut notice))
         .await
-        .expect("fixture must record tools/call before cancellation");
+        .expect("fixture must record tools/call before cancellation")
+        .unwrap();
+    assert_eq!(&notice, b"called");
 
     runtime
         .submit(RuntimeCommand::Cancel {

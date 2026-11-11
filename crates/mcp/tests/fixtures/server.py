@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -15,15 +16,13 @@ RENDEZVOUS = threading.Barrier(2)
 
 def dispatch(message):
     global REQUEST_PAUSE_ENTERED
-    release = os.environ.get("MCP_REQUEST_RELEASE")
-    if release and not REQUEST_PAUSE_ENTERED:
+    request_socket = os.environ.get("MCP_REQUEST_SOCKET")
+    if request_socket and not REQUEST_PAUSE_ENTERED:
         REQUEST_PAUSE_ENTERED = True
-        waiting = os.environ.get("MCP_REQUEST_WAITING_MARKER")
-        if waiting:
-            with open(waiting, "a", encoding="utf-8") as marker:
-                marker.write(f"{os.getpid()}\n")
-        while not os.path.exists(release):
-            time.sleep(0.01)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.connect(request_socket)
+            connection.sendall(b"ready")
+            connection.recv(1)
 
     method = message.get("method", "")
     request_id = message.get("id")
@@ -56,6 +55,10 @@ def dispatch(message):
     if method == "tools/call":
         with open(os.environ["MCP_CALL_LOG"], "a", encoding="utf-8") as log:
             log.write(json.dumps(params) + "\n")
+        call_socket = os.environ.get("MCP_CALL_SOCKET")
+        if call_socket and os.path.exists(call_socket):
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notification:
+                notification.sendto(b"called", call_socket)
         text = (params.get("arguments") or {}).get("text", "ok")
         if text == "stall":
             time.sleep(0.5)
@@ -107,6 +110,10 @@ def run_stdio():
     finally:
         with open(os.environ["MCP_EXIT_MARKER"], "w", encoding="utf-8"):
             pass
+        exit_socket = os.environ.get("MCP_EXIT_SOCKET")
+        if exit_socket and os.path.exists(exit_socket):
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notification:
+                notification.sendto(b"exited", exit_socket)
 
 
 class Handler(BaseHTTPRequestHandler):

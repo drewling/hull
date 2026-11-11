@@ -261,6 +261,10 @@ fn stdio_registration(
                 OsString::from("MCP_EXIT_MARKER"),
                 exit_marker.as_os_str().to_owned(),
             ),
+            (
+                OsString::from("MCP_EXIT_SOCKET"),
+                exit_marker.with_extension("sock").into_os_string(),
+            ),
         ],
     };
     McpServerRegistration::stdio(
@@ -276,6 +280,7 @@ async fn start_http_fixture(root: &Path, call_log: &Path) -> (tokio::process::Ch
         .arg(fixture())
         .arg("http")
         .env("MCP_CALL_LOG", call_log)
+        .env("MCP_CALL_SOCKET", call_log.with_extension("sock"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -356,6 +361,7 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
     fs::create_dir_all(&project_root).unwrap();
     let stdio_log = root.path().join("stdio-calls.jsonl");
     let exit_marker = root.path().join("stdio-exited");
+    let exit_socket = tokio::net::UnixDatagram::bind(exit_marker.with_extension("sock")).unwrap();
     let stdio_project = ProjectId::new();
     exercise_successful_transport(
         stdio_project,
@@ -363,9 +369,12 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
         &stdio_log,
     )
     .await;
-    super::eventually(Duration::from_secs(60), || exit_marker.exists())
+    let mut notice = [0; 6];
+    tokio::time::timeout(Duration::from_secs(60), exit_socket.recv(&mut notice))
         .await
-        .expect("Runtime shutdown must close its owned stdio session");
+        .expect("Runtime shutdown must close its owned stdio session")
+        .unwrap();
+    assert_eq!(&notice, b"exited");
 
     let http_log = root.path().join("http-calls.jsonl");
     let (mut http_child, endpoint) = start_http_fixture(root.path(), &http_log).await;
@@ -390,6 +399,8 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
     fs::create_dir_all(&project_root).unwrap();
     fs::create_dir_all(&data_dir).unwrap();
     let exit_marker = root.path().join("project-host-exited");
+    let exit_socket_path = exit_marker.with_extension("sock");
+    let exit_socket = tokio::net::UnixDatagram::bind(&exit_socket_path).unwrap();
     let config = serde_json::json!({
         "mcpServers": {
             "broken": {"command": root.path().join("missing-server")},
@@ -404,6 +415,7 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
                 "args": [fixture().to_string_lossy(), "stdio"],
                 "env": {
                     "MCP_EXIT_MARKER": exit_marker.to_string_lossy(),
+                    "MCP_EXIT_SOCKET": exit_socket_path.to_string_lossy(),
                 }
             }
         }
@@ -446,9 +458,12 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
     }
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    super::eventually(Duration::from_secs(60), || exit_marker.exists())
+    let mut notice = [0; 6];
+    tokio::time::timeout(Duration::from_secs(60), exit_socket.recv(&mut notice))
         .await
-        .expect("project MCP server should exit after Runtime shutdown");
+        .expect("project MCP server should exit after Runtime shutdown")
+        .unwrap();
+    assert_eq!(&notice, b"exited");
 }
 
 #[tokio::test]
@@ -523,6 +538,7 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let call_log = root.path().join("calls.jsonl");
+    let exit_socket = tokio::net::UnixDatagram::bind(root.path().join("exit.sock")).unwrap();
     let registered_project = ProjectId::new();
     let run_project = ProjectId::new();
     let registration = stdio_registration(
@@ -549,11 +565,12 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
         .submit(generate_command(run_project, task, owner))
         .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    super::eventually(Duration::from_secs(60), || {
-        root.path().join("exit").exists()
-    })
-    .await
-    .expect("Runtime shutdown should close the denied-path stdio session");
+    let mut notice = [0; 6];
+    tokio::time::timeout(Duration::from_secs(60), exit_socket.recv(&mut notice))
+        .await
+        .expect("Runtime shutdown should close the denied-path stdio session")
+        .unwrap();
+    assert_eq!(&notice, b"exited");
     assert!(
         result.is_ok(),
         "scope mismatch should be durably returned as a denied ToolResult, got {:?}",
@@ -589,6 +606,8 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     let log_b = root.path().join("project-b-calls.jsonl");
     let exit_a = root.path().join("project-a-exit");
     let exit_b = root.path().join("project-b-exit");
+    let exit_socket_a = tokio::net::UnixDatagram::bind(exit_a.with_extension("sock")).unwrap();
+    let exit_socket_b = tokio::net::UnixDatagram::bind(exit_b.with_extension("sock")).unwrap();
     let start_a = log_a.with_extension("started");
     let start_b = log_b.with_extension("started");
     let server_a = stdio_registration(project_a, &project_root, &log_a, &exit_a);
@@ -677,9 +696,12 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     );
 
     drop(runtime);
-    for marker in [&exit_a, &exit_b] {
-        super::eventually(Duration::from_secs(60), || marker.exists())
+    for exit_socket in [&exit_socket_a, &exit_socket_b] {
+        let mut notice = [0; 6];
+        tokio::time::timeout(Duration::from_secs(60), exit_socket.recv(&mut notice))
             .await
-            .expect("Runtime drop should close each owned stdio session");
+            .expect("Runtime drop should close each owned stdio session")
+            .unwrap();
+        assert_eq!(&notice, b"exited");
     }
 }

@@ -72,9 +72,14 @@ fn process_is_alive(pid: u32) -> bool {
 }
 
 async fn wait_for_process_exit(pid: u32) {
-    super::eventually(Duration::from_secs(30), || !process_is_alive(pid))
-        .await
-        .expect("process-group cancellation must terminate the same-group grandchild");
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let mut interval = tokio::time::interval(Duration::from_millis(10));
+        while process_is_alive(pid) {
+            interval.tick().await;
+        }
+    })
+    .await
+    .expect("process-group cancellation must terminate the same-group grandchild");
 }
 
 impl ProviderGate {
@@ -302,15 +307,17 @@ fn child_checkpoint_args(
         "--".into(),
         marker.to_string_lossy().into_owned(),
         grandchild_pid.to_string_lossy().into_owned(),
+        marker.with_extension("sock").to_string_lossy().into_owned(),
     ]
 }
 
-async fn wait_for_checkpoint(marker: &std::path::Path, grandchild_pid: &std::path::Path) {
-    super::eventually(Duration::from_secs(30), || {
-        marker.exists() && grandchild_pid.exists()
-    })
-    .await
-    .expect("child and same-group grandchild must reach their checkpoint before termination");
+async fn wait_for_checkpoint(socket: &tokio::net::UnixDatagram) {
+    let mut notice = [0; 5];
+    tokio::time::timeout(Duration::from_secs(30), socket.recv(&mut notice))
+        .await
+        .expect("child and same-group grandchild must reach their checkpoint before termination")
+        .unwrap();
+    assert_eq!(&notice, b"ready");
 }
 
 #[tokio::test]
@@ -335,6 +342,13 @@ async fn child_process_checkpoint_waits_for_parent_cancel() {
         .unwrap();
     fs::write(grandchild_pid_path, grandchild.id().to_string()).unwrap();
     fs::write(marker, std::process::id().to_string()).unwrap();
+    std::os::unix::net::UnixDatagram::unbound()
+        .unwrap()
+        .send_to(
+            b"ready",
+            args.get(2).expect("parent must pass a socket path"),
+        )
+        .unwrap();
     tokio::select! {
         () = std::future::pending::<()>() => {},
         () = tokio::time::sleep(Duration::from_secs(30)) => {},

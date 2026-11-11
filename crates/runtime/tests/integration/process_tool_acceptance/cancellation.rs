@@ -5,6 +5,7 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let marker = root.path().join("child-started");
+    let checkpoint = tokio::net::UnixDatagram::bind(marker.with_extension("sock")).unwrap();
     let grandchild_pid_path = root.path().join("cancel-grandchild.pid");
     fs::create_dir_all(root.path().join("project")).unwrap();
     let executable = std::env::current_exe().unwrap();
@@ -39,7 +40,7 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
     let generation_command = generate_command(&h, run);
     let generate = tokio::spawn(async move { runtime.submit(generation_command).await });
 
-    wait_for_checkpoint(&marker, &grandchild_pid_path).await;
+    wait_for_checkpoint(&checkpoint).await;
     let cancel_started = Instant::now();
     h.runtime
         .submit(RuntimeCommand::Cancel {

@@ -51,6 +51,7 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let marker = root.path().join("timeout-child-started");
+    let checkpoint = tokio::net::UnixDatagram::bind(marker.with_extension("sock")).unwrap();
     let grandchild_pid_path = root.path().join("timeout-grandchild.pid");
     let executable = std::env::current_exe().unwrap();
     let child_args = child_checkpoint_args(&marker, &grandchild_pid_path);
@@ -84,7 +85,7 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error
         let command = generate_command(&h, RunId::new());
         async move { runtime.submit(command).await }
     });
-    wait_for_checkpoint(&marker, &grandchild_pid_path).await;
+    wait_for_checkpoint(&checkpoint).await;
     let result = tokio::time::timeout(Duration::from_secs(30), generation)
         .await
         .expect("timeout should terminate the whole process group promptly")
@@ -113,13 +114,14 @@ async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let child_pid_path = root.path().join("detached-child.pid");
+    let checkpoint = tokio::net::UnixDatagram::bind(root.path().join("detached.sock")).unwrap();
     let python = if std::path::Path::new("/usr/bin/python3").is_file() {
         "/usr/bin/python3"
     } else {
         "/opt/homebrew/bin/python3"
     };
     let script = concat!(
-        "import os, sys, time\n",
+        "import os, socket, sys, time\n",
         "ready_read, ready_write = os.pipe()\n",
         "pid = os.fork()\n",
         "if pid == 0:\n",
@@ -127,6 +129,9 @@ async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an
         "    os.setsid()\n",
         "    with open(sys.argv[1], 'w') as marker:\n",
         "        marker.write(str(os.getpid()))\n",
+        "    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)\n",
+        "    sock.sendto(b'ready', sys.argv[2])\n",
+        "    sock.close()\n",
         "    os.write(ready_write, b'1')\n",
         "    os.close(ready_write)\n",
         "    time.sleep(30)\n",
@@ -146,6 +151,10 @@ async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an
             "-c".into(),
             script.into(),
             child_pid_path.to_string_lossy().into_owned(),
+            root.path()
+                .join("detached.sock")
+                .to_string_lossy()
+                .into_owned(),
         ],
         ProcessLimits {
             // The deadline includes process startup. Leave scheduler contention room so the
@@ -174,9 +183,7 @@ async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an
         let command = generate_command(&h, run);
         async move { runtime.submit(command).await }
     });
-    super::super::eventually(Duration::from_secs(20), || child_pid_path.exists())
-        .await
-        .expect("setsid descendant should start and record its pid");
+    wait_for_checkpoint(&checkpoint).await;
     let result = tokio::time::timeout(Duration::from_secs(20), generation)
         .await
         .expect("drain deadline must not wait for detached descendant to exit")
