@@ -1,20 +1,13 @@
 use super::*;
-use futures_util::stream;
 use gpui::{Modifiers, Render, div};
 use hull_core::{RunId, RunState, Scope, ViewError};
 use hull_runtime::Store;
-use hull_runtime::{
-    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
-    ProviderStream, Route, RouteId,
-};
+use hull_runtime::testing::{ScriptedProvider, text_turn};
+use hull_runtime::{ProviderId, Route, RouteId};
 use hull_runtime::{ProviderRegistration, Runtime, ShutdownMode};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::Arc;
 use tempfile::TempDir;
 use tokio::sync::Notify;
-use tokio_util::sync::CancellationToken;
 
 struct SeatViewFocusHarness {
     view: Entity<SeatView>,
