@@ -586,12 +586,9 @@ fn parse_claude_code_credentials(json: &[u8]) -> Option<StoredTokens> {
     let text = |key: &str| oauth.get(key)?.as_str().map(str::to_owned);
     let expires_at = match oauth.get("expiresAt")? {
         serde_json::Value::Number(milliseconds) => milliseconds.as_u64()? / 1000,
-        serde_json::Value::String(timestamp) => u64::try_from(
-            chrono::DateTime::parse_from_rfc3339(timestamp)
-                .ok()?
-                .timestamp(),
-        )
-        .ok()?,
+        serde_json::Value::String(timestamp) => {
+            u64::try_from(timestamp.parse::<jiff::Timestamp>().ok()?.as_second()).ok()?
+        }
         _ => return None,
     };
     let scopes = match oauth.get("scopes") {
