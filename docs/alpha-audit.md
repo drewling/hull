@@ -230,12 +230,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: mint a CommandId once in the app only for user commands held across a pending state (routine create and run-now, decision answer, seat message). Do read-modify-write inside one Store transaction. Keep CAS for drafts, routine edits and the profile, each with a comment naming the race. Use plain keyset paging. About -1.4K LOC.
 - Depends on: P2-04.
 
-**P2-17 Cancellation and shutdown: one token per run, one TaskTracker**, high, simplify, M
-- Merges: RT-06, RT-16, ARCH-13.
-- Evidence: ActiveRun (`lib.rs:320-333`) has 6 atomics, a Notify and a Mutex plus an AsyncMutex. `cancel()` is about 70 lines of lock juggling (`runtime_lifecycle.rs:191-330`). There are RunReservation, CancelWaiterGuard, an admission_gate, `begin_public_operation` at 92 sites, and Weak-map gates for project context registration and writes. StoreWorkerPool puts a semaphore of 4 in front of one `Mutex<Connection>` (`store_workers.rs:9-60`, `call`/`call_inner` pass-through).
-- How: `ActiveRun { token, owner, project, done }`. `cancel` calls `token.cancel()` and awaits `done`, and the loop persists the terminal state once. Wrap only generate, the seat-message worker and the scheduler in a `tokio_util` TaskTracker, then on shutdown close it, wait, and drop the last `Arc<Store>`. Store calls become `spawn_blocking`. Keep a per-seat busy set. Delete StoreWorkerPool, reservations, gates, `fallback_shutdown_regression.rs` and the cfg(test) hooks. About -800 LOC.
-- Depends on: none.
-
 **P2-18 Undo: single-phase, out of the Store, or git**, high, rewrite, M
 - Merges: RT-11, STORE-15.
 - Evidence: `tool_dispatch.rs:120-130` checks pending mutation snapshots before every dispatch. `project_mutation_rounds` and `project_mutation_snapshots` store BLOBs with pending and installed states and retention pruning. The store does project file IO with tempfile (`project_mutation.rs:32-75`). A pending snapshot blocks startup (`startup_reconciliation.rs:115`). The store side is 1,010 LOC. `hull undo` (`cli.rs:285-297`) runs in a separate process.

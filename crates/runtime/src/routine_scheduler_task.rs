@@ -95,9 +95,12 @@ impl crate::Runtime {
             .map_err(|_| crate::RuntimeError::StoreWorkerFailed)? = Some(Arc::clone(&clock));
         let weak = Arc::downgrade(&self.inner);
         let changed = Arc::clone(&self.inner.routine_scheduler_changed);
-        *task = Some(self.inner.tasks.spawn(async move {
-            scheduler_loop(weak, changed, clock).await;
-        }));
+        *task = Some(self.inner.tasks.spawn_on(
+            async move {
+                scheduler_loop(weak, changed, clock).await;
+            },
+            &handle,
+        ));
         drop(admission);
         Ok(())
     }

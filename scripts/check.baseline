@@ -7,7 +7,7 @@ clippy:disallowed_methods 51
 clippy:expect_used 31
 clippy:fn_params_excessive_bools 56
 clippy:indexing_slicing 189
-clippy:let_underscore_must_use 230
+clippy:let_underscore_must_use 228
 clippy:panic 1
 clippy:struct_excessive_bools 21
 clippy:too_many_arguments 162
@@ -16,7 +16,7 @@ clippy:unwrap_used 269
 command_id_new 216
 const_max 105
 dead_pub_fn 5
-docs_md_lines 1954
+docs_md_lines 1949
 docs_unlisted_md 0
 fake_provider 17
 files_over_600 42

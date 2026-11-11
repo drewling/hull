@@ -5,7 +5,6 @@ use super::{
     hook_runtime, hooks, is_route_fallback_error, loop_stop, prompt_context, turn_loop,
 };
 use crate::provider_usage::ResponseSource;
-use std::sync::atomic::Ordering;
 
 mod context;
 mod model_call;

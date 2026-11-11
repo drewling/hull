@@ -39,7 +39,9 @@ impl CompletionHandles {
         let completion = self.clone();
         tasks.spawn_blocking(move || {
             let _guard = CompletionGuard(completion);
-            let _ = completed.send(operation());
+            if completed.send(operation()).is_err() {
+                tracing::debug!("Store worker caller dropped before completion");
+            }
         });
         drop(state);
         Ok(result)
@@ -58,18 +60,19 @@ impl CompletionHandles {
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            if state.in_flight == 0 {
-                if state.failed {
-                    state.failed = false;
-                    return Err(RuntimeError::StoreWorkerFailed);
+            {
+                let mut state = self
+                    .state
+                    .lock()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                if state.in_flight == 0 {
+                    if state.failed {
+                        state.failed = false;
+                        return Err(RuntimeError::StoreWorkerFailed);
+                    }
+                    return Ok(());
                 }
-                return Ok(());
             }
-            drop(state);
             changed.await;
         }
     }
@@ -152,7 +155,7 @@ mod tests {
         let (release, wait_for_release) = mpsc::channel();
         let result = completions
             .spawn_blocking(&tasks, move || {
-                let _ = started.send(());
+                assert!(started.send(()).is_ok());
                 wait_for_release
                     .recv()
                     .map_err(|_| RuntimeError::StoreWorkerFailed)?;
@@ -173,7 +176,7 @@ mod tests {
                 if result.is_pending()
                     && let Some(waiter_started) = waiter_started.take()
                 {
-                    let _ = waiter_started.send(());
+                    assert!(waiter_started.send(()).is_ok());
                 }
                 result
             })
@@ -181,7 +184,7 @@ mod tests {
         });
         waiter_started_receiver.await.unwrap();
         waiter.abort();
-        let _ = waiter.await;
+        assert!(waiter.await.is_err_and(|error| error.is_cancelled()));
 
         let mut drain = Box::pin(completions.drain());
         tokio::select! {
@@ -221,8 +224,8 @@ mod tests {
         let (release_store, wait_to_release_store) = mpsc::channel();
         let store_holder = std::thread::spawn(move || {
             let _store = store_handle.lock().unwrap();
-            let _ = store_locked.send(());
-            let _ = wait_to_release_store.recv();
+            assert!(store_locked.send(()).is_ok());
+            assert!(wait_to_release_store.recv().is_ok());
         });
         store_locked_receiver.recv().unwrap();
 
@@ -238,7 +241,7 @@ mod tests {
                 if result.is_pending()
                     && let Some(call_pending) = call_pending.take()
                 {
-                    let _ = call_pending.send(());
+                    assert!(call_pending.send(()).is_ok());
                 }
                 result
             })
@@ -257,7 +260,7 @@ mod tests {
                 if result.is_pending()
                     && let Some(shutdown_pending) = shutdown_pending.take()
                 {
-                    let _ = shutdown_pending.send(());
+                    assert!(shutdown_pending.send(()).is_ok());
                 }
                 result
             })
@@ -299,14 +302,14 @@ mod tests {
             worker_runtime
                 .tracked_future(async move {
                     let _gate = operation_runtime.project_write_lock(project).await;
-                    let _ = started.send(());
-                    let _ = wait_for_release.await;
+                    assert!(started.send(()).is_ok());
+                    assert!(wait_for_release.await.is_ok());
                 })
                 .await
         });
         started_receiver.await.unwrap();
         caller.abort();
-        let _ = caller.await;
+        assert!(caller.await.is_err_and(|error| error.is_cancelled()));
 
         let competing_runtime = runtime.clone();
         let (waiting, waiting_receiver) = oneshot::channel();
@@ -319,7 +322,7 @@ mod tests {
                 if result.is_pending()
                     && let Some(waiting) = waiting.take()
                 {
-                    let _ = waiting.send(());
+                    assert!(waiting.send(()).is_ok());
                 }
                 result
             })
@@ -338,7 +341,7 @@ mod tests {
                 if result.is_pending()
                     && let Some(started) = started.take()
                 {
-                    let _ = started.send(());
+                    assert!(started.send(()).is_ok());
                 }
                 result
             })

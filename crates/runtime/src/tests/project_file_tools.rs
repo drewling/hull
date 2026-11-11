@@ -12,7 +12,7 @@ struct PausedReader {
 impl Read for PausedReader {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if let Some(started) = self.started.take() {
-            let _ = started.send(());
+            assert!(started.send(()).is_ok());
             self.release
                 .recv()
                 .map_err(|error| io::Error::other(error.to_string()))?;
@@ -261,6 +261,10 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keeps the paused patch, competing mutation and completion assertions in one race proof"
+)]
 async fn cancelled_patch_keeps_project_gate_through_snapshot_finalization() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -352,7 +356,7 @@ async fn cancelled_patch_keeps_project_gate_through_snapshot_finalization() {
                     );
                     std::thread::yield_now();
                 }
-                let _ = installed.send(());
+                assert!(installed.send(()).is_ok());
                 release_store_receiver
                     .recv_timeout(std::time::Duration::from_secs(5))
                     .unwrap();
@@ -370,11 +374,11 @@ async fn cancelled_patch_keeps_project_gate_through_snapshot_finalization() {
     installed_receiver.await.unwrap();
     cancellation.cancel();
     patch.abort();
-    let _ = patch.await;
+    assert!(patch.await.is_err_and(|error| error.is_cancelled()));
 
     let gate_runtime = runtime.clone();
     let (gate_pending, gate_pending_receiver) = tokio::sync::oneshot::channel();
-    let (gate_acquired, gate_acquired_receiver) = tokio::sync::oneshot::channel();
+    let (gate_acquired, mut gate_acquired_receiver) = tokio::sync::oneshot::channel();
     let competitor = tokio::spawn(async move {
         let gate = gate_runtime.project_write_lock(project);
         tokio::pin!(gate);
@@ -382,13 +386,13 @@ async fn cancelled_patch_keeps_project_gate_through_snapshot_finalization() {
         let gate = std::future::poll_fn(|context| {
             let result = gate.as_mut().poll(context);
             if let Some(pending) = pending.take() {
-                let _ = pending.send(result.is_pending());
+                assert!(pending.send(result.is_pending()).is_ok());
             }
             result
         })
         .await;
         let _gate = gate;
-        let _ = gate_acquired.send(());
+        assert!(gate_acquired.send(()).is_ok());
     });
     assert!(gate_pending_receiver.await.unwrap());
     assert!(matches!(
@@ -433,6 +437,10 @@ async fn project_writes_wait_for_each_other_but_not_for_other_projects() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keeps the cancelled caller, paused installation and competing undo in one race proof"
+)]
 async fn dropped_project_write_keeps_undo_excluded_until_install_and_snapshot_finish() {
     let directory = tempfile::tempdir().unwrap();
     let project_root = directory.path().join("project");
@@ -519,7 +527,7 @@ async fn dropped_project_write_keeps_undo_excluded_until_install_and_snapshot_fi
             if result.is_pending()
                 && let Some(undo_waiting) = undo_waiting.take()
             {
-                let _ = undo_waiting.send(());
+                assert!(undo_waiting.send(()).is_ok());
             }
             result
         })

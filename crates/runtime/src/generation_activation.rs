@@ -94,13 +94,16 @@ pub(super) async fn activate_prepared(
         {
             Ok(attempt) => attempt,
             Err(error) => {
-                let _ = runtime
+                if let Err(cleanup_error) = runtime
                     .cleanup_failed_attempt_admission(
                         scope.as_ref().map(Scope::project),
                         run,
                         owner,
                     )
-                    .await;
+                    .await
+                {
+                    tracing::warn!(%cleanup_error, "Failed to clean up rejected attempt admission");
+                }
                 return Err(error);
             }
         }
@@ -263,7 +266,7 @@ fn register_active_run(
 mod tests {
     use super::{
         default_system_message, is_default_seat_system_message, register_active_run,
-        transcript_without_builtin_prompt,
+        register_active_run_or_cleanup, transcript_without_builtin_prompt,
     };
     use crate::CommandId;
     use crate::{DEFAULT_SEAT_SYSTEM_PROMPT, Runtime, RuntimeError, ShutdownMode};
@@ -373,7 +376,7 @@ mod tests {
 
         let (release_shutdown, wait_to_release_shutdown) = tokio::sync::oneshot::channel();
         *runtime.inner.routine_scheduler_task.lock().unwrap() = Some(tokio::spawn(async move {
-            let _ = wait_to_release_shutdown.await;
+            assert!(wait_to_release_shutdown.await.is_ok());
         }));
         let shutdown_runtime = runtime.clone();
         let (shutdown_pending, shutdown_pending_receiver) = tokio::sync::oneshot::channel();
@@ -386,7 +389,7 @@ mod tests {
                 if result.is_pending()
                     && let Some(shutdown_pending) = shutdown_pending.take()
                 {
-                    let _ = shutdown_pending.send(());
+                    assert!(shutdown_pending.send(()).is_ok());
                 }
                 result
             })

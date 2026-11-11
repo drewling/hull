@@ -6,7 +6,6 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 impl Runtime {
@@ -63,13 +62,18 @@ impl Runtime {
             },
             mcp_sessions: sessions.clone(),
         };
-        let mut contexts =
-            self.inner.project_host_contexts.write().map_err(|_| {
+        let existing_root_matches = {
+            let mut contexts = self.inner.project_host_contexts.write().map_err(|_| {
                 OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration)
             })?;
-        if let Some(existing) = contexts.get(&project) {
-            let same_root = existing.root == root;
-            drop(contexts);
+            if let Some(existing) = contexts.get(&project) {
+                Some(existing.root == root)
+            } else {
+                contexts.insert(project, context);
+                None
+            }
+        };
+        if let Some(same_root) = existing_root_matches {
             if let Err(error) = crate::close_mcp_sessions(&sessions).await {
                 tracing::warn!(%error, "failed to close duplicate project MCP sessions");
             }
@@ -80,8 +84,6 @@ impl Runtime {
                 "project host context is already bound to another root",
             )));
         }
-        contexts.insert(project, context);
-        drop(contexts);
         self.deliver_pending_messages(Some(project));
         Ok(())
     }

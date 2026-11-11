@@ -173,7 +173,7 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
     });
     let second_finished_before_mcp = tokio::select! {
         result = &mut second => Some(result),
-        () = tokio::time::timeout(Duration::from_secs(5), async {
+        result = tokio::time::timeout(Duration::from_secs(5), async {
             while fs::read_to_string(&request_waiting_marker)
                 .map(|contents| contents.lines().count())
                 .unwrap_or_default()
@@ -181,7 +181,10 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
             {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-        }) => None,
+        }) => {
+            assert!(result.is_ok(), "second registration did not reach MCP");
+            None
+        },
     };
     let second_reached_mcp = second_finished_before_mcp.is_none();
     let starts_while_first_request_is_held = fs::read_to_string(&start_marker)

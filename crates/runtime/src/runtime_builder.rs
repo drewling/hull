@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex, RwLock, atomic::AtomicBool},
 };
-use tokio::sync::{Mutex as AsyncMutex, broadcast};
+use tokio::sync::broadcast;
 
 fn ensure_project_tool_names_do_not_collide(
     tool_map: &HashMap<(Option<super::ProjectId>, String), ToolRegistration>,

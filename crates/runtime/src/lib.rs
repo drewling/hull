@@ -731,7 +731,9 @@ impl Runtime {
             return Err(RuntimeError::ShuttingDown);
         }
         self.inner.tasks.spawn(async move {
-            let _ = completed.send(future.await);
+            if completed.send(future.await).is_err() {
+                tracing::debug!("Tracked operation caller dropped before completion");
+            }
         });
         drop(active);
         result.await.map_err(|_| RuntimeError::StoreWorkerFailed)

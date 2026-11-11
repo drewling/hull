@@ -38,8 +38,7 @@ impl Runtime {
         seat: SeatId,
     ) -> Result<ProjectUndoResult, RuntimeError> {
         let mut admission = self.project_write_lock(project).await;
-        let roster = self.project_roster(project, 1).await?;
-        let root = roster.project.root;
+        let root = self.project_roster(project, 1).await?.project.root;
         let rounds = self
             .store_call(move |store| store.project_mutation_rounds_for_undo(project, seat))
             .await?;
@@ -52,12 +51,12 @@ impl Runtime {
             let restore_root = root.clone();
             let (report, held_admission) = self
                 .blocking_call(move || {
-                    let report = crate::project_apply_patch::restore_project_mutation_snapshots(
+                    crate::project_apply_patch::restore_project_mutation_snapshots(
                         restore_root,
                         snapshots,
                     )
-                    .map_err(RuntimeError::ProjectUndoFailed)?;
-                    Ok((report, admission))
+                    .map(|report| (report, admission))
+                    .map_err(RuntimeError::ProjectUndoFailed)
                 })
                 .await?;
             admission = held_admission;
@@ -67,18 +66,11 @@ impl Runtime {
             {
                 continue;
             }
-            let message = if report.conflicts.is_empty() {
-                format!(
-                    "Restored {} project file(s). Shell side effects are not undoable.",
-                    report.restored_paths.len()
-                )
-            } else {
-                format!(
-                    "Restored {} unchanged project file(s); {} path(s) conflicted and were left untouched. Shell side effects are not undoable.",
-                    report.restored_paths.len(),
-                    report.conflicts.len()
-                )
-            };
+            let message = format!(
+                "Restored {} project file(s); {} conflicting path(s) left untouched. Shell side effects are not undoable.",
+                report.restored_paths.len(),
+                report.conflicts.len()
+            );
             return Ok(ProjectUndoResult {
                 project,
                 seat,

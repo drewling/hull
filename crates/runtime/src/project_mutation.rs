@@ -4,6 +4,7 @@ use hull_store::{ProjectFileWriteError, ProjectMutationAfterImage, atomic_replac
 use std::{
     io::{Cursor, Read, Seek},
     path::PathBuf,
+    sync::Arc,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -124,94 +125,94 @@ impl Runtime {
         let write_path = path.clone();
         let expected_hash_for_write = expected_hash.clone();
         let cancellation_for_write = cancellation.clone();
-        let result = self
-            .store_call(move |store| {
-                let _admission = admission;
-                let result = (|| {
-                    let capture = store
-                        .capture_project_mutation_before(
-                            capture_root.clone(),
+        self.store_call(move |store| {
+            let _admission = admission;
+            let result = (|| {
+                let capture = store
+                    .capture_project_mutation_before(
+                        capture_root.clone(),
+                        project,
+                        run,
+                        seat,
+                        tool_round,
+                        &capture_path,
+                    )
+                    .map_err(|error| ProjectMutationWriteError::Runtime(error.into()))?;
+                let discard = || {
+                    if capture.newly_captured
+                        && let Err(error) = store.discard_project_mutation_capture(
                             project,
                             run,
                             seat,
                             tool_round,
                             &capture_path,
                         )
-                        .map_err(|error| ProjectMutationWriteError::Runtime(error.into()))?;
-                    let discard = || {
-                        if capture.newly_captured {
-                            let _ = store.discard_project_mutation_capture(
-                                project,
-                                run,
-                                seat,
-                                tool_round,
-                                &capture_path,
-                            );
-                        }
-                    };
-                    if expected_hash_for_write
-                        .as_ref()
-                        .is_some_and(|expected| Some(expected) != capture.observed_hash.as_ref())
                     {
+                        tracing::warn!(%error, "Failed to discard unused project mutation capture");
+                    }
+                };
+                if expected_hash_for_write
+                    .as_ref()
+                    .is_some_and(|expected| Some(expected) != capture.observed_hash.as_ref())
+                {
+                    discard();
+                    return Ok(None);
+                }
+                if cancellation_for_write.is_cancelled() {
+                    discard();
+                    return Err(ProjectMutationWriteError::Runtime(RuntimeError::Provider(
+                        hull_providers::ProviderError::Cancelled,
+                    )));
+                }
+                let installed = atomic_replace_project_file(
+                    &capture_root,
+                    &write_path,
+                    capture.observed_hash.as_ref(),
+                    Some(after),
+                );
+                let new_hash = match installed {
+                    Ok(Some(hash)) => hash,
+                    Ok(None) | Err(ProjectFileWriteError::Io) => {
+                        discard();
+                        return Err(ProjectMutationWriteError::Io);
+                    }
+                    Err(ProjectFileWriteError::Conflict) => {
                         discard();
                         return Ok(None);
                     }
-                    if cancellation_for_write.is_cancelled() {
+                    Err(ProjectFileWriteError::InvalidPath) => {
                         discard();
-                        return Err(ProjectMutationWriteError::Runtime(RuntimeError::Provider(
-                            hull_providers::ProviderError::Cancelled,
-                        )));
+                        return Err(ProjectMutationWriteError::InvalidPath);
                     }
-                    let installed = atomic_replace_project_file(
-                        &capture_root,
-                        &write_path,
-                        capture.observed_hash.as_ref(),
-                        Some(after),
-                    );
-                    let new_hash = match installed {
-                        Ok(Some(hash)) => hash,
-                        Ok(None) | Err(ProjectFileWriteError::Io) => {
-                            discard();
-                            return Err(ProjectMutationWriteError::Io);
-                        }
-                        Err(ProjectFileWriteError::Conflict) => {
-                            discard();
-                            return Ok(None);
-                        }
-                        Err(ProjectFileWriteError::InvalidPath) => {
-                            discard();
-                            return Err(ProjectMutationWriteError::InvalidPath);
-                        }
+                };
+                if capture.snapshot_available {
+                    let image = ProjectMutationAfterImage {
+                        path: write_path,
+                        after_hash: Some(new_hash.clone()),
                     };
-                    if capture.snapshot_available {
-                        let image = ProjectMutationAfterImage {
-                            path: write_path,
-                            after_hash: Some(new_hash.clone()),
-                        };
-                        store
-                            .complete_project_mutation_snapshots(
-                                project,
-                                run,
-                                seat,
-                                tool_round,
-                                std::slice::from_ref(&image),
-                            )
-                            .map_err(|error| ProjectMutationWriteError::Runtime(error.into()))?;
-                    } else if capture.undo_unavailable_on_install {
-                        store
-                            .mark_project_mutation_undo_unavailable(project, run, seat, tool_round)
-                            .map_err(|error| ProjectMutationWriteError::Runtime(error.into()))?;
-                    }
-                    Ok(Some(ProjectMutationWriteResult {
-                        path,
-                        new_hash,
-                        undo_unavailable: !capture.snapshot_available
-                            || capture.undo_unavailable_on_install,
-                    }))
-                })();
-                Ok(result)
-            })
-            .await?;
-        result
+                    store
+                        .complete_project_mutation_snapshots(
+                            project,
+                            run,
+                            seat,
+                            tool_round,
+                            std::slice::from_ref(&image),
+                        )
+                        .map_err(|error| ProjectMutationWriteError::Runtime(error.into()))?;
+                } else if capture.undo_unavailable_on_install {
+                    store
+                        .mark_project_mutation_undo_unavailable(project, run, seat, tool_round)
+                        .map_err(|error| ProjectMutationWriteError::Runtime(error.into()))?;
+                }
+                Ok(Some(ProjectMutationWriteResult {
+                    path,
+                    new_hash,
+                    undo_unavailable: !capture.snapshot_available
+                        || capture.undo_unavailable_on_install,
+                }))
+            })();
+            Ok(result)
+        })
+        .await?
     }
 }

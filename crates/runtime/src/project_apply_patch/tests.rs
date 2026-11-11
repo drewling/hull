@@ -50,9 +50,7 @@ async fn undo_restores_clean_paths_and_reports_conflicts_per_path() {
         other_root,
     ];
 
-    let report = restore_project_mutation_snapshots(root.clone(), snapshots)
-        .await
-        .unwrap();
+    let report = restore_project_mutation_snapshots(root.clone(), snapshots).unwrap();
 
     assert_eq!(report.restored_paths.len(), 3);
     assert_eq!(report.conflicts.len(), 2);

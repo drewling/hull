@@ -1,5 +1,5 @@
 use crate::{ProjectMutationContext, Runtime, project_edit};
-use hull_core::{ContentBlock, ProjectId, ProjectRelativePath, ToolCall, ToolOutcome};
+use hull_core::{ContentBlock, ProjectId, ToolCall, ToolOutcome};
 use hull_store::{PortableDefinitionEntity, PortableSourceReference, ReplaceLeadSeatInstruction};
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
@@ -18,6 +18,10 @@ enum InstructionInstall {
     Unknown,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keeps installation and metadata finalization under the surviving Store worker lock"
+)]
 pub(super) async fn update(
     runtime: &Runtime,
     project: ProjectId,
@@ -43,6 +47,7 @@ pub(super) async fn update(
     let cancellation_for_install = cancellation.clone();
     let result = runtime
         .store_call({
+            let source_path = source_path.clone();
             move |store| {
                 let _admission = admission;
                 let capture = match store.capture_project_mutation_before(
@@ -60,29 +65,31 @@ pub(super) async fn update(
                         capture
                     }
                     Ok(capture) => {
-                        if capture.newly_captured {
-                            let _ = store.discard_project_mutation_capture(
+                        if capture.newly_captured
+ && let Err(error) = store.discard_project_mutation_capture(
                                 project,
                                 run_id,
                                 seat,
                                 tool_round,
                                 &source_path,
-                            );
-                        }
+                            ) {
+tracing::warn!(%error, "Failed to discard unused project mutation capture");
+}
                         return Ok(InstructionInstall::SourceChanged);
                     }
                     Err(_) => return Ok(InstructionInstall::FailedBeforeInstall),
                 };
                 if cancellation_for_install.is_cancelled() {
-                    if capture.newly_captured {
-                        let _ = store.discard_project_mutation_capture(
+                    if capture.newly_captured
+ && let Err(error) = store.discard_project_mutation_capture(
                             project,
                             run_id,
                             seat,
                             tool_round,
                             &source_path,
-                        );
-                    }
+                        ) {
+tracing::warn!(%error, "Failed to discard unused project mutation capture");
+}
                     return Ok(InstructionInstall::Cancelled);
                 }
                 let input = ReplaceLeadSeatInstruction {
@@ -99,15 +106,16 @@ pub(super) async fn update(
                 match store.replace_lead_seat_instruction(input) {
                     Ok(after_hash) => Ok(InstructionInstall::Installed(after_hash)),
                     Err(hull_store::StoreError::SourceRevisionChanged) => {
-                        if capture.newly_captured {
-                            let _ = store.discard_project_mutation_capture(
+                        if capture.newly_captured
+ && let Err(error) = store.discard_project_mutation_capture(
                                 project,
                                 run_id,
                                 seat,
                                 tool_round,
                                 &source_path,
-                            );
-                        }
+                            ) {
+tracing::warn!(%error, "Failed to discard unused project mutation capture");
+}
                         Ok(InstructionInstall::SourceChanged)
                     }
                     Err(_) => Ok(InstructionInstall::Unknown),
