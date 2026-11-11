@@ -223,6 +223,9 @@ impl EventCursor {
     }
 }
 
+// The first instant whose fixed-width year preserves chronological text ordering.
+const EARLIEST_TIMESTAMP: jiff::Timestamp = jiff::Timestamp::constant(-62_167_219_200, 0);
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Timestamp(jiff::Timestamp);
 
@@ -248,9 +251,10 @@ impl<'de> Deserialize<'de> for Timestamp {
 }
 
 impl Timestamp {
+    /// Wall-clock time, clamped to year zero if the system clock precedes the supported range.
     #[must_use]
     pub fn now() -> Self {
-        Self(jiff::Timestamp::now())
+        Self(jiff::Timestamp::now().max(EARLIEST_TIMESTAMP))
     }
 
     /// Creation time embedded in a UUIDv7, or `None` for other versions.
@@ -266,7 +270,7 @@ impl Timestamp {
     /// Rejects negative years, whose textual order differs from chronological order.
     #[must_use]
     pub fn from_utc(value: jiff::Timestamp) -> Option<Self> {
-        (value.to_zoned(jiff::tz::TimeZone::UTC).year() >= 0).then_some(Self(value))
+        (value >= EARLIEST_TIMESTAMP).then_some(Self(value))
     }
 
     #[must_use]
