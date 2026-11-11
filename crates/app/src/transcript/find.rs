@@ -444,7 +444,8 @@ mod tests {
     fn find_searches_rendered_markdown_and_code_and_wraps(test_cx: &mut gpui::TestAppContext) {
         test_cx.update(crate::theme::init_test_app);
         let directory = tempfile::tempdir().unwrap();
-        let host = crate::runtime_data::test_support::start_test_host(directory.path().to_owned()).unwrap();
+        let host = crate::runtime_data::test_support::start_test_host(directory.path().to_owned())
+            .unwrap();
         let data = host.data();
         let target = SeatViewTarget {
             project: None,

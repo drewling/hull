@@ -80,10 +80,15 @@ fn main() {
     };
     // Capture only the shell inputs Hull passes to child processes, once at startup.
     launch.inherited_shell_environment = std::env::vars_os()
-        .filter(|(name, _)| ["PATH", "HOME", "USER", "SHELL", "LANG", "TERM", "TMPDIR"]
-            .iter().any(|allowed| name == std::ffi::OsStr::new(allowed)))
+        .filter(|(name, _)| {
+            ["PATH", "HOME", "USER", "SHELL", "LANG", "TERM", "TMPDIR"]
+                .iter()
+                .any(|allowed| name == std::ffi::OsStr::new(allowed))
+        })
         .collect();
-    launch.shell_path = launch.inherited_shell_environment.iter()
+    launch.shell_path = launch
+        .inherited_shell_environment
+        .iter()
         .find(|(name, _)| name == std::ffi::OsStr::new("SHELL"))
         .map(|(_, value)| std::path::PathBuf::from(value));
     let panic_data_dir = launch

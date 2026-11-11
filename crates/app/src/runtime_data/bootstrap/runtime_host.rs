@@ -77,7 +77,13 @@ impl RuntimeHost {
                     selected_project,
                     data_reset,
                     user_root,
-                } = match initialize_runtime(&tokio, &root, &shell_path, inherited_environment, cancellation) {
+                } = match initialize_runtime(
+                    &tokio,
+                    &root,
+                    &shell_path,
+                    inherited_environment,
+                    cancellation,
+                ) {
                     Ok(initialized) => initialized,
                     Err(error) => {
                         if ready_tx.send(Err(error)).is_err() {
@@ -269,9 +275,13 @@ fn initialize_runtime(
     cancellation: tokio_util::sync::CancellationToken,
 ) -> Result<InitializedRuntime, String> {
     fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
-    let shell_environment = tokio.block_on(hull_runtime::capture_login_shell_environment(
-        shell_path, inherited_environment, cancellation,
-    )).map_err(|_| "Hull could not load your login shell environment.".to_owned())?;
+    let shell_environment = tokio
+        .block_on(hull_runtime::capture_login_shell_environment(
+            shell_path,
+            inherited_environment,
+            cancellation,
+        ))
+        .map_err(|_| "Hull could not load your login shell environment.".to_owned())?;
     let user_root = shell_environment.user_root().map(Path::to_owned);
     let opened = tokio
         .block_on(open_project_free_host_runtime(root, shell_environment))

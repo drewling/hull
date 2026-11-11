@@ -252,8 +252,8 @@ impl RuntimeHostData {
 }
 #[cfg(test)]
 pub(super) mod tests {
-    use super::super::tests::block_on_without_tokio;
     use super::super::MAX_ACTIVE_READS;
+    use super::super::tests::block_on_without_tokio;
     use super::*;
     use hull_core::{ModelScope, UserModelId};
     use hull_runtime::{AnswerDecisionInput, Store};
