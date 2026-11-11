@@ -116,12 +116,6 @@ Format for each item: **ID**, severity, kind, effort. Then the source findings i
 
 Do these first. Most are small, and several stop real damage now.
 
-**P0-12 Clippy reset: drop pedantic, keep a short deny list, use `#[expect]` not `#[allow]`**, medium, simplify, M
-- Merges: TC-07, TC-21, TC-14, RT-27.
-- Evidence: `pedantic = warn` plus `-D warnings` has produced 239 `#[allow]` (too_many_lines 142, too_many_arguments 56, needless_pass_by_value 39, wildcard_imports 10) and zero `#[expect]`. Runtime alone has 20 and 15 with justification prose (`tool_dispatch.rs:97`, `runtime_control.rs:19`). `unused = "deny"` breaks local iteration even though CI already denies warnings. `ci.yml:146` runs `--doc` with zero doctests in the repo.
-- How: remove `pedantic`, keep `all` at warn, and set `unused = "warn"`. Delete the allows that no longer fire in one mechanical PR (about -240 lines). Convert the remaining ones to `#[expect(lint, reason)]` and deny `allow_attributes`. Delete the `--doc` CI line.
-- Depends on: none.
-
 **P0-19 Reference captures for the UX bar**, low, doc, S
 - Evidence: GOAL.md names Claude Code desktop, ChatGPT desktop and t3code as the UX bar, but `docs/design/references/` holds only Mobbin captures. Tracked in issue 3007.
 - How: add captured references for the three apps and point `ia.md` at them.
@@ -217,6 +211,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: `CommandId::new()` appears 202 times in runtime and 220 in app, and is 1,134 references overall. There are 73 expected_revision, 58 control_revision and 59 RevisionConflict references, 22 `revision` columns and 19 pinned `cursor<=` reads. The legitimate uses are the events correlation id, routine occurrence UNIQUE and the app's pending routine command (`routines_view.rs:281-300`).
 - How: mint a CommandId once in the app only for user commands held across a pending state (routine create and run-now, decision answer, seat message). Do read-modify-write inside one Store transaction. Keep CAS for drafts, routine edits and the profile, each with a comment naming the race. Use plain keyset paging. About -1.4K LOC.
 - Depends on: P2-04.
+
+**P2-17 Cancellation and shutdown: one token per run, one TaskTracker**, high, simplify, M
+- Merges: RT-06, RT-16, ARCH-13.
+- Evidence: ActiveRun (`lib.rs:320-333`) has 6 atomics, a Notify and a Mutex plus an AsyncMutex. `cancel()` is about 70 lines of lock juggling (`runtime_lifecycle.rs:191-330`). There are RunReservation, CancelWaiterGuard, an admission_gate, `begin_public_operation` at 92 sites, and Weak-map gates for project context registration and writes. StoreWorkerPool puts a semaphore of 4 in front of one `Mutex<Connection>` (`store_workers.rs:9-60`, `call`/`call_inner` pass-through).
+- How: `ActiveRun { token, owner, project, done }`. `cancel` calls `token.cancel()` and awaits `done`, and the loop persists the terminal state once. Wrap only generate, the seat-message worker and the scheduler in a `tokio_util` TaskTracker, then on shutdown close it, wait, and drop the last `Arc<Store>`. Store calls become `spawn_blocking`. Keep a per-seat busy set. Delete StoreWorkerPool, reservations, gates, `fallback_shutdown_regression.rs` and the cfg(test) hooks. About -800 LOC.
+- Depends on: none.
 
 **P2-18 Undo: single-phase, out of the Store, or git**, high, rewrite, M
 - Merges: RT-11, STORE-15.

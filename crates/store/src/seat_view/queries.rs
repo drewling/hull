@@ -42,7 +42,7 @@ impl Store {
     /// Returns an error for invalid membership/cursor, a sequence gap, an over-limit page, or
     /// malformed persisted data.
     // Validate the frozen high-water cursor, bounded page, and continuation in one snapshot.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "This bounded transcript page validates membership, frozen cursors, sequence continuity, byte limits, and continuation within one SQLite snapshot."
     )]

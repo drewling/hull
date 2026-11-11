@@ -76,7 +76,10 @@ async fn project_context_registration_and_startup_preserve_file_errors() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The concurrency regression checks registrations and the resulting child process together."
+)]
 async fn concurrent_project_context_registration_starts_one_mcp_child() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");

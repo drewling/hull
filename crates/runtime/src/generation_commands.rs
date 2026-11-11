@@ -11,7 +11,10 @@ impl Runtime {
     /// # Errors
     /// Returns an error if the selected route cannot be resolved, request preparation fails, or
     /// Store rejects the generation admission.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The public generation request carries the seat, messages, model selection, and limits."
+    )]
     pub async fn generate_with_seat_model_selection(
         &self,
         run: RunId,
@@ -80,7 +83,10 @@ impl Runtime {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Generation admission carries the run, routing, message, and execution context."
+    )]
     pub(super) async fn generate_operation(
         &self,
         command_id: CommandId,

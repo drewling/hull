@@ -308,7 +308,6 @@ async fn cancelled_patch_keeps_project_gate_through_snapshot_finalization() {
                     route_id: "route".to_owned(),
                     model: "model".to_owned(),
                 },
-                &[],
                 hull_store::GenerateAdmissionOptions::default(),
             )
         })
@@ -484,7 +483,6 @@ async fn dropped_project_write_keeps_undo_excluded_until_install_and_snapshot_fi
                     route_id: "route".to_owned(),
                     model: "model".to_owned(),
                 },
-                &[],
                 hull_store::GenerateAdmissionOptions::default(),
             )
         })

@@ -38,7 +38,10 @@ pub(super) struct GenerationActivation {
     pub(super) _active_guard: ActiveRunGuard,
 }
 
-#[allow(clippy::too_many_lines)] // Keep durable admission, event publication, and active-run handoff ordered.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Admission, event publication, and active-run handoff must stay ordered."
+)]
 pub(super) async fn activate_prepared(
     runtime: &Runtime,
     prepared: PreparedGenerationAdmission,
@@ -371,7 +374,6 @@ mod tests {
                         route_id: "route".to_owned(),
                         model: "model".to_owned(),
                     },
-                    &[],
                     hull_store::GenerateAdmissionOptions::default(),
                 )
             })

@@ -6,7 +6,7 @@ use super::{
 use std::ffi::OsString;
 
 impl Runtime {
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "The run, start, read and cancel actions share one tool-dispatch boundary and reuse the same run-scoped access context."
     )]

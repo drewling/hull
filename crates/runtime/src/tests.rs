@@ -162,7 +162,10 @@ async fn cancel_reports_when_terminal_state_cannot_be_saved() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The regression covers a failed route change and the next generation together."
+)]
 #[tokio::test]
 async fn failed_pending_route_keeps_the_current_route_available_for_next_generation() {
     let root = tempfile::tempdir().unwrap();
@@ -643,7 +646,10 @@ async fn create_project_and_task(
         .unwrap();
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The test generation needs the runtime, run, task, scope, owner, message, and route."
+)]
 async fn generate_command(
     runtime: &Runtime,
     command_id: CommandId,

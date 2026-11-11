@@ -52,7 +52,10 @@ impl Store {
     ///
     /// Returns an error when the run, attempt, owner, revision, final obligation, evidence,
     /// or result is invalid, or when persistence fails.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The declaration binds the outcome to its work revision and run identity."
+    )]
     pub fn declare_work_completed(
         &self,
         _command_id: CommandId,
