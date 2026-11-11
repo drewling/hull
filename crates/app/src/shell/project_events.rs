@@ -1,6 +1,6 @@
 use super::*;
 use gpui::SystemNotification;
-use hull_core::{DomainEvent, EventCursor, RunState, ViewError};
+use hull_core::{DomainEvent, EventCursor, RunState};
 
 struct ProjectEventProjection<'a> {
     project: ProjectId,

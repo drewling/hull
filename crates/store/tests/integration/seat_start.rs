@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ProjectId, SeatId, ViewError};
+use hull_core::{CommandId, ProjectId, SeatId};
 use hull_store::{EnsureNativeSeatInput, Store};
 use tempfile::TempDir;
 

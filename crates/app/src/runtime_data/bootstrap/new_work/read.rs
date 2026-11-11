@@ -1,5 +1,5 @@
 use gpui::{Context, Window};
-use hull_core::{CommandId, ProjectId, ViewError};
+use hull_core::{CommandId, ProjectId};
 
 use super::{NewWorkComposer, RosterAuthority, WorkDraft};
 

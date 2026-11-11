@@ -27,7 +27,7 @@ fn session_key(project: ProjectId) -> SessionKey {
 }
 
 fn make_call(project: ProjectId, catalog: ContentHash, schema: ContentHash, text: &str) -> McpCall {
-    let scope = Scope::new(project, None, None).unwrap();
+    let scope = Scope::of_project(project);
     let context = RunContext {
         run: RunId::new(),
         owner: SeatId::new(),

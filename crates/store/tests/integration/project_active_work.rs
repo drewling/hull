@@ -59,12 +59,6 @@ fn active_work_lists_all_work_for_the_project() {
                 owner_seat_ids: vec![seat],
             })
     }));
-    assert_eq!(
-        store
-            .project_active_work(other_project)
-            .unwrap()
-            .items
-            .len(),
-        0
-    );
+    let other_page = store.project_active_work(other_project).unwrap();
+    assert!(other_page.items.is_empty());
 }

@@ -45,7 +45,8 @@ fn missed_ticks_coalesce_exact_ranges_and_keep_paused_ticks_explicit() {
     let revision = RoutineRevision::FIRST;
     let now = Timestamp::now();
     let due = |hours_ago| {
-        let at = now - jiff::SignedDuration::from_hours(hours_ago);
+        let at = Timestamp::from_utc(now.as_utc() - jiff::SignedDuration::from_hours(hours_ago))
+            .unwrap();
         DueNominal {
             due: NextDue {
                 nominal: NominalScheduledOccurrenceKey::OneOff {
@@ -69,7 +70,7 @@ fn missed_ticks_coalesce_exact_ranges_and_keep_paused_ticks_explicit() {
     append_catch_up_history(
         &missed,
         anchor,
-        Some(now - jiff::SignedDuration::from_hours(24)),
+        Timestamp::from_utc(now.as_utc() - jiff::SignedDuration::from_hours(24)),
         now,
         &mut history,
     );

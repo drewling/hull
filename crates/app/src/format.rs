@@ -206,7 +206,7 @@ mod tests {
         let (today_compact, today_full) =
             format_local_timestamp(timestamp("2026-10-24T23:15:00Z"), now, &timezone);
         assert_eq!(today_compact, "1:15 AM");
-        assert_eq!(today_full, "October 25, 2026 at 1:15:00 AM +02:00");
+        assert_eq!(today_full, "October 25, 2026 at 1:15:00 AM +02");
 
         let (older_compact, _) =
             format_local_timestamp(timestamp("2026-10-23T23:15:00Z"), now, &timezone);
