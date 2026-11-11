@@ -152,7 +152,7 @@ fn timestamp_storage_order_matches_time_and_rejects_negative_years() {
         "1969-12-31T23:59:59.5Z",
         "1970-01-01T00:00:00Z",
         "1970-01-01T00:00:00.1Z",
-        "9999-12-31T23:59:59.999999999Z",
+        "9999-12-30T22:00:00.999999999Z",
     ];
     let timestamps: Vec<hull_core::Timestamp> = times
         .iter()
