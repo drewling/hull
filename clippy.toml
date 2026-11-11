@@ -5,3 +5,4 @@ allow-indexing-slicing-in-tests = true
 too-many-lines-threshold = 60
 too-many-arguments-threshold = 5
 max-fn-params-bools = 1
+max-struct-bools = 2
