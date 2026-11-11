@@ -40,6 +40,15 @@ shot)
   if [[ ${HULL_VOICE_CAPTURE:-} == recording && " $* " == *" --capture-fixture populated "* ]]; then
     # Recording needs the real New Work composer and its Runtime, not a static shell snapshot.
     DATA=$(mktemp -d "${TMPDIR:-/tmp}/hull-recording.XXXXXX")
+    python3 - "$DATA" <<'PYTHON'
+import os
+import sys
+from pathlib import Path
+scratch = Path(sys.argv[1]).resolve()
+owner = (Path(os.environ["HOME"]) / "Library/Application Support/Hull").resolve()
+if scratch == owner or owner in scratch.parents or scratch in owner.parents:
+    sys.exit("recording scratch directory must not overlap Application Support/Hull")
+PYTHON
     "$TARGET/debug/examples/capture_seed" "$DATA"
     LIVE_ARGS=()
     HAS_LIVE_ARGS=0
@@ -55,7 +64,13 @@ shot)
       set -- --data-dir "$DATA"
     fi
     [[ -f $SCEN ]] || SCEN="$HERE/$SCEN"
-    { printf 'cmd+n\n'; cat "$SCEN"; } > "$DATA/recording.scn"
+    {
+      # Scenarios that open New Work own that action; do not toggle their composer twice.
+      if ! grep -Eq '^[[:space:]]*cmd\+n[[:space:]]*$' "$SCEN"; then
+        printf 'cmd+n\n'
+      fi
+      cat "$SCEN"
+    } > "$DATA/recording.scn"
     SCEN="$DATA/recording.scn"
   fi
   ENV_ARGS=()
