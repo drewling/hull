@@ -1,7 +1,7 @@
 use hull_core::{
     AttemptId, CommandId, ContentBlock, EventCursor, Message, MessageId, MissionId, ProjectId,
     QueueItemId, ResponseUsage, Role, RunId, SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy,
-    UsageSubject, ViewAvailability,
+    UsageSubject, ViewError,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -60,7 +60,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
     let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
 
     let snapshot = store.seat_view_snapshot(project, 10).unwrap();
-    assert_eq!(snapshot.availability, ViewAvailability::Available(()));
+    assert_eq!(snapshot.availability, Ok(()));
     assert_eq!(snapshot.seats.len(), 2);
     assert!(snapshot.seats.iter().any(|seat| seat.seat == first));
     assert!(snapshot.seats.iter().any(|seat| seat.seat == second));
@@ -72,7 +72,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
             .all(|seat| seat.last_activity == hull_core::LastActivity::NeverActive)
     );
     for seat in &snapshot.seats {
-        assert_eq!(seat.pod, ViewAvailability::Unsupported);
+        assert_eq!(seat.pod, Err(ViewError::Unsupported));
         assert_eq!(seat.execution, hull_core::ExecutionState::Idle);
         assert_eq!(seat.usage.responses, 0);
     }
@@ -247,9 +247,9 @@ fn usage_totals_sum_by_seat_and_mission_and_keep_unpriced_responses_visible() {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
-    reason = "One pagination scenario verifies a stable high-water cursor while later transcript commits arrive."
+    reason = "One paging contract test checks stable high-water marks and cross-project cursor rejection."
 )]
 fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     let directory = TempDir::new().unwrap();

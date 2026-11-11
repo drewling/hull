@@ -63,7 +63,8 @@ impl SkillRegistry {
             index.push_str(&line);
         }
         if omitted > 0 {
-            let _ = writeln!(
+            // Formatting into a String cannot fail.
+            let _format_result = writeln!(
                 index,
                 "- {omitted} additional skills omitted from this index."
             );

@@ -1,6 +1,7 @@
 //! Routine labels: recurrence, time zone, next run and last run text.
 use super::editor::weekly_pattern_label;
 use super::*;
+use jiff::tz::TimeZone;
 
 pub(in crate::routines_view) fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
     match recurrence {
@@ -8,7 +9,7 @@ pub(in crate::routines_view) fn recurrence_label(recurrence: &hull_core::Recurre
             let at_utc = at.as_utc();
             format!(
                 "One-time · {} {}",
-                at_utc.with_timezone(&chrono::Local).format("%a %-I:%M %p"),
+                at_utc.to_zoned(TimeZone::system()).strftime("%a %-I:%M %p"),
                 local_zone_label_at(at_utc)
             )
         }
@@ -35,14 +36,9 @@ pub(in crate::routines_view) fn append_zone_label(schedule: &str, zone: &str) ->
     format!("{schedule} {}", short_zone_label(zone))
 }
 
-pub(in crate::routines_view) fn local_zone_label_at(
-    at_utc: chrono::DateTime<chrono::Utc>,
-) -> String {
-    let system_zone = jiff::tz::TimeZone::system();
-    let offset_seconds = at_utc
-        .with_timezone(&chrono::Local)
-        .offset()
-        .local_minus_utc();
+pub(in crate::routines_view) fn local_zone_label_at(at_utc: jiff::Timestamp) -> String {
+    let system_zone = TimeZone::system();
+    let offset_seconds = at_utc.to_zoned(system_zone.clone()).offset().seconds();
     local_zone_label(system_zone.iana_name(), offset_seconds)
 }
 
@@ -126,7 +122,7 @@ pub(in crate::routines_view) fn next_run_label(routine: &RoutineDefinition) -> S
             let at_utc = resolved_at.as_utc();
             format!(
                 "Next: {} {}",
-                at_utc.with_timezone(&chrono::Local).format("%a %-I:%M %p"),
+                at_utc.to_zoned(TimeZone::system()).strftime("%a %-I:%M %p"),
                 local_zone_label_at(at_utc)
             )
         }
@@ -153,14 +149,11 @@ pub(in crate::routines_view) fn next_run_tooltip(routine: &RoutineDefinition) ->
         .then(|| "The scheduled local time does not resolve in its time zone.".to_owned())
 }
 
-pub(in crate::routines_view) fn last_run_display<Tz: chrono::TimeZone>(
+pub(in crate::routines_view) fn last_run_display(
     last_run: Option<hull_runtime::RoutineLastRun>,
     now: Timestamp,
-    timezone: &Tz,
-) -> (String, Option<String>)
-where
-    Tz::Offset: std::fmt::Display,
-{
+    timezone: &TimeZone,
+) -> (String, Option<String>) {
     let Some(last_run) = last_run else {
         return ("Not run yet".to_owned(), None);
     };
@@ -175,14 +168,11 @@ where
     )
 }
 
-pub(in crate::routines_view) fn one_off_last_run_display<Tz: chrono::TimeZone>(
+pub(in crate::routines_view) fn one_off_last_run_display(
     last_run: Option<hull_runtime::RoutineLastRun>,
     now: Timestamp,
-    timezone: &Tz,
-) -> (String, Option<String>)
-where
-    Tz::Offset: std::fmt::Display,
-{
+    timezone: &TimeZone,
+) -> (String, Option<String>) {
     let (label, tooltip) = last_run_display(last_run, now, timezone);
     if last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Ok) {
         let time = label.strip_prefix("Succeeded · ").unwrap_or(&label);
@@ -216,9 +206,9 @@ pub(in crate::routines_view) fn render_last_run(
             Some("Run now was accepted. The row updates when the run completes.".to_owned()),
         )
     } else if one_off {
-        one_off_last_run_display(last_run, Timestamp::now(), &chrono::Local)
+        one_off_last_run_display(last_run, Timestamp::now(), &TimeZone::system())
     } else {
-        last_run_display(last_run, Timestamp::now(), &chrono::Local)
+        last_run_display(last_run, Timestamp::now(), &TimeZone::system())
     };
     let mut element = div()
         .id(format!("routine-last-run-{routine_id}"))

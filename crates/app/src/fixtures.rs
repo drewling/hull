@@ -1,7 +1,7 @@
 use crate::format::relative_age;
 use hull_core::{
     AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatView, SeatViewSnapshot,
-    Timestamp, ViewAvailability,
+    Timestamp, ViewError,
 };
 use std::collections::HashMap;
 
@@ -76,7 +76,7 @@ impl AppSnapshot {
     }
 
     pub fn from_runtime(project_name: String, snapshot: SeatViewSnapshot) -> Self {
-        if snapshot.availability != ViewAvailability::Available(()) {
+        if snapshot.availability != Ok(()) {
             return Self::load_error(project_name);
         }
         let observed_at = Timestamp::now();
@@ -88,7 +88,7 @@ impl AppSnapshot {
                 let status = app_seat_status_for_view(&seat);
                 let (age, activity_detail) = format_last_activity(seat.last_activity, observed_at);
                 let pod = match seat.pod {
-                    ViewAvailability::Available(Some(pod)) => {
+                    Ok(Some(pod)) => {
                         let next = format!("Pod {}", pod_labels.len() + 1);
                         Some(pod_labels.entry(pod).or_insert(next).clone())
                     }
@@ -98,11 +98,11 @@ impl AppSnapshot {
                     id: seat.seat.to_string(),
                     name: seat.display_name,
                     current_task: match seat.current_task {
-                        ViewAvailability::Available(Some(task)) => Some(task.title),
-                        ViewAvailability::Available(None)
-                        | ViewAvailability::Unavailable
-                        | ViewAvailability::Unsupported
-                        | ViewAvailability::Unknown => None,
+                        Ok(Some(task)) => Some(task.title),
+                        Ok(None)
+                        | Err(ViewError::Unavailable)
+                        | Err(ViewError::Unsupported)
+                        | Err(ViewError::Unknown) => None,
                     },
                     pod,
                     status,
@@ -136,7 +136,7 @@ pub(crate) fn app_seat_status_for_view(seat: &SeatView) -> AppSeatStatus {
         } => AppSeatStatus::Stale,
         SeatAttention::Unknown | SeatAttention::None
             if seat.last_activity == LastActivity::NeverActive
-                && !matches!(seat.current_run, ViewAvailability::Available(Some(_)))
+                && !matches!(seat.current_run, Ok(Some(_)))
                 && seat.execution != ExecutionState::Running =>
         {
             AppSeatStatus::Idle
@@ -144,9 +144,7 @@ pub(crate) fn app_seat_status_for_view(seat: &SeatView) -> AppSeatStatus {
         SeatAttention::Unknown => AppSeatStatus::Unknown,
         SeatAttention::None if seat.execution == ExecutionState::Running => AppSeatStatus::Running,
         SeatAttention::None => match (&seat.current_run, &seat.current_task) {
-            (ViewAvailability::Available(None), ViewAvailability::Available(None)) => {
-                AppSeatStatus::Idle
-            }
+            (Ok(None), Ok(None)) => AppSeatStatus::Idle,
             _ => AppSeatStatus::Unknown,
         },
     }
@@ -156,13 +154,8 @@ fn format_last_activity(activity: LastActivity, observed_at: Timestamp) -> (Stri
     match activity {
         LastActivity::NeverActive => ("Not started".to_owned(), "Never active".to_owned()),
         LastActivity::At(at) => {
-            let age = relative_age(
-                observed_at
-                    .as_utc()
-                    .signed_duration_since(at.as_utc())
-                    .num_seconds(),
-            );
-            let detail = format!("Last active {}", at.as_utc().format("%Y-%m-%d %H:%M UTC"));
+            let age = relative_age(observed_at.as_utc().duration_since(at.as_utc()).as_secs());
+            let detail = format!("Last active {}", at.as_utc().strftime("%Y-%m-%d %H:%M UTC"));
             (age, detail)
         }
         LastActivity::Unknown => (String::new(), "Activity time unavailable".to_owned()),
@@ -174,7 +167,7 @@ mod tests {
     use super::{AppSeatStatus, app_seat_status_for_view, format_last_activity};
     use hull_core::{
         ExecutionState, LastActivity, ProjectId, SeatAttention, SeatId, SeatTaskSummary, SeatView,
-        TaskId, Timestamp, UsageSubject, UsageTotals, ViewAvailability,
+        TaskId, Timestamp, UsageSubject, UsageTotals, ViewError,
     };
 
     fn no_usage() -> UsageTotals {
@@ -186,13 +179,13 @@ mod tests {
         let seat = SeatView {
             project: ProjectId::new(),
             seat: SeatId::new(),
-            pod: ViewAvailability::Unknown,
+            pod: Err(ViewError::Unknown),
             display_name: "New seat".to_owned(),
             execution: ExecutionState::Idle,
             attention: SeatAttention::Unknown,
-            current_task: ViewAvailability::Unknown,
-            current_run: ViewAvailability::Unknown,
-            route_label: ViewAvailability::Unknown,
+            current_task: Err(ViewError::Unknown),
+            current_run: Err(ViewError::Unknown),
+            route_label: Err(ViewError::Unknown),
             last_activity: LastActivity::NeverActive,
             usage: no_usage(),
         };
@@ -205,16 +198,16 @@ mod tests {
         let seat = SeatView {
             project: ProjectId::new(),
             seat: SeatId::new(),
-            pod: ViewAvailability::Unknown,
+            pod: Err(ViewError::Unknown),
             display_name: "Builder".to_owned(),
             execution: ExecutionState::Running,
             attention: SeatAttention::None,
-            current_task: ViewAvailability::Available(Some(SeatTaskSummary {
+            current_task: Ok(Some(SeatTaskSummary {
                 id: TaskId::new(),
                 title: "Previously assigned task".to_owned(),
             })),
-            current_run: ViewAvailability::Available(Some(hull_core::RunId::new())),
-            route_label: ViewAvailability::Unknown,
+            current_run: Ok(Some(hull_core::RunId::new())),
+            route_label: Err(ViewError::Unknown),
             last_activity: LastActivity::Unknown,
             usage: no_usage(),
         };
@@ -231,7 +224,7 @@ mod tests {
             detail,
             format!(
                 "Last active {}",
-                observed_at.as_utc().format("%Y-%m-%d %H:%M UTC")
+                observed_at.as_utc().strftime("%Y-%m-%d %H:%M UTC")
             )
         );
         let never = format_last_activity(LastActivity::NeverActive, observed_at);

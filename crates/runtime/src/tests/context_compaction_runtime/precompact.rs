@@ -1,7 +1,10 @@
 use super::*;
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The regression checks hook records and generation context after compaction."
+)]
 async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_generation() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -70,36 +73,35 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
     let run: RunId = serde_json::from_value(input["session_id"].clone()).unwrap();
     let history = runtime.load_transcript_history(run).await.unwrap();
     let audit = serde_json::to_string(&history).unwrap();
-    assert!(audit.contains("hull_hook.PreCompactContext:"));
+    assert!(history.iter().any(|message| {
+        message.role() == Role::HookNote
+            && message.content().iter().any(|block| {
+                matches!(
+                    block,
+                    ContentBlock::Text { text } if text.starts_with("PreCompact: context prepared")
+                )
+            })
+    }));
     assert!(audit.contains("PRESERVE_HOOK_GUIDANCE"));
-    assert!(audit.contains("process_exit_2"));
+    assert!(audit.contains("PreCompact hook 'exit 2' failed (exit Some(2))"));
     {
         let requests = observed.lock().unwrap();
-        assert!(
-            serde_json::to_string(&requests[1])
-                .unwrap()
-                .contains("PRESERVE_HOOK_GUIDANCE")
-        );
-        assert!(
-            !serde_json::to_string(&requests[2])
-                .unwrap()
-                .contains("PRESERVE_HOOK_GUIDANCE")
-        );
-        assert!(
-            !serde_json::to_string(&requests[1])
-                .unwrap()
-                .contains("hull_hook.PreCompact")
-        );
+        let summary_request = serde_json::to_string(&requests[1]).unwrap();
+        let continuation_request = serde_json::to_string(&requests[2]).unwrap();
+        assert!(summary_request.contains("PRESERVE_HOOK_GUIDANCE"));
+        assert!(!continuation_request.contains("PRESERVE_HOOK_GUIDANCE"));
+        assert!(!summary_request.contains("hook_note"));
+        assert!(!summary_request.contains("PreCompact hook 'exit 2' failed (exit Some(2))"));
+        assert!(!continuation_request.contains("hook_note"));
+        assert!(!continuation_request.contains("PreCompact hook 'exit 2' failed (exit Some(2))"));
     }
-    let hook_calls = crate::hook_runtime::hook_audit_call_ids(&history);
     let projected = crate::generation_activation::transcript_without_builtin_prompt(&history)
         .into_iter()
-        .filter(|message| !crate::hook_runtime::is_hook_audit_message(message, &hook_calls))
         .collect::<Vec<_>>();
     assert!(
-        !serde_json::to_string(&projected)
-            .unwrap()
-            .contains("PRESERVE_HOOK_GUIDANCE")
+        projected
+            .iter()
+            .any(|message| message.role() == Role::HookNote)
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let reopened = test_runtime(root.path());

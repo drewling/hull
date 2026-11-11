@@ -386,8 +386,15 @@ impl ProjectRuntimeContexts {
 
     pub async fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        let _ = std::mem::take(&mut *self.contexts.write().await);
-        let _ = self.root_runtime.shutdown(ShutdownMode::Drain).await;
+        drop(std::mem::take(&mut *self.contexts.write().await));
+        if self
+            .root_runtime
+            .shutdown(ShutdownMode::Drain)
+            .await
+            .is_err()
+        {
+            tracing::warn!("Could not drain the root runtime during shutdown");
+        }
     }
 }
 
@@ -420,7 +427,7 @@ pub(super) async fn canonical_project_root(root: PathBuf) -> Result<PathBuf, Roo
 mod tests {
     use super::*;
     use hull_core::CommandId;
-    use hull_runtime::{RuntimeCommand, Store};
+    use hull_runtime::{Runtime, Store};
 
     #[test]
     fn context_unavailable_uses_plain_project_language() {
@@ -455,12 +462,12 @@ mod tests {
         )
         .unwrap();
         runtime
-            .submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
+            .create_project(
+                CommandId::new(),
                 project,
-                name: "Moved project".to_owned(),
-                root: project_root.clone(),
-            })
+                "Moved project".to_owned(),
+                project_root.clone(),
+            )
             .await
             .unwrap();
         std::fs::remove_dir(&project_root).unwrap();
@@ -511,12 +518,12 @@ mod tests {
                 ProjectId::new()
             };
             runtime
-                .submit(RuntimeCommand::CreateProject {
-                    command_id: CommandId::new(),
+                .create_project(
+                    CommandId::new(),
                     project,
-                    name: format!("Project {index}"),
-                    root: root.clone(),
-                })
+                    format!("Project {index}"),
+                    root.clone(),
+                )
                 .await
                 .unwrap();
         }

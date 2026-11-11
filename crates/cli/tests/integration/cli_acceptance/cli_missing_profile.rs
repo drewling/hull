@@ -104,22 +104,22 @@ async fn create_fixture(
     )
     .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Missing profile".into(),
-            root: std::env::temp_dir(),
-        })
+            "Missing profile".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        })
+            "Builder".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -161,25 +161,25 @@ fn assert_send_remains_saved(fixture: &MissingProfileFixture) {
         "the request must remain saved exactly once"
     );
     for entry in &events.events {
-        assert_only_hook_audit(&entry.event);
+        assert_only_hook_notes(&entry.event);
     }
     drop(store);
     assert!(!fixture.data.join("provider-auth.json").exists());
     assert!(!fixture.data.join("oauth-refresh-locks").exists());
 }
 
-fn assert_only_hook_audit(event: &DomainEvent) {
+fn assert_only_hook_notes(event: &DomainEvent) {
     if let DomainEvent::TranscriptCommitted { message, .. } = event {
         // Real CLI startup registers hooks. Their durable completion audit is not a model reply.
         assert_eq!(
             message.role(),
-            Role::System,
+            Role::HookNote,
             "unexpected generated transcript: {message:?}"
         );
         assert!(
             matches!(message.content(), [ContentBlock::Text { text }]
-            if text.starts_with("hull_hook.SessionStartComplete:")
-                || text.starts_with("hull_hook.UserPromptSubmitComplete:")),
+            if text.starts_with("SessionStart: completed")
+                || text.starts_with("UserPromptSubmit: ")),
             "unexpected transcript content: {message:?}"
         );
     }

@@ -4,7 +4,7 @@ use hull_core::{
     DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, ProjectId, QueueItemId,
     ReviewLink, Scope, SeatId, TaskId, Timestamp,
 };
-use hull_runtime::{DecisionReadContext, Runtime, RuntimeCommand, RuntimeError};
+use hull_runtime::{DecisionReadContext, Runtime, RuntimeError};
 use hull_store::{
     AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput, Store, StoreError,
 };
@@ -33,22 +33,22 @@ async fn create_project_and_seat_at_root(
     root: std::path::PathBuf,
 ) {
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "W3b decision acceptance".into(),
+            "W3b decision acceptance".into(),
             root,
-        })
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Requester".into(),
-            role: "worker".into(),
-        })
+            "Requester".into(),
+            "worker".into(),
+        )
         .await
         .unwrap();
 }
@@ -123,25 +123,16 @@ fn decision_request(
 }
 
 async fn create_and_route_to_user(
-    runtime: &Runtime,
     store: &Store,
     project: ProjectId,
     requester: SeatId,
     created_at: Timestamp,
 ) -> (DecisionRequest, SeatId) {
-    create_and_route_to_user_with_review_links(
-        runtime,
-        store,
-        project,
-        requester,
-        created_at,
-        Vec::new(),
-    )
-    .await
+    create_and_route_to_user_with_review_links(store, project, requester, created_at, Vec::new())
+        .await
 }
 
 async fn create_and_route_to_user_with_review_links(
-    runtime: &Runtime,
     store: &Store,
     project: ProjectId,
     requester: SeatId,
@@ -158,27 +149,23 @@ async fn create_and_route_to_user_with_review_links(
         })
         .collect();
     request.review_links = review_links;
-    runtime
-        .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
+    store
+        .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: request.clone(),
-        }))
-        .await
+        })
         .unwrap();
-    runtime
-        .submit(RuntimeCommand::AdvanceDecisionRoute(
-            AdvanceDecisionRouteInput {
-                command_id: CommandId::new(),
-                decision: request.id,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(requester),
-                owner: Some(owner),
-                user_override_reason: None,
-            },
-        ))
-        .await
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision: request.id,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(requester),
+            owner: Some(owner),
+            user_override_reason: None,
+        })
         .unwrap();
     (request, owner)
 }
@@ -197,11 +184,10 @@ async fn runtime_review_url_activation_revalidates_authorized_current_link() {
         target: "https://example.com/issues/42".into(),
     };
     let (request, _) = Box::pin(create_and_route_to_user_with_review_links(
-        &runtime,
         &store,
         project,
         requester,
-        Timestamp::from_utc(chrono::Utc::now()),
+        Timestamp::now(),
         vec![link.clone()],
     ))
     .await;
@@ -270,23 +256,24 @@ async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_wate
     create_project_and_seat(&runtime, project, requester).await;
     create_project_and_seat(&runtime, other_project, other_requester).await;
 
-    let first_time = Timestamp::from_utc(chrono::Utc::now());
+    let at = |seconds: i64| {
+        Timestamp::from_utc(jiff::Timestamp::constant(1_800_000_000 + seconds, 0)).unwrap()
+    };
+    let first_time = at(0);
     let (first, _) = Box::pin(create_and_route_to_user(
-        &runtime, &store, project, requester, first_time,
+        &store, project, requester, first_time,
     ))
     .await;
-    let second_time = Timestamp::from_utc(first_time.as_utc() + chrono::Duration::seconds(1));
+    let second_time = at(1);
     let (second, _) = Box::pin(create_and_route_to_user(
-        &runtime,
         &store,
         project,
         requester,
         second_time,
     ))
     .await;
-    let other_time = Timestamp::from_utc(first_time.as_utc() + chrono::Duration::seconds(2));
+    let other_time = at(2);
     let (foreign, _) = Box::pin(create_and_route_to_user(
-        &runtime,
         &store,
         other_project,
         other_requester,
@@ -311,9 +298,9 @@ async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_wate
         .expect("second authorized decision has a next page");
 
     // A new decision after page one must not enter this existing cursor chain.
-    let third_time = Timestamp::from_utc(first_time.as_utc() + chrono::Duration::seconds(3));
+    let third_time = at(3);
     let (third, _) = Box::pin(create_and_route_to_user(
-        &runtime, &store, project, requester, third_time,
+        &store, project, requester, third_time,
     ))
     .await;
     let second_page = runtime

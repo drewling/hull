@@ -1,13 +1,12 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
-    QueueItemId, RunId, SeatId, Store, StoreError, TaskId, Timestamp, append_event,
-    increment_work_revision, next_aggregate_version, parse_id, timestamp_text,
-    validate_evidence_obligation, validate_run_attempt_owner, validate_work_revision, work_scope,
+    Actor, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId, QueueItemId,
+    RunId, SeatId, Store, StoreError, TaskId, Timestamp, append_event, increment_work_revision,
+    parse_id, timestamp_text, validate_evidence_obligation, validate_run_attempt_owner,
+    validate_work_revision, work_scope,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 struct WorkCancellationDeclaration {
-    command_id: CommandId,
     task: TaskId,
     item: QueueItemId,
     run: RunId,
@@ -30,10 +29,13 @@ impl Store {
     /// # Errors
     /// Returns an error when the run, attempt, owner, revision, obligation, evidence, or
     /// reason is invalid, or when persistence fails.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The cancellation binds the outcome to its work revision and run identity."
+    )]
     pub fn declare_work_cancelled(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         task: TaskId,
         item: QueueItemId,
         run: RunId,
@@ -45,7 +47,6 @@ impl Store {
     ) -> Result<CommitReceipt, StoreError> {
         super::validate_result(&reason, &evidence)?;
         let declaration = WorkCancellationDeclaration {
-            command_id,
             task,
             item,
             run,
@@ -169,9 +170,6 @@ fn persist_declaration(
     let cursor = append_event(
         transaction,
         scope,
-        AggregateId::Task(declaration.task),
-        next_aggregate_version(transaction, "task", &declaration.task.to_string())?,
-        declaration.command_id,
         Actor::Seat(declaration.owner),
         DomainEvent::WorkCancellationDeclared {
             task: declaration.task,

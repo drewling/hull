@@ -11,10 +11,6 @@ use super::{
 };
 use crate::StoreError;
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "This projection folds the events used to build one briefing snapshot in cursor order."
-)]
 pub(super) struct BriefingProjection {
     start: EventCursor,
     blocked: BTreeMap<(TaskId, hull_core::QueueItemId), Candidate>,
@@ -32,7 +28,7 @@ impl BriefingProjection {
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "This cursor-ordered dispatcher folds events used to build one briefing snapshot."
     )]
@@ -262,7 +258,7 @@ fn answer_detail(
         hull_core::DecisionResponsePayload::Reject { reason } => reason.clone(),
         hull_core::DecisionResponsePayload::Approve => Some("Approved".to_owned()),
         hull_core::DecisionResponsePayload::Defer { until } => {
-            until.map(|until| format!("Deferred until {}", until.as_utc().to_rfc3339()))
+            until.map(|until| format!("Deferred until {}", until.as_utc()))
         }
     };
     let mut unique = Vec::new();

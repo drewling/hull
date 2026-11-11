@@ -1,8 +1,8 @@
 //! Headless command surface over the public Runtime facade.
 
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
-    RunId, Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision, TaskId, Timestamp,
+    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId,
+    SeatModelRoute, SeatModelTarget, TaskId, Timestamp,
 };
 use hull_runtime::ProviderEffort;
 use hull_runtime::{ProviderRequestDefaults, SeatTurnLimit, auth::AuthProvider};
@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{Runtime, ShutdownMode};
 use tokio_util::sync::CancellationToken;
 
 const ROSTER_LIMIT: usize = 500;
@@ -89,7 +89,6 @@ pub enum CliCommand {
         seat: String,
         text: String,
         route: Option<String>,
-        source: Option<PathBuf>,
         effort: Option<ProviderEffort>,
         max_output_tokens: Option<u32>,
     },
@@ -208,26 +207,8 @@ pub async fn execute_with_cancellation(
         CliCommand::SeatTranscript { seat, cursor } => {
             transcript::transcript(runtime, project, seat, *cursor, cancellation).await
         }
-        CliCommand::SeatSend {
-            seat,
-            text,
-            route,
-            source,
-            effort,
-            max_output_tokens,
-        } => {
-            Box::pin(send(
-                runtime,
-                project,
-                artifact_root,
-                seat,
-                text,
-                route.as_deref(),
-                source.as_deref(),
-                *effort,
-                *max_output_tokens,
-            ))
-            .await
+        CliCommand::SeatSend { .. } => {
+            Box::pin(send(runtime, project, artifact_root, command)).await
         }
         CliCommand::SeatTurnLimit { seat, limit } => {
             set_seat_turn_limit(runtime, project, seat, *limit).await

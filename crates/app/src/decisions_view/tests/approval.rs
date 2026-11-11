@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises the rendered approval flow from focused-row Enter through cancellation and confirmation."
 )]
@@ -10,7 +10,7 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
 ) {
     use crate::runtime_data::RuntimeProjectData;
     use hull_core::{CommandId, DecisionQuestionKind, ProjectId};
-    use hull_runtime::{Runtime, RuntimeCommand, Store};
+    use hull_runtime::{Runtime, Store};
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -33,12 +33,12 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
         .build()
         .expect("test executor");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Inbox approval test".into(),
-            root: root.path().to_owned(),
-        }))
+            "Inbox approval test".into(),
+            root.path().to_owned(),
+        ))
         .expect("test project");
     let data = RuntimeProjectData::for_test(
         runtime,
@@ -218,7 +218,7 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises the answer-choice keyboard, draft, and submission-source behavior in one flow."
 )]
@@ -229,7 +229,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
     use hull_core::{
         CommandId, DecisionConstraint, DecisionResponsePayload, DecisionValue, ProjectId,
     };
-    use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
+    use hull_runtime::{DecisionInboxFilter, Runtime, Store};
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -249,12 +249,12 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         .build()
         .expect("test executor");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Inbox choice test".into(),
-            root: root.path().to_owned(),
-        }))
+            "Inbox choice test".into(),
+            root.path().to_owned(),
+        ))
         .expect("test project");
     let data = RuntimeProjectData::for_test(
         runtime,

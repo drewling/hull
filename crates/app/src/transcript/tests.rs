@@ -1,18 +1,17 @@
 use super::presentation::{
     MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
     MAX_TOOL_CARD_PREVIEW_CHARS, TranscriptSegment, compaction_divider_text,
-    compaction_summary_display_text, decode_provider_tool_name, hook_tool_result_details_text,
-    inbox_question_result_for_message, message_text, research_result_for_message,
-    research_result_from_json, tool_call_card_name, tool_file_card_details, tool_name_display,
-    tool_result_details_text, transcript_display_message, transcript_segments,
+    compaction_summary_display_text, decode_provider_tool_name, inbox_question_result_for_message,
+    message_text, research_result_for_message, research_result_from_json, tool_file_card_details,
+    tool_name_display, tool_result_details_text, transcript_display_message, transcript_segments,
     transcript_truncation_notice,
 };
 use super::{
     CompactionDivider, ProvisionalOutputEvent, TranscriptRow, TranscriptRowKind, TranscriptView,
     append_provisional_output, apply_activity_attempt_change, compaction_divider,
     is_duplicate_compaction_divider, merge_run_descriptor, run_metadata_with_authored_message,
-    transcript_hook_call_ids, transcript_message_for_display,
-    transcript_message_without_paired_results, transcript_tool_pairs,
+    transcript_message_for_display, transcript_message_without_paired_results,
+    transcript_tool_pairs,
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunId, TaskId, ToolCall, ToolCallId,

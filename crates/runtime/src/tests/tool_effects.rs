@@ -26,18 +26,18 @@ async fn traversal_project_write_is_rejected_without_changing_files() {
     let task = TaskId::new();
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    let result = runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "write outside",
-            Some(64),
-        ))
-        .await;
+    let result = generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "write outside",
+        Some(64),
+    )
+    .await;
     assert!(
         result.is_ok(),
         "invalid arguments are returned as a tool error"
@@ -88,18 +88,18 @@ async fn malformed_tool_argument_fragments_never_dispatch_the_tool() {
     let task = TaskId::new();
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    let result = runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "malformed tool arguments",
-            Some(32),
-        ))
-        .await;
+    let result = generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "malformed tool arguments",
+        Some(32),
+    )
+    .await;
     assert!(matches!(
         result,
         Err(RuntimeError::Provider(ProviderError::Protocol))
@@ -137,18 +137,18 @@ async fn tool_schema_min_length_is_enforced_before_dispatch() {
     let task = TaskId::new();
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    let result = runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "invoke with invalid schema value",
-            Some(32),
-        ))
-        .await;
+    let result = generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "invoke with invalid schema value",
+        Some(32),
+    )
+    .await;
     assert!(result.is_ok());
     assert_eq!(provider.request_count(), 2);
     assert!(provider.requests(|requests| has_tool_result(&requests[1])));
@@ -193,18 +193,18 @@ async fn unknown_tool_call_returns_error_and_continues() {
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
 
-    let result = runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "call an unavailable tool",
-            Some(32),
-        ))
-        .await;
+    let result = generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "call an unavailable tool",
+        Some(32),
+    )
+    .await;
     assert!(result.is_ok());
     assert_eq!(provider.request_count(), 2);
     assert!(provider.requests(|requests| {
@@ -259,18 +259,18 @@ async fn duplicate_provider_call_ids_reject_the_complete_proposal_set_before_dis
     let task = TaskId::new();
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    let result = runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "ambiguous native IDs",
-            Some(32),
-        ))
-        .await;
+    let result = generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "ambiguous native IDs",
+        Some(32),
+    )
+    .await;
     assert!(matches!(
         result,
         Err(RuntimeError::Provider(ProviderError::Protocol))
@@ -306,18 +306,18 @@ async fn cancelled_tool_cancels_the_run() {
     let task = TaskId::new();
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    let result = runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "invoke tool",
-            Some(32),
-        ))
-        .await;
+    let result = generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "invoke tool",
+        Some(32),
+    )
+    .await;
     assert!(matches!(
         result,
         Err(RuntimeError::Provider(ProviderError::Cancelled))
@@ -348,10 +348,6 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
     create_project_and_task(&runtime, project, seat, task).await;
     let scope = Scope::new(project, None, None).unwrap();
     let failed_run = RunId::new();
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("route.toml").unwrap(),
-        ContentHash::sha256(b"route"),
-    );
     let admission = runtime
         .store_call(move |store| {
             store.admit_generate(
@@ -366,7 +362,6 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
                     route_id: "route".to_owned(),
                     model: "model".to_owned(),
                 },
-                &[source],
                 hull_store::GenerateAdmissionOptions::default(),
             )
         })
@@ -398,18 +393,18 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
         } if run == failed_run
     )));
 
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            RunId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "following run",
-            Some(16),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "following run",
+        Some(16),
+    )
+    .await
+    .unwrap();
     assert_eq!(provider.request_count(), 1);
 }

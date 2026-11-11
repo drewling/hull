@@ -5,7 +5,6 @@ use hull_core::{
 use hull_runtime::testing::{ScriptedProvider, text_turn};
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
-    RuntimeCommand,
 };
 use hull_runtime::{CreateWorkInput, Store};
 use hull_runtime::{CredentialRef, ProviderId, Route, RouteId};
@@ -23,6 +22,7 @@ use super::super::{RuntimeProjectData, WorkStartPlan};
 pub(super) struct ComposerStartFixture {
     pub(super) executor: tokio::runtime::Runtime,
     pub(super) runtime: Runtime,
+    pub(super) store: Store,
     pub(super) data: RuntimeProjectData,
     pub(super) project: ProjectId,
     pub(super) root: std::path::PathBuf,
@@ -80,12 +80,12 @@ impl ComposerStartFixture {
             .build()
             .unwrap();
         executor
-            .block_on(runtime.submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
+            .block_on(runtime.create_project(
+                CommandId::new(),
                 project,
-                name: "Start proof".into(),
-                root: root.clone(),
-            }))
+                "Start proof".into(),
+                root.clone(),
+            ))
             .unwrap();
         let route_settings = HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
@@ -118,6 +118,7 @@ impl ComposerStartFixture {
         Self {
             executor,
             runtime,
+            store,
             data,
             project,
             root,

@@ -30,7 +30,7 @@ fn load_inbox_candidates(
                 hull_core::DecisionUrgency::Urgent => 0,
                 hull_core::DecisionUrgency::Normal => 1,
             }),
-            Some(after.created_at.as_utc().to_rfc3339()),
+            Some(after.created_at.to_string()),
             Some(after.decision.to_string()),
         )
     });
@@ -268,7 +268,8 @@ impl Store {
                 let mut statement = transaction.prepare(
                     "SELECT payload FROM events
                      WHERE project_id=?1 AND cursor<=?2 AND cursor>?3
-                       AND aggregate_kind='decision' AND aggregate_id=?4
+                       AND EXISTS (SELECT 1 FROM decision_snapshots d
+                                   WHERE d.cursor=events.cursor AND d.project_id=?1 AND d.decision_id=?4)
                      ORDER BY cursor LIMIT ?5",
                 )?;
                 let rows = statement.query_map(
@@ -361,7 +362,8 @@ impl Store {
                 let mut statement = transaction.prepare(
                     "SELECT payload FROM events
                      WHERE project_id=?1 AND cursor<=?2 AND cursor>?3
-                       AND aggregate_kind='decision'
+                       AND EXISTS (SELECT 1 FROM decision_snapshots d
+                                   WHERE d.cursor=events.cursor AND d.project_id=?1)
                      ORDER BY cursor LIMIT ?4",
                 )?;
                 let rows = statement.query_map(

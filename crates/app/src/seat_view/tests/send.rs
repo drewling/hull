@@ -19,21 +19,21 @@ fn send_test_fixture(
     let project = hull_core::ProjectId::new();
     let seat_id = hull_core::SeatId::new();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Seat view test project".into(),
-            root: root.to_owned(),
-        }))
+            "Seat view test project".into(),
+            root.to_owned(),
+        ))
         .unwrap();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
-            seat: seat_id,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        }))
+            seat_id,
+            "Builder".into(),
+            "implementer".into(),
+        ))
         .unwrap();
     let seat = executor
         .block_on(runtime.seat_view_snapshot(project, 10))
@@ -87,7 +87,7 @@ fn focusing_a_seat_opens_keyboard_focus_in_the_composer(test_cx: &mut gpui::Test
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "This verifies cleanup and preservation across sequential send outcomes and newer composer work."
 )]
@@ -203,7 +203,7 @@ fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppCo
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.seat.current_run = ViewAvailability::Unknown;
+            view.seat.current_run = Err(ViewError::Unknown);
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
             });
@@ -293,7 +293,7 @@ fn seat_stop_test_route() -> Route {
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "This verifies the Stop control cancels an in-flight provider stream and clears the active run."
 )]
@@ -331,52 +331,49 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         .unwrap();
 
     tokio_runtime
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Seat stop test".into(),
-            root: directory.path().to_owned(),
-        }))
+            "Seat stop test".into(),
+            directory.path().to_owned(),
+        ))
         .unwrap();
     tokio_runtime
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
-            seat: seat_id,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        }))
+            seat_id,
+            "Builder".into(),
+            "implementer".into(),
+        ))
         .unwrap();
     tokio_runtime
-        .block_on(runtime.submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_task(
+            CommandId::new(),
             project,
             task,
-            title: "Active work".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat_id,
-        }))
+            "Active work".into(),
+            QueueItemId::new(),
+            seat_id,
+        ))
         .unwrap();
     let run = RunId::new();
     let initial_generate = {
         let runtime = runtime.clone();
         tokio_runtime.spawn(async move {
             runtime
-                .submit(RuntimeCommand::Generate {
-                    command_id: CommandId::new(),
-                    run,
-                    task,
-                    scope: Scope::new(project, None, None).unwrap(),
-                    owner: seat_id,
-                    route: RouteId::from("seat-stop-test-route"),
-                    route_source: SourceRevision::new(
-                        ProjectRelativePath::new("routes/stop.toml").unwrap(),
-                        ContentHash::sha256(b"seat stop fixture route"),
-                    ),
-                    messages: Vec::new(),
-                    effort: None,
-                    max_output_tokens: Some(8),
-                })
+                .generate(
+                    CommandId::new(),
+                    seat_id,
+                    hull_runtime::SeatMessageExecution {
+                        run,
+                        work: Some((Scope::new(project, None, None).unwrap(), task)),
+                        route: RouteId::from("seat-stop-test-route"),
+                        max_output_tokens: Some(8),
+                    },
+                    Vec::new(),
+                    None,
+                )
                 .await
         })
     };
@@ -433,10 +430,7 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
     let stopped = tokio_runtime
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap();
-    assert!(matches!(
-        &stopped.seats[0].current_run,
-        ViewAvailability::Available(None)
-    ));
+    assert!(matches!(&stopped.seats[0].current_run, Ok(None)));
     tokio_runtime
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();

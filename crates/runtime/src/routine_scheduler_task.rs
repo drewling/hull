@@ -38,9 +38,9 @@ impl SchedulerClock for TokioSchedulerClock {
         wall_deadline: Timestamp,
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
-            let delay = (wall_deadline.as_utc() - Timestamp::now().as_utc())
-                .to_std()
-                .unwrap_or(Duration::ZERO);
+            let delay =
+                std::time::Duration::try_from(wall_deadline.as_utc() - Timestamp::now().as_utc())
+                    .unwrap_or(Duration::ZERO);
             tokio::time::sleep(delay).await;
         })
     }
@@ -281,12 +281,14 @@ async fn resume_project_learning(
 
 fn retry_deadline(now: Timestamp) -> Option<Timestamp> {
     now.as_utc()
-        .checked_add_signed(chrono::Duration::seconds(LEARNING_RETRY_SECONDS))
-        .map(Timestamp::from_utc)
+        .checked_add(jiff::SignedDuration::from_secs(LEARNING_RETRY_SECONDS))
+        .ok()
+        .and_then(Timestamp::from_utc)
 }
 
 fn resync_deadline(now: Timestamp) -> Option<Timestamp> {
     now.as_utc()
-        .checked_add_signed(chrono::Duration::seconds(CLOCK_RESYNC_SECONDS))
-        .map(Timestamp::from_utc)
+        .checked_add(jiff::SignedDuration::from_secs(CLOCK_RESYNC_SECONDS))
+        .ok()
+        .and_then(Timestamp::from_utc)
 }

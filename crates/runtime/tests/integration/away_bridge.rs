@@ -1,5 +1,5 @@
 use hull_core::{Actor, AwayIntervalId, CommandId, DecisionId, PresenceMode, ProjectId, SeatId};
-use hull_runtime::{DecisionReadContext, Runtime, RuntimeCommand, SetPresenceInput, ShutdownMode};
+use hull_runtime::{DecisionReadContext, Runtime, SetPresenceInput, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
 
@@ -15,12 +15,12 @@ async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
     .unwrap();
     let project = ProjectId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Briefing fixture".into(),
-            root: std::env::temp_dir(),
-        })
+            "Briefing fixture".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
 
@@ -77,12 +77,12 @@ async fn get_decision_returns_none_for_missing_or_unauthorized_items() {
     .unwrap();
     let project = ProjectId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Decision lookup fixture".into(),
-            root: std::env::temp_dir(),
-        })
+            "Decision lookup fixture".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
 

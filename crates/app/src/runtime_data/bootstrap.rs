@@ -21,13 +21,12 @@ mod wake_consumer;
 pub(crate) use decisions::AnswerSubmissionError;
 use hull_core::{
     Actor, AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, QueueItemId, Role,
-    RunId, Scope, SeatId, SeatView as RuntimeSeatView, TaskId, ViewAvailability,
+    RunId, Scope, SeatId, SeatView as RuntimeSeatView, TaskId,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 use hull_runtime::{
     HostProviderRouteSettings, ProjectListChangePage, ProjectListEventSubscription,
-    ProjectListPage, ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError,
-    open_project_free_host_runtime,
+    ProjectListPage, ProvisionalOutput, Runtime, RuntimeError, open_project_free_host_runtime,
 };
 pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
@@ -354,7 +353,7 @@ impl RuntimeProjectData {
             .map_err(|_| {
                 "The project lead could not be loaded. Keep this draft and retry.".to_owned()
             })?;
-        if !matches!(snapshot.availability, ViewAvailability::Available(())) {
+        if !matches!(snapshot.availability, Ok(())) {
             return Err("Project seats could not be confirmed. Keep this draft and retry.".into());
         }
         let requested_seat = requested_seat
@@ -606,24 +605,17 @@ impl RuntimeHostData {
         .await
     }
 
-    pub async fn submit_project_command(
+    pub async fn submit_project_command<F, Fut>(
         &self,
-        command: RuntimeCommand,
-    ) -> Result<(), ProjectCommandError> {
-        if !matches!(
-            command,
-            RuntimeCommand::CreateProject { .. }
-                | RuntimeCommand::RenameProject { .. }
-                | RuntimeCommand::ArchiveProject { .. }
-                | RuntimeCommand::ReorderProject { .. }
-        ) {
-            return Err(ProjectCommandError::Runtime(
-                RuntimeError::InvalidProjectCommand,
-            ));
-        }
+        operation: F,
+    ) -> Result<(), ProjectCommandError>
+    where
+        F: FnOnce(Runtime) -> Fut,
+        Fut: std::future::Future<Output = Result<(), RuntimeError>> + Send + 'static,
+    {
         let runtime = self.runtime.clone();
         self.executor
-            .spawn(async move { runtime.submit(command).await })
+            .spawn(operation(runtime))
             .await
             .map_err(|_| ProjectCommandError::ExecutorStopped)?
             .map_err(ProjectCommandError::Runtime)
@@ -673,7 +665,8 @@ impl RuntimeProjectData {
         )
         .await?;
         if let Some(seat_ready) = seat_ready {
-            let _ = seat_ready.send(());
+            // The caller may have stopped waiting for seat admission.
+            let _receiver_closed = seat_ready.send(()).is_err();
         }
         let mut dispatch_plan = plan;
         dispatch_plan.create.owner = seat;
@@ -698,11 +691,7 @@ impl RuntimeProjectData {
             &self.executor,
             "The work could not be saved. Retry to check the same request.",
             "Hull stopped before saving this work.",
-            async move {
-                runtime_for_create
-                    .submit(RuntimeCommand::CreateWork { input: create })
-                    .await
-            },
+            async move { runtime_for_create.create_work(create).await },
         )
         .await?;
 
@@ -737,14 +726,14 @@ impl RuntimeProjectData {
                 "The authored request could not be attached to this work.",
                 async move {
                     runtime_for_pin
-                        .submit(RuntimeCommand::SetWorkExecutionInput {
-                            command_id: pin_command,
+                        .set_work_execution_input(
+                            pin_command,
                             project,
                             task,
-                            actor: Actor::User,
-                            expected_revision: 0,
-                            input: artifact,
-                        })
+                            Actor::User,
+                            0,
+                            artifact,
+                        )
                         .await
                 },
             )
@@ -766,7 +755,10 @@ impl RuntimeProjectData {
         let owner = plan.create.owner;
         let run = plan.run;
         let attempt = AttemptId::FIRST;
-        let tool_activity = runtime.prepare_tool_activity(run).ok();
+        let tool_activity = runtime
+            .prepare_tool_activity(run)
+            .inspect_err(|_| tracing::warn!("Could not prepare tool activity"))
+            .ok();
         let message = plan.authored_message.clone();
         let (completion_tx, mut completion) = oneshot::channel();
         let project_contexts = self.project_contexts.clone();
@@ -785,7 +777,8 @@ impl RuntimeProjectData {
                 .await;
             // The run may have created due seat work. Recheck it before the polling interval ends.
             project_contexts.changed().notify_one();
-            let _ = completion_tx.send(result);
+            // A closed view no longer needs the completion receipt.
+            drop(completion_tx.send(result));
         });
         loop {
             tokio::select! {
@@ -806,7 +799,8 @@ impl RuntimeProjectData {
                     };
                     if result.is_ok() || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
                         let (completion_tx, completion) = oneshot::channel();
-                        let _ = completion_tx.send(result);
+                        // The receiver is returned with the completed run below.
+                        drop(completion_tx.send(result));
                         return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
                     }
                     match result {

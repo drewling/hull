@@ -88,7 +88,7 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
     newest_work.active_work = Ok(active_work_with_seats(
         project,
         hull_core::EventCursor::new(10),
-        ViewAvailability::Available(hull_runtime::ActiveWorkSeatFreshness {
+        Ok(hull_runtime::ActiveWorkSeatFreshness {
             cursor: hull_core::EventCursor::new(40),
             observed_at: hull_core::Timestamp::now(),
         }),
@@ -104,7 +104,7 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
     stale_seats.active_work = Ok(active_work_with_seats(
         project,
         hull_core::EventCursor::new(11),
-        ViewAvailability::Available(hull_runtime::ActiveWorkSeatFreshness {
+        Ok(hull_runtime::ActiveWorkSeatFreshness {
             cursor: hull_core::EventCursor::new(39),
             observed_at: hull_core::Timestamp::now(),
         }),
@@ -120,7 +120,7 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
     unavailable_seats.active_work = Ok(active_work_with_seats(
         project,
         hull_core::EventCursor::new(12),
-        ViewAvailability::Unavailable,
+        Err(ViewError::Unavailable),
         task,
         "Earlier work title",
         Vec::new(),
@@ -133,7 +133,7 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
     unknown_seats.active_work = Ok(active_work_with_seats(
         project,
         hull_core::EventCursor::new(13),
-        ViewAvailability::Unknown,
+        Err(ViewError::Unknown),
         task,
         "Newest work title",
         Vec::new(),
@@ -151,7 +151,7 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
     assert_eq!(active_work.items[0].title, "Newest work title");
     assert_eq!(
         active_work.items[0].observed_active_seat_ids,
-        ViewAvailability::Available(vec![known_running_seat])
+        Ok(vec![known_running_seat])
     );
 }
 
@@ -160,25 +160,25 @@ fn snapshot(
     cursor: hull_core::EventCursor,
     usages: Vec<hull_core::UsageTotals>,
 ) -> SeatViewSnapshot {
-    use hull_core::{ExecutionState, LastActivity, SeatAttention, ViewAvailability};
+    use hull_core::{ExecutionState, LastActivity, SeatAttention, ViewError};
     SeatViewSnapshot {
         project,
         cursor,
         observed_at: hull_core::Timestamp::now(),
-        availability: ViewAvailability::Available(()),
+        availability: Ok(()),
         seats: usages
             .into_iter()
             .enumerate()
             .map(|(index, usage)| SeatView {
                 project,
                 seat: SeatId::new(),
-                pod: ViewAvailability::Unknown,
+                pod: Err(ViewError::Unknown),
                 display_name: format!("Seat {index}"),
                 execution: ExecutionState::Idle,
                 attention: SeatAttention::None,
-                current_task: ViewAvailability::Available(None),
-                current_run: ViewAvailability::Available(None),
-                route_label: ViewAvailability::Unknown,
+                current_task: Ok(None),
+                current_run: Ok(None),
+                route_label: Err(ViewError::Unknown),
                 last_activity: LastActivity::Unknown,
                 usage,
             })
@@ -227,14 +227,14 @@ fn empty_active_work(
         items: Vec::new(),
         has_more: false,
         work_cursor,
-        seat_snapshot: ViewAvailability::Unknown,
+        seat_snapshot: Err(ViewError::Unknown),
     }
 }
 
 fn active_work_with_seats(
     project: ProjectId,
     work_cursor: hull_core::EventCursor,
-    seat_snapshot: ViewAvailability<hull_runtime::ActiveWorkSeatFreshness>,
+    seat_snapshot: Result<hull_runtime::ActiveWorkSeatFreshness, ViewError>,
     task: hull_core::TaskId,
     title: &str,
     running_seats: Vec<SeatId>,
@@ -244,38 +244,36 @@ fn active_work_with_seats(
         items: vec![hull_runtime::ProjectActiveWorkItem {
             task,
             title: title.to_owned(),
-            scope: ViewAvailability::Unknown,
+            scope: None,
             cancellation: None,
             observed_active_seat_ids: match &seat_snapshot {
-                ViewAvailability::Available(_) => ViewAvailability::Available(running_seats),
-                ViewAvailability::Unknown => ViewAvailability::Unknown,
-                ViewAvailability::Unavailable => ViewAvailability::Unavailable,
-                ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+                Ok(_) => Ok(running_seats),
+                Err(ViewError::Unknown) => Err(ViewError::Unknown),
+                Err(ViewError::Unavailable) => Err(ViewError::Unavailable),
+                Err(ViewError::Unsupported) => Err(ViewError::Unsupported),
             },
             observed_active_seat_ids_coverage: match &seat_snapshot {
-                ViewAvailability::Available(_) => ViewAvailability::Available(()),
-                ViewAvailability::Unknown => ViewAvailability::Unknown,
-                ViewAvailability::Unavailable => ViewAvailability::Unavailable,
-                ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+                Ok(_) => Ok(()),
+                Err(ViewError::Unknown) => Err(ViewError::Unknown),
+                Err(ViewError::Unavailable) => Err(ViewError::Unavailable),
+                Err(ViewError::Unsupported) => Err(ViewError::Unsupported),
             },
             recorded_running_seat_ids: match &seat_snapshot {
-                ViewAvailability::Available(_) => ViewAvailability::Available(Vec::new()),
-                ViewAvailability::Unknown => ViewAvailability::Unknown,
-                ViewAvailability::Unavailable => ViewAvailability::Unavailable,
-                ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+                Ok(_) => Ok(Vec::new()),
+                Err(ViewError::Unknown) => Err(ViewError::Unknown),
+                Err(ViewError::Unavailable) => Err(ViewError::Unavailable),
+                Err(ViewError::Unsupported) => Err(ViewError::Unsupported),
             },
             recorded_running_seat_ids_coverage: match &seat_snapshot {
-                ViewAvailability::Available(_) => ViewAvailability::Available(()),
-                ViewAvailability::Unknown => ViewAvailability::Unknown,
-                ViewAvailability::Unavailable => ViewAvailability::Unavailable,
-                ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+                Ok(_) => Ok(()),
+                Err(ViewError::Unknown) => Err(ViewError::Unknown),
+                Err(ViewError::Unavailable) => Err(ViewError::Unavailable),
+                Err(ViewError::Unsupported) => Err(ViewError::Unsupported),
             },
-            pending_obligations: ViewAvailability::Available(
-                hull_runtime::PendingWorkObligations {
-                    count: 1,
-                    owner_seat_ids: Vec::new(),
-                },
-            ),
+            pending_obligations: Ok(hull_runtime::PendingWorkObligations {
+                count: 1,
+                owner_seat_ids: Vec::new(),
+            }),
         }],
         has_more: false,
         work_cursor,

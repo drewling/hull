@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use chrono::DateTime;
+use jiff::Timestamp;
 use reqwest::header::HeaderMap;
 
 use crate::{ProviderRateLimitWindow, RateLimitWindowKind};
@@ -123,11 +123,6 @@ fn window(
     }
 }
 
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    reason = "The public snapshot contract is f32, so a validated normalized fraction is intentionally converted to its display precision."
-)]
 fn normalized_used_fraction(limit: u64, remaining: u64) -> Option<f32> {
     if limit == 0 || remaining > limit {
         return None;
@@ -168,8 +163,8 @@ fn parse_openai_reset(value: &str, now: SystemTime) -> Option<u64> {
 }
 
 fn parse_anthropic_reset(value: &str, _now: SystemTime) -> Option<u64> {
-    let timestamp = DateTime::parse_from_rfc3339(value).ok()?.timestamp();
-    u64::try_from(timestamp).ok()
+    let timestamp = value.parse::<Timestamp>().ok()?;
+    (timestamp >= Timestamp::UNIX_EPOCH).then(|| u64::try_from(timestamp.as_second()).ok())?
 }
 
 fn unix_seconds(time: SystemTime) -> Option<u64> {
@@ -233,9 +228,10 @@ mod tests {
             windows[0].resets_at_unix_seconds,
             Some(
                 u64::try_from(
-                    chrono::DateTime::parse_from_rfc3339("2026-10-24T10:00:00Z")
+                    "2026-10-24T10:00:00Z"
+                        .parse::<jiff::Timestamp>()
                         .unwrap()
-                        .timestamp(),
+                        .as_second(),
                 )
                 .unwrap()
             )
@@ -264,6 +260,14 @@ mod tests {
         assert_eq!(windows[1].resets_at_unix_seconds, None);
         assert_eq!(super::parse_openai_reset("1m0s", UNIX_EPOCH), Some(60));
         assert_eq!(super::parse_openai_reset("1x", UNIX_EPOCH), None);
+        assert_eq!(
+            super::parse_anthropic_reset("1970-01-01T01:00:01+01:00", UNIX_EPOCH),
+            Some(1)
+        );
+        assert_eq!(
+            super::parse_anthropic_reset("1969-12-31T23:59:59.5Z", UNIX_EPOCH),
+            None
+        );
     }
 
     fn headers(values: &[(&str, &str)]) -> HeaderMap {

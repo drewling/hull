@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, ProjectId, RunId, Scope, SeatId,
-    Store, StoreError, Timestamp, append_event, next_aggregate_version, project_lead,
-    project_receipt, timestamp_text, validate_run_owner, validate_seat_membership,
+    Actor, CommandId, CommitReceipt, DomainEvent, ProjectId, RunId, Scope, SeatId, Store,
+    StoreError, Timestamp, append_event, project_lead, project_receipt, timestamp_text,
+    validate_run_owner, validate_seat_membership,
 };
 use hull_core::PodId;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -108,9 +108,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Seat(input.seat),
-                next_aggregate_version(&transaction, "seat", &input.seat.to_string())?,
-                input.command_id,
                 input.actor,
                 DomainEvent::SeatRenamed {
                     seat: input.seat,
@@ -201,9 +198,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Pod(input.pod),
-                next_aggregate_version(&transaction, "pod", &input.pod.to_string())?,
-                input.command_id,
                 input.actor,
                 DomainEvent::PodCreated {
                     pod: input.pod,
@@ -289,9 +283,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Pod(input.pod),
-                next_aggregate_version(&transaction, "pod", &input.pod.to_string())?,
-                input.command_id,
                 input.actor,
                 DomainEvent::PodRenamed {
                     pod: input.pod,
@@ -382,9 +373,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Seat(input.seat),
-                next_aggregate_version(&transaction, "seat", &input.seat.to_string())?,
-                input.command_id,
                 input.actor,
                 DomainEvent::SeatPodChanged {
                     seat: input.seat,
