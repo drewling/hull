@@ -1,9 +1,8 @@
 use super::{RuntimeHost, RuntimeProjectData, WorkStartPlan};
-use futures_util::stream;
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
-    ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, TodoItem,
-    TodoItemId, TodoStatus, ToolCall, ToolOutcome, ToolSchema,
+    QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, TodoItem, TodoItemId,
+    TodoStatus, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
 use hull_runtime::{
@@ -12,18 +11,10 @@ use hull_runtime::{
 };
 use hull_runtime::{CreateWorkInput, Store};
 use hull_runtime::{
-    CredentialRef, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteId, RuntimeTool, ToolExecutionContext, ToolFuture,
+    CredentialRef, ProviderId, Route, RouteId, RuntimeTool, ToolExecutionContext, ToolFuture,
 };
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::PathBuf,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
+use std::{fs, path::PathBuf, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 struct AppToolFlowWebSearch {
@@ -81,146 +72,6 @@ fn app_tool_flow_web_search() -> ToolRegistration {
     }))
 }
 
-struct AppToolFlowProvider {
-    calls: AtomicUsize,
-    items: Vec<TodoItem>,
-    requested_tools: Arc<Mutex<Vec<String>>>,
-    observed_nudges: Arc<Mutex<Vec<String>>>,
-}
-
-impl Provider for AppToolFlowProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let turn = self.calls.fetch_add(1, Ordering::SeqCst);
-        if turn == 0 {
-            *self.requested_tools.lock().unwrap() = request
-                .tools()
-                .iter()
-                .map(|tool| tool.name.clone())
-                .collect();
-        }
-        let system_text = request
-            .messages()
-            .iter()
-            .filter(|message| message.role() == Role::System)
-            .flat_map(Message::content)
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        if turn > 0 && system_text.contains("The saved work plan is at Store revision ") {
-            self.observed_nudges.lock().unwrap().push(system_text);
-        }
-
-        let items = self.items.clone();
-        Box::pin(async move {
-            let events = match turn {
-                0 => tool_events(
-                    turn,
-                    vec![
-                        (
-                            "todo",
-                            json!({
-                                "action": "replace",
-                                "expected_revision": 0,
-                                "items": items
-                            }),
-                        ),
-                        ("project.read_file", json!({"path": "src/main.rs"})),
-                    ],
-                ),
-                1 => tool_events(
-                    turn,
-                    vec![
-                        (
-                            "project.edit",
-                            json!({
-                                "path": "src/main.rs",
-                                "old_string": "BEFORE",
-                                "new_string": "AFTER"
-                            }),
-                        ),
-                        ("web_search", json!({"query": "legacy call"})),
-                    ],
-                ),
-                2 => tool_events(
-                    turn,
-                    vec![
-                        (
-                            "project.grep",
-                            json!({"pattern": "AFTER", "output_mode": "content"}),
-                        ),
-                        ("project.glob", json!({"pattern": "**/*.rs"})),
-                        ("project.list_dir", json!({"path": "src", "depth": 2})),
-                        (
-                            "shell",
-                            json!({"action": "run", "command": "printf APP_FLOW_COMMAND_OK"}),
-                        ),
-                    ],
-                ),
-                3 => tool_events(
-                    turn,
-                    vec![(
-                        "todo",
-                        json!({
-                            "action": "replace",
-                            "expected_revision": 1,
-                            "items": items
-                                .into_iter()
-                                .map(|mut item| {
-                                    item.status = TodoStatus::Completed;
-                                    item.blocked_reason = None;
-                                    item
-                                })
-                                .collect::<Vec<_>>()
-                        }),
-                    )],
-                ),
-                _ => vec![
-                    Ok(ProviderEvent::TextDelta(
-                        "App tool flow completed with saved progress.".into(),
-                    )),
-                    Ok(ProviderEvent::Completed),
-                ],
-            };
-            Ok(Box::pin(stream::iter(events)) as ProviderStream)
-        })
-    }
-}
-
-fn tool_events(
-    turn: usize,
-    calls: Vec<(&str, Value)>,
-) -> Vec<Result<ProviderEvent, ProviderError>> {
-    let mut events = Vec::with_capacity(calls.len() * 3 + 1);
-    for (index, (name, arguments)) in calls.into_iter().enumerate() {
-        let provider_index = u32::try_from(index).expect("fixture has a bounded tool-call list");
-        let call_id = ProviderCallId::new(format!("app-flow-call-{turn}-{index}")).unwrap();
-        events.push(Ok(ProviderEvent::ToolCallStarted {
-            index: provider_index,
-            provider_call_id: call_id.clone(),
-            name: name.to_owned(),
-        }));
-        events.push(Ok(ProviderEvent::ToolCallArgumentsDelta {
-            index: provider_index,
-            fragment: serde_json::to_string(&arguments).unwrap(),
-        }));
-        events.push(Ok(ProviderEvent::ToolCallComplete {
-            index: provider_index,
-            provider_call_id: call_id,
-            name: name.to_owned(),
-            arguments,
-        }));
-    }
-    events.push(Ok(ProviderEvent::Completed));
-    events
-}
-
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
@@ -258,14 +109,69 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
             blocked_reason: None,
         },
     ];
-    let requested_tools = Arc::new(Mutex::new(Vec::new()));
-    let observed_nudges = Arc::new(Mutex::new(Vec::new()));
-    let provider = Arc::new(AppToolFlowProvider {
-        calls: AtomicUsize::new(0),
-        items: items.clone(),
-        requested_tools: requested_tools.clone(),
-        observed_nudges: observed_nudges.clone(),
-    });
+    let completed_items = items
+        .iter()
+        .cloned()
+        .map(|mut item| {
+            item.status = TodoStatus::Completed;
+            item.blocked_reason = None;
+            item
+        })
+        .collect::<Vec<_>>();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[
+            (
+                "app-flow-todo-start",
+                "todo",
+                json!({"action": "replace", "expected_revision": 0, "items": items}),
+            ),
+            (
+                "app-flow-read-file",
+                "project.read_file",
+                json!({"path": "src/main.rs"}),
+            ),
+        ]),
+        tool_calls_turn(&[
+            (
+                "app-flow-edit-file",
+                "project.edit",
+                json!({"path": "src/main.rs", "old_string": "BEFORE", "new_string": "AFTER"}),
+            ),
+            (
+                "app-flow-web-search",
+                "web_search",
+                json!({"query": "legacy call"}),
+            ),
+        ]),
+        tool_calls_turn(&[
+            (
+                "app-flow-grep",
+                "project.grep",
+                json!({"pattern": "AFTER", "output_mode": "content"}),
+            ),
+            (
+                "app-flow-glob",
+                "project.glob",
+                json!({"pattern": "**/*.rs"}),
+            ),
+            (
+                "app-flow-list-dir",
+                "project.list_dir",
+                json!({"path": "src", "depth": 2}),
+            ),
+            (
+                "app-flow-shell",
+                "shell",
+                json!({"action": "run", "command": "printf APP_FLOW_COMMAND_OK"}),
+            ),
+        ]),
+        tool_calls_turn(&[(
+            "app-flow-todo-complete",
+            "todo",
+            json!({"action": "replace", "expected_revision": 1, "items": completed_items}),
+        )]),
+        text_turn("App tool flow completed with saved progress."),
+    ]));
     let store = Store::open(temp.path().join("store.sqlite")).unwrap();
     let mut tools = host_tool_registrations(project, &project_root, &data_dir);
     tools.retain(|tool| tool.schema().name != "web_search");
@@ -277,7 +183,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         vec![ProviderRegistration {
             id: provider_id,
             name: "App tool-flow fake provider".into(),
-            adapter: provider,
+            adapter: provider.clone(),
         }],
         tools,
     )
@@ -349,7 +255,39 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         .unwrap();
     started.completion.await.unwrap().unwrap();
 
-    let offered = requested_tools.lock().unwrap().clone();
+    let (offered, nudges) = provider.requests(|requests| {
+        let offered = requests
+            .first()
+            .map(|request| {
+                request
+                    .tools
+                    .iter()
+                    .map(|tool| tool.name.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let nudges = requests
+            .iter()
+            .skip(1)
+            .filter_map(|request| {
+                let system_text = request
+                    .messages
+                    .iter()
+                    .filter(|message| message.role() == Role::System)
+                    .flat_map(Message::content)
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                system_text
+                    .contains("The saved work plan is at Store revision ")
+                    .then_some(system_text)
+            })
+            .collect::<Vec<_>>();
+        (offered, nudges)
+    });
     for required in [
         "todo",
         "project.read_file",
@@ -370,7 +308,6 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         fs::read_to_string(project_root.join("src/main.rs")).unwrap(),
         "fn main() { AFTER }\n"
     );
-    let nudges = observed_nudges.lock().unwrap().clone();
     assert!(
         nudges.len() >= 2,
         "unfinished plan is reintroduced as system context"
