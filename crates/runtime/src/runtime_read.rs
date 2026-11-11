@@ -1,8 +1,7 @@
 //! Runtime read projections and durable project event access.
 
 use super::{
-    Actor, DecisionHistoryCursor, DecisionHistoryPage, DecisionId, DecisionInboxCursor,
-    DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor, DecisionOutboxPage,
+    Actor, DecisionHistoryPage, DecisionId, DecisionInboxFilter, DecisionInboxPage,
     DecisionReadContext, EventCursor, EventPage, ProjectEventSubscription, ProjectId,
     ProjectListPage, ProjectMissionSnapshot, ProjectRoster, ProjectSeatCursor, ProjectSeatPage,
     RunId, Runtime, RuntimeError, SeatId, SnapshotWithCursor, StoreError, TaskId,
@@ -179,13 +178,13 @@ impl Runtime {
         &self,
         context: &DecisionReadContext,
         filter: DecisionInboxFilter,
-        cursor: Option<DecisionInboxCursor>,
+        after_id: Option<DecisionId>,
         limit: usize,
     ) -> Result<DecisionInboxPage, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         self.store_call(move |store| {
-            store.decision_inbox_page(Actor::User, &projects, filter, cursor, limit)
+            store.decision_inbox_page(Actor::User, &projects, filter, after_id, limit)
         })
         .await
     }
@@ -308,33 +307,13 @@ impl Runtime {
         context: &DecisionReadContext,
         project: ProjectId,
         decision: DecisionId,
-        cursor: Option<DecisionHistoryCursor>,
+        before_id: Option<hull_core::EventId>,
         limit: usize,
     ) -> Result<DecisionHistoryPage, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         self.store_call(move |store| {
-            store.decision_history_page(Actor::User, &projects, project, decision, cursor, limit)
-        })
-        .await
-    }
-
-    /// Reads one bounded metadata-only notification page for the host-authorized local-user context.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store error for an invalid page/cursor or missing authorized project, and a
-    /// Runtime error if shutdown or Store worker admission prevents the read.
-    pub async fn decision_outbox_page(
-        &self,
-        context: &DecisionReadContext,
-        cursor: Option<DecisionOutboxCursor>,
-        limit: usize,
-    ) -> Result<DecisionOutboxPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let projects = context.authorized_projects.clone();
-        self.store_call(move |store| {
-            store.decision_outbox_page(Actor::User, &projects, cursor, limit)
+            store.decision_history_page(Actor::User, &projects, project, decision, before_id, limit)
         })
         .await
     }

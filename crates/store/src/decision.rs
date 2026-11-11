@@ -1,7 +1,7 @@
 use hull_core::{
     Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionRequest,
-    DecisionRevision, DecisionSnapshot, DecisionState, DecisionUrgency, DomainEvent, EventCursor,
-    EventEnvelope, ProjectId, RunId, RunStopReason, SeatId, TaskId, Timestamp, WakeId,
+    DecisionRevision, DecisionSnapshot, DecisionState, DecisionUrgency, EventCursor, EventEnvelope,
+    ProjectId, RunId, RunStopReason, SeatId, TaskId, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -75,90 +75,18 @@ pub enum DecisionInboxFilter {
     Answered,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DecisionInboxAfter {
-    pub urgency: DecisionUrgency,
-    pub created_at: Timestamp,
-    pub decision: DecisionId,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DecisionInboxCursor {
-    pub actor: Actor,
-    pub authorized_projects: Vec<ProjectId>,
-    pub filter: DecisionInboxFilter,
-    pub high_water: EventCursor,
-    pub after: Option<DecisionInboxAfter>,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DecisionInboxPage {
     pub decisions: Vec<DecisionSnapshot>,
-    pub high_water: EventCursor,
-    pub next: Option<DecisionInboxCursor>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DecisionHistoryCursor {
-    pub actor: Actor,
-    pub authorized_projects: Vec<ProjectId>,
-    pub project: ProjectId,
-    pub decision: DecisionId,
-    pub high_water: EventCursor,
-    pub after: Option<EventCursor>,
+    pub next_after_id: Option<DecisionId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DecisionHistoryPage {
     pub events: Vec<EventEnvelope>,
-    pub high_water: EventCursor,
-    pub next: Option<DecisionHistoryCursor>,
+    pub next_before_id: Option<hull_core::EventId>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DecisionNotificationKind {
-    Requested,
-    Routed,
-    Answered,
-    Cancelled,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DecisionNotificationEligibility {
-    Current,
-    Superseded,
-}
-
-/// Safe outbox projection, deliberately excluding decision and artifact content.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DecisionNotification {
-    pub event: hull_core::EventId,
-    pub cursor: EventCursor,
-    pub project: ProjectId,
-    pub decision: DecisionId,
-    pub revision: DecisionRevision,
-    pub kind: DecisionNotificationKind,
-    pub recipient: Actor,
-    pub urgency: DecisionUrgency,
-    pub eligibility: DecisionNotificationEligibility,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DecisionOutboxPage {
-    pub notifications: Vec<DecisionNotification>,
-    pub high_water: EventCursor,
-    pub next: Option<DecisionOutboxCursor>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DecisionOutboxCursor {
-    pub actor: Actor,
-    pub authorized_projects: Vec<ProjectId>,
-    pub high_water: EventCursor,
-    pub after: Option<EventCursor>,
-}
 mod commands;
 mod loop_stop;
 mod queries;
@@ -271,15 +199,25 @@ fn save_snapshot(
         .map(|actor| serde_json::to_string(&actor))
         .transpose()?
         .unwrap_or_else(|| "null".to_owned());
+    let routed_to_seat = request.current_holder().and_then(|holder| match holder {
+        Actor::Seat(seat) => Some(seat.to_string()),
+        Actor::System | Actor::User => None,
+    });
     transaction.execute(
-        "INSERT INTO decision_snapshots(project_id,decision_id,cursor,urgency,created_at,current_holder_json,state,snapshot_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        "INSERT INTO decisions(project_id,decision_id,created_cursor,updated_cursor,urgency,created_at,routed_to_seat,current_holder_json,state,snapshot_json)
+         VALUES(?1,?2,?3,?3,?4,?5,?6,?7,?8,?9)
+         ON CONFLICT(decision_id) DO UPDATE SET
+           updated_cursor=excluded.updated_cursor, urgency=excluded.urgency,
+           routed_to_seat=excluded.routed_to_seat,
+           current_holder_json=excluded.current_holder_json, state=excluded.state,
+           snapshot_json=excluded.snapshot_json",
         params![
             request.scope.project().to_string(),
             request.id.to_string(),
             i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
             urgency,
             request.created_at.to_string(),
+            routed_to_seat,
             holder,
             state,
             serde_json::to_string(snapshot)?,
@@ -295,13 +233,10 @@ fn load_decision_record(
 ) -> Result<DecisionRecord, StoreError> {
     let row: Option<(String, i64, i64)> = transaction
         .query_row(
-            "SELECT snapshot_json,
-                    (SELECT MIN(cursor) FROM decision_snapshots WHERE project_id=?1 AND decision_id=?2),
-                    cursor
-             FROM decision_snapshots WHERE project_id=?1 AND decision_id=?2
-             ORDER BY cursor DESC LIMIT 1",
+            "SELECT snapshot_json,created_cursor,updated_cursor
+             FROM decisions WHERE project_id=?1 AND decision_id=?2",
             params![project.to_string(), decision.to_string()],
-            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
     let Some((json, created, updated)) = row else {
@@ -326,9 +261,9 @@ fn latest_decision(
 ) -> Result<DecisionSnapshot, StoreError> {
     let row: Option<(String, String)> = transaction
         .query_row(
-            "SELECT project_id,snapshot_json FROM decision_snapshots WHERE decision_id=?1 ORDER BY cursor DESC LIMIT 1",
+            "SELECT project_id,snapshot_json FROM decisions WHERE decision_id=?1",
             [decision.to_string()],
-            |row| Ok((row.get(0)?,row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
     let Some((_project, json)) = row else {
@@ -366,193 +301,4 @@ fn validate_page_limit(limit: usize) -> Result<(), StoreError> {
     } else {
         Ok(())
     }
-}
-
-fn validate_context_cursor(
-    transaction: &Transaction<'_>,
-    _actor: Actor,
-    _projects: &[ProjectId],
-    high_water: EventCursor,
-    context_matches: bool,
-) -> Result<(), StoreError> {
-    if !context_matches {
-        return Err(StoreError::InvalidDecisionCursor);
-    }
-    validate_high_water(transaction, high_water)
-}
-
-fn validate_high_water(
-    transaction: &Transaction<'_>,
-    high_water: EventCursor,
-) -> Result<(), StoreError> {
-    let current = crate::current_cursor(transaction)?;
-    if high_water > current {
-        return Err(StoreError::InvalidDecisionCursor);
-    }
-    if high_water != EventCursor::ZERO {
-        let exists: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM events WHERE cursor=?1)",
-            [i64::try_from(high_water.get())
-                .map_err(|source| StoreError::caused(StoreError::InvalidDecisionCursor, source))?],
-            |row| row.get(0),
-        )?;
-        if !exists {
-            return Err(StoreError::InvalidDecisionCursor);
-        }
-    }
-    Ok(())
-}
-
-fn validate_inbox_after(
-    transaction: &Transaction<'_>,
-    projects: &[ProjectId],
-    actor: Actor,
-    filter: DecisionInboxFilter,
-    high_water: EventCursor,
-    after: &DecisionInboxAfter,
-) -> Result<(), StoreError> {
-    for project in projects {
-        let snapshot_json: Option<String> = transaction
-            .query_row(
-                "SELECT snapshot_json FROM decision_snapshots
-                 WHERE project_id=?1 AND decision_id=?2 AND cursor<=?3
-                 ORDER BY cursor DESC LIMIT 1",
-                params![
-                    project.to_string(),
-                    after.decision.to_string(),
-                    i64::try_from(high_water.get()).map_err(|source| StoreError::caused(
-                        StoreError::InvalidDecisionCursor,
-                        source
-                    ))?,
-                ],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(snapshot_json) = snapshot_json else {
-            continue;
-        };
-        let snapshot: DecisionSnapshot = serde_json::from_str(&snapshot_json)?;
-        let request = &snapshot.request;
-        let visible = match filter {
-            DecisionInboxFilter::WaitingOnYou => {
-                request.state == DecisionState::Open && request.current_holder() == Some(actor)
-            }
-            DecisionInboxFilter::InProgressElsewhere => {
-                request.state == DecisionState::Open
-                    && request
-                        .current_holder()
-                        .is_some_and(|holder| holder != actor)
-            }
-            DecisionInboxFilter::Answered => request.state == DecisionState::Answered,
-        };
-        if visible && request.created_at == after.created_at && request.urgency == after.urgency {
-            return Ok(());
-        }
-    }
-    Err(StoreError::InvalidDecisionCursor)
-}
-
-fn validate_history_after(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    decision: DecisionId,
-    high_water: EventCursor,
-    after: EventCursor,
-) -> Result<(), StoreError> {
-    let exists: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM events WHERE project_id=?1 AND cursor=?2 AND cursor<=?3
-          AND EXISTS (SELECT 1 FROM decision_snapshots d
-                      WHERE d.cursor=events.cursor AND d.project_id=?1 AND d.decision_id=?4))",
-        params![
-            project.to_string(),
-            i64::try_from(after.get())
-                .map_err(|source| StoreError::caused(StoreError::InvalidDecisionCursor, source))?,
-            i64::try_from(high_water.get())
-                .map_err(|source| StoreError::caused(StoreError::InvalidDecisionCursor, source))?,
-            decision.to_string()
-        ],
-        |row| row.get(0),
-    )?;
-    if exists {
-        Ok(())
-    } else {
-        Err(StoreError::InvalidDecisionCursor)
-    }
-}
-
-fn validate_event_after(
-    transaction: &Transaction<'_>,
-    projects: &[ProjectId],
-    high_water: EventCursor,
-    after: EventCursor,
-) -> Result<(), StoreError> {
-    let exists: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM events WHERE cursor=?1 AND cursor<=?2
-          AND EXISTS (SELECT 1 FROM decision_snapshots d WHERE d.cursor=events.cursor AND d.project_id=events.project_id) AND project_id IN (
-            SELECT value FROM json_each(?3)))",
-        params![
-            i64::try_from(after.get())
-                .map_err(|source| StoreError::caused(StoreError::InvalidDecisionCursor, source))?,
-            i64::try_from(high_water.get())
-                .map_err(|source| StoreError::caused(StoreError::InvalidDecisionCursor, source))?,
-            serde_json::to_string(projects)?,
-        ],
-        |row| row.get(0),
-    )?;
-    if exists {
-        Ok(())
-    } else {
-        Err(StoreError::InvalidDecisionCursor)
-    }
-}
-
-fn notification_for_event(
-    transaction: &Transaction<'_>,
-    event: &EventEnvelope,
-) -> Result<Option<DecisionNotification>, StoreError> {
-    let (snapshot, kind, recipient) = match &event.event {
-        DomainEvent::DecisionCreated { snapshot } => (
-            snapshot.clone(),
-            DecisionNotificationKind::Requested,
-            snapshot.request.current_holder(),
-        ),
-        DomainEvent::DecisionRouteAdvanced { snapshot, to, .. } => (
-            snapshot.clone(),
-            DecisionNotificationKind::Routed,
-            Some(*to),
-        ),
-        DomainEvent::DecisionAnswered { snapshot, .. } => (
-            (**snapshot).clone(),
-            DecisionNotificationKind::Answered,
-            Some(Actor::Seat(snapshot.request.origin.requester)),
-        ),
-        DomainEvent::DecisionCancelled { snapshot, .. } => (
-            snapshot.clone(),
-            DecisionNotificationKind::Cancelled,
-            Some(Actor::Seat(snapshot.request.origin.requester)),
-        ),
-        _ => return Ok(None),
-    };
-    let Some(recipient) = recipient else {
-        return Ok(None);
-    };
-    let project = event.scope.project().ok_or(StoreError::MalformedRecord)?;
-    let latest = load_decision_record(transaction, project, snapshot.request.id)?;
-    let is_current_event = latest.updated_cursor == event.cursor;
-    let eligibility = if is_current_event {
-        DecisionNotificationEligibility::Current
-    } else {
-        DecisionNotificationEligibility::Superseded
-    };
-    Ok(Some(DecisionNotification {
-        event: event.id,
-        cursor: event.cursor,
-        project,
-        decision: snapshot.request.id,
-        revision: snapshot.request.revision,
-        kind,
-        recipient,
-        urgency: snapshot.request.urgency,
-        eligibility,
-    }))
 }

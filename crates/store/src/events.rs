@@ -73,11 +73,19 @@ fn append_event_envelope(
     project: Option<ProjectId>,
 ) -> Result<EventCursor, StoreError> {
     let event_id = event.id;
+    let decision_id = match &event.event {
+        DomainEvent::DecisionCreated { snapshot }
+        | DomainEvent::DecisionRouteAdvanced { snapshot, .. }
+        | DomainEvent::DecisionCancelled { snapshot, .. } => Some(snapshot.request.id.to_string()),
+        DomainEvent::DecisionAnswered { snapshot, .. } => Some(snapshot.request.id.to_string()),
+        _ => None,
+    };
     transaction.execute(
-        "INSERT INTO events(event_id,project_id,payload) VALUES(?1,?2,?3)",
+        "INSERT INTO events(event_id,project_id,decision_id,payload) VALUES(?1,?2,?3,?4)",
         params![
             event_id.to_string(),
             project.map(|project| project.to_string()),
+            decision_id,
             serde_json::to_string(event)?
         ],
     )?;
