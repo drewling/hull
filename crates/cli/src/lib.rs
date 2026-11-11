@@ -106,6 +106,10 @@ pub enum CliCommand {
     WorkList {
         project: Option<String>,
     },
+    WorkAccept {
+        task: String,
+        project: Option<String>,
+    },
     WorkStatus {
         task: String,
         project: Option<String>,
@@ -254,6 +258,10 @@ pub async fn execute_with_cancellation(
         CliCommand::WorkList { project: selected } => {
             work::work_list(runtime, project, selected.as_deref()).await
         }
+        CliCommand::WorkAccept {
+            task,
+            project: selected,
+        } => work::work_accept(runtime, project, selected.as_deref(), task).await,
         CliCommand::WorkStatus {
             task,
             project: selected,

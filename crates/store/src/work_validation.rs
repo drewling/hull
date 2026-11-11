@@ -1,6 +1,5 @@
 use super::{
-    ArtifactRef, ProjectId, Scope, SeatId, StoreError, TaskId, TaskState, parse_id,
-    validate_project_exists,
+    ProjectId, Scope, SeatId, StoreError, TaskId, TaskState, parse_id, validate_project_exists,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 

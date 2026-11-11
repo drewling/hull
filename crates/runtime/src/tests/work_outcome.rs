@@ -280,12 +280,18 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         command_id: generation_command_id,
         message_id: user_message_id,
     } = completion_fixture(false, false, false).await;
-    let accepted_at = runtime
-        .work_snapshot(project, task, 16)
-        .await
-        .unwrap()
-        .accepted_at
-        .expect("user-submitted work is durably accepted before a seat completes it");
+    assert_eq!(
+        runtime
+            .work_snapshot(project, task, 16)
+            .await
+            .unwrap()
+            .accepted_at,
+        None
+    );
+    assert!(matches!(
+        runtime.accept_task(task, Actor::User).await,
+        Err(RuntimeError::Store(StoreError::WorkIncomplete))
+    ));
     let generation_result = runtime
         .submit(generate_command(
             generation_command_id,
@@ -311,6 +317,8 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     assert_landing_requests(&provider);
     assert_eq!(count_calls.load(Ordering::SeqCst), 1);
     assert_landing_wrote_final_turn(&runtime, project, run).await;
+    assert_eq!(snapshot.accepted_at, None);
+    let accepted_at = accept_completed_task(&runtime, project, task, seat).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
@@ -398,14 +406,29 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
         vec![provider],
     )
     .unwrap();
-    runtime.accept_task(task, Actor::User).await.unwrap();
-    let accepted = runtime.work_snapshot(project, task, 16).await.unwrap();
-    assert!(accepted.accepted_at.is_some());
-    assert_eq!(accepted.state, hull_store::TaskState::Pending);
     assert!(matches!(
-        runtime.accept_task(task, Actor::Seat(lead)).await,
-        Err(RuntimeError::Store(StoreError::WorkAcceptanceNotAuthorized))
+        runtime.accept_task(task, Actor::User).await,
+        Err(RuntimeError::Store(StoreError::WorkIncomplete))
     ));
+    let evidence = runtime
+        .write_work_evidence_artifact(
+            project,
+            run,
+            &Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::Text {
+                    text: "completed".into(),
+                }],
+            ),
+        )
+        .await
+        .unwrap();
+    runtime
+        .complete_work_with_evidence(CommandId::new(), project, task, worker, vec![evidence])
+        .await
+        .unwrap();
+    accept_completed_task(&runtime, project, task, lead).await;
 }
 
 #[tokio::test]
@@ -489,4 +512,40 @@ async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
         "post-tool hooks must not run for a synthesized run_completed result"
     );
     assert_landing_wrote_final_turn(&fixture.runtime, fixture.project, fixture.run).await;
+}
+
+async fn accept_completed_task(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    seat: SeatId,
+) -> hull_core::Timestamp {
+    let completed = runtime.work_snapshot(project, task, 16).await.unwrap();
+    assert_eq!(completed.accepted_at, None);
+    assert_eq!(completed.state, hull_store::TaskState::Completed);
+    assert!(matches!(
+        runtime.accept_task(task, Actor::Seat(seat)).await,
+        Err(RuntimeError::Store(StoreError::WorkAcceptanceNotAuthorized))
+    ));
+    assert_eq!(
+        runtime
+            .work_snapshot(project, task, 16)
+            .await
+            .unwrap()
+            .accepted_at,
+        None
+    );
+    runtime.accept_task(task, Actor::User).await.unwrap();
+    let accepted = runtime.work_snapshot(project, task, 16).await.unwrap();
+    let accepted_at = accepted.accepted_at.unwrap();
+    runtime.accept_task(task, Actor::User).await.unwrap();
+    assert_eq!(
+        runtime
+            .work_snapshot(project, task, 16)
+            .await
+            .unwrap()
+            .accepted_at,
+        Some(accepted_at)
+    );
+    accepted_at
 }
