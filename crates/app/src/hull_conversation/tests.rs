@@ -1,6 +1,5 @@
 use super::*;
 use hull_runtime::{Runtime, ShutdownMode, Store};
-use std::time::{Duration, Instant};
 
 fn test_controller() -> (
     tempfile::TempDir,
@@ -20,10 +19,14 @@ fn test_controller() -> (
 }
 
 #[gpui::test]
-fn draft_typed_during_startup_load_survives_runtime_restart(test_cx: &mut gpui::TestAppContext) {
+async fn draft_typed_during_startup_load_survives_runtime_restart(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().expect("isolated chat data directory");
-    let executor = tokio::runtime::Builder::new_current_thread()
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .expect("test Runtime executor starts");
@@ -59,18 +62,22 @@ fn draft_typed_during_startup_load_survives_runtime_restart(test_cx: &mut gpui::
     });
     assert_eq!(input_state, (true, expected_draft.to_owned()));
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let _ = executor.block_on(controller.load_draft());
-        window.run_until_parked();
-        if window.update(|_, cx| host.read(cx).view.read(cx).history_load != HistoryLoad::Loading) {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "conversation startup load did not finish"
-        );
-    }
+    let startup = window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, _| view.load_task.take())
+            .expect("startup load is in progress")
+    });
+    assert!(
+        matches!(
+            futures_util::future::select(
+                Box::pin(startup),
+                Box::pin(window.executor().timer(std::time::Duration::from_secs(5)))
+            )
+            .await,
+            futures_util::future::Either::Left(_)
+        ),
+        "conversation startup load did not finish"
+    );
 
     let composer_value = window.update(|_, cx| {
         host.read(cx)
@@ -83,20 +90,26 @@ fn draft_typed_during_startup_load_survives_runtime_restart(test_cx: &mut gpui::
     });
     assert_eq!(composer_value, expected_draft);
 
-    let save_deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        window.run_until_parked();
-        let saved = executor
-            .block_on(controller.load_draft())
-            .expect("draft can be read before Runtime restart");
-        if saved.text == expected_draft {
-            break;
-        }
-        assert!(
-            Instant::now() < save_deadline,
-            "startup draft edit was not persisted"
-        );
-    }
+    let save = window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, _| view.draft_save_task.take())
+            .expect("startup starts saving the edited draft")
+    });
+    assert!(
+        matches!(
+            futures_util::future::select(
+                Box::pin(save),
+                Box::pin(window.executor().timer(std::time::Duration::from_secs(5)))
+            )
+            .await,
+            futures_util::future::Either::Left(_)
+        ),
+        "startup draft edit was not persisted"
+    );
+    let saved = executor
+        .block_on(controller.load_draft())
+        .expect("draft can be read before Runtime restart");
+    assert_eq!(saved.text, expected_draft);
 
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))

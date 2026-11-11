@@ -454,10 +454,8 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
     let mut draft_definition = definition.clone();
     draft_definition.revision = RoutineRevision::FIRST.next().expect("next revision");
     draft_definition.work.outcome = "My unsaved draft".to_owned();
-    let routine_load_gate = std::sync::Arc::new((
-        std::sync::atomic::AtomicBool::new(false),
-        tokio::sync::Notify::new(),
-    ));
+    let routine_load_gate =
+        std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.routine_load_gate = Some(routine_load_gate.clone());
@@ -481,20 +479,15 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
             );
         });
     });
-    let gate_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !routine_load_gate
-        .0
-        .load(std::sync::atomic::Ordering::Acquire)
-    {
-        executor.block_on(async {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        });
-        window.run_until_parked();
-        assert!(
-            std::time::Instant::now() < gate_deadline,
-            "routine refresh did not reach the interleaving gate"
-        );
-    }
+    let arrival = routine_load_gate.0.notified();
+    let deadline = window.executor().timer(std::time::Duration::from_secs(5));
+    assert!(
+        matches!(
+            futures_util::future::select(Box::pin(arrival), Box::pin(deadline)).await,
+            futures_util::future::Either::Left(_)
+        ),
+        "routine refresh did not reach the interleaving gate"
+    );
     window.update(|window, cx| {
         view.update(cx, |view, cx| view.open_editor(None, window, cx));
     });

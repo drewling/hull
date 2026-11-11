@@ -117,7 +117,7 @@ impl RoutinesView {
             let outcome = data.load_routines(selection, request, 0).await;
             #[cfg(test)]
             if let Some(gate) = routine_load_gate {
-                gate.0.store(true, std::sync::atomic::Ordering::Release);
+                gate.0.notify_one();
                 gate.1.notified().await;
             }
             let _ = this.update(cx, |view, cx| {

@@ -259,23 +259,33 @@ fn receive_with_window<T>(receiver: &mpsc::Receiver<T>, mut pump: impl FnMut()) 
     }
 }
 
-fn wait_for_inbox_decision(
-    executor: &tokio::runtime::Runtime,
-    mut contains_decision: impl FnMut() -> bool,
+async fn wait_for_inbox_decision(
+    window: &mut gpui::VisualTestContext,
+    harness: &gpui::Entity<EventConsumerHarness>,
+    decision: DecisionId,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if contains_decision() {
-            return;
-        }
-        executor.block_on(async {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        });
-        assert!(
-            Instant::now() < deadline,
-            "mounted Inbox did not load the decision refreshed by AppShell within 5 seconds"
-        );
-    }
+    let inbox = window.update(|_, cx| {
+        harness
+            .read(cx)
+            .shell
+            .read(cx)
+            .inbox
+            .clone()
+            .expect("Inbox is mounted")
+    });
+    crate::notification_test_support::wait_for_view(
+        window,
+        &inbox,
+        Duration::from_secs(5),
+        |inbox, _| {
+            if inbox.contains_decision_for_test(decision) {
+                Ok(())
+            } else {
+                Err(format!("mounted Inbox has not loaded decision {decision}"))
+            }
+        },
+    )
+    .await;
 }
 
 fn pump_runtime_window(executor: &tokio::runtime::Runtime, window: &mut gpui::VisualTestContext) {
@@ -287,47 +297,31 @@ fn pump_runtime_window(executor: &tokio::runtime::Runtime, window: &mut gpui::Vi
     window.run_until_parked();
 }
 
-fn wait_for_inbox_count(
-    executor: &tokio::runtime::Runtime,
+async fn wait_for_inbox_count(
     window: &mut gpui::VisualTestContext,
     harness: &gpui::Entity<EventConsumerHarness>,
     expected: crate::decisions::InboxCountState,
     failure: &str,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        pump_runtime_window(executor, window);
-        let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
-        if count_state == expected {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{failure}, last state after 5 seconds: {count_state:?}"
-        );
-        executor.block_on(async {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        });
-    }
-}
-
-fn mounted_inbox_contains(
-    window: &mut gpui::VisualTestContext,
-    harness: &gpui::Entity<EventConsumerHarness>,
-    decision: DecisionId,
-) -> bool {
-    window.update(|_, cx| {
-        let shell_entity = harness.read(cx).shell.clone();
-        let shell = shell_entity.read(cx);
-        shell
-            .inbox
-            .as_ref()
-            .is_some_and(|inbox| inbox.read(cx).contains_decision_for_test(decision))
-    })
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    crate::notification_test_support::wait_for_view(
+        window,
+        &shell,
+        Duration::from_secs(5),
+        |shell, _| {
+            if shell.inbox_count == expected {
+                Ok(())
+            } else {
+                Err(format!("{failure}, last state: {:?}", shell.inbox_count))
+            }
+        },
+    )
+    .await;
 }
 
 fn runtime_and_executor(root: &std::path::Path) -> (tokio::runtime::Runtime, Runtime) {
-    let executor = tokio::runtime::Builder::new_current_thread()
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .expect("Runtime executor starts");
@@ -431,9 +425,10 @@ fn decision_event_resolves_only_its_project_and_decision_ids() {
 }
 
 #[gpui::test]
-fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_confirmation(
+async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_confirmation(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    test_cx.executor().allow_parking();
     let root = tempfile::tempdir().expect("test data directory");
     let (executor, runtime) = runtime_and_executor(root.path());
     let (project, _) = open_test_project(&executor, &runtime, root.path(), "Inbox events");
@@ -464,10 +459,7 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
         });
     });
 
-    wait_for_inbox_decision(&executor, || {
-        pump_runtime_window(&executor, window);
-        mounted_inbox_contains(window, &harness, first_decision)
-    });
+    wait_for_inbox_decision(window, &harness, first_decision).await;
     window.update(|window, cx| {
         let shell_entity = harness.read(cx).shell.clone();
         shell_entity.update(cx, |shell, cx| {
@@ -486,10 +478,7 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
     assert!(receive_with_window(&applied_rx, || pump_runtime_window(
         &executor, window
     )));
-    wait_for_inbox_decision(&executor, || {
-        pump_runtime_window(&executor, window);
-        mounted_inbox_contains(window, &harness, second_decision)
-    });
+    wait_for_inbox_decision(window, &harness, second_decision).await;
 
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -526,11 +515,13 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
 }
 
 #[gpui::test]
-fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
+async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    test_cx.executor().allow_parking();
     let root = tempfile::tempdir().expect("test data directory");
-    let executor = tokio::runtime::Builder::new_current_thread()
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .expect("Runtime executor starts");
@@ -564,12 +555,12 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     });
 
     wait_for_inbox_count(
-        &executor,
         window,
         &harness,
         crate::decisions::InboxCountState::Ready(1),
         "initial full-membership count did not load",
-    );
+    )
+    .await;
 
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -595,12 +586,12 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     }
 
     wait_for_inbox_count(
-        &executor,
         window,
         &harness,
         crate::decisions::InboxCountState::Ready(105),
         "event refresh did not load all projects",
-    );
+    )
+    .await;
 
     window.update(|window, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -612,12 +603,12 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         "re-entering Inbox starts a fresh full-membership count"
     );
     wait_for_inbox_count(
-        &executor,
         window,
         &harness,
         crate::decisions::InboxCountState::Ready(105),
         "navigation refresh did not restore the full count",
-    );
+    )
+    .await;
 
     window.update(|_, cx| {
         let shell = harness.read(cx).shell.read(cx);
