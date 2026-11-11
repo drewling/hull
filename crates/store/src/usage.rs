@@ -51,9 +51,7 @@ impl Store {
             let row = transaction
                 .query_row(
                     "SELECT run_id,attempt,mission_id,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_microusd
-                     FROM usage WHERE project_id IS ?1 AND seat_id=?2
-                     AND (input_tokens>0 OR output_tokens>0 OR cache_read_tokens>0 OR cache_write_tokens>0)
-                     ORDER BY id DESC LIMIT 1",
+                     FROM usage WHERE project_id IS ?1 AND seat_id=?2 ORDER BY id DESC LIMIT 1",
                     params![project.map(|project| project.to_string()), seat.to_string()],
                     |row| {
                         Ok((

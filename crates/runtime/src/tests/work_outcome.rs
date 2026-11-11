@@ -315,6 +315,17 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     assert_landing_requests(&provider);
     assert_eq!(count_calls.load(Ordering::SeqCst), 1);
     assert_landing_wrote_final_turn(&runtime, project, run).await;
+    assert_eq!(
+        runtime
+            .latest_context_usage_for_seat(Some(project), seat)
+            .await
+            .unwrap(),
+        Some(ContextUsage {
+            last_response_tokens: None,
+            context_window_tokens: None,
+            cache_hit_percent: None,
+        })
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();

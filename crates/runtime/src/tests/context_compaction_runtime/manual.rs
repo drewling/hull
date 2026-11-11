@@ -189,9 +189,18 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         max_output_tokens: None,
         cancellation: CancellationToken::new(),
     };
+    let mut provisional = runtime.subscribe_provisional();
     let covered_message_count = runtime.compact_context(input).await.unwrap();
     assert!(covered_message_count > 0);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let provisional_events = std::iter::from_fn(|| provisional.try_recv().ok()).collect::<Vec<_>>();
+    assert!(provisional_events.iter().any(|event| {
+        event.run == run
+            && event.text.is_empty()
+            && event
+                .context_usage
+                .is_some_and(|usage| usage.last_response_tokens == Some(10))
+    }));
     let usage = runtime
         .usage_totals(project, hull_core::UsageBy::Seat)
         .await

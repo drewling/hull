@@ -127,18 +127,6 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
             cost_microusd: None,
         })
         .unwrap();
-    store
-        .record_usage(&ResponseUsage {
-            run: first,
-            attempt: AttemptId::FIRST,
-            seat: SeatId::HULL_LEAD,
-            project: None,
-            mission: None,
-            model: "gpt-6-luna".to_owned(),
-            tokens: TokenUsage::default(),
-            cost_microusd: None,
-        })
-        .unwrap();
     let (data, _executor) = host_data(&store, root.path());
     let target = SeatViewTarget {
         project: None,
@@ -155,7 +143,7 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
             view.read(cx).context_usage(),
             Some(hull_runtime::ContextUsage {
                 last_response_tokens: Some(125),
-                context_window_tokens: Some(1_050_000),
+                context_window_tokens: None,
                 cache_hit_percent: None,
             })
         );

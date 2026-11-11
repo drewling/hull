@@ -29,14 +29,17 @@ pub(crate) fn context_usage(provider: &str, model: &str, tokens: TokenUsage) -> 
     }
 }
 
-pub(crate) fn stored_context_usage(model: &str, tokens: TokenUsage) -> ContextUsage {
-    let mut usage = context_usage(
-        hull_providers::model_info(model).map_or("", |info| info.provider),
-        model,
-        tokens,
-    );
-    usage.cache_hit_percent = None;
-    usage
+pub(crate) fn stored_context_usage(tokens: TokenUsage) -> ContextUsage {
+    ContextUsage {
+        last_response_tokens: tokens
+            .input
+            .checked_add(tokens.cache_read.unwrap_or_default())
+            .and_then(|input| input.checked_add(tokens.cache_write.unwrap_or_default()))
+            .and_then(|prompt| prompt.checked_add(tokens.output))
+            .filter(|tokens| *tokens > 0),
+        context_window_tokens: None,
+        cache_hit_percent: None,
+    }
 }
 
 /// Current in-memory rate-limit view for one configured OAuth route.
@@ -73,7 +76,8 @@ pub(crate) struct ResponseSource<'a> {
 impl Runtime {
     /// Reads the latest persisted provider response's token footprint for one seat.
     ///
-    /// Cache-hit rate is omitted because the usage table stores omitted cache fields as zero.
+    /// Capacity is unknown because the usage table does not persist provider identity. Cache-hit
+    /// rate is omitted because it stores omitted cache fields as zero.
     ///
     /// # Errors
     /// Returns an error if Runtime is shutting down or Store cannot read the usage row.
@@ -86,7 +90,7 @@ impl Runtime {
         let response = self
             .store_call(move |store| store.latest_response_usage_for_seat(project, seat))
             .await?;
-        Ok(response.map(|response| stored_context_usage(&response.model, response.tokens)))
+        Ok(response.map(|response| stored_context_usage(response.tokens)))
     }
 
     /// Writes one provider response's usage. A failed write is logged, not fatal: usage is
@@ -243,20 +247,25 @@ mod tests {
     }
 
     #[test]
-    fn stored_usage_does_not_claim_cache_rate_from_zero_filled_database_fields() {
-        let usage = stored_context_usage(
-            hull_providers::DEFAULT_OPENAI_MODEL,
-            TokenUsage {
-                input: 50,
-                output: 20,
-                cache_read: Some(0),
-                cache_write: Some(0),
-                cache_write_details: None,
-            },
-        );
+    fn stored_usage_does_not_infer_provider_capacity_or_cache_rate() {
+        let usage = stored_context_usage(TokenUsage {
+            input: 50,
+            output: 20,
+            cache_read: Some(0),
+            cache_write: Some(0),
+            cache_write_details: None,
+        });
 
         assert_eq!(usage.last_response_tokens, Some(70));
-        assert_eq!(usage.context_window_tokens, Some(1_050_000));
+        assert_eq!(usage.context_window_tokens, None);
         assert_eq!(usage.cache_hit_percent, None);
+    }
+
+    #[test]
+    fn stored_usage_is_unknown_when_latest_response_has_no_reported_tokens() {
+        assert_eq!(
+            stored_context_usage(TokenUsage::default()),
+            ContextUsage::default()
+        );
     }
 }
