@@ -202,7 +202,7 @@ async fn routine_wakes_idle_seat() {
 }
 
 #[tokio::test]
-async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick() {
+async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
     let directory = tempfile::tempdir().expect("temporary foreground data directory");
     let fixture = foreground_fixture(directory.path()).await;
     let mut retry_after = HashMap::new();
@@ -257,7 +257,7 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick
             &mut retry_after,
         )
         .await
-        .expect("dispatch newly due routine through foreground tick")
+        .expect("dispatch newly admitted routine through foreground tick")
     );
 
     assert_eq!(fixture.provider.request_count(), 1);
