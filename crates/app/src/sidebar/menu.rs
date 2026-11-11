@@ -87,8 +87,7 @@ impl Sidebar {
                     *open_menu.borrow_mut() = None;
                 }
                 // The view or window may already be closed.
-                weak.update(cx, |sidebar, cx| sidebar.set_switcher_open(open, cx))
-                    .ok();
+                drop(weak.update(cx, |sidebar, cx| sidebar.set_switcher_open(open, cx)));
             })
             .into_any_element()
     }

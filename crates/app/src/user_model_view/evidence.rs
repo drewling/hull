@@ -273,13 +273,10 @@ impl UserModelView {
                                     .w_full()
                                     .on_click(move |_, _, cx| {
                                         // The view or window may already be closed.
-                                        expand_weak
-                                            .update(cx, |view, cx| {
-                                                view.expanded =
-                                                    if expanded { None } else { Some(id) };
-                                                cx.notify();
-                                            })
-                                            .ok();
+                                        let _released_view = expand_weak.update(cx, |view, cx| {
+                                            view.expanded = if expanded { None } else { Some(id) };
+                                            cx.notify();
+                                        });
                                     }),
                             ),
                     )
@@ -298,11 +295,9 @@ impl UserModelView {
                             .disabled(busy)
                             .on_click(move |_, window, cx| {
                                 // The view or window may already be closed.
-                                correct_weak
-                                    .update(cx, |view, cx| {
-                                        view.begin_correction(id, None, window, cx);
-                                    })
-                                    .ok();
+                                let _released_view = correct_weak.update(cx, |view, cx| {
+                                    view.begin_correction(id, None, window, cx);
+                                });
                             }),
                     )
                     .child(
@@ -313,12 +308,10 @@ impl UserModelView {
                             .disabled(busy)
                             .on_click(move |_, _, cx| {
                                 // The view or window may already be closed.
-                                forget_weak
-                                    .update(cx, |view, cx| {
-                                        view.forgetting = Some(source);
-                                        cx.notify();
-                                    })
-                                    .ok();
+                                let _released_view = forget_weak.update(cx, |view, cx| {
+                                    view.forgetting = Some(source);
+                                    cx.notify();
+                                });
                             }),
                     ),
             )
