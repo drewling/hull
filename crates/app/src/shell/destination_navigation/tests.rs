@@ -153,15 +153,84 @@ fn transient_project_list_failure_does_not_replace_saved_destination() {
 }
 
 #[gpui::test]
-fn queued_run_persists_its_owner_before_project_load(test_cx: &mut gpui::TestAppContext) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises admission, persistence, and deferred selection through one mounted shell"
+)]
+fn starting_work_persists_the_admitted_owner_before_project_load(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use hull_runtime::{
+        ConfiguredRouteSummary, HostProviderRouteSettings, ProviderId, ProviderRegistration, Route,
+        RouteId, Runtime, RuntimeCommand, Store,
+        testing::{ScriptedProvider, text_turn},
+    };
+    use std::sync::Arc;
+
+    test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let directory = tempfile::tempdir().unwrap();
-    let host = std::sync::Arc::new(
-        crate::runtime_data::RuntimeHost::start_at(directory.path().to_path_buf()).unwrap(),
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let route = RouteId::from("scripted-route");
+    let provider_id = ProviderId::from("scripted");
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "Scripted".into(),
+            adapter: Arc::new(ScriptedProvider::new(vec![text_turn("Done")])),
+        }],
+    )
+    .unwrap();
+    let settings = HostProviderRouteSettings {
+        default_route: Some(route.clone()),
+        route_source: Some(hull_core::SourceRevision::new(
+            hull_core::ProjectRelativePath::new("routes/test.toml").unwrap(),
+            hull_core::ContentHash::sha256(b"test route"),
+        )),
+        request_defaults: vec![],
+        configured_routes: vec![route.clone()],
+        route_summaries: vec![ConfiguredRouteSummary {
+            id: route,
+            provider_id: "scripted".into(),
+            model: "model".into(),
+            provider_name: "OpenAI",
+            oauth_provider: None,
+            authentication_configured: true,
+        }],
+    };
+    runtime
+        .set_initial_host_provider_route_settings(settings.clone())
+        .unwrap();
+    let project = ProjectId::new();
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Project".into(),
+            root: directory.path().to_path_buf(),
+        }))
+        .unwrap();
+    let host = crate::runtime_data::RuntimeHostData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        settings,
     );
-    let project = crate::runtime_data::test_support::create_host_project(&host);
-    let owner = SeatId::new();
+    let (mut admissions, _) = host.subscribe_run_streams();
+    let data = host.for_project(project, "Project");
     let (shell, window) = test_cx.add_window_view(|window, cx| {
         super::super::AppShell::new(
             window,
@@ -169,7 +238,7 @@ fn queued_run_persists_its_owner_before_project_load(test_cx: &mut gpui::TestApp
             AppLaunch {
                 data_dir: None,
                 fixture: Some(crate::fixtures::fixture_snapshot(
-                    crate::fixtures::AppScreen::Populated,
+                    crate::fixtures::AppScreen::NoSeats,
                 )),
             },
         )
@@ -178,16 +247,93 @@ fn queued_run_persists_its_owner_before_project_load(test_cx: &mut gpui::TestApp
         shell.update(cx, |shell, cx| {
             shell.capture_mode = false;
             shell.runtime_data_dir = Some(directory.path().to_path_buf());
-            shell.runtime_host = Some(host);
-            shell.navigate_to_queued_seat(project.project(), "Project".to_owned(), owner, cx);
-            let saved = load_destination(&directory.path().join("preferences.json"))
-                .unwrap()
-                .unwrap();
-            assert_eq!(saved.destination, AppDestination::Seats);
-            assert_eq!(saved.project, Some(project.project()));
-            assert_eq!(saved.seat, Some(owner));
+            shell.runtime_data = Some(data);
+            cx.notify();
         });
     });
+    window.simulate_keystrokes("cmd-n");
+    window.simulate_input("Write a short note");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        window.run_until_parked();
+        let ready = window.update(|_, cx| {
+            shell
+                .read(cx)
+                .new_work
+                .as_ref()
+                .is_some_and(|composer| composer.read(cx).palette_start_reason().is_none())
+        });
+        if ready {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "composer did not become ready"
+        );
+        std::thread::yield_now();
+    }
+    let owner = SeatId::new();
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: owner,
+            name: "Existing owner".into(),
+            role: "worker".into(),
+        }))
+        .unwrap();
+    window.simulate_keystrokes("cmd-enter");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        window.run_until_parked();
+        if window.update(|_, cx| shell.read(cx).started_seat_to_select.is_some()) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "work did not start");
+        std::thread::yield_now();
+    }
+    let admitted = admissions.try_recv().expect("the Runtime admitted the run");
+    assert_eq!(admitted.project, Some(project));
+    assert_eq!(admitted.owner, owner);
+    let saved = load_destination(&directory.path().join("preferences.json"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.destination, AppDestination::Seats);
+    assert_eq!(saved.project, Some(project));
+    assert_eq!(saved.seat, Some(admitted.owner));
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            assert_eq!(
+                shell.started_seat_to_select.as_deref(),
+                Some(admitted.owner.to_string().as_str())
+            );
+            assert!(shell.selected_index.is_none());
+            shell.request_project_load(cx);
+        });
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        window.run_until_parked();
+        let selected = window.update(|_, cx| {
+            let shell = shell.read(cx);
+            shell
+                .selected_index
+                .and_then(|index| shell.snapshot.seats.get(index))
+                .is_some_and(|seat| seat.id == admitted.owner.to_string())
+        });
+        if selected {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "run owner was not selected after load"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        load_destination(&directory.path().join("preferences.json")).unwrap(),
+        Some(saved)
+    );
 }
 
 #[gpui::test]
