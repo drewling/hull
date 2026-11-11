@@ -137,8 +137,8 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::CompletionHandles;
-    use crate::RuntimeError;
+    use super::{CompletionHandles, Store};
+    use crate::{Runtime, RuntimeError, ShutdownMode};
     use std::future::Future;
     use std::sync::{Arc, mpsc};
     use tokio::sync::oneshot;
@@ -202,5 +202,81 @@ mod tests {
         let result = completions.spawn_blocking(&tasks, || Ok(()));
         assert!(matches!(result, Err(RuntimeError::ShuttingDown)));
         assert_eq!(completions.state.lock().unwrap().in_flight, 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_waits_for_admitted_store_call_before_closing_store_handle() {
+        let directory = tempfile::tempdir().unwrap();
+        let store_path = directory.path().join("store.sqlite");
+        let store = Store::open(&store_path).unwrap();
+        let runtime = Runtime::new(
+            store,
+            directory.path().join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let store_handle = runtime.inner.store.clone();
+        let (store_locked, store_locked_receiver) = mpsc::channel();
+        let (release_store, wait_to_release_store) = mpsc::channel();
+        let store_holder = std::thread::spawn(move || {
+            let _store = store_handle.lock().unwrap();
+            let _ = store_locked.send(());
+            let _ = wait_to_release_store.recv();
+        });
+        store_locked_receiver.recv().unwrap();
+
+        let caller_runtime = runtime.clone();
+        let (call_pending, call_pending_receiver) = tokio::sync::oneshot::channel();
+        let call = tokio::spawn(async move {
+            let call = caller_runtime
+                .store_call(move |store| store.run_record(None, hull_core::RunId::new()));
+            tokio::pin!(call);
+            let mut call_pending = Some(call_pending);
+            std::future::poll_fn(|context| {
+                let result = call.as_mut().poll(context);
+                if result.is_pending()
+                    && let Some(call_pending) = call_pending.take()
+                {
+                    let _ = call_pending.send(());
+                }
+                result
+            })
+            .await
+        });
+        call_pending_receiver.await.unwrap();
+
+        let shutdown_runtime = runtime.clone();
+        let (shutdown_pending, shutdown_pending_receiver) = tokio::sync::oneshot::channel();
+        let shutdown = tokio::spawn(async move {
+            let shutdown = shutdown_runtime.shutdown(ShutdownMode::Drain);
+            tokio::pin!(shutdown);
+            let mut shutdown_pending = Some(shutdown_pending);
+            std::future::poll_fn(|context| {
+                let result = shutdown.as_mut().poll(context);
+                if result.is_pending()
+                    && let Some(shutdown_pending) = shutdown_pending.take()
+                {
+                    let _ = shutdown_pending.send(());
+                }
+                result
+            })
+            .await
+        });
+        shutdown_pending_receiver.await.unwrap();
+        assert!(
+            runtime
+                .inner
+                .shutting_down
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        assert!(!shutdown.is_finished());
+
+        release_store.send(()).unwrap();
+        store_holder.join().unwrap();
+        assert!(call.await.unwrap().unwrap().is_none());
+        shutdown.await.unwrap().unwrap();
+        drop(runtime);
+        drop(Store::open(store_path).unwrap());
     }
 }

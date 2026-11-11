@@ -374,7 +374,7 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
     let admission = admission.unwrap();
 
     runtime
-        .cleanup_failed_attempt_admission(project, failed_run, admission.context.owner)
+        .cleanup_failed_attempt_admission(Some(project), failed_run, admission.context.owner)
         .await
         .unwrap();
 

@@ -682,12 +682,12 @@ impl Runtime {
 
     async fn cleanup_failed_attempt_admission(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         run: RunId,
         owner: SeatId,
     ) -> Result<(), RuntimeError> {
         let record = self
-            .store_call(move |store| store.run_record(Some(project), run))
+            .store_call(move |store| store.run_record(project, run))
             .await?;
         if record.is_some_and(|record| record.state == RunState::Running) {
             self.store_call(move |store| {

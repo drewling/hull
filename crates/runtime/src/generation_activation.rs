@@ -94,11 +94,13 @@ pub(super) async fn activate_prepared(
         {
             Ok(attempt) => attempt,
             Err(error) => {
-                if let Some(scope) = scope {
-                    let _ = runtime
-                        .cleanup_failed_attempt_admission(scope.project(), run, owner)
-                        .await;
-                }
+                let _ = runtime
+                    .cleanup_failed_attempt_admission(
+                        scope.as_ref().map(Scope::project),
+                        run,
+                        owner,
+                    )
+                    .await;
                 return Err(error);
             }
         }
@@ -111,11 +113,9 @@ pub(super) async fn activate_prepared(
     {
         Ok(active) => active,
         Err(RuntimeError::ShuttingDown) => {
-            if let Some(project) = scope.as_ref().map(Scope::project) {
-                runtime
-                    .cleanup_failed_attempt_admission(project, run, owner)
-                    .await?;
-            }
+            runtime
+                .cleanup_failed_attempt_admission(scope.as_ref().map(Scope::project), run, owner)
+                .await?;
             return Err(RuntimeError::ShuttingDown);
         }
         Err(error) => return Err(error),
@@ -255,8 +255,12 @@ mod tests {
         default_system_message, is_default_seat_system_message, register_active_run,
         transcript_without_builtin_prompt,
     };
+    use crate::CommandId;
     use crate::{DEFAULT_SEAT_SYSTEM_PROMPT, Runtime, RuntimeError, ShutdownMode};
-    use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId};
+    use hull_core::{
+        ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, RunTarget, SeatId,
+    };
+    use std::future::Future;
 
     #[test]
     fn builtin_prompt_filter_preserves_mixed_system_and_user_messages() {
@@ -324,5 +328,82 @@ mod tests {
             ),
             Err(RuntimeError::ShuttingDown)
         ));
+    }
+
+    #[tokio::test]
+    async fn shutdown_between_host_admission_and_registration_fails_the_durable_run() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+        let runtime = Runtime::new(
+            store,
+            directory.path().join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let run = RunId::new();
+        let owner = SeatId::HULL_LEAD;
+        runtime
+            .store_call(move |store| {
+                store.admit_generate(
+                    CommandId::new(),
+                    &hull_store::NewRun {
+                        id: run,
+                        target: RunTarget::Host,
+                        seat: owner,
+                        route_id: "route".to_owned(),
+                        model: "model".to_owned(),
+                    },
+                    &[],
+                    hull_store::GenerateAdmissionOptions::default(),
+                )
+            })
+            .await
+            .unwrap();
+
+        let (release_shutdown, wait_to_release_shutdown) = tokio::sync::oneshot::channel();
+        *runtime.inner.routine_scheduler_task.lock().unwrap() = Some(tokio::spawn(async move {
+            let _ = wait_to_release_shutdown.await;
+        }));
+        let shutdown_runtime = runtime.clone();
+        let (shutdown_pending, shutdown_pending_receiver) = tokio::sync::oneshot::channel();
+        let shutdown = tokio::spawn(async move {
+            let shutdown = shutdown_runtime.shutdown(ShutdownMode::Drain);
+            tokio::pin!(shutdown);
+            let mut shutdown_pending = Some(shutdown_pending);
+            std::future::poll_fn(|context| {
+                let result = shutdown.as_mut().poll(context);
+                if result.is_pending()
+                    && let Some(shutdown_pending) = shutdown_pending.take()
+                {
+                    let _ = shutdown_pending.send(());
+                }
+                result
+            })
+            .await
+        });
+        shutdown_pending_receiver.await.unwrap();
+        assert!(
+            runtime
+                .inner
+                .shutting_down
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        assert!(matches!(
+            register_active_run(&runtime, run, owner, None),
+            Err(RuntimeError::ShuttingDown)
+        ));
+        runtime
+            .cleanup_failed_attempt_admission(None, run, owner)
+            .await
+            .unwrap();
+        let record = runtime
+            .store_call(move |store| store.run_record(None, run))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.state, RunState::Failed);
+        release_shutdown.send(()).unwrap();
+        shutdown.await.unwrap().unwrap();
     }
 }

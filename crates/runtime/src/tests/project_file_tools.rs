@@ -1,4 +1,31 @@
 use super::*;
+use std::future::Future;
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::sync::mpsc;
+
+struct PausedReader {
+    content: Cursor<Vec<u8>>,
+    started: Option<tokio::sync::oneshot::Sender<()>>,
+    release: mpsc::Receiver<()>,
+}
+
+impl Read for PausedReader {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if let Some(started) = self.started.take() {
+            let _ = started.send(());
+            self.release
+                .recv()
+                .map_err(|error| io::Error::other(error.to_string()))?;
+        }
+        self.content.read(buffer)
+    }
+}
+
+impl Seek for PausedReader {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        self.content.seek(position)
+    }
+}
 
 fn assert_file_contents(path: &std::path::Path, expected: &str) {
     assert_eq!(fs::read_to_string(path).unwrap(), expected);
@@ -251,5 +278,114 @@ async fn project_writes_wait_for_each_other_but_not_for_other_projects() {
 
     drop(held);
     drop(same_project.await);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn dropped_project_write_keeps_undo_excluded_until_install_and_snapshot_finish() {
+    let directory = tempfile::tempdir().unwrap();
+    let project_root = directory.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let file_path = project_root.join("notes.txt");
+    fs::write(&file_path, "before").unwrap();
+    let runtime = test_runtime(directory.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "fixture".into(),
+            root: project_root.clone(),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "mutation".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    let run = RunId::new();
+    let admission = runtime
+        .store_call(move |store| {
+            store.admit_generate(
+                CommandId::new(),
+                &hull_store::NewRun {
+                    id: run,
+                    target: hull_core::RunTarget::Project { project, task },
+                    seat,
+                    route_id: "route".to_owned(),
+                    model: "model".to_owned(),
+                },
+                &[],
+                hull_store::GenerateAdmissionOptions::default(),
+            )
+        })
+        .await
+        .unwrap();
+    let context = ProjectMutationContext::new(admission.context, 1).unwrap();
+    let path = ProjectRelativePath::new("notes.txt").unwrap();
+    let (write_started, write_started_receiver) = tokio::sync::oneshot::channel();
+    let (release_write, wait_to_release) = mpsc::channel();
+    let writer_runtime = runtime.clone();
+    let writer = tokio::spawn(async move {
+        writer_runtime
+            .write_project_file_from_reader_for_turn(
+                project,
+                project_root,
+                &context,
+                path,
+                Some(ContentHash::sha256(b"before")),
+                PausedReader {
+                    content: Cursor::new(b"after".to_vec()),
+                    started: Some(write_started),
+                    release: wait_to_release,
+                },
+                CancellationToken::new(),
+            )
+            .await
+    });
+    write_started_receiver.await.unwrap();
+    writer.abort();
+    assert!(matches!(writer.await, Err(error) if error.is_cancelled()));
+
+    let undo_runtime = runtime.clone();
+    let (undo_waiting, undo_waiting_receiver) = tokio::sync::oneshot::channel();
+    let undo = tokio::spawn(async move {
+        let undo = undo_runtime.undo_latest_project_turn(project, seat);
+        tokio::pin!(undo);
+        let mut undo_waiting = Some(undo_waiting);
+        std::future::poll_fn(|context| {
+            let result = undo.as_mut().poll(context);
+            if result.is_pending()
+                && let Some(undo_waiting) = undo_waiting.take()
+            {
+                let _ = undo_waiting.send(());
+            }
+            result
+        })
+        .await
+    });
+    undo_waiting_receiver.await.unwrap();
+    assert!(
+        !undo.is_finished(),
+        "undo must wait for the admitted file write"
+    );
+
+    release_write.send(()).unwrap();
+    let result = undo.await.unwrap().unwrap();
+    assert_eq!(
+        result.restored_paths,
+        vec![ProjectRelativePath::new("notes.txt").unwrap()]
+    );
+    assert_file_contents(&file_path, "before");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
