@@ -5,6 +5,7 @@ use hull_core::{
     ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, TodoItem,
     TodoItemId, TodoStatus, ToolCall, ToolOutcome, ToolSchema,
 };
+use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
     RuntimeCommand, ShutdownMode, ToolRegistration, host_config::host_tool_registrations,
@@ -85,32 +86,6 @@ struct AppToolFlowProvider {
     items: Vec<TodoItem>,
     requested_tools: Arc<Mutex<Vec<String>>>,
     observed_nudges: Arc<Mutex<Vec<String>>>,
-}
-
-struct ParallelSeatProvider {
-    calls: AtomicUsize,
-}
-
-impl Provider for ParallelSeatProvider {
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let turn = self.calls.fetch_add(1, Ordering::SeqCst);
-        let events = if turn == 0 {
-            tool_events(
-                turn,
-                vec![("shell", json!({"action": "run", "command": "sleep 12"}))],
-            )
-        } else {
-            vec![
-                Ok(ProviderEvent::TextDelta("Second seat started".into())),
-                Ok(ProviderEvent::Completed),
-            ]
-        };
-        Box::pin(async move { Ok(Box::pin(stream::iter(events)) as ProviderStream) })
-    }
 }
 
 impl Provider for AppToolFlowProvider {
@@ -515,9 +490,14 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
         vec![ProviderRegistration {
             id: provider_id,
             name: "Parallel seat fake provider".into(),
-            adapter: Arc::new(ParallelSeatProvider {
-                calls: AtomicUsize::new(0),
-            }),
+            adapter: Arc::new(ScriptedProvider::new(vec![
+                tool_calls_turn(&[(
+                    "parallel-seat-shell",
+                    "shell",
+                    json!({"action": "run", "command": "sleep 12"}),
+                )]),
+                text_turn("Second seat started"),
+            ])),
         }],
         host_tool_registrations(project, &project_root, &data_dir),
     )
