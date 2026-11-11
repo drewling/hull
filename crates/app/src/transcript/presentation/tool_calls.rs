@@ -56,10 +56,6 @@ fn render_tool_call_card(
         .tool_pairs
         .results
         .get(&(message_key.run(), call.id()));
-    let is_hook_tool = call.name().starts_with("hull_hook.");
-    if is_hook_tool && result.is_none() {
-        return div().w_full().h(px(0.)).min_h_0();
-    }
     let (tool_name, host_name) = tool_call_card_name(call.name(), result);
     let file_details = tool_file_card_details(call, result);
     let (status, status_color) = tool_call_status(result, cx);
@@ -131,11 +127,7 @@ fn render_tool_call_card(
                 }),
         );
     if expanded {
-        let details = if is_hook_tool {
-            hook_tool_result_details_text(result)
-        } else {
-            tool_result_details_text(result)
-        };
+        let details = tool_result_details_text(result);
         if !details.is_empty() {
             card = card.child(
                 div()
@@ -258,53 +250,7 @@ pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult
     bounded_text(&redacted, MAX_HOOK_TOOL_RESULT_CHARS)
 }
 
-pub(in crate::transcript) fn hook_tool_result_details_text(result: Option<&ToolResult>) -> String {
-    let Some(result) = result else {
-        return tool_result_details_text(None);
-    };
-    let text = match result.outcome() {
-        hull_core::ToolOutcome::Success { content } => {
-            if let Some(research_result) = research_result_from_content(content) {
-                research_result.copy_text()
-            } else {
-                content
-                    .iter()
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text } if !text.trim().is_empty() => {
-                            Some(text.as_str())
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-        }
-        hull_core::ToolOutcome::Error { code, message } => {
-            let message = visible_tool_error(code, message);
-            if message.trim().is_empty() {
-                return String::new();
-            }
-            format!("Error: {message}")
-        }
-        hull_core::ToolOutcome::Denied { reason } => {
-            if reason.trim().is_empty() {
-                return String::new();
-            }
-            format!("Tool denied: {reason}")
-        }
-        hull_core::ToolOutcome::Cancelled => return String::new(),
-    };
-    if text.trim().is_empty() || text == "Completed without output" {
-        return String::new();
-    }
-    let bounded = bounded_text(&text, MAX_HOOK_TOOL_RESULT_CHARS);
-    bounded_text(&redact_embedded_urls(&bounded), MAX_HOOK_TOOL_RESULT_CHARS)
-}
-
 pub(in crate::transcript) fn decode_provider_tool_name(name: &str) -> Option<String> {
-    if name.starts_with("hull_hook.") {
-        return Some(name.to_owned());
-    }
     let Some(encoded) = name.strip_prefix("hull_") else {
         return Some(name.to_owned());
     };
@@ -325,18 +271,7 @@ pub(in crate::transcript) fn tool_call_card_name(
     name: &str,
     result: Option<&ToolResult>,
 ) -> (String, Option<String>) {
-    if name.starts_with("hull_hook.") {
-        if matches!(
-            result.map(ToolResult::outcome),
-            Some(hull_core::ToolOutcome::Denied { .. })
-        ) {
-            ("Tool denied".to_owned(), None)
-        } else {
-            ("Result".to_owned(), None)
-        }
-    } else {
-        tool_name_display(name)
-    }
+    tool_name_display(name)
 }
 
 pub(in crate::transcript) fn tool_file_card_details(

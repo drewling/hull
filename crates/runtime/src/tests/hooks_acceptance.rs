@@ -143,9 +143,7 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
                 if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "process_timeout"))
         })
     }));
-    assert!(
-        hook_transcript_text(&transcript).contains("hull_hook.UserPromptSubmitComplete: failed")
-    );
+    assert!(hook_transcript_text(&transcript).contains("UserPromptSubmit: failed"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

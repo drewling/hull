@@ -276,7 +276,7 @@ impl Runtime {
         for diagnostic in config.diagnostics {
             let message = Message::new(
                 MessageId::new(),
-                Role::System,
+                Role::HookNote,
                 vec![ContentBlock::Text {
                     text: format!(
                         "Hook configuration diagnostic from {}: {}",
@@ -324,7 +324,7 @@ impl Runtime {
             if let Some(message) = output_diagnostic {
                 let diagnostic = Message::new(
                     MessageId::new(),
-                    Role::System,
+                    Role::HookNote,
                     vec![ContentBlock::Text {
                         text: format!(
                             "SessionStart hook output from {}: {message}",
@@ -352,9 +352,9 @@ impl Runtime {
         }
         let completion = Message::new(
             MessageId::new(),
-            Role::System,
+            Role::HookNote,
             vec![ContentBlock::Text {
-                text: format!("hull_hook.SessionStartComplete: {handler_count} handler(s)"),
+                text: format!("SessionStart: completed ({handler_count} handler(s))"),
             }],
         );
         self.persist_transcript(context.run, attempt, completion)
