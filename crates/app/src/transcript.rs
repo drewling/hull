@@ -819,6 +819,7 @@ impl TranscriptView {
         self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
         self.provisional_text.clear();
         self.provisional_attempt = None;
+        self.stream_task = None;
         self.refresh_from_durable_event(cx);
     }
 

@@ -25,7 +25,7 @@ Empty state: "Start a conversation with Hull." centred, composer directly under 
 | Reply | Durable answer replaces provisional text; Copy beneath (shows "Copied" for 1.5 s); inactive completion marks sidebar unread. |
 | Error | Draft kept, error plus plain Retry. |
 | Copy | User turn: muted Copy icon right. Assistant: after completion only. Code block: header with language and Copy icon, tooltip "Copy". |
-| Context ring | 16 px ring with percentage in a ghost control at the footer right; tooltip shows usage, remaining tokens, cache hit rate. Warn and error colours. |
+| Context ring | Status ring at the footer right shows the latest measured response usage. Tooltip names measured tokens, capacity and reported cache hit rate; unavailable values show unknown. Warn and error colours. |
 | Compaction | "Compacting…" tool row; then "Context compacted · {time}" divider with expandable muted summary; failure shows one inline error with Retry. |
 | Voice | Missing model: "To record, run hull voice install in Terminal."; "Transcribing…", "Canceling…", "Esc to cancel" only where Esc cancels. |
 | Asked a lead | Muted single-line row "Asked {Lead} in {project}" plus live status chip; opens that seat. |
@@ -35,6 +35,6 @@ Empty state: "Start a conversation with Hull." centred, composer directly under 
 
 ## Keys
 
-Enter sends, Shift-Enter newline, Esc stops a running turn (Stop tooltip "Stop" with Esc), Tab reaches Copy, Retry and the ring.
+Enter sends, Shift-Enter newline, Esc stops a running turn (Stop tooltip "Stop" with Esc), Tab reaches Copy and Retry. The context ring exposes a noninteractive accessibility status.
 
 Reference: [Cursor chat](../references/mobbin/01-cursor-agent-chat.webp), [Langdock chat](../references/mobbin/04-langdock-agent-chat.webp), [Gemini home](../references/mobbin/15-gemini-agent-home.webp)

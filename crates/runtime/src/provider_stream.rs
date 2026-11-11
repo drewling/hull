@@ -73,8 +73,8 @@ impl Runtime {
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
         let route_id = route.id.clone();
-        let request =
-            ProviderRequest::new(route, messages, tools, max_output_tokens).with_effort(effort);
+        let request = ProviderRequest::new(route.clone(), messages, tools, max_output_tokens)
+            .with_effort(effort);
         let stream: ProviderStream = tokio::select! {
             () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(empty_turn()))),
             result = adapter.stream(request, cancellation.clone()) => match result {
@@ -91,7 +91,15 @@ impl Runtime {
         };
         let mut stream = stream;
         let mut turn = empty_turn();
-        let mut sequence = 0_u64;
+        // Each call replaces the previous response measurement, even without reported usage.
+        let mut sequence = 1_u64;
+        let _ = self.inner.provisional.send(ProvisionalOutput {
+            run,
+            attempt,
+            sequence,
+            text: String::new(),
+            context_usage: Some(crate::ContextUsage::default()),
+        });
         let mut completed = false;
         let mut pending = BTreeMap::<u32, StartedToolCall>::new();
         loop {

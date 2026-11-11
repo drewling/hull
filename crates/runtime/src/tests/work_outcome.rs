@@ -289,6 +289,7 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         command_id: generation_command_id,
         message_id: user_message_id,
     } = completion_fixture(false, false, false).await;
+    let mut provisional = runtime.subscribe_provisional();
     let generation_result = runtime
         .submit(generate_command(
             generation_command_id,
@@ -306,6 +307,15 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         let work = runtime.work_snapshot(project, task, 16).await;
         panic!("generation failed: {error:?}; run={run_record:?}; work={work:?}");
     }
+    let measurements = std::iter::from_fn(|| provisional.try_recv().ok())
+        .filter_map(|event| event.context_usage)
+        .collect::<Vec<_>>();
+    assert!(
+        measurements
+            .iter()
+            .any(|usage| usage.last_response_tokens == Some(7))
+    );
+    assert_eq!(measurements.last(), Some(&ContextUsage::default()));
     let snapshot = runtime.work_snapshot(project, task, 16).await.unwrap();
     let completion = snapshot.completion.unwrap();
     assert_eq!(completion.result, "Recorded explicit completion");
