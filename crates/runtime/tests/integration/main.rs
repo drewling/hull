@@ -2,6 +2,7 @@
 
 mod automatic_answer_continuation;
 mod away_bridge;
+mod cancel_partial;
 mod decision_continuation;
 mod file_tool_acceptance;
 mod hull_lead_acceptance;
