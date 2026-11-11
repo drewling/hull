@@ -3,12 +3,13 @@ use super::helpers::{
     set_keyboard_navigation_active,
 };
 use super::{AppDestination, AppShell, selected_seat_unavailability};
-use crate::fixtures::AppSeatStatus;
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::palette::{
     CommandPalette, PaletteCommandId, PaletteEvent, PaletteResultId, app_palette_results,
     apply_keymap_shortcuts, prompt_command_arguments,
 };
+use crate::view_model::AppSeatStatus;
+use crate::view_model::app_seat_status_for_view;
 use gpui::{App, AppContext as _, Context, Entity, Window};
 
 impl AppShell {
@@ -29,7 +30,7 @@ impl AppShell {
         let selected_id = self
             .selected_index
             .and_then(|index| self.snapshot.seats.get(index))
-            .map(|seat| seat.id.as_str());
+            .map(|seat| seat.seat);
         let start_work_reason = self
             .new_work
             .as_ref()
@@ -40,12 +41,12 @@ impl AppShell {
         if let Some(keymap) = cx.try_global::<KeymapState>() {
             apply_keymap_shortcuts(&mut items, keymap);
         }
-        let running_seats: Vec<String> = self
+        let running_seats: Vec<hull_core::SeatId> = self
             .snapshot
             .seats
             .iter()
-            .filter(|seat| seat.status == AppSeatStatus::Running)
-            .map(|seat| seat.id.clone())
+            .filter(|seat| app_seat_status_for_view(seat) == AppSeatStatus::Running)
+            .map(|seat| seat.seat)
             .collect();
         let palette = self.palette.clone().unwrap_or_else(|| {
             let palette = cx.new(|cx| CommandPalette::new(window, cx));
@@ -132,7 +133,7 @@ impl AppShell {
                 query,
             } => {
                 if let PaletteResultId::Seat(seat_id) = id
-                    && let Some(reason) = selected_seat_unavailability(&self.snapshot, seat_id)
+                    && let Some(reason) = selected_seat_unavailability(&self.snapshot, *seat_id)
                 {
                     palette.update(cx, |palette, cx| palette.set_notice(reason.to_owned(), cx));
                     return;
@@ -165,7 +166,7 @@ impl AppShell {
                     .snapshot
                     .seats
                     .iter()
-                    .position(|seat| seat.id == seat_id);
+                    .position(|seat| seat.seat == seat_id);
                 self.open_selected_seat_from_palette(keyboard_navigation, window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {

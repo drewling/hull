@@ -11,7 +11,8 @@ use gpui_kit::TestSupportExt;
 
 fn render_titlebar(
     layout: ShellLayout,
-    selected_seat: Option<&AppSeat>,
+    selected_seat: Option<&SeatView>,
+    pod: Option<String>,
     detail_layout: DetailLayout,
     cx: &gpui::App,
 ) -> gpui::AnyElement {
@@ -48,7 +49,13 @@ fn render_titlebar(
     }
 
     if let Some(seat) = selected_seat {
-        titlebar = titlebar.child(detail_header(seat, detail_layout, layout.fullscreen, cx));
+        titlebar = titlebar.child(detail_header(
+            seat,
+            pod,
+            detail_layout,
+            layout.fullscreen,
+            cx,
+        ));
     } else {
         titlebar = titlebar.child(div().flex_1().h_full().bg(theme.bg));
     }
@@ -92,17 +99,19 @@ impl Render for AppShell {
             fullscreen,
         };
 
+        let pod_labels = crate::view_model::pod_labels(&self.snapshot.seats);
         let titlebar = render_titlebar(
             layout,
             self.selected_index
-                .filter(|_| self.destination == AppDestination::Seats)
+                .filter(|_| {
+                    self.destination == AppDestination::Seats && self.runtime_data.is_none()
+                })
+                .and_then(|index| self.snapshot.seats.get(index)),
+            self.selected_index
                 .and_then(|index| self.snapshot.seats.get(index))
-                .filter(|seat| {
-                    self.destination != AppDestination::Seats
-                        || !self
-                            .runtime_seats
-                            .iter()
-                            .any(|runtime_seat| runtime_seat.seat.to_string() == seat.id)
+                .and_then(|seat| match &seat.pod {
+                    Ok(Some(pod)) => pod_labels.get(pod).cloned(),
+                    _ => None,
                 }),
             detail_layout,
             cx,
@@ -365,7 +374,7 @@ impl AppShell {
         let destination_generation = self.destination_generation;
         let open_folder_focus = self.no_project_open_folder_focus.clone();
         cx.on_next_frame(window, move |shell, window, cx| {
-            if shell.snapshot.screen != AppScreen::NoProject
+            if shell.snapshot.project_name.is_some()
                 || shell.destination != destination
                 || shell.destination_generation != destination_generation
                 || window.focused(cx) != starting_focus
@@ -381,7 +390,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.snapshot.screen != AppScreen::NoProject
+        if self.snapshot.project_name.is_some()
             || self.selected_index.is_some()
             || (self.destination != AppDestination::ProjectHome && !self.destination.is_inbox())
         {
@@ -444,9 +453,7 @@ impl AppShell {
                 .child(self.away.clone())
                 .into_any_element();
         }
-        if self.destination == AppDestination::ProjectHome
-            && self.snapshot.screen != AppScreen::NoProject
-        {
+        if self.destination == AppDestination::ProjectHome && self.snapshot.project_name.is_some() {
             return self.render_project_home_content(window, cx);
         }
         if let AppDestination::ProjectScope(scope) = self.destination {
@@ -496,7 +503,7 @@ impl AppShell {
     }
 
     fn render_inbox_main_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        if self.snapshot.screen == AppScreen::NoProject {
+        if self.snapshot.project_name.is_none() {
             return no_project_empty_state(self.project_notice.as_deref(), cx).into_any_element();
         }
         if let Some(inbox) = &self.inbox {

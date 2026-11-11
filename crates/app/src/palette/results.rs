@@ -1,4 +1,6 @@
-use crate::fixtures::{AppSeat, AppSnapshot};
+use crate::view_model::SeatRoster;
+use crate::view_model::app_seat_status_for_view;
+use hull_core::SeatView;
 use hull_runtime::commands::{CommandDiagnostic, CommandDiagnosticKind};
 use std::{collections::HashMap, ops::Range};
 
@@ -35,7 +37,7 @@ pub enum PaletteResultId {
     PromptCommandRetry,
     PromptCommandEmpty,
     PromptCommandDiagnostics,
-    Seat(String),
+    Seat(hull_core::SeatId),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -118,15 +120,15 @@ impl PaletteResult {
 }
 
 pub fn app_palette_results(
-    snapshot: &AppSnapshot,
-    selected_seat_id: Option<&str>,
+    snapshot: &SeatRoster,
+    selected_seat_id: Option<hull_core::SeatId>,
     start_work_reason: Option<&str>,
 ) -> Vec<PaletteResult> {
     let selected_seat_exists =
-        selected_seat_id.is_some_and(|id| snapshot.seats.iter().any(|seat| seat.id == id));
+        selected_seat_id.is_some_and(|id| snapshot.seats.iter().any(|seat| seat.seat == id));
     let selected_seat =
-        selected_seat_id.and_then(|id| snapshot.seats.iter().find(|seat| seat.id == id));
-    let no_project = snapshot.screen == crate::fixtures::AppScreen::NoProject;
+        selected_seat_id.and_then(|id| snapshot.seats.iter().find(|seat| seat.seat == id));
+    let no_project = snapshot.project_name.is_none();
     let runtime_unavailable = Availability::Unavailable(if no_project {
         NO_PROJECT_REASON.to_owned()
     } else {
@@ -140,7 +142,13 @@ pub fn app_palette_results(
         selected_seat,
     ));
     results.extend(work_actions(start_work_reason, no_project));
-    results.extend(snapshot.seats.iter().map(palette_seat_result));
+    let pod_labels = crate::view_model::pod_labels(&snapshot.seats);
+    results.extend(
+        snapshot
+            .seats
+            .iter()
+            .map(|seat| palette_seat_result(seat, &pod_labels)),
+    );
     results
 }
 
@@ -379,11 +387,11 @@ fn project_actions() -> Vec<PaletteResult> {
 }
 
 fn navigation_actions(
-    snapshot: &AppSnapshot,
+    snapshot: &SeatRoster,
     selected_seat_exists: bool,
-    selected_seat: Option<&AppSeat>,
+    selected_seat: Option<&SeatView>,
 ) -> Vec<PaletteResult> {
-    let no_project = snapshot.screen == crate::fixtures::AppScreen::NoProject;
+    let no_project = snapshot.project_name.is_none();
     let mut actions = palette_navigation_actions(no_project);
     actions.extend(palette_project_actions(
         snapshot,
@@ -449,9 +457,9 @@ fn palette_navigation_actions(no_project: bool) -> Vec<PaletteResult> {
 }
 
 fn palette_project_actions(
-    snapshot: &AppSnapshot,
+    snapshot: &SeatRoster,
     selected_seat_exists: bool,
-    selected_seat: Option<&AppSeat>,
+    selected_seat: Option<&SeatView>,
     no_project: bool,
 ) -> Vec<PaletteResult> {
     vec![
@@ -470,9 +478,9 @@ fn palette_project_actions(
                 Availability::Unavailable(NO_PROJECT_REASON.to_owned())
             } else if snapshot.seats.iter().any(|seat| {
                 matches!(
-                    seat.status,
-                    crate::fixtures::AppSeatStatus::Waiting
-                        | crate::fixtures::AppSeatStatus::Failed
+                    app_seat_status_for_view(seat),
+                    crate::view_model::AppSeatStatus::Waiting
+                        | crate::view_model::AppSeatStatus::Failed
                 )
             }) {
                 Availability::Available
@@ -513,7 +521,10 @@ fn palette_project_actions(
             if no_project {
                 NO_PROJECT_REASON.to_owned()
             } else {
-                selected_seat.map_or_else(|| "Selected seat".to_owned(), |seat| seat.name.clone())
+                selected_seat.map_or_else(
+                    || "Selected seat".to_owned(),
+                    |seat| seat.display_name.clone(),
+                )
             },
             &["selected", "detail"],
             None,
@@ -521,7 +532,9 @@ fn palette_project_actions(
                 Availability::Unavailable(NO_PROJECT_REASON.to_owned())
             } else if selected_seat_exists {
                 Availability::Available
-            } else if snapshot.screen == crate::fixtures::AppScreen::NoSeats {
+            } else if snapshot.availability == crate::view_model::RosterAvailability::Available
+                && snapshot.seats.is_empty()
+            {
                 Availability::Unavailable("No seats in this project".to_owned())
             } else {
                 Availability::Unavailable("Select a seat first".to_owned())
@@ -553,25 +566,34 @@ fn settings_palette_actions() -> [PaletteResult; 2] {
     ]
 }
 
-fn palette_seat_result(seat: &AppSeat) -> PaletteResult {
+fn palette_seat_result(
+    seat: &SeatView,
+    pod_labels: &HashMap<hull_core::PodId, String>,
+) -> PaletteResult {
+    let pod = match &seat.pod {
+        Ok(Some(pod)) => pod_labels.get(pod).map(String::as_str),
+        _ => None,
+    };
+    let (age, _) =
+        crate::view_model::format_last_activity(seat.last_activity, hull_core::Timestamp::now());
     let detail = [
-        Some(seat.status.label()),
-        seat.pod.as_deref(),
-        nonempty(&seat.age),
+        Some(app_seat_status_for_view(seat).label()),
+        pod,
+        nonempty(&age),
     ]
     .into_iter()
     .flatten()
     .collect::<Vec<_>>()
     .join(" · ");
     PaletteResult::new(
-        PaletteResultId::Seat(seat.id.clone()),
+        PaletteResultId::Seat(seat.seat),
         "Seats",
-        seat.name.clone(),
+        seat.display_name.clone(),
         detail,
         &[
-            seat.name.as_str(),
-            seat.status.label(),
-            seat.pod.as_deref().unwrap_or(""),
+            seat.display_name.as_str(),
+            app_seat_status_for_view(seat).label(),
+            pod.unwrap_or(""),
         ],
         None,
         Availability::Available,
@@ -734,7 +756,7 @@ pub fn label_match_ranges(label: &str, query: &str) -> Vec<Range<usize>> {
 pub(super) fn visible_results(
     items: &[PaletteResult],
     query: &str,
-    recent_seats: &[String],
+    recent_seats: &[hull_core::SeatId],
 ) -> Vec<PaletteResult> {
     if query.trim().is_empty() {
         let mut priority = Vec::with_capacity(5);
@@ -773,7 +795,7 @@ pub(super) fn visible_results(
             .filter_map(|id| {
                 items
                     .iter()
-                    .find(|item| item.id == PaletteResultId::Seat(id.clone()))
+                    .find(|item| item.id == PaletteResultId::Seat(*id))
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -849,12 +871,15 @@ pub(super) fn cap_seat_results(mut results: Vec<PaletteResult>) -> (Vec<PaletteR
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::{AppScreen, fixture_snapshot};
+    use crate::view_model::{CaptureState, fixture_snapshot};
     use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
 
     fn result(id: &str, label: &str, detail: &str, available: bool) -> PaletteResult {
         PaletteResult::new(
-            PaletteResultId::Seat(id.to_owned()),
+            PaletteResultId::Seat(hull_core::SeatId::from_uuid(uuid::Uuid::from_u128(
+                id.bytes()
+                    .fold(0_u128, |value, byte| value * 256 + u128::from(byte)),
+            ))),
             "Test",
             label.to_owned(),
             detail.to_owned(),
@@ -966,13 +991,16 @@ mod tests {
 
     #[test]
     fn fixture_registry_uses_stable_seat_ids_and_current_command_shortcuts() {
-        let snapshot = fixture_snapshot(AppScreen::Populated);
+        let snapshot = fixture_snapshot(CaptureState::Populated);
         let results = app_palette_results(&snapshot, None, Some("Open New work first"));
         let seat = results
             .iter()
             .find(|item| item.label == "impl")
             .expect("fixture seat should be searchable");
-        assert_eq!(seat.id, PaletteResultId::Seat("seat-impl-core".to_owned()));
+        assert_eq!(
+            seat.id,
+            PaletteResultId::Seat(hull_core::SeatId::from_uuid(uuid::Uuid::from_u128(5)))
+        );
 
         assert!(!results
             .iter()
@@ -999,7 +1027,7 @@ mod tests {
     fn fresh_store_keeps_open_folder_first_and_explains_project_bound_commands() {
         const REASON: &str = "Open a project folder first.";
 
-        let results = app_palette_results(&fixture_snapshot(AppScreen::NoProject), None, None);
+        let results = app_palette_results(&fixture_snapshot(CaptureState::NoProject), None, None);
         let open_folder = results
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
@@ -1056,7 +1084,7 @@ mod tests {
     #[test]
     fn new_work_is_searchable_and_start_explains_when_the_composer_is_closed() {
         let results = app_palette_results(
-            &fixture_snapshot(AppScreen::Populated),
+            &fixture_snapshot(CaptureState::Populated),
             None,
             Some("Open New work first"),
         );
@@ -1086,7 +1114,7 @@ mod tests {
         }
         assert_eq!(rank_results(&status_matches, "start")[0].id, start.id);
 
-        let valid = app_palette_results(&fixture_snapshot(AppScreen::Populated), None, None);
+        let valid = app_palette_results(&fixture_snapshot(CaptureState::Populated), None, None);
         let valid_start = valid
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::StartWork))
@@ -1104,7 +1132,7 @@ mod tests {
 
     #[test]
     fn open_folder_palette_action_is_executable() {
-        let items = app_palette_results(&fixture_snapshot(AppScreen::Populated), None, None);
+        let items = app_palette_results(&fixture_snapshot(CaptureState::Populated), None, None);
 
         let visible = visible_results(&items, "folder", &[]);
         let open_project = visible
@@ -1117,21 +1145,21 @@ mod tests {
 
     #[test]
     fn empty_palette_surfaces_running_seats_and_selected_seat_actions() {
-        let snapshot = fixture_snapshot(AppScreen::Populated);
-        let selected_id = snapshot.seats[0].id.clone();
+        let snapshot = fixture_snapshot(CaptureState::Populated);
+        let selected_id = snapshot.seats[0].seat;
 
         let items = app_palette_results(&snapshot, None, None);
         let visible = visible_results(&items, "", std::slice::from_ref(&selected_id));
         assert!(visible.iter().any(|item| {
-            item.id == PaletteResultId::Seat(selected_id.clone()) && item.group == "Seats"
+            item.id == PaletteResultId::Seat(selected_id) && item.group == "Seats"
         }));
 
-        let selected = app_palette_results(&snapshot, Some(&selected_id), None);
+        let selected = app_palette_results(&snapshot, Some(selected_id), None);
         let open = selected
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat))
             .expect("Open selected seat stays discoverable");
         assert_eq!(open.availability, Availability::Available);
-        assert_eq!(open.detail, snapshot.seats[0].name);
+        assert_eq!(open.detail, snapshot.seats[0].display_name);
     }
 }

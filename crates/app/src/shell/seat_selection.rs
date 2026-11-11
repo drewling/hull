@@ -4,16 +4,10 @@ impl AppShell {
     /// A different seat gets a fresh view, so results still in flight for the old one are dropped
     /// with it. The same seat gets its latest data.
     pub(super) fn sync_seat_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selected_id = self
+        let seat = self
             .selected_index
             .and_then(|index| self.snapshot.seats.get(index))
-            .map(|seat| seat.id.as_str());
-        let seat = selected_id.and_then(|id| {
-            self.runtime_seats
-                .iter()
-                .find(|seat| seat.seat.to_string() == id)
-                .cloned()
-        });
+            .cloned();
         let (Some(data), Some(seat)) = (self.runtime_data.clone(), seat) else {
             return;
         };

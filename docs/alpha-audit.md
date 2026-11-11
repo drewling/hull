@@ -298,12 +298,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: move the views into `new_work_view/` and put model_picker next to the composer. `runtime_data` returns typed states, views own their strings, and the host module contains no gpui.
 - Depends on: P2-14.
 
-**P2-48 The fixtures module becomes the real view model**, high, rewrite, M
-- Merges: APP-06, UX-19.
-- Evidence: `fixtures.rs:48-63` defines AppSeat `{id: String, age: String}`. AppSnapshot is used 42 times alongside `runtime_seats` (`shell.rs:195,223`), joined by string compares (`render.rs:119,685`, `sidebar_rendering.rs:515,538`). The Human variant carries `#[allow(dead_code)]` and is used by capture and palette tests. There is also `SidebarEntry::Seat{fixture_index}` and a second screen enum, AppScreen.
-- How: delete AppSnapshot and AppSeat and key by SeatId with `hull_core::SeatView`, formatting age in render. Rename the remainder to `view_model.rs` or `seat_status.rs`, rename `fixture_index` to `row_index`, and gate Human with `cfg(any(test, feature="offscreen-capture"))`. Fold AppScreen into AppDestination. About -300 LOC.
-- Depends on: P1-08.
-
 **P2-49 Child views emit events instead of calling AppShell**, low, fix, S
 - Merges: APP-15.
 - Evidence: Only NewWorkComposer still holds `WeakEntity<AppShell>`.
