@@ -80,16 +80,6 @@ struct PortableImportNotice {
     choose_folder: bool,
 }
 
-#[cfg(feature = "offscreen-capture")]
-fn project_open_busy_notice_capture_fixture() -> Option<PortableImportNotice> {
-    std::env::var_os("HULL_OFFSCREEN_SCENARIO")?;
-    (std::env::var("HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE").ok()?.as_str() == "1")
-        .then(|| PortableImportNotice {
-            message: "A project change is still in progress. Try opening this folder again when it finishes.".to_owned(),
-            choose_folder: false,
-        })
-}
-
 struct PendingRunStream {
     run: StartedRun,
     authored_message: Option<Message>,
@@ -471,13 +461,26 @@ impl AppShell {
             palette_return_focus: None,
         };
         #[cfg(feature = "offscreen-capture")]
-        if let Some(notice) = project_open_busy_notice_capture_fixture() {
-            shell.portable_import_notice = Some(notice);
+        if cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .is_some_and(|scenario| scenario.project_open_busy)
+        {
+            shell.portable_import_notice = Some(PortableImportNotice {
+                message: "A project change is still in progress. Try opening this folder again when it finishes.".to_owned(),
+                choose_folder: false,
+            });
         }
         #[cfg(feature = "offscreen-capture")]
-        if shell.capture_mode && shell.away.update(cx, |away, _| away.seed_capture()) {
-            shell.destination = AppDestination::AwayBriefing;
-            shell.away_return_destination = Some(AppDestination::ProjectHome);
+        if shell.capture_mode {
+            let scenario = cx
+                .try_global::<crate::offscreen_capture::CaptureScenario>()
+                .and_then(|scenario| scenario.away);
+            if let Some(scenario) = scenario
+                && shell.away.update(cx, |away, _| away.seed_capture(scenario))
+            {
+                shell.destination = AppDestination::AwayBriefing;
+                shell.away_return_destination = Some(AppDestination::ProjectHome);
+            }
         }
         if !shell.capture_mode {
             shell.start_runtime_host(cx);

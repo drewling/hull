@@ -111,6 +111,10 @@ fn main() {
             install_app_commands(cx);
             cx.set_global(QuitWarningState::default());
             cx.set_global(voice_preferences::VoicePreferences::default());
+            #[cfg(feature = "offscreen-capture")]
+            if let Some(capture) = &offscreen {
+                cx.set_global(capture.scenario);
+            }
             theme::Theme::set_active(
                 theme::effective_appearance(cx.window_appearance()),
                 shell::current_increase_contrast(),

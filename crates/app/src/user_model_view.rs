@@ -39,28 +39,9 @@ enum EvidencePageState {
     Failed,
 }
 
-/// Lets native captures show the failed Update now notice without dispatching a provider request.
-#[cfg(debug_assertions)]
-fn user_model_update_error_capture_fixture() -> bool {
-    std::env::var_os("HULL_USER_MODEL_CAPTURE_UPDATE_ERROR").is_some_and(|value| value == "1")
-}
-
-#[cfg(not(debug_assertions))]
-fn user_model_update_error_capture_fixture() -> bool {
-    false
-}
-
-#[cfg(debug_assertions)]
-fn user_model_error_capture_fixture() -> bool {
-    std::env::var_os("HULL_USER_MODEL_CAPTURE_ERROR").is_some_and(|value| value == "1")
-}
-
-#[cfg(not(debug_assertions))]
-fn user_model_error_capture_fixture() -> bool {
-    false
-}
-
 pub(crate) struct UserModelView {
+    capture_error: bool,
+    capture_update_error: bool,
     data: RuntimeProjectData,
     selection: ProjectSelection,
     scope: ModelScope,
@@ -118,7 +99,19 @@ impl UserModelView {
             }
         });
         let scroll_handle = ScrollHandle::new();
+        #[cfg(feature = "offscreen-capture")]
+        let scenario = cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .copied();
         let mut view = Self {
+            #[cfg(feature = "offscreen-capture")]
+            capture_error: scenario.is_some_and(|scenario| scenario.user_model_error),
+            #[cfg(not(feature = "offscreen-capture"))]
+            capture_error: false,
+            #[cfg(feature = "offscreen-capture")]
+            capture_update_error: scenario.is_some_and(|scenario| scenario.user_model_update_error),
+            #[cfg(not(feature = "offscreen-capture"))]
+            capture_update_error: false,
             data,
             selection,
             scope,
@@ -191,7 +184,7 @@ impl UserModelView {
         let selection = ProjectSelection::new(self.data.project(), CommandId::new());
         self.selection = selection;
         self.evidence_page = EvidencePageState::Idle;
-        if user_model_error_capture_fixture() {
+        if self.capture_error {
             self.loading = false;
             self.failed = true;
             self.bundle = None;

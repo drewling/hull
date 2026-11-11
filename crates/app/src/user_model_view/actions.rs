@@ -1,10 +1,10 @@
 //! Scope, learning controls, and model update actions for the user-model view.
 
+use super::UserModelView;
 use super::interaction::{
     UpdateKeyAction, UpdateReadiness, UserModelActivity, correction_key_chord,
     model_controls_enabled, model_update_state_reason, update_disabled_reason, update_key_action,
 };
-use super::{UserModelView, user_model_update_error_capture_fixture};
 use crate::runtime_data::ProjectSelection;
 use gpui::{Context, Window};
 use hull_core::{CommandId, LearningControls, ModelScope};
@@ -86,7 +86,7 @@ impl UserModelView {
         let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
             return false;
         };
-        if !user_model_update_error_capture_fixture()
+        if !self.capture_update_error
             && self
                 .data
                 .default_route_presentation()
@@ -104,7 +104,7 @@ impl UserModelView {
         {
             return Some(reason);
         }
-        let has_route = user_model_update_error_capture_fixture()
+        let has_route = self.capture_update_error
             || self
                 .data
                 .default_route_presentation()
@@ -167,7 +167,7 @@ impl UserModelView {
         self.notice = None;
         self.notice_is_error = false;
         cx.notify();
-        if user_model_update_error_capture_fixture() {
+        if self.capture_update_error {
             self.activity = UserModelActivity::Idle;
             self.notice_is_error = true;
             self.notice = Some(
