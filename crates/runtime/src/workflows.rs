@@ -13,6 +13,21 @@ use std::{
 pub(super) const WORK_SNAPSHOT_LIMIT: usize = 500;
 
 impl Runtime {
+    /// Creates a work item and its first obligation.
+    ///
+    /// # Errors
+    /// Returns an error if the runtime is shutting down or the store rejects the work.
+    pub async fn create_work(
+        &self,
+        input: hull_store::CreateWorkInput,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.create_work(input))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
+    }
+
     /// Reads the durable work intent, obligation chain, evidence, and acceptance from one Store snapshot.
     ///
     /// # Errors

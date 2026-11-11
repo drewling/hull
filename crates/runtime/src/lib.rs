@@ -609,10 +609,6 @@ impl Runtime {
             RuntimeCommand::AnswerDecision(input) => {
                 self.submit_answer_decision_inner(input).await.map(|_| ())
             }
-            RuntimeCommand::CreateWork { input } => self
-                .store_call(move |store| store.create_work(input))
-                .await
-                .map(|_| ()),
             RuntimeCommand::CompleteWorkWithEvidence {
                 command_id,
                 project,

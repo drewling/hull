@@ -94,18 +94,16 @@ fn completed_new_work_closes_only_its_project_obligation() {
             .unwrap();
         fixture
             .runtime
-            .submit(RuntimeCommand::CreateWork {
-                input: CreateWorkInput {
-                    command_id: CommandId::new(),
-                    task: other_task,
-                    scope: Scope::new(other_project, None, None).unwrap(),
-                    title: "Unrelated task".into(),
-                    outcome: "Remain pending".into(),
-                    done_condition: "Not run".into(),
-                    first_obligation: other_item,
-                    owner: other_owner,
-                    source_revision: None,
-                },
+            .create_work(CreateWorkInput {
+                command_id: CommandId::new(),
+                task: other_task,
+                scope: Scope::new(other_project, None, None).unwrap(),
+                title: "Unrelated task".into(),
+                outcome: "Remain pending".into(),
+                done_condition: "Not run".into(),
+                first_obligation: other_item,
+                owner: other_owner,
+                source_revision: None,
             })
             .await
             .unwrap();

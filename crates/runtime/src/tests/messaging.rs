@@ -125,18 +125,16 @@ async fn two_seat_project(
     }
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: hull_store::CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Coordinate".into(),
-                outcome: "Bravo answers Alpha".into(),
-                done_condition: "Alpha has the answer".into(),
-                first_obligation: QueueItemId::new(),
-                owner: alpha,
-                source_revision: None,
-            },
+        .create_work(hull_store::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Coordinate".into(),
+            outcome: "Bravo answers Alpha".into(),
+            done_condition: "Alpha has the answer".into(),
+            first_obligation: QueueItemId::new(),
+            owner: alpha,
+            source_revision: None,
         })
         .await
         .unwrap();

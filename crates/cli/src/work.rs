@@ -50,18 +50,16 @@ pub(super) async fn work_create(
     let task = TaskId::new();
     let obligation = QueueItemId::new();
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: CreateWorkInput {
-                command_id: hull_core::CommandId::new(),
-                task,
-                scope,
-                title: title.clone(),
-                outcome: prompt.to_owned(),
-                done_condition: "The requested work is complete and verified.".into(),
-                first_obligation: obligation,
-                owner: seat,
-                source_revision: None,
-            },
+        .create_work(CreateWorkInput {
+            command_id: hull_core::CommandId::new(),
+            task,
+            scope,
+            title: title.clone(),
+            outcome: prompt.to_owned(),
+            done_condition: "The requested work is complete and verified.".into(),
+            first_obligation: obligation,
+            owner: seat,
+            source_revision: None,
         })
         .await?;
     let start_result = if let Some(route) = start_route {

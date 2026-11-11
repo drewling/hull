@@ -200,18 +200,16 @@ async fn leave_missing_lead_history_input(
 ) {
     let task = hull_core::TaskId::new();
     runtime
-        .submit(crate::RuntimeCommand::CreateWork {
-            input: crate::CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: hull_core::Scope::new(project, None, None).unwrap(),
-                title: "Unrelated historical work".into(),
-                outcome: "A separate result".into(),
-                done_condition: "This work has run".into(),
-                first_obligation: hull_core::QueueItemId::new(),
-                owner: lead,
-                source_revision: None,
-            },
+        .create_work(crate::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: hull_core::Scope::new(project, None, None).unwrap(),
+            title: "Unrelated historical work".into(),
+            outcome: "A separate result".into(),
+            done_condition: "This work has run".into(),
+            first_obligation: hull_core::QueueItemId::new(),
+            owner: lead,
+            source_revision: None,
         })
         .await
         .unwrap();

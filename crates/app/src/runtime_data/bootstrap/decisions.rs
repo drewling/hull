@@ -323,18 +323,16 @@ pub(super) mod tests {
                 .await
                 .unwrap();
             runtime
-                .submit(RuntimeCommand::CreateWork {
-                    input: CreateWorkInput {
-                        command_id: CommandId::new(),
-                        task,
-                        scope: Scope::new(project, None, None).unwrap(),
-                        title: "Choose a route".into(),
-                        outcome: "Continue work".into(),
-                        done_condition: "Answer received".into(),
-                        first_obligation: item,
-                        owner: seat,
-                        source_revision: None,
-                    },
+                .create_work(CreateWorkInput {
+                    command_id: CommandId::new(),
+                    task,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    title: "Choose a route".into(),
+                    outcome: "Continue work".into(),
+                    done_condition: "Answer received".into(),
+                    first_obligation: item,
+                    owner: seat,
+                    source_revision: None,
                 })
                 .await
                 .unwrap();

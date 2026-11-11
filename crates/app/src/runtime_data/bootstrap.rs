@@ -698,11 +698,7 @@ impl RuntimeProjectData {
             &self.executor,
             "The work could not be saved. Retry to check the same request.",
             "Hull stopped before saving this work.",
-            async move {
-                runtime_for_create
-                    .submit(RuntimeCommand::CreateWork { input: create })
-                    .await
-            },
+            async move { runtime_for_create.create_work(create).await },
         )
         .await?;
 

@@ -155,18 +155,16 @@ async fn completion_fixture(
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: hull_store::CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Explicit task completion".into(),
-                outcome: "An attributed recorded result".into(),
-                done_condition: "Declare the result".into(),
-                first_obligation: QueueItemId::new(),
-                owner: seat,
-                source_revision: None,
-            },
+        .create_work(hull_store::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Explicit task completion".into(),
+            outcome: "An attributed recorded result".into(),
+            done_condition: "Declare the result".into(),
+            first_obligation: QueueItemId::new(),
+            owner: seat,
+            source_revision: None,
         })
         .await
         .unwrap();
@@ -212,18 +210,16 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: hull_store::CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Canceled task".into(),
-                outcome: "A durable cancellation reason".into(),
-                done_condition: "Declare the cancellation".into(),
-                first_obligation: QueueItemId::new(),
-                owner: seat,
-                source_revision: None,
-            },
+        .create_work(hull_store::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Canceled task".into(),
+            outcome: "A durable cancellation reason".into(),
+            done_condition: "Declare the cancellation".into(),
+            first_obligation: QueueItemId::new(),
+            owner: seat,
+            source_revision: None,
         })
         .await
         .unwrap();

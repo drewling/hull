@@ -53,18 +53,16 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .unwrap();
     let obligation = QueueItemId::new();
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Continue after an answer".into(),
-                outcome: "The user answer is applied once".into(),
-                done_condition: "One continuation run completes".into(),
-                first_obligation: obligation,
-                owner,
-                source_revision: None,
-            },
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Continue after an answer".into(),
+            outcome: "The user answer is applied once".into(),
+            done_condition: "One continuation run completes".into(),
+            first_obligation: obligation,
+            owner,
+            source_revision: None,
         })
         .await
         .unwrap();
