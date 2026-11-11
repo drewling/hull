@@ -100,13 +100,16 @@ impl Runtime {
         };
         // Each call replaces the previous response measurement, even without reported usage.
         let mut sequence = 1_u64;
-        let _ = self.inner.provisional.send(ProvisionalOutput {
-            run,
-            attempt,
-            sequence,
-            text: String::new(),
-            context_usage: Some(crate::ContextUsage::default()),
-        });
+        self.inner
+            .provisional
+            .send(ProvisionalOutput {
+                run,
+                attempt,
+                sequence,
+                text: String::new(),
+                context_usage: Some(crate::ContextUsage::default()),
+            })
+            .ok(); // Views may drop their provisional receivers during navigation.
         let mut completed = false;
         let mut pending = BTreeMap::<u32, StartedToolCall>::new();
         loop {
@@ -120,29 +123,35 @@ impl Runtime {
                     turn.activity_started |= !delta.is_empty();
                     turn.text.push_str(&delta);
                     if publish_provisional {
-                        let _ = self.inner.provisional.send(ProvisionalOutput {
-                            run,
-                            attempt,
-                            sequence,
-                            text: delta,
-                            context_usage: None,
-                        });
+                        self.inner
+                            .provisional
+                            .send(ProvisionalOutput {
+                                run,
+                                attempt,
+                                sequence,
+                                text: delta,
+                                context_usage: None,
+                            })
+                            .ok(); // A dropped view no longer needs streamed text.
                     }
                 }
                 Some(Ok(ProviderEvent::Usage(usage))) => {
                     turn.tokens = Some(usage);
                     sequence = sequence.saturating_add(1);
-                    let _ = self.inner.provisional.send(ProvisionalOutput {
-                        run,
-                        attempt,
-                        sequence,
-                        text: String::new(),
-                        context_usage: Some(crate::provider_usage::context_usage(
-                            route.provider.as_str(),
-                            &route.model,
-                            usage,
-                        )),
-                    });
+                    self.inner
+                        .provisional
+                        .send(ProvisionalOutput {
+                            run,
+                            attempt,
+                            sequence,
+                            text: String::new(),
+                            context_usage: Some(crate::provider_usage::context_usage(
+                                route.provider.as_str(),
+                                &route.model,
+                                usage,
+                            )),
+                        })
+                        .ok(); // Usage remains durable when no view is subscribed.
                 }
                 Some(Ok(ProviderEvent::RateLimitWindow(window))) => {
                     self.observe_rate_limit_window(&route_id, window);

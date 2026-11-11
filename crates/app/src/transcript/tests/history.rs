@@ -96,19 +96,13 @@ fn assert_visible_messages(
 }
 
 #[gpui::test]
-async fn consecutive_host_turns_stay_chronological_after_admission(
-    test_cx: &mut gpui::TestAppContext,
-) {
+async fn host_history_restores_latest_response_usage(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let first = RunId::new();
-    let second = RunId::new();
-    let prompt = "Repeated question";
-    let first_answer = "First answer\n```rust\nlet first = 1;\n```";
-    let second_answer = "Second answer\n```rust\nlet second = 2;\n```";
-    write_host_turn(&store, first, prompt, first_answer, RunState::Completed);
+    write_host_turn(&store, first, "Question", "Answer", RunState::Completed);
     store
         .record_usage(&ResponseUsage {
             run: first,
@@ -148,6 +142,33 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
             })
         );
     });
+}
+
+#[gpui::test]
+async fn consecutive_host_turns_stay_chronological_after_admission(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let first = RunId::new();
+    let second = RunId::new();
+    let prompt = "Repeated question";
+    let first_answer = "First answer\n```rust\nlet first = 1;\n```";
+    let second_answer = "Second answer\n```rust\nlet second = 2;\n```";
+    write_host_turn(&store, first, prompt, first_answer, RunState::Completed);
+    let (data, _executor) = host_data(&store, root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        super::TranscriptView::new(data, target, "Hull".into(), window, cx)
+    });
+    window
+        .condition(&view, |view, _| view.rows.len() == 2)
+        .await;
     write_host_turn(&store, second, prompt, second_answer, RunState::Completed);
     window.update(|_, cx| {
         view.update(cx, |view, cx| {

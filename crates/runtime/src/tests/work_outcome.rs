@@ -330,11 +330,7 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
             .latest_context_usage_for_seat(Some(project), seat)
             .await
             .unwrap(),
-        Some(ContextUsage {
-            last_response_tokens: None,
-            context_window_tokens: None,
-            cache_hit_percent: None,
-        })
+        Some(ContextUsage::default())
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);

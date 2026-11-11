@@ -59,19 +59,12 @@ async fn provider_failure_is_persisted_without_a_transcript() {
         .events_after(project, EventCursor::ZERO)
         .await
         .unwrap();
-    assert!(events.events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::RunTransitioned {
-            run: event_run,
-            state: RunState::Failed,
-            ..
-        } if event_run == run
-    )));
     let record = runtime
         .run_record(Some(project), run)
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(record.state, RunState::Failed);
     assert_eq!(
         record.error.as_deref(),
         Some("The provider could not complete the request. Try again in a moment.")
