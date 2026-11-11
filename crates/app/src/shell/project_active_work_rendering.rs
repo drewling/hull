@@ -107,7 +107,9 @@ fn mission_rows(
                         }),
                 )
                 .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
+                    // The view or window may already be closed.
+                    weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx))
+                        .ok();
                 }),
         );
     }
@@ -148,12 +150,14 @@ fn project_home_active_work_rows(
                 .small()
                 .ghost()
                 .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |shell, cx| {
+                    // The view or window may already be closed.
+                    weak.update(cx, |shell, cx| {
                         if let Some(home) = shell.project_home.as_mut() {
                             home.active_work_expanded = !home.active_work_expanded;
                         }
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 }),
         );
     }

@@ -17,17 +17,21 @@ impl TranscriptView {
         self.tool_activity_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 if activity.receiver_mut().changed().await.is_err() {
-                    let _ = this.update(cx, |this, cx| {
+                    // The view or window may already be closed.
+                    this.update(cx, |this, cx| {
                         this.clear_tool_activity(target, run, generation, cx);
-                    });
+                    })
+                    .ok();
                     break;
                 }
                 let snapshot = activity.snapshot().clone();
                 let terminal = snapshot.phase == ToolActivityPhase::Finished;
                 let mismatched_run = snapshot.run != run;
-                let _ = this.update(cx, |this, cx| {
+                // The view or window may already be closed.
+                this.update(cx, |this, cx| {
                     this.apply_tool_activity_snapshot(target, run, generation, snapshot, cx);
-                });
+                })
+                .ok();
                 if terminal || mismatched_run {
                     break;
                 }

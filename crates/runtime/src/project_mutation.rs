@@ -224,11 +224,21 @@ impl Runtime {
         let run = context.run.run;
         let seat = context.run.owner;
         let tool_round = context.tool_round;
-        let path = path.clone();
-        let _ = self
+        let capture_path = path.clone();
+        if self
             .store_call(move |store| {
-                store.discard_project_mutation_capture(project, run, seat, tool_round, &path)
+                store.discard_project_mutation_capture(
+                    project,
+                    run,
+                    seat,
+                    tool_round,
+                    &capture_path,
+                )
             })
-            .await;
+            .await
+            .is_err()
+        {
+            tracing::warn!(%project, %run, "could not discard project mutation capture");
+        }
     }
 }

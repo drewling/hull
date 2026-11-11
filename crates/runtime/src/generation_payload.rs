@@ -1,5 +1,5 @@
 use crate::{RouteRegistry, RuntimeError, ToolDispatchMode, UserModelRewriteDispatchPin};
-use hull_core::{Message, ProjectId, RunId, RunTarget, Scope, SeatId, SourceRevision, TaskId};
+use hull_core::{Message, ProjectId, RunId, RunTarget, Scope, SeatId, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{SeatModelAdmission, WakeGenerateAdmission};
 
@@ -10,9 +10,7 @@ pub(super) struct GenerateInnerInput {
     pub(super) work: Option<(Scope, TaskId)>,
     pub(super) owner: SeatId,
     pub(super) route_id: RouteId,
-    pub(super) route_source: SourceRevision,
     pub(super) messages: Vec<Message>,
-    pub(super) portable_instruction_source: Option<SourceRevision>,
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
     pub(super) retry_interrupted: bool,
