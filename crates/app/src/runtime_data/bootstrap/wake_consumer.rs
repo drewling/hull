@@ -1,8 +1,7 @@
 use super::{ProjectRuntimeContexts, Runtime, RuntimeError, StoreError};
 use hull_core::{CommandId, ProjectId, Timestamp, WakeId};
 use hull_runtime::{
-    HostProviderRouteSettings, MAX_DUE_WAKE_PAGE_SIZE, WakeDispatchInput, WakeDispatchOutcome,
-    WakeFailure, WakeRetryDecision,
+    MAX_DUE_WAKE_PAGE_SIZE, WakeDispatchInput, WakeDispatchOutcome, WakeFailure, WakeRetryDecision,
 };
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -56,6 +55,7 @@ pub(super) async fn run(
             // Wake dispatch resolves the target seat's saved model selection in Runtime. The
             // host route snapshot is only a compatibility fallback, not a prerequisite or a
             // source of request limits for scheduled work.
+            let route = routes.default_route;
             let scan_now = match context.runtime.scheduler_now() {
                 Ok(now) => now,
                 Err(error) => {
@@ -68,7 +68,7 @@ pub(super) async fn run(
                     continue;
                 }
             };
-            match scan_due_wakes(&context.runtime, project, &routes, scan_now, &mut stop).await {
+            match scan_due_wakes(&context.runtime, project, route, scan_now, &mut stop).await {
                 Ok((ScanOutcome::Complete, report)) => {
                     tracing::debug!(%project, dispatched = report.dispatched, "completed due-wake scan");
                 }
@@ -93,7 +93,7 @@ pub(super) async fn run(
 async fn scan_due_wakes(
     runtime: &Runtime,
     project: ProjectId,
-    routes: &HostProviderRouteSettings,
+    route: Option<hull_runtime::RouteId>,
     scan_now: Timestamp,
     stop: &mut oneshot::Receiver<()>,
 ) -> Result<(ScanOutcome, ScanReport), RuntimeError> {
@@ -115,8 +115,7 @@ async fn scan_due_wakes(
                     project,
                     wake: wake.clone(),
                     generate_command_id: CommandId::new(),
-                    route: routes.default_route.clone(),
-                    route_source: routes.route_source.clone(),
+                    route: route.clone(),
                     effort: None,
                     max_output_tokens: None,
                 })

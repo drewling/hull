@@ -2,22 +2,17 @@
 
 mod route_config;
 mod runtime_open;
-pub(crate) use route_config::valid_endpoint;
-use route_config::{
-    ProviderKind, RouteAuth, RouteFile, configured_connect_timeout, configured_stream_idle_timeout,
-    read_route_config,
-};
-#[cfg(test)]
-use route_config::{RouteEntry, valid_model_id};
+pub(crate) use hull_providers::valid_endpoint;
+use hull_providers::{ProviderKind, RouteAuth, RouteSession, resolve_route};
+use route_config::{read_route_config, read_routes};
 pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 
 use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};
 use hull_providers::{
     CredentialRef, ProviderEffort, ProviderId, Route, RouteId,
     adapters::{
-        AnthropicAdapter, AnthropicOAuthSessionManager, AuthError, ChatCompletionsAdapter,
-        CredentialSource, EnvCredentialSource, OAuthError, OpenAiAdapter, OpenAiSiwcSessionManager,
-        Secret,
+        AnthropicOAuthSessionManager, CredentialSource, EnvCredentialSource, OAuthError,
+        OpenAiSiwcSessionManager,
     },
 };
 use std::{
@@ -36,14 +31,6 @@ use crate::{ProviderRegistration, Runtime, RuntimeError};
 
 const CONFIG_FILE: &str = "provider-routes.json";
 const CONFIG_SOURCE: &str = "hull-cli/provider-routes.json";
-struct UnavailableCredentials;
-
-impl CredentialSource for UnavailableCredentials {
-    fn resolve(&self, _reference: &CredentialRef) -> Result<Secret, AuthError> {
-        Err(AuthError::unavailable())
-    }
-}
-
 const DEFAULT_OAUTH_ROUTES: &str = r#"{
   "default_route": "openai_siwc",
   "routes": [
@@ -268,7 +255,7 @@ fn load_host_provider_routes_with_sources(
         -> Result<OpenAiSiwcSessionManager, hull_providers::adapters::OAuthError>,
     openrouter_credentials: &Arc<dyn CredentialSource>,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
-    let Some((file, contents)) = RouteFile::read(&host_provider_routes_path(data_dir))? else {
+    let Some((file, contents)) = read_routes(&host_provider_routes_path(data_dir))? else {
         return Ok(HostProviderRoutes {
             routes: Vec::new(),
             providers: Vec::new(),
@@ -286,124 +273,37 @@ fn load_host_provider_routes_with_sources(
     for entry in file.routes {
         let provider_id = ProviderId::from(entry.provider_id.as_str());
         let route_id = RouteId::from(entry.id.as_str());
-        let connect_timeout = configured_connect_timeout(entry.connect_timeout_seconds)?;
-        let stream_idle_timeout =
-            configured_stream_idle_timeout(entry.stream_idle_timeout_seconds)?;
         let auth_mode = entry.auth.unwrap_or(RouteAuth::ApiKey);
         let oauth_provider = match auth_mode {
             RouteAuth::OpenaiSiwc => Some(AuthProvider::OpenAi),
             RouteAuth::AnthropicSubscriptionOauth => Some(AuthProvider::Anthropic),
             RouteAuth::ApiKey => None,
         };
-        let (credential_ref, adapter): (Option<CredentialRef>, Arc<dyn hull_providers::Provider>) =
-            match (entry.provider, auth_mode) {
-                (ProviderKind::Openai, RouteAuth::ApiKey) => (
-                    Some(CredentialRef::from(entry.provider_id.as_str())),
-                    Arc::new(OpenAiAdapter::new_with_timeouts(
-                        provider_id.clone(),
-                        entry.endpoint.clone(),
-                        Arc::new(EnvCredentialSource::openai()),
-                        connect_timeout,
-                        stream_idle_timeout,
-                    )),
-                ),
-                (ProviderKind::Anthropic, RouteAuth::ApiKey) => (
-                    Some(CredentialRef::from(entry.provider_id.as_str())),
-                    Arc::new(AnthropicAdapter::new_with_timeouts(
-                        provider_id.clone(),
-                        entry.endpoint.clone(),
-                        Arc::new(EnvCredentialSource::anthropic()),
-                        connect_timeout,
-                        stream_idle_timeout,
-                    )),
-                ),
-                (ProviderKind::Openrouter, RouteAuth::ApiKey) => (
-                    Some(CredentialRef::from(entry.provider_id.as_str())),
-                    Arc::new(OpenAiAdapter::new_with_timeouts(
-                        provider_id.clone(),
-                        entry.endpoint.clone(),
-                        Arc::clone(openrouter_credentials),
-                        connect_timeout,
-                        stream_idle_timeout,
-                    )),
-                ),
-                (ProviderKind::ChatCompletions, RouteAuth::ApiKey) => (
-                    entry
-                        .api_key_env
-                        .is_some()
-                        .then(|| CredentialRef::from(entry.provider_id.as_str())),
-                    Arc::new(ChatCompletionsAdapter::new(
-                        provider_id.clone(),
-                        entry.endpoint.clone(),
-                        entry.api_key_env.clone().map(|variable| {
-                            Arc::new(EnvCredentialSource::named(variable))
-                                as Arc<dyn CredentialSource>
-                        }),
-                        connect_timeout,
-                        stream_idle_timeout,
-                    )),
-                ),
-                (ProviderKind::Openai, RouteAuth::OpenaiSiwc) => {
-                    let credential =
-                        auth::route_credential_reference(data_dir, AuthProvider::OpenAi, &entry.id)
-                            .map_err(HostProviderConfigError::AuthMetadata)?;
-                    let adapter: Arc<dyn hull_providers::Provider> = match credential {
-                        Some(_) if allow_siwc_keychain => {
-                            let sessions = Arc::new(
-                                new_siwc_manager(&data_dir.join("oauth-refresh-locks"))
-                                    .map_err(HostProviderConfigError::OAuthSession)?,
-                            );
-                            Arc::new(OpenAiAdapter::with_siwc_and_timeouts(
-                                provider_id.clone(),
-                                sessions,
-                                connect_timeout,
-                                stream_idle_timeout,
-                            ))
-                        }
-                        _ => Arc::new(OpenAiAdapter::new_with_timeouts(
-                            provider_id.clone(),
-                            entry.endpoint.clone(),
-                            Arc::new(UnavailableCredentials),
-                            connect_timeout,
-                            stream_idle_timeout,
-                        )),
-                    };
-                    (credential, adapter)
-                }
-                (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth) => {
-                    let credential = auth::route_credential_reference(
-                        data_dir,
-                        AuthProvider::Anthropic,
-                        &entry.id,
-                    )
-                    .map_err(HostProviderConfigError::AuthMetadata)?;
-                    let adapter: Arc<dyn hull_providers::Provider> = match credential {
-                        Some(_) => {
-                            let sessions = Arc::new(
-                                AnthropicOAuthSessionManager::new_with_lock_root(
-                                    data_dir.join("oauth-refresh-locks"),
-                                )
-                                .map_err(HostProviderConfigError::OAuthSession)?,
-                            );
-                            Arc::new(AnthropicAdapter::with_subscription_oauth_and_timeouts(
-                                provider_id.clone(),
-                                sessions,
-                                connect_timeout,
-                                stream_idle_timeout,
-                            ))
-                        }
-                        None => Arc::new(AnthropicAdapter::new_with_timeouts(
-                            provider_id.clone(),
-                            entry.endpoint.clone(),
-                            Arc::new(UnavailableCredentials),
-                            connect_timeout,
-                            stream_idle_timeout,
-                        )),
-                    };
-                    (credential, adapter)
-                }
-                _ => return Err(HostProviderConfigError::Invalid),
-            };
+        let credential_ref = if let Some(provider) = oauth_provider {
+            auth::route_credential_reference(data_dir, provider, &entry.id)
+                .map_err(HostProviderConfigError::AuthMetadata)?
+        } else if !matches!(entry.provider, ProviderKind::ChatCompletions)
+            || entry.api_key_env.is_some()
+        {
+            Some(CredentialRef::from(entry.provider_id.as_str()))
+        } else {
+            None
+        };
+        let session = match (auth_mode, credential_ref.is_some()) {
+            (RouteAuth::OpenaiSiwc, true) if allow_siwc_keychain => RouteSession::OpenAi(Arc::new(
+                new_siwc_manager(&data_dir.join("oauth-refresh-locks"))
+                    .map_err(HostProviderConfigError::OAuthSession)?,
+            )),
+            (RouteAuth::AnthropicSubscriptionOauth, true) => RouteSession::Anthropic(Arc::new(
+                AnthropicOAuthSessionManager::new_with_lock_root(
+                    data_dir.join("oauth-refresh-locks"),
+                )
+                .map_err(HostProviderConfigError::OAuthSession)?,
+            )),
+            _ => RouteSession::None,
+        };
+        let adapter = resolve_route(&entry, openrouter_credentials, session)
+            .map_err(|_| HostProviderConfigError::Invalid)?;
         let has_credential_metadata = credential_ref.is_some();
         let route = Route::new(
             route_id.clone(),
@@ -471,7 +371,7 @@ fn load_host_provider_routes_with_sources(
 pub fn configured_oauth_profiles(
     data_dir: &Path,
 ) -> Result<Vec<OAuthRouteProfile>, HostProviderConfigError> {
-    let Some((file, _)) = RouteFile::read(&host_provider_routes_path(data_dir))? else {
+    let Some((file, _)) = read_routes(&host_provider_routes_path(data_dir))? else {
         return Ok(Vec::new());
     };
     Ok(file

@@ -53,9 +53,6 @@ fn unavailable_model_reason(reason: Option<SeatModelUnavailableReason>) -> &'sta
         Some(SeatModelUnavailableReason::RouteRemoved) => {
             "The saved provider route is no longer available."
         }
-        Some(SeatModelUnavailableReason::RouteSourceChanged) => {
-            "Provider routing settings changed."
-        }
         Some(SeatModelUnavailableReason::ProviderRegistrationMissing) => {
             "The saved provider is not available."
         }
@@ -504,9 +501,12 @@ impl NewWorkComposer {
         self.cancel_dictation(cx);
         self.open = false;
         self.status.error = None;
-        let _ = self.shell.update(cx, |shell, cx| {
-            shell.restore_focus_after_new_work(window, cx);
-        });
+        // The view or window may already be closed.
+        self.shell
+            .update(cx, |shell, cx| {
+                shell.restore_focus_after_new_work(window, cx);
+            })
+            .ok();
         cx.notify();
     }
 

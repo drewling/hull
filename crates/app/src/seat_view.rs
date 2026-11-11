@@ -130,7 +130,8 @@ impl SeatView {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = data.cancel_run(CommandId::new(), run).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.target != target || this.stop_requested_for != Some((target, run)) {
                     return;
                 }
@@ -144,7 +145,8 @@ impl SeatView {
                     ));
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -531,9 +533,12 @@ impl SeatView {
                 true
             });
             if restore_focus && updated.unwrap_or(false) {
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    editor.read(cx).focus_handle(cx).focus(window, cx);
-                });
+                // The view or window may already be closed.
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        editor.read(cx).focus_handle(cx).focus(window, cx);
+                    })
+                    .ok();
             }
         }));
         cx.notify();

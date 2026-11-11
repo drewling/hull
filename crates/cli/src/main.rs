@@ -56,12 +56,15 @@ fn init_tracing(pipe_mode: bool, verbose: bool) {
     };
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
-    // A second subscriber install is harmless, so the result is ignored.
-    let _ = tracing_subscriber::fmt()
+    if tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .with_span_events(FmtSpan::CLOSE)
-        .try_init();
+        .try_init()
+        .is_err()
+    {
+        eprintln!("could not install tracing subscriber; an existing subscriber remains active");
+    }
 }
 
 // Exit 2 is a usage error, 1 anything else.

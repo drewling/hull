@@ -280,7 +280,8 @@ impl UserModelView {
                 let row_id = row_id.clone();
                 let weak = weak.clone();
                 move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                    let _ = weak.update(cx, |view, cx| {
+                    // The view or window may already be closed.
+                    weak.update(cx, |view, cx| {
                         view.expanded_belief = if view.expanded_belief.as_ref() == Some(&row_id) {
                             None
                         } else {
@@ -288,14 +289,16 @@ impl UserModelView {
                         };
                         view.show_all_evidence = None;
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 }
             };
             let correct = {
                 let row_id = row_id.clone();
                 let weak = weak.clone();
                 move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| {
-                    let _ = weak.update(cx, |view, cx| {
+                    // The view or window may already be closed.
+                    weak.update(cx, |view, cx| {
                         let id = view
                             .bundle
                             .as_ref()
@@ -306,18 +309,21 @@ impl UserModelView {
                         if let Some(id) = id {
                             view.begin_correction(id, Some(row_id.clone()), window, cx);
                         }
-                    });
+                    })
+                    .ok();
                 }
             };
             let forget = {
                 let weak = weak.clone();
                 move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                    let _ = weak.update(cx, |view, cx| {
+                    // The view or window may already be closed.
+                    weak.update(cx, |view, cx| {
                         if let Some(source) = first_source {
                             view.forgetting = Some(source);
                             cx.notify();
                         }
-                    });
+                    })
+                    .ok();
                 }
             };
             menu.item(
@@ -378,9 +384,12 @@ impl UserModelView {
                             .ghost()
                             .disabled(busy)
                             .on_click(move |_, window, cx| {
-                                let _ = cancel_weak.update(cx, |view, cx| {
-                                    view.cancel_correction(window, cx);
-                                });
+                                // The view or window may already be closed.
+                                cancel_weak
+                                    .update(cx, |view, cx| {
+                                        view.cancel_correction(window, cx);
+                                    })
+                                    .ok();
                             }),
                     )
                     .child(
@@ -389,9 +398,12 @@ impl UserModelView {
                             .small()
                             .disabled(busy || empty)
                             .on_click(move |_, _, cx| {
-                                let _ = save_weak.update(cx, |view, cx| {
-                                    view.save_correction(episode, cx);
-                                });
+                                // The view or window may already be closed.
+                                save_weak
+                                    .update(cx, |view, cx| {
+                                        view.save_correction(episode, cx);
+                                    })
+                                    .ok();
                             }),
                     ),
             )

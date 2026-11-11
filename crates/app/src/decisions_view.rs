@@ -286,11 +286,14 @@ impl DecisionsView {
             if !is_editor_command {
                 return;
             }
-            let _ = weak_view.update(cx, |this, cx| {
-                if this.handle_inbox_editor_key(&event, window, cx) {
-                    cx.stop_propagation();
-                }
-            });
+            // The view or window may already be closed.
+            weak_view
+                .update(cx, |this, cx| {
+                    if this.handle_inbox_editor_key(&event, window, cx) {
+                        cx.stop_propagation();
+                    }
+                })
+                .ok();
         });
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {

@@ -2,7 +2,7 @@ use crate::{
     Actor, AdvanceDecisionRouteInput, AnswerDecisionInput, ArtifactRef, CommandId,
     CreateDecisionInput, CreateWorkInput, ProjectId, RunId, TaskId,
 };
-use hull_core::{Message, QueueItemId, Scope, SeatId, SourceRevision};
+use hull_core::{Message, QueueItemId, Scope, SeatId};
 use hull_providers::{ProviderEffort, RouteId};
 use std::path::PathBuf;
 
@@ -83,7 +83,6 @@ pub enum RuntimeCommand {
         scope: Scope,
         owner: SeatId,
         route: RouteId,
-        route_source: SourceRevision,
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,

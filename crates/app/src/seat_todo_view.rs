@@ -116,14 +116,16 @@ impl SeatTodoView {
         self.cue_measure_scheduled = false;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_todo_plan(target.seat).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.target != target || this.load_generation != generation {
                     return;
                 }
                 this.apply_result(result);
                 this.load_task.take();
                 cx.notify();
-            });
+            })
+            .ok();
         }));
         cx.notify();
     }

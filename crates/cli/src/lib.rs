@@ -1,8 +1,8 @@
 //! Headless command surface over the public Runtime facade.
 
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
-    RunId, Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision, TaskId, Timestamp,
+    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId,
+    SeatModelRoute, SeatModelTarget, TaskId, Timestamp,
 };
 use hull_runtime::ProviderEffort;
 use hull_runtime::{ProviderRequestDefaults, SeatTurnLimit, auth::AuthProvider};
@@ -89,7 +89,6 @@ pub enum CliCommand {
         seat: String,
         text: String,
         route: Option<String>,
-        source: Option<PathBuf>,
         effort: Option<ProviderEffort>,
         max_output_tokens: Option<u32>,
     },

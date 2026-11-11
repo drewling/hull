@@ -256,10 +256,13 @@ impl AppShell {
                         .label("Choose another folder")
                         .primary()
                         .on_click(move |_, _, cx| {
-                            let _ = choose_folder.update(cx, |shell, cx| {
-                                shell.portable_import_notice = None;
-                                shell.create_project_from_picker(cx);
-                            });
+                            // The view or window may already be closed.
+                            choose_folder
+                                .update(cx, |shell, cx| {
+                                    shell.portable_import_notice = None;
+                                    shell.create_project_from_picker(cx);
+                                })
+                                .ok();
                         }),
                 );
             }
@@ -270,10 +273,13 @@ impl AppShell {
                         .ghost()
                         .small()
                         .on_click(move |_, _, cx| {
-                            let _ = dismiss.update(cx, |shell, cx| {
-                                shell.portable_import_notice = None;
-                                cx.notify();
-                            });
+                            // The view or window may already be closed.
+                            dismiss
+                                .update(cx, |shell, cx| {
+                                    shell.portable_import_notice = None;
+                                    cx.notify();
+                                })
+                                .ok();
                         }),
                 ),
             );
@@ -545,7 +551,8 @@ impl AppShell {
                 "Hull could not start",
                 retry_disabled,
                 move |_, _, app| {
-                    let _ = shell.update(app, super::AppShell::retry_runtime_host);
+                    // The view or window may already be closed.
+                    shell.update(app, super::AppShell::retry_runtime_host).ok();
                 },
                 "runtime-bootstrap-retry",
                 cx,

@@ -1,6 +1,6 @@
 use hull_core::{
     Actor, ArtifactRef, CommandId, ContentHash, EventCursor, MissionId, ProjectId,
-    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId,
+    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, SliceId, TaskId,
 };
 use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -221,10 +221,6 @@ fn blocker_gates_run_admission() {
     let generated = store.admit_generate(
         CommandId::new(),
         &new_run,
-        &[SourceRevision::new(
-            ProjectRelativePath::new("instructions.md").unwrap(),
-            ContentHash::sha256(b"source"),
-        )],
         hull_store::GenerateAdmissionOptions::default(),
     );
     assert!(matches!(generated, Err(StoreError::WorkBlocked)));

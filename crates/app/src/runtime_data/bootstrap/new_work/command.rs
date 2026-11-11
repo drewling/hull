@@ -251,8 +251,10 @@ impl NewWorkComposer {
             let result = data
                 .send_routine_intent_to_lead(ask.clone(), requested_seat)
                 .await;
-            let _ = cx.update_window(window_handle, |_, window, app| {
-                let _ = this.update(app, |this, cx| {
+            // The view or window may already be closed.
+            cx.update_window(window_handle, |_, window, app| {
+                // The view or window may already be closed.
+                this.update(app, |this, cx| {
                     this.status.submitting = false;
                     this.status.progress = None;
                     let current_editor = this.open && this.status.selected_project == Some(project);
@@ -315,8 +317,8 @@ impl NewWorkComposer {
                         }
                     }
                     cx.notify();
-                });
-            });
+                }).ok();
+            }).ok();
         })
         .detach();
         cx.notify();
@@ -331,7 +333,8 @@ impl NewWorkComposer {
             .for_project(project, self.data.project_name().to_owned());
         cx.spawn(async move |this, cx| {
             let result = data.expand_prompt_command(&ask).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 this.status.submitting = false;
                 this.status.progress = None;
                 if !this.open || this.status.selected_project != Some(project) {
@@ -353,7 +356,8 @@ impl NewWorkComposer {
                         cx.notify();
                     }
                 }
-            });
+            })
+            .ok();
         })
         .detach();
         cx.notify();
@@ -399,11 +403,12 @@ impl NewWorkComposer {
                 result = &mut start => Some(result),
                 ready = seat_ready_rx => {
                     if ready.is_ok() {
-                        let _ = this.update(cx, |this, cx| {
+                        // The view or window may already be closed.
+                        this.update(cx, |this, cx| {
                             this.status.seat_ready_for_pending = true;
                             this.status.progress = Some("Starting…".to_owned());
                             cx.notify();
-                        });
+                        }).ok();
                     }
                     None
                 }
@@ -412,11 +417,15 @@ impl NewWorkComposer {
                 Some(result) => result,
                 None => start.await,
             };
-            let _ = cx.update_window(window_handle, |_, window, app| {
-                let _ = this.update(app, |this, cx| {
+            // The view or window may already be closed.
+            cx.update_window(window_handle, |_, window, app| {
+                // The view or window may already be closed.
+                this.update(app, |this, cx| {
                     this.complete_start(result, task, project_name, window, cx);
-                });
-            });
+                })
+                .ok();
+            })
+            .ok();
         })
         .detach();
         cx.notify();

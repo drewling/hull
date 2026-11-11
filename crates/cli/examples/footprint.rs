@@ -191,9 +191,12 @@ impl Drop for Job {
                 }
             }
         }
-        let _ = Command::new("launchctl")
+        if let Err(error) = Command::new("launchctl")
             .args(["remove", &self.label])
-            .status();
+            .status()
+        {
+            eprintln!("could not remove footprint launch service: {error}");
+        }
     }
 }
 

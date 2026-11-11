@@ -76,8 +76,6 @@ async fn plain_seat_send_completes_a_project_tool_call() {
         "send".into(),
         "--route".into(),
         "cli-tool-send-route".into(),
-        "--source".into(),
-        "Cargo.toml".into(),
         "List the project directory".into(),
         "--json".into(),
     ])

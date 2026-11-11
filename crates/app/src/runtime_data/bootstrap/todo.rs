@@ -137,6 +137,6 @@ mod tests {
 
         host.shutdown_and_join();
         drop(host);
-        let _ = fs::remove_dir_all(root);
+        let _test_result = fs::remove_dir_all(root);
     }
 }

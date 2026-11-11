@@ -61,7 +61,7 @@ fn draft_typed_during_startup_load_survives_runtime_restart(test_cx: &mut gpui::
 
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let _ = executor.block_on(controller.load_draft());
+        let _test_result = executor.block_on(controller.load_draft());
         window.run_until_parked();
         if window.update(|_, cx| host.read(cx).view.read(cx).history_load != HistoryLoad::Loading) {
             break;

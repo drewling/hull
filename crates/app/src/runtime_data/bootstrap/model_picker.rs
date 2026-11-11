@@ -234,7 +234,8 @@ impl ModelPicker {
                     cx.background_executor().timer(Duration::from_secs(10)),
                 )
                 .await;
-                let _ = this.update(cx, |this, cx| {
+                // The view or window may already be closed.
+                this.update(cx, |this, cx| {
                     if this.generation != generation {
                         return;
                     }
@@ -246,7 +247,8 @@ impl ModelPicker {
                     });
                     this.sync_open_menu(cx);
                     cx.notify();
-                });
+                })
+                .ok();
             }
         })
         .detach();
@@ -277,7 +279,8 @@ impl ModelPicker {
                     .map_err(|error| format!("Selection saved, but could not reload it: {error}")),
                 Err(error) => Err(format!("Model change failed: {error}")),
             };
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
                 }
@@ -302,7 +305,8 @@ impl ModelPicker {
                     }
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -471,12 +475,7 @@ fn unavailable_saved_model_label(
     let settings = settings?;
     let route_id = match target {
         SeatModelTarget::HostDefault => settings.default_route.as_ref()?.as_str(),
-        SeatModelTarget::Explicit(route)
-            if settings.route_source.as_ref() == Some(&route.source_revision) =>
-        {
-            route.route_id.as_str()
-        }
-        SeatModelTarget::Explicit(_) => return None,
+        SeatModelTarget::Explicit(route) => route.route_id.as_str(),
     };
     let model = &settings
         .route_summaries
@@ -544,14 +543,6 @@ mod tests {
         };
         let explicit = SeatModelTarget::Explicit(SeatModelRoute {
             route_id: route_id.as_str().to_owned(),
-            source_revision: source.clone(),
-        });
-        let stale = SeatModelTarget::Explicit(SeatModelRoute {
-            route_id: route_id.as_str().to_owned(),
-            source_revision: SourceRevision::new(
-                ProjectRelativePath::new("routes/test.toml").expect("valid path"),
-                ContentHash::sha256(b"config-v2"),
-            ),
         });
 
         assert_eq!(
@@ -563,17 +554,12 @@ mod tests {
                 .as_deref(),
             Some("Auto · gpt-test")
         );
-        assert_eq!(unavailable_saved_model_label(&stale, Some(&settings)), None);
     }
 
     #[test]
     fn failed_pending_model_change_is_not_presented_as_next_turn() {
         let pending = SeatModelTarget::Explicit(SeatModelRoute {
             route_id: "openai:removed".to_owned(),
-            source_revision: SourceRevision::new(
-                ProjectRelativePath::new("routes/test.toml").expect("valid path"),
-                ContentHash::sha256(b"config-v1"),
-            ),
         });
         let selection = hull_runtime::SeatModelSelectionView {
             selection: hull_core::SeatModelSelection {

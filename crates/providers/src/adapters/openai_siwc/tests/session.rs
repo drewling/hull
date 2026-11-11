@@ -330,8 +330,8 @@ async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
     let token_server = tokio::spawn(async move {
         let (mut stream, _) = token_listener.accept().await.expect("accept code exchange");
         let _request = read_http_request(&mut stream).await;
-        let _ = exchange_started_tx.send(());
-        let _ = release_exchange_rx.await;
+        let _test_result = exchange_started_tx.send(());
+        let _test_result = release_exchange_rx.await;
         let wire = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{response}",
             response.len()
