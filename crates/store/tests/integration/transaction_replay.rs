@@ -76,6 +76,61 @@ fn start_attempt_with_source(
     (run, attempt, task, source_item)
 }
 
+#[test]
+fn opening_schema_77_quarantines_unknown_hook_tool_calls_before_prompt_history() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (run, attempt) = start_attempt(&store, project, owner);
+    store
+        .append_transcript(
+            run,
+            attempt,
+            hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::Assistant,
+                vec![hull_core::ContentBlock::ToolCall(
+                    hull_core::ToolCall::new(
+                        hull_core::ToolCallId::new(),
+                        "hull_hook.PreToolUse",
+                        serde_json::json!({"outcome": "unknown"}),
+                    )
+                    .unwrap(),
+                )],
+            ),
+        )
+        .unwrap();
+    drop(store);
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection.pragma_update(None, "user_version", 77).unwrap();
+    drop(connection);
+
+    let reopened = Store::open(&database).unwrap();
+    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v77.bak"));
+    assert!(reopened.transcripts_for_run(run).unwrap().is_empty());
+    assert!(reopened.run_record(Some(project), run).unwrap().is_none());
+    drop(reopened);
+
+    let active = rusqlite::Connection::open(&database).unwrap();
+    let active_version: i64 = active
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(active_version, 78);
+
+    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v77.bak")).unwrap();
+    let legacy_message: String = backup
+        .query_row(
+            "SELECT message_json FROM transcripts WHERE run_id=?1",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(legacy_message.contains("hull_hook.PreToolUse"));
+}
+
 fn run_decision_request(
     project: ProjectId,
     owner: SeatId,

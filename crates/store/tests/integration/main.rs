@@ -104,11 +104,11 @@ fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
 fn previous_backup_is_never_overwritten_by_another_reset() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");
-    let backup = directory.path().join("hull.sqlite3.v76.bak");
+    let backup = directory.path().join("hull.sqlite3.v77.bak");
     let store = Store::open(&path).unwrap();
     drop(store);
     let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.pragma_update(None, "user_version", 76).unwrap();
+    connection.pragma_update(None, "user_version", 77).unwrap();
     drop(connection);
     std::fs::write(&backup, b"existing backup").unwrap();
 
@@ -118,7 +118,7 @@ fn previous_backup_is_never_overwritten_by_another_reset() {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 76);
+    assert_eq!(version, 77);
 }
 
 #[test]
