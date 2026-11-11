@@ -301,7 +301,11 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("stale answer draft", window, cx);
+            });
             view.open_decision(Some(project), waiting_id, window, cx);
+            assert_eq!(view.editor.read(cx).value(), "");
         });
         window.draw(cx).clear(cx);
     });

@@ -88,6 +88,7 @@ impl SeatTodoView {
         &mut self,
         target: SeatViewTarget,
         result: Result<TodoPlan, ProjectLoadError>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.target != target {
@@ -101,6 +102,7 @@ impl SeatTodoView {
         if preserve_expansion {
             self.expanded = expanded;
         }
+        self.schedule_plan_measurement(window, cx);
         cx.notify();
     }
 
@@ -112,16 +114,35 @@ impl SeatTodoView {
         self.state = TodoPlanLoadState::Loading;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_todo_plan(target.seat).await;
-            let _ = this.update(cx, |this, cx| {
+            let expanded = this.update(cx, |this, cx| {
                 if this.target != target || this.load_generation != generation {
-                    return;
+                    return false;
                 }
                 this.apply_result(result);
                 this.load_task.take();
                 cx.notify();
-            });
+                this.expanded
+                    && matches!(&this.state, TodoPlanLoadState::Ready(plan) if !plan.items.is_empty())
+            }).unwrap_or(false);
+            if expanded {
+                cx.on_next_frame(move |window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.schedule_plan_measurement(window, cx);
+                    });
+                });
+            }
         }));
         cx.notify();
+    }
+
+    fn schedule_plan_measurement(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.expanded
+            && matches!(&self.state, TodoPlanLoadState::Ready(plan) if !plan.items.is_empty())
+        {
+            cx.on_next_frame(window, |_, window, cx| {
+                cx.on_next_frame(window, |_, _, cx| cx.notify());
+            });
+        }
     }
 
     fn apply_result(&mut self, result: Result<TodoPlan, ProjectLoadError>) {
@@ -196,11 +217,7 @@ impl SeatTodoView {
                 if !this.has_completed_initial_load {
                     this.initial_expansion_override = Some(this.expanded);
                 }
-                if this.expanded {
-                    cx.on_next_frame(window, |_, window, cx| {
-                        cx.on_next_frame(window, |_, _, cx| cx.notify());
-                    });
-                }
+                this.schedule_plan_measurement(window, cx);
                 cx.notify();
             }))
             .child(

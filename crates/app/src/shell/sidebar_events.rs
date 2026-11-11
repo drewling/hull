@@ -44,6 +44,7 @@ impl AppShell {
                 self.started_seat_to_select = None;
                 self.rail_index = *index;
                 self.set_destination(AppDestination::Seats, cx);
+                self.sync_seat_view(window, cx);
                 cx.notify();
             }
             SidebarEvent::OpenHullChat => self.open_hull_conversation(window, cx),

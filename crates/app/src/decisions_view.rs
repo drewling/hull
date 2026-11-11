@@ -188,6 +188,7 @@ impl DecisionsView {
     pub(crate) fn set_project_scope(
         &mut self,
         project_scope: Option<ProjectId>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let filter_changed =
@@ -212,6 +213,8 @@ impl DecisionsView {
         self.direct_decision_projects.clear();
         self.direct_decision_loading = None;
         self.editor_decision = None;
+        self.editor
+            .update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
         self.history.clear();
         self.history_for = None;
         self.notices.error = None;

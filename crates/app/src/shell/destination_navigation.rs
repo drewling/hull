@@ -226,6 +226,7 @@ impl AppShell {
         self.set_destination(return_state.destination, cx);
         self.selected_index = return_state.selected_index;
         self.seat_view_target = return_state.seat_view_target;
+        self.sync_seat_view(window, cx);
         let resumed_new_work = return_state.reopen_new_work
             && self.new_work.as_ref().is_some_and(|composer| {
                 composer.update(cx, |composer, cx| {
@@ -359,7 +360,7 @@ impl AppShell {
         self.initialize_inbox(window, cx);
         if already_initialized {
             if let Some(inbox) = &self.inbox {
-                inbox.update(cx, |inbox, cx| inbox.set_project_scope(None, cx));
+                inbox.update(cx, |inbox, cx| inbox.set_project_scope(None, window, cx));
             }
             self.refresh_inbox_count(cx);
         }
@@ -376,7 +377,9 @@ impl AppShell {
         self.initialize_inbox(window, cx);
         if already_initialized {
             if let Some(inbox) = &self.inbox {
-                inbox.update(cx, |inbox, cx| inbox.set_project_scope(Some(project), cx));
+                inbox.update(cx, |inbox, cx| {
+                    inbox.set_project_scope(Some(project), window, cx)
+                });
             }
             self.refresh_inbox_count(cx);
         }

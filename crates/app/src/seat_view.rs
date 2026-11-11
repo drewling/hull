@@ -425,13 +425,14 @@ impl SeatView {
         &mut self,
         target: SeatViewTarget,
         plan: Result<hull_core::TodoPlan, crate::runtime_data::ProjectLoadError>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.target != target {
             return;
         }
         self.todo_view.update(cx, |todo_view, cx| {
-            todo_view.apply_projection(target, plan, cx);
+            todo_view.apply_projection(target, plan, window, cx);
         });
     }
 
