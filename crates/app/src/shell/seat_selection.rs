@@ -25,9 +25,7 @@ impl AppShell {
         let view = match self.seat_view.clone().filter(|_| same_target) {
             Some(view) => {
                 if view.read(cx).seat() != &seat {
-                    view.update(cx, |view, cx| {
-                        view.set_target(data, target, seat, window, cx)
-                    });
+                    view.update(cx, |view, cx| view.set_target(data, seat, window, cx));
                 }
                 view
             }

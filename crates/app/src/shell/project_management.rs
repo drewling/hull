@@ -337,13 +337,18 @@ impl AppShell {
         let Some(data) = self.runtime_data.clone() else {
             return;
         };
+        let window_handle = self.window_handle;
         self.load_in_flight = true;
         self.snapshot = SeatRoster::loading(data.project_name().to_owned());
         let task = cx.spawn(async move |this, cx| {
             let outcome = data.load_project(selection).await;
-            // The view or window may already be closed.
-            this.update(cx, |shell, cx| shell.finish_project_load(outcome, cx))
-                .ok();
+            cx.update_window(window_handle, |_, window, app| {
+                this.update(app, |shell, cx| {
+                    shell.finish_project_load(outcome, cx);
+                    shell.sync_seat_view(window, cx);
+                })
+            })
+            .ok();
         });
         self.project_load_task = Some(task);
         cx.notify();
