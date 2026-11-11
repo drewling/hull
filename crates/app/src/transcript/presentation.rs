@@ -370,9 +370,7 @@ impl TranscriptView {
                                         row.child(
                                             div()
                                                 .text_sm()
-                                                .text_color(
-                                                    render_context.cx.hull_theme().text_muted,
-                                                )
+                                                .text_color(cx.hull_theme().text_muted)
                                                 .child(outcome),
                                         )
                                     })
