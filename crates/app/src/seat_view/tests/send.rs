@@ -87,7 +87,7 @@ fn focusing_a_seat_opens_keyboard_focus_in_the_composer(test_cx: &mut gpui::Test
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "This verifies cleanup and preservation across sequential send outcomes and newer composer work."
 )]
@@ -328,7 +328,7 @@ fn seat_stop_test_route() -> Route {
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "This verifies the Stop control cancels an in-flight provider stream and clears the active run."
 )]

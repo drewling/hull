@@ -99,7 +99,10 @@ impl Runtime {
         clippy::too_many_arguments,
         reason = "The write keeps the access context, before-image checks, reader, and cancellation together."
     )]
-    #[allow(clippy::too_many_lines)] // Admission, before-image capture, hash checks, and install outcomes stay ordered here.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Admission, before-image capture, hash checks, and install outcomes stay ordered here."
+    )]
     pub(crate) async fn write_project_file_from_reader_for_turn<R>(
         &self,
         project: ProjectId,

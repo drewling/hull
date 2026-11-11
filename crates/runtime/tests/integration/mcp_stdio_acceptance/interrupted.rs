@@ -112,7 +112,7 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
 }
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One public cancellation/reopen acceptance journey keeps server receipt, cancellation, and no-replay assertions together."
 )]

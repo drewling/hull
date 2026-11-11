@@ -268,7 +268,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises the first routine's mounted authoring and Store persistence path on a fresh Store."
 )]
