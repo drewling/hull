@@ -14,8 +14,6 @@ CREATE TABLE events(
     event_id TEXT NOT NULL UNIQUE,
     project_id TEXT REFERENCES projects(id),
     payload TEXT NOT NULL,
-    aggregate_kind TEXT GENERATED ALWAYS AS (json_extract(payload,'$.aggregate.kind')) VIRTUAL,
-    aggregate_id TEXT GENERATED ALWAYS AS (json_extract(payload,'$.aggregate.id')) VIRTUAL,
     CHECK(COALESCE(
         (project_id IS NULL AND json_type(payload,'$.scope')='object' AND json(json_extract(payload,'$.scope'))='{"kind":"owner_global"}')
         OR
@@ -377,7 +375,6 @@ CREATE TABLE work_outcomes(
 CREATE INDEX decision_snapshots_by_inbox ON decision_snapshots(project_id,state,urgency,created_at,decision_id,cursor);
 CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_id,cursor,decision_id);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
-CREATE INDEX events_by_aggregate ON events(aggregate_kind,aggregate_id,cursor);
 CREATE UNIQUE INDEX one_pending_queue_item_per_task ON queue_items(task_id) WHERE state='pending';
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
 CREATE INDEX project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);

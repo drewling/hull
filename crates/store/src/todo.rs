@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, AggregateId, CommandId, DomainEvent, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, RunId,
-    Scope, SeatId, Timestamp, TodoItem, TodoPlan, TodoPlanContent, TodoPlanError,
+    Actor, CommandId, DomainEvent, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, RunId, Scope, SeatId,
+    Timestamp, TodoItem, TodoPlan, TodoPlanContent, TodoPlanError,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -135,9 +135,6 @@ impl Store {
             let cursor = crate::append_event(
                 &transaction,
                 &scope,
-                AggregateId::SeatTodoPlan(input.seat),
-                revision,
-                input.command_id,
                 input.actor,
                 DomainEvent::SeatTodoPlanReplaced { plan: plan.clone() },
             )?;

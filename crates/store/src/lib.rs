@@ -3,9 +3,9 @@ pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
-    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, ContentHash, DomainEvent, EventCursor,
-    EventEnvelope, Message, MissionId, ProjectId, ProjectRelativePath, QueueItemCloseReason,
-    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
+    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, DomainEvent, EventCursor, EventEnvelope,
+    Message, MissionId, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId,
+    RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
     SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -519,25 +519,6 @@ fn project_receipt(cursor: Option<EventCursor>) -> CommitReceipt {
 
 fn to_sql_conversion_error(error: StoreError) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
-}
-
-fn next_aggregate_version(
-    transaction: &Transaction<'_>,
-    kind: &str,
-    id: &str,
-) -> Result<u64, StoreError> {
-    let version: Option<i64> = transaction.query_row(
-        "SELECT MAX(json_extract(payload,'$.aggregate_version')) FROM events WHERE aggregate_kind=?1 AND aggregate_id=?2",
-        params![kind, id],
-        |row| row.get(0),
-    )?;
-    u64::try_from(
-        version
-            .unwrap_or(0)
-            .checked_add(1)
-            .ok_or(StoreError::MalformedRecord)?,
-    )
-    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 fn parse_wake_state(value: &str) -> Result<WakeState, StoreError> {
