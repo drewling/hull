@@ -47,22 +47,22 @@ async fn plain_seat_send_completes_a_project_tool_call() {
     )
     .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Plain send tool call".into(),
-            root: project_root,
-        })
+            "Plain send tool call".into(),
+            project_root,
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        })
+            "Builder".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     let seat_argument = serde_json::to_value(seat)

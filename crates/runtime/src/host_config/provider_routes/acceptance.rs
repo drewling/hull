@@ -217,22 +217,22 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "OpenRouter fixture".into(),
-            root: temp.path().to_path_buf(),
-        })
+            "OpenRouter fixture".into(),
+            temp.path().to_path_buf(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Fixture runner".into(),
-            role: "builder".into(),
-        })
+            "Fixture runner".into(),
+            "builder".into(),
+        )
         .await
         .unwrap();
     runtime

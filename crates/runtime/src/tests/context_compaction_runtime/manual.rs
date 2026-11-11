@@ -17,22 +17,22 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "manual-compaction".into(),
-            root: root.path().to_path_buf(),
-        })
+            "manual-compaction".into(),
+            root.path().to_path_buf(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
+            "Builder".into(),
+            "assistant".into(),
+        )
         .await
         .unwrap();
     let authored_input = runtime

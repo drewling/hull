@@ -154,22 +154,22 @@ async fn create_project_and_task(runtime: &Runtime, project: ProjectId) -> (Task
     let task = TaskId::new();
     let owner = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "F5a3 public acceptance".into(),
-            root: std::env::temp_dir(),
-        })
+            "F5a3 public acceptance".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
-            seat: owner,
-            name: "MCP owner".into(),
-            role: "implementer".into(),
-        })
+            owner,
+            "MCP owner".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime
@@ -190,13 +190,13 @@ async fn create_task_for_project(runtime: &Runtime, project: ProjectId) -> (Task
     let task = TaskId::new();
     let owner = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
-            seat: owner,
-            name: "MCP owner".into(),
-            role: "implementer".into(),
-        })
+            owner,
+            "MCP owner".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime
@@ -427,12 +427,12 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
     )
     .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Project MCP count proof".into(),
-            root: project_root.clone(),
-        })
+            "Project MCP count proof".into(),
+            project_root.clone(),
+        )
         .await
         .unwrap();
     runtime

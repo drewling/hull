@@ -33,12 +33,12 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
         .build()
         .expect("test executor");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Inbox approval test".into(),
-            root: root.path().to_owned(),
-        }))
+            "Inbox approval test".into(),
+            root.path().to_owned(),
+        ))
         .expect("test project");
     let data = RuntimeProjectData::for_test(
         runtime,
@@ -249,12 +249,12 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         .build()
         .expect("test executor");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Inbox choice test".into(),
-            root: root.path().to_owned(),
-        }))
+            "Inbox choice test".into(),
+            root.path().to_owned(),
+        ))
         .expect("test project");
     let data = RuntimeProjectData::for_test(
         runtime,

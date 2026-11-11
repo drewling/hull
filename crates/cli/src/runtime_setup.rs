@@ -1,4 +1,4 @@
-use super::{CliError, ProjectId, Runtime, RuntimeCommand, STORE_COORDINATOR_BUSY_MESSAGE};
+use super::{CliError, ProjectId, Runtime, STORE_COORDINATOR_BUSY_MESSAGE};
 use hull_core::CommandId;
 use std::{
     env, fs,
@@ -93,12 +93,12 @@ async fn open_runtime_inner(
         Ok(_) => {}
         Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => {
             runtime
-                .submit(RuntimeCommand::CreateProject {
-                    command_id: CommandId::new(),
+                .create_project(
+                    CommandId::new(),
                     project,
-                    name: "My workspace".to_owned(),
-                    root: launch_root,
-                })
+                    "My workspace".to_owned(),
+                    launch_root,
+                )
                 .await?;
         }
         Err(error) => return Err(error.into()),

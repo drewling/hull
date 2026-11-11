@@ -544,12 +544,12 @@ mod review_link_display_tests {
             .build()
             .expect("test executor");
         executor
-            .block_on(runtime.submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
+            .block_on(runtime.create_project(
+                CommandId::new(),
                 project,
-                name: "Wide review-link visibility test".into(),
-                root: root.path().to_owned(),
-            }))
+                "Wide review-link visibility test".into(),
+                root.path().to_owned(),
+            ))
             .expect("test project");
         let data = RuntimeProjectData::for_test(
             runtime,

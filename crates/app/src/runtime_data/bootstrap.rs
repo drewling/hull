@@ -606,23 +606,17 @@ impl RuntimeHostData {
         .await
     }
 
-    pub async fn submit_project_command(
+    pub async fn submit_project_command<F, Fut>(
         &self,
-        command: RuntimeCommand,
-    ) -> Result<(), ProjectCommandError> {
-        if !matches!(
-            command,
-            RuntimeCommand::CreateProject { .. }
-                | RuntimeCommand::RenameProject { .. }
-                | RuntimeCommand::ArchiveProject { .. }
-        ) {
-            return Err(ProjectCommandError::Runtime(
-                RuntimeError::InvalidProjectCommand,
-            ));
-        }
+        operation: F,
+    ) -> Result<(), ProjectCommandError>
+    where
+        F: FnOnce(Runtime) -> Fut,
+        Fut: std::future::Future<Output = Result<(), RuntimeError>> + Send + 'static,
+    {
         let runtime = self.runtime.clone();
         self.executor
-            .spawn(async move { runtime.submit(command).await })
+            .spawn(operation(runtime))
             .await
             .map_err(|_| ProjectCommandError::ExecutorStopped)?
             .map_err(ProjectCommandError::Runtime)

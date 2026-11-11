@@ -83,13 +83,13 @@ async fn headless_run_reopens_the_store_and_keeps_seats_after_process_kill() {
         .expect("open scratch Runtime");
     let seat = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Restart acceptance seat".into(),
-            role: "worker".into(),
-        })
+            "Restart acceptance seat".into(),
+            "worker".into(),
+        )
         .await
         .expect("create persistent seat");
     runtime

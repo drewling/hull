@@ -4,33 +4,9 @@ use crate::{
 };
 use hull_core::{Message, QueueItemId, Scope, SeatId, SourceRevision};
 use hull_providers::{ProviderEffort, RouteId};
-use std::path::PathBuf;
 
 /// Commands implemented by the Runtime facade.
 pub enum RuntimeCommand {
-    CreateProject {
-        command_id: CommandId,
-        project: ProjectId,
-        name: String,
-        root: PathBuf,
-    },
-    RenameProject {
-        command_id: CommandId,
-        project: ProjectId,
-        name: String,
-    },
-    ArchiveProject {
-        command_id: CommandId,
-        project: ProjectId,
-        archived: bool,
-    },
-    CreateSeat {
-        command_id: CommandId,
-        project: ProjectId,
-        seat: SeatId,
-        name: String,
-        role: String,
-    },
     CreateTask {
         command_id: CommandId,
         project: ProjectId,

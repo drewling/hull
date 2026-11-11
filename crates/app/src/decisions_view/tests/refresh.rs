@@ -30,12 +30,12 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
         .build()
         .expect("test executor");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Inbox stale refresh test".into(),
-            root: root.path().to_owned(),
-        }))
+            "Inbox stale refresh test".into(),
+            root.path().to_owned(),
+        ))
         .expect("test project");
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
@@ -228,12 +228,12 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         .build()
         .expect("test executor");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Direct decision answer test".into(),
-            root: root.path().to_owned(),
-        }))
+            "Direct decision answer test".into(),
+            root.path().to_owned(),
+        ))
         .expect("test project");
     let data = RuntimeProjectData::for_test(
         runtime,

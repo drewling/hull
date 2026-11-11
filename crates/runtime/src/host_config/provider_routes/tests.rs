@@ -24,12 +24,12 @@ async fn project_context_registration_and_startup_preserve_file_errors() {
     )
     .unwrap();
     runtime
-        .submit(crate::RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Project context registration".into(),
-            root: project_root.clone(),
-        })
+            "Project context registration".into(),
+            project_root.clone(),
+        )
         .await
         .unwrap();
 
@@ -124,12 +124,12 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
     )
     .unwrap();
     runtime
-        .submit(crate::RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Concurrent MCP registration".into(),
-            root: project_root,
-        })
+            "Concurrent MCP registration".into(),
+            project_root,
+        )
         .await
         .unwrap();
 
@@ -266,12 +266,12 @@ async fn project_host_context_includes_web_tools_in_provider_catalog() {
     )
     .unwrap();
     runtime
-        .submit(crate::RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Web tool catalog".into(),
-            root: project_root,
-        })
+            "Web tool catalog".into(),
+            project_root,
+        )
         .await
         .unwrap();
 

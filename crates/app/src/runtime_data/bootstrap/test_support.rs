@@ -3,7 +3,6 @@ use super::RuntimeProjectData;
 /// Creates a real project for tests whose subject is project work, not empty-host startup.
 pub(crate) fn create_host_project(host: &super::RuntimeHost) -> RuntimeProjectData {
     use hull_core::{CommandId, ProjectId};
-    use hull_runtime::RuntimeCommand;
 
     let data = host.data();
     let data_dir = data
@@ -13,14 +12,16 @@ pub(crate) fn create_host_project(host: &super::RuntimeHost) -> RuntimeProjectDa
     let project_root = data_dir.join("test-project");
     std::fs::create_dir_all(&project_root).expect("test project directory");
     let project = ProjectId::new();
-    super::tests::block_on_without_tokio(data.submit_project_command(
-        RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "Test project".into(),
-            root: project_root,
-        },
-    ))
+    super::tests::block_on_without_tokio(data.submit_project_command(move |runtime| async move {
+        runtime
+            .create_project(
+                CommandId::new(),
+                project,
+                "Test project".into(),
+                project_root,
+            )
+            .await
+    }))
     .expect("explicit test project creation");
     std::fs::write(data_dir.join("project-id"), project.to_string()).expect("saved test selection");
     data.for_project(project, "Test project")

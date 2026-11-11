@@ -102,24 +102,24 @@ async fn two_seat_project(
     let project = ProjectId::new();
     let runtime = messaging_runtime(root, provider, project);
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Messaging".into(),
-            root: root.to_path_buf(),
-        })
+            "Messaging".into(),
+            root.to_path_buf(),
+        )
         .await
         .unwrap();
     let alpha = SeatId::new();
     for (seat, name) in [(alpha, "Alpha"), (SeatId::new(), "Bravo")] {
         runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
+            .create_seat(
+                CommandId::new(),
                 project,
                 seat,
-                name: name.into(),
-                role: "worker".into(),
-            })
+                name.into(),
+                "worker".into(),
+            )
             .await
             .unwrap();
     }

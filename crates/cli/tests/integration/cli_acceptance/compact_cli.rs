@@ -66,22 +66,22 @@ async fn cli_compact_runs_the_normal_compaction_command() {
     let seat = SeatId::new();
     let runtime = compact_runtime(&data_dir, &provider);
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Compact CLI acceptance".into(),
-            root: directory.path().to_path_buf(),
-        })
+            "Compact CLI acceptance".into(),
+            directory.path().to_path_buf(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        })
+            "Builder".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     send(

@@ -176,12 +176,12 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "fixture".into(),
-            root: project_root.clone(),
-        })
+            "fixture".into(),
+            project_root.clone(),
+        )
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
