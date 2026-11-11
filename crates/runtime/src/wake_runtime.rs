@@ -363,7 +363,7 @@ impl Runtime {
             input: pin.artifact,
             expected_source_queue_item,
         };
-        self.generate(
+        self.generate_operation(
             input.generate_command_id,
             RunId::new(),
             Some((scope, task)),

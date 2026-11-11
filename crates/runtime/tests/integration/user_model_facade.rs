@@ -9,8 +9,7 @@ use hull_core::{
 };
 use hull_providers::{ProviderEffort, ProviderId, Route, RouteId};
 use hull_runtime::{
-    ManualAnswerLearningStatus, ProviderRegistration, RewriteUserModelInput, Runtime,
-    RuntimeCommand, ShutdownMode,
+    ManualAnswerLearningStatus, ProviderRegistration, RewriteUserModelInput, Runtime, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::{AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, Store};
@@ -19,9 +18,10 @@ use std::sync::Arc;
 const REWRITE_ROUTE: &str = "rewrite-route";
 const REWRITE_OUTPUT: &str = r#"{"beliefs":[{"dimension":"Priorities","condition":"when choosing between clear options","belief":"prefers the reversible option","supporting":[0],"counterexamples":[],"uncertainty":"Supported"}],"insufficient_dimensions":["Tradeoffs","Risk","Taste","Communication"]}"#;
 
-fn rewrite_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
-    Runtime::new(
-        Store::open(root.join("user-model.sqlite3")).unwrap(),
+fn rewrite_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> (Runtime, Store) {
+    let store = Store::open(root.join("user-model.sqlite3")).unwrap();
+    let runtime = Runtime::new(
+        store.clone(),
         root.join("artifacts"),
         vec![Route::new(
             RouteId::from(REWRITE_ROUTE),
@@ -36,7 +36,8 @@ fn rewrite_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> R
             adapter: provider,
         }],
     )
-    .unwrap()
+    .unwrap();
+    (runtime, store)
 }
 
 async fn create_rewrite_task(
@@ -138,6 +139,7 @@ fn rewrite_decision(
 
 async fn prepare_rewrite_model(
     runtime: &Runtime,
+    store: &Store,
     project: ProjectId,
     owner: SeatId,
 ) -> (UserModelId, ModelScope, ModelSourceId, ModelStateRevision) {
@@ -160,27 +162,23 @@ async fn prepare_rewrite_model(
     let answer_command = CommandId::new();
     let selected_option = DecisionOptionId::new();
     let request = rewrite_decision(project, owner, selected_option);
-    runtime
-        .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
+    store
+        .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(owner),
             owner,
             request: request.clone(),
-        }))
-        .await
+        })
         .unwrap();
-    runtime
-        .submit(RuntimeCommand::AdvanceDecisionRoute(
-            AdvanceDecisionRouteInput {
-                command_id: CommandId::new(),
-                decision: request.id,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(owner),
-                owner: Some(owner),
-                user_override_reason: None,
-            },
-        ))
-        .await
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision: request.id,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(owner),
+            owner: Some(owner),
+            user_override_reason: None,
+        })
         .unwrap();
     let answer = runtime
         .answer_decision_with_learning(AnswerDecisionInput {
@@ -222,9 +220,10 @@ async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() 
     let directory = tempfile::tempdir().unwrap();
     let provider =
         Arc::new(ScriptedProvider::new(vec![text_turn(REWRITE_OUTPUT)]).with_input_tokens(100));
-    let runtime = rewrite_runtime(directory.path(), provider.clone());
+    let (runtime, store) = rewrite_runtime(directory.path(), provider.clone());
     let (project, owner, task) = create_rewrite_task(&runtime, directory.path()).await;
-    let (model, scope, source, ready_state) = prepare_rewrite_model(&runtime, project, owner).await;
+    let (model, scope, source, ready_state) =
+        prepare_rewrite_model(&runtime, &store, project, owner).await;
     let route_source = SourceRevision::new(
         ProjectRelativePath::new("routes/user-model.toml").unwrap(),
         ContentHash::sha256(b"approved user-model rewrite route"),

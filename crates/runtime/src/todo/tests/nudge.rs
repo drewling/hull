@@ -79,24 +79,25 @@ async fn run_plan_fixture(
         ContentHash::sha256(b"todo route"),
     );
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: route_id,
-            route_source,
-            messages: vec![Message::new(
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: route_id,
+                route_source,
+                max_output_tokens: Some(32),
+            },
+            vec![Message::new(
                 MessageId::new(),
                 Role::User,
                 vec![ContentBlock::Text {
                     text: "Save this todo item".into(),
                 }],
             )],
-            effort: None,
-            max_output_tokens: Some(32),
-        })
+            None,
+        )
         .await
         .unwrap();
     (

@@ -12,9 +12,7 @@ use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
     ProviderStream, Route, RouteId,
 };
-use hull_runtime::{
-    ProcessLimits, ProviderRegistration, Runtime, RuntimeCommand, ToolRegistration,
-};
+use hull_runtime::{ProcessLimits, ProviderRegistration, Runtime, ToolRegistration};
 use hull_store::Store;
 use std::{
     fs,
@@ -259,27 +257,40 @@ async fn harness(
     }
 }
 
-fn generate_command(h: &Harness, run: RunId) -> RuntimeCommand {
-    RuntimeCommand::Generate {
-        command_id: CommandId::new(),
-        run,
-        task: h.task,
-        scope: Scope::new(h.project, None, None).unwrap(),
-        owner: h.owner,
-        route: h.route.clone(),
-        route_source: SourceRevision::new(
-            ProjectRelativePath::new("routes/process.toml").unwrap(),
-            ContentHash::sha256(b"process route revision"),
-        ),
-        messages: vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![hull_core::ContentBlock::Text {
-                text: "run the registered process tool".into(),
-            }],
-        )],
-        effort: None,
-        max_output_tokens: Some(64),
+fn generate_command(
+    h: &Harness,
+    run: RunId,
+) -> impl std::future::Future<Output = Result<(), hull_runtime::RuntimeError>> + Send + 'static {
+    let runtime = h.runtime.clone();
+    let task = h.task;
+    let project = h.project;
+    let owner = h.owner;
+    let route = h.route.clone();
+    async move {
+        runtime
+            .generate(
+                CommandId::new(),
+                owner,
+                hull_runtime::SeatMessageExecution {
+                    run,
+                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    route,
+                    route_source: SourceRevision::new(
+                        ProjectRelativePath::new("routes/process.toml").unwrap(),
+                        ContentHash::sha256(b"process route revision"),
+                    ),
+                    max_output_tokens: Some(64),
+                },
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![hull_core::ContentBlock::Text {
+                        text: "run the registered process tool".into(),
+                    }],
+                )],
+                None,
+            )
+            .await
     }
 }
 

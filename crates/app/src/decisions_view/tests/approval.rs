@@ -10,7 +10,7 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
 ) {
     use crate::runtime_data::RuntimeProjectData;
     use hull_core::{CommandId, DecisionQuestionKind, ProjectId};
-    use hull_runtime::{Runtime, RuntimeCommand, Store};
+    use hull_runtime::{Runtime, Store};
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -229,7 +229,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
     use hull_core::{
         CommandId, DecisionConstraint, DecisionResponsePayload, DecisionValue, ProjectId,
     };
-    use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
+    use hull_runtime::{DecisionInboxFilter, Runtime, Store};
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

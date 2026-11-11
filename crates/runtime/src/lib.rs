@@ -57,7 +57,6 @@ mod routine_scheduler;
 mod routine_scheduler_task;
 mod routines;
 mod runtime_builder;
-mod runtime_command;
 mod runtime_error;
 mod runtime_lifecycle;
 use message_helpers::{
@@ -129,7 +128,6 @@ pub use provider_connection::{
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
-pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
 pub use runtime_read::{ReviewLinkActivation, ReviewLinkUnavailableReason};
@@ -577,79 +575,6 @@ impl Runtime {
         Ok(clock
             .as_ref()
             .map_or_else(Timestamp::now, |clock| clock.now()))
-    }
-
-    /// Submits one project, task, generation or cancellation command.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store, provider, routing, shutdown, or artifact error when the command cannot be
-    /// safely accepted or finalized.
-    pub async fn submit(&self, command: RuntimeCommand) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        match command {
-            RuntimeCommand::CreateDecision(input) => {
-                self.store_call(move |store| store.create_decision(input))
-                    .await
-            }
-            RuntimeCommand::AdvanceDecisionRoute(input) => {
-                self.store_call(move |store| store.advance_decision_route(input))
-                    .await
-            }
-            RuntimeCommand::CompleteWorkWithEvidence {
-                command_id,
-                project,
-                task,
-                item,
-                expected_work_revision,
-                seat,
-                evidence,
-            } => self
-                .complete_work_with_evidence(
-                    command_id,
-                    project,
-                    task,
-                    item,
-                    expected_work_revision,
-                    seat,
-                    evidence,
-                )
-                .await
-                .map(|_| ()),
-            RuntimeCommand::Generate {
-                command_id,
-                run,
-                task,
-                scope,
-                owner,
-                route,
-                route_source,
-                messages,
-                max_output_tokens,
-                effort,
-            } => self
-                .generate(
-                    command_id,
-                    run,
-                    Some((scope, task)),
-                    owner,
-                    route,
-                    route_source,
-                    messages,
-                    max_output_tokens,
-                    effort,
-                    None,
-                    ToolDispatchMode::Enabled,
-                    None,
-                    None,
-                    false,
-                    None,
-                    false,
-                )
-                .await
-                .map(|_| ()),
-        }
-        .map(|()| self.inner.routine_scheduler_changed.notify_one())
     }
 
     /// Discovers the project's command and skill shortcuts from the shared on-disk registry.

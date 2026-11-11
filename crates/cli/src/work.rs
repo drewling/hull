@@ -3,9 +3,7 @@ use hull_core::{
     Actor, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId, RunState, Scope,
     SeatId, SeatViewSnapshot, SourceRevision, TaskId, ViewAvailability,
 };
-use hull_runtime::ProviderEffort;
-use hull_runtime::{CreateWorkInput, QueueItemState};
-use hull_runtime::{Runtime, RuntimeCommand};
+use hull_runtime::{CreateWorkInput, ProviderEffort, QueueItemState, Runtime};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
@@ -270,18 +268,19 @@ async fn start_created_work(
         .await?;
     let run = RunId::new();
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: hull_core::CommandId::new(),
-            run,
-            task,
-            scope,
-            owner: seat,
-            route: route.route,
-            route_source: route.source,
-            messages: vec![message],
-            max_output_tokens: route.max_output_tokens,
-            effort: route.effort,
-        })
+        .generate(
+            hull_core::CommandId::new(),
+            seat,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((scope, task)),
+                route: route.route,
+                route_source: route.source,
+                max_output_tokens: route.max_output_tokens,
+            },
+            vec![message],
+            route.effort,
+        )
         .await
         .map_err(|error| {
             CliError(format!(
@@ -346,15 +345,15 @@ async fn complete_created_work(
         .write_work_evidence_artifact(project, run, &message)
         .await?;
     runtime
-        .submit(RuntimeCommand::CompleteWorkWithEvidence {
-            command_id: hull_core::CommandId::new(),
+        .complete_work_with_evidence(
+            hull_core::CommandId::new(),
             project,
             task,
-            item: obligation,
-            expected_work_revision: snapshot.revision,
+            obligation,
+            snapshot.revision,
             seat,
-            evidence: vec![evidence],
-        })
+            vec![evidence],
+        )
         .await
         .map_err(|error| {
             CliError(format!(

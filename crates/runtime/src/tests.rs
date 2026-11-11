@@ -504,7 +504,8 @@ async fn create_project_and_task(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn generate_command(
+async fn generate_command(
+    runtime: &Runtime,
     command_id: CommandId,
     run: RunId,
     task: TaskId,
@@ -513,26 +514,29 @@ fn generate_command(
     message_id: MessageId,
     message: &str,
     max_output_tokens: Option<u32>,
-) -> RuntimeCommand {
-    RuntimeCommand::Generate {
-        command_id,
-        run,
-        task,
-        scope,
-        owner,
-        route: RouteId::from("scripted-route"),
-        route_source: SourceRevision::new(
-            ProjectRelativePath::new("route.toml").unwrap(),
-            ContentHash::sha256(b"route"),
-        ),
-        messages: vec![Message::new(
-            message_id,
-            Role::User,
-            vec![ContentBlock::Text {
-                text: message.to_owned(),
-            }],
-        )],
-        effort: None,
-        max_output_tokens,
-    }
+) -> Result<(), RuntimeError> {
+    runtime
+        .generate(
+            command_id,
+            owner,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((scope, task)),
+                route: RouteId::from("scripted-route"),
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("route.toml").unwrap(),
+                    ContentHash::sha256(b"route"),
+                ),
+                max_output_tokens,
+            },
+            vec![Message::new(
+                message_id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: message.to_owned(),
+                }],
+            )],
+            None,
+        )
+        .await
 }

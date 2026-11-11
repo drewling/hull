@@ -39,30 +39,35 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
     let command_id = CommandId::new();
     let run_id = RunId::new();
     let message_id = MessageId::new();
-    let command = move || RuntimeCommand::Generate {
-        command_id,
-        run: run_id,
-        task,
-        scope: Scope::new(project, None, None).unwrap(),
-        owner,
-        route: RouteId::from(ROUTE),
-        route_source: SourceRevision::new(
-            ProjectRelativePath::new("routes/qa.toml").unwrap(),
-            ContentHash::sha256(b"f5a3 route revision"),
-        ),
-        messages: vec![Message::new(
-            message_id,
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "call the discovered echo tool".into(),
-            }],
-        )],
-        effort: None,
-        max_output_tokens: Some(64),
+    let command = move |runtime: Runtime| async move {
+        runtime
+            .generate(
+                command_id,
+                owner,
+                hull_runtime::SeatMessageExecution {
+                    run: run_id,
+                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    route: RouteId::from(ROUTE),
+                    route_source: SourceRevision::new(
+                        ProjectRelativePath::new("routes/qa.toml").unwrap(),
+                        ContentHash::sha256(b"f5a3 route revision"),
+                    ),
+                    max_output_tokens: Some(64),
+                },
+                vec![Message::new(
+                    message_id,
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "call the discovered echo tool".into(),
+                    }],
+                )],
+                None,
+            )
+            .await
     };
     let call = tokio::spawn({
         let runtime = runtime.clone();
-        async move { runtime.submit(command()).await }
+        async move { command(runtime).await }
     });
     tokio::time::timeout(Duration::from_secs(60), async {
         while call_log_lines(&call_log) == 0 {
@@ -94,8 +99,7 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
     )
     .unwrap();
     let (fresh_task, fresh_owner) = create_task_for_project(&reopened, project).await;
-    reopened
-        .submit(generate_command(project, fresh_task, fresh_owner))
+    generate_command(&reopened, project, fresh_task, fresh_owner)
         .await
         .expect("new work should start while the prior MCP outcome remains unknown");
     assert_eq!(
@@ -150,30 +154,35 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
     let command_id = CommandId::new();
     let run_id = RunId::new();
     let message_id = MessageId::new();
-    let make_generate = move || RuntimeCommand::Generate {
-        command_id,
-        run: run_id,
-        task,
-        scope: Scope::new(project, None, None).unwrap(),
-        owner,
-        route: RouteId::from(ROUTE),
-        route_source: SourceRevision::new(
-            ProjectRelativePath::new("routes/qa.toml").unwrap(),
-            ContentHash::sha256(b"f5a3 route revision"),
-        ),
-        messages: vec![Message::new(
-            message_id,
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "call the discovered echo tool".into(),
-            }],
-        )],
-        effort: None,
-        max_output_tokens: Some(64),
+    let make_generate = move |runtime: Runtime| async move {
+        runtime
+            .generate(
+                command_id,
+                owner,
+                hull_runtime::SeatMessageExecution {
+                    run: run_id,
+                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    route: RouteId::from(ROUTE),
+                    route_source: SourceRevision::new(
+                        ProjectRelativePath::new("routes/qa.toml").unwrap(),
+                        ContentHash::sha256(b"f5a3 route revision"),
+                    ),
+                    max_output_tokens: Some(64),
+                },
+                vec![Message::new(
+                    message_id,
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "call the discovered echo tool".into(),
+                    }],
+                )],
+                None,
+            )
+            .await
     };
     let generation = tokio::spawn({
         let runtime = runtime.clone();
-        async move { runtime.submit(make_generate()).await }
+        async move { make_generate(runtime).await }
     });
     tokio::time::timeout(Duration::from_secs(60), async {
         while call_log_lines(&call_log) == 0 {

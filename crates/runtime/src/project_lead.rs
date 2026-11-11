@@ -37,7 +37,7 @@ impl Runtime {
 
     /// Restores a revoked project with a fresh dedicated lead seat.
     ///
-    /// This host-only lifecycle operation is intentionally not part of `RuntimeCommand` or tool
+    /// This host-only lifecycle operation is intentionally not part of tool
     /// registration.
     ///
     /// # Errors

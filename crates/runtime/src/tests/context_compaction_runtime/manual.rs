@@ -271,21 +271,22 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         }],
     );
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("instructions.md").unwrap(),
-                ContentHash::sha256(b"instructions"),
-            ),
-            messages: vec![request],
-            effort: None,
-            max_output_tokens: Some(32),
-        })
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from("scripted-route"),
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("instructions.md").unwrap(),
+                    ContentHash::sha256(b"instructions"),
+                ),
+                max_output_tokens: Some(32),
+            },
+            vec![request],
+            None,
+        )
         .await
         .unwrap();
     let requests = observed_requests.lock().unwrap().clone();
@@ -386,21 +387,22 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         }],
     );
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("instructions.md").unwrap(),
-                ContentHash::sha256(b"instructions"),
-            ),
-            messages: vec![after_clear],
-            effort: None,
-            max_output_tokens: Some(32),
-        })
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from("scripted-route"),
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("instructions.md").unwrap(),
+                    ContentHash::sha256(b"instructions"),
+                ),
+                max_output_tokens: Some(32),
+            },
+            vec![after_clear],
+            None,
+        )
         .await
         .unwrap();
     let requests = observed_requests.lock().unwrap().clone();

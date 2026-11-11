@@ -60,7 +60,7 @@ fn unavailable_model_update_is_project_only_and_creates_no_task() {
 fn configured_route_update_creates_exactly_one_rebuild_task() {
     let fixture = ComposerStartFixture::new();
     let scope = ModelScope::Project(fixture.project);
-    let answer = super::super::test_support::create_routed_question(&fixture.data);
+    let answer = super::super::test_support::create_routed_question(&fixture.data, &fixture.store);
     fixture.executor.block_on(async {
         let model = fixture
             .runtime

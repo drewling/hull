@@ -224,19 +224,19 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
         .await
         .unwrap();
 
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "Cancel this work",
-            Some(64),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "Cancel this work",
+        Some(64),
+    )
+    .await
+    .unwrap();
 
     let snapshot = runtime.work_snapshot(project, task, 16).await.unwrap();
     let cancellation = snapshot.cancellation.clone().unwrap();
@@ -285,18 +285,18 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         command_id: generation_command_id,
         message_id: user_message_id,
     } = completion_fixture(false, false, false).await;
-    let generation_result = runtime
-        .submit(generate_command(
-            generation_command_id,
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            user_message_id,
-            "Complete the work explicitly",
-            Some(64),
-        ))
-        .await;
+    let generation_result = generate_command(
+        &runtime,
+        generation_command_id,
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        user_message_id,
+        "Complete the work explicitly",
+        Some(64),
+    )
+    .await;
     if let Err(error) = generation_result {
         let run_record = runtime.run_record(Some(project), run).await;
         let work = runtime.work_snapshot(project, task, 16).await;
@@ -321,19 +321,18 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
 #[tokio::test]
 async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
     let fixture = completion_fixture(true, false, false).await;
-    let result = fixture
-        .runtime
-        .submit(generate_command(
-            fixture.command_id,
-            fixture.run,
-            fixture.task,
-            Scope::new(fixture.project, None, None).unwrap(),
-            fixture.seat,
-            fixture.message_id,
-            "Complete the work explicitly",
-            Some(64),
-        ))
-        .await;
+    let result = generate_command(
+        &fixture.runtime,
+        fixture.command_id,
+        fixture.run,
+        fixture.task,
+        Scope::new(fixture.project, None, None).unwrap(),
+        fixture.seat,
+        fixture.message_id,
+        "Complete the work explicitly",
+        Some(64),
+    )
+    .await;
     assert!(matches!(result, Err(RuntimeError::TextOnlyToolCall)));
 
     let snapshot = fixture
@@ -370,20 +369,19 @@ async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
 #[tokio::test]
 async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
     let fixture = completion_fixture(false, true, true).await;
-    fixture
-        .runtime
-        .submit(generate_command(
-            fixture.command_id,
-            fixture.run,
-            fixture.task,
-            Scope::new(fixture.project, None, None).unwrap(),
-            fixture.seat,
-            fixture.message_id,
-            "Complete the work explicitly",
-            Some(64),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &fixture.runtime,
+        fixture.command_id,
+        fixture.run,
+        fixture.task,
+        Scope::new(fixture.project, None, None).unwrap(),
+        fixture.seat,
+        fixture.message_id,
+        "Complete the work explicitly",
+        Some(64),
+    )
+    .await
+    .unwrap();
 
     let snapshot = fixture
         .runtime
