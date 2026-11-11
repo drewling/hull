@@ -257,8 +257,10 @@ impl AppShell {
                 project_name: None,
                 seats: Vec::new(),
             };
-            self.no_project_open_folder_focus_pending = true;
-            self.set_destination(AppDestination::ProjectHome, cx);
+            if self.destination != AppDestination::HullConversation {
+                self.no_project_open_folder_focus_pending = true;
+                self.set_destination(AppDestination::ProjectHome, cx);
+            }
         }
         self.request_project_list(cx);
         self.request_project_entry_load(cx);

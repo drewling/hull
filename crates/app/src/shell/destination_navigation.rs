@@ -45,7 +45,38 @@ pub(super) fn initial_destination(
     if fixture_mode {
         AppDestination::Seats
     } else {
-        AppDestination::ProjectHome
+        AppDestination::HullConversation
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_launch_opens_hull_chat() {
+        let launch = AppLaunch {
+            data_dir: None,
+            fixture: None,
+        };
+        assert!(matches!(
+            initial_destination(&launch),
+            AppDestination::HullConversation
+        ));
+    }
+
+    #[test]
+    fn capture_launch_preserves_fixture_destination() {
+        let launch = AppLaunch {
+            data_dir: None,
+            fixture: Some(crate::fixtures::fixture_snapshot(
+                crate::fixtures::AppScreen::Populated,
+            )),
+        };
+        assert!(matches!(
+            initial_destination(&launch),
+            AppDestination::Seats
+        ));
     }
 }
 
