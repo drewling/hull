@@ -59,7 +59,6 @@ impl Runtime {
             prior_chat_history,
             prior_transcript_sequence,
             default_system_message,
-            default_system_is_persisted,
             cancellation,
             finalization,
             active_run,
@@ -211,18 +210,7 @@ impl Runtime {
                     );
                     let effective_history =
                         context_compaction::covered_summary_projection(&compaction_history);
-                    let effective_hook_call_ids =
-                        hook_runtime::hook_audit_call_ids(&effective_history);
-                    let prompt_history = effective_history
-                        .iter()
-                        .filter(|message| {
-                            !hook_runtime::is_hook_audit_message(
-                                message,
-                                &effective_hook_call_ids,
-                            )
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>();
+                    let prompt_history = effective_history;
                     let full_projection = context_compaction::complete_projection(
                         &protected_context,
                         &prompt_history,
@@ -558,7 +546,6 @@ impl Runtime {
             if completed
                 && !was_cancelled
                 && finalization_error.is_none()
-                && !default_system_is_persisted
                 && let Err(error) = self
                     .persist_transcript(run, attempt, default_system_message.clone())
                     .await

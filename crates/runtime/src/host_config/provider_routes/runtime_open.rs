@@ -179,7 +179,7 @@ mod tests {
         let path = directory.path().join("hull.sqlite");
         drop(Store::open(&path).unwrap());
         let connection = rusqlite::Connection::open(&path).unwrap();
-        connection.pragma_update(None, "user_version", 76).unwrap();
+        connection.pragma_update(None, "user_version", 77).unwrap();
         drop(connection);
         fs::write(directory.path().join("provider-routes.json"), "{").unwrap();
 
@@ -187,12 +187,12 @@ mod tests {
             open_project_free_host_runtime(directory.path()).await,
             Err(OpenHostRuntimeError::ProviderConfig(_))
         ));
-        assert!(!directory.path().join("hull.sqlite.v76.bak").exists());
+        assert!(!directory.path().join("hull.sqlite.v77.bak").exists());
         let connection = rusqlite::Connection::open(path).unwrap();
         let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 76);
+        assert_eq!(version, 77);
     }
 
     #[tokio::test]
@@ -201,7 +201,7 @@ mod tests {
         let path = directory.path().join("hull.sqlite");
         drop(Store::open(&path).unwrap());
         let connection = rusqlite::Connection::open(&path).unwrap();
-        connection.pragma_update(None, "user_version", 76).unwrap();
+        connection.pragma_update(None, "user_version", 77).unwrap();
         drop(connection);
         let result = open_host_runtime(
             directory.path(),
@@ -213,9 +213,9 @@ mod tests {
             panic!("missing project root must fail")
         };
         assert!(
-            matches!(error, OpenHostRuntimeError::DataReset { ref backup, .. } if backup == "hull.sqlite.v76.bak")
+            matches!(error, OpenHostRuntimeError::DataReset { ref backup, .. } if backup == "hull.sqlite.v77.bak")
         );
-        assert!(directory.path().join("hull.sqlite.v76.bak").exists());
+        assert!(directory.path().join("hull.sqlite.v77.bak").exists());
     }
 
     #[tokio::test]
@@ -224,7 +224,7 @@ mod tests {
         let path = directory.path().join("hull.sqlite");
         drop(Store::open(&path).unwrap());
         let connection = rusqlite::Connection::open(&path).unwrap();
-        connection.pragma_update(None, "user_version", 76).unwrap();
+        connection.pragma_update(None, "user_version", 77).unwrap();
         drop(connection);
         let store = Store::open(&path).unwrap();
         let backup = store.moved_aside_as().map(str::to_owned);
@@ -250,7 +250,7 @@ mod tests {
         };
         let error = reset_error(backup, OpenHostRuntimeError::Runtime(error));
         assert!(
-            matches!(error, OpenHostRuntimeError::DataReset { ref backup, source } if backup == "hull.sqlite.v76.bak" && matches!(*source, OpenHostRuntimeError::Runtime(RuntimeError::UnknownRoute)))
+            matches!(error, OpenHostRuntimeError::DataReset { ref backup, source } if backup == "hull.sqlite.v77.bak" && matches!(*source, OpenHostRuntimeError::Runtime(RuntimeError::UnknownRoute)))
         );
     }
 

@@ -120,14 +120,11 @@ impl AutomaticCompactionHooks {
         // The marker is display-only audit. It is not an authoritative prompt on later turns.
         let marker = Message::new(
             MessageId::new(),
-            Role::System,
+            Role::HookNote,
             vec![ContentBlock::Text {
                 text: format!(
-                    "hull_hook.PreCompactContext: {}",
-                    serde_json::json!({
-                        "trigger": "auto",
-                        "additional_context": guidance,
-                    })
+                    "PreCompact: context prepared (trigger: auto; additional context: {})",
+                    guidance.as_deref().unwrap_or("none")
                 ),
             }],
         );
