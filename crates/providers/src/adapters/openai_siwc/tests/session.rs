@@ -252,7 +252,7 @@ async fn sign_out_clears_tokens_but_retains_the_issued_registration_for_reauthen
 }
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One integration scenario verifies the sign-out race across exchange, validation, and token persistence."
 )]

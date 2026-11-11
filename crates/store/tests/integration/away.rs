@@ -19,9 +19,9 @@ fn create_project(store: &Store, name: &str) -> ProjectId {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
-    reason = "One public Store scenario checks presence revisioning, interval continuity, and durability across reopen."
+    reason = "The integration test follows public presence revisioning through durable reopen behavior."
 )]
 fn public_store_presence_is_revisioned_and_durable() {
     let directory = TempDir::new().unwrap();
@@ -220,5 +220,4 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
     );
 }
 
-#[cfg(test)]
 mod work_outcome_cancellation;

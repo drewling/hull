@@ -56,7 +56,7 @@ fn render_titlebar(
 }
 
 impl Render for AppShell {
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Keeps shell layer composition and input/focus dispatch in one ordered render pass."
     )]
@@ -207,7 +207,7 @@ impl Render for AppShell {
     }
 }
 impl AppShell {
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Keeps mutually exclusive top-level destination layouts in their established order."
     )]

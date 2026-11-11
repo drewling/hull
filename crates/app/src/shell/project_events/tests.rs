@@ -712,3 +712,172 @@ fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui:
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("Runtime drains after consumer cancellation");
 }
+
+#[gpui::test]
+async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().expect("test data directory");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let runtime =
+        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Completed result");
+    let owner = SeatId::new();
+    executor
+        .block_on(runtime.create_seat(
+            CommandId::new(),
+            project,
+            owner,
+            "Result owner".to_owned(),
+            "worker".to_owned(),
+        ))
+        .expect("work owner is created");
+    let task = hull_core::TaskId::new();
+    executor
+        .block_on(runtime.create_work(hull_runtime::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).expect("project scope is valid"),
+            title: "Ship the result".to_owned(),
+            outcome: "A durable result".to_owned(),
+            done_condition: "The result is accepted".to_owned(),
+            owner,
+            source_revision: None,
+        }))
+        .expect("work is created");
+    let run = hull_core::RunId::new();
+    store
+        .begin_run(&hull_runtime::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
+            seat: owner,
+            route_id: "test-route".to_owned(),
+            model: "test-model".to_owned(),
+        })
+        .expect("running attempt is created");
+    store
+        .declare_work_completed(
+            CommandId::new(),
+            task,
+            run,
+            hull_core::AttemptId::FIRST,
+            owner,
+            "The feature is complete".to_owned(),
+            Vec::new(),
+        )
+        .expect("task completion and result are persisted");
+
+    let data = runtime_data(runtime.clone(), &executor, project, "Completed result");
+    let result = executor
+        .block_on(runtime.project_completed_work(
+            project,
+            hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
+            0,
+        ))
+        .expect("completed result loads");
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    window.update(|window, cx| {
+        let shell_entity = harness.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data.clone());
+            shell.destination = super::super::AppDestination::ProjectHome;
+            shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
+                ProjectSelection::new(project, CommandId::new()),
+                "Completed result",
+            ));
+            let home = shell
+                .project_home
+                .as_mut()
+                .expect("Project Home is mounted");
+            home.completed_work = crate::project_home::ProjectHomeSection::Ready(result.clone());
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    let button = window
+        .debug_bounds("project-home-accept")
+        .expect("completed result renders its Accept button");
+    window.simulate_click(button.center(), gpui::Modifiers::default());
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    window
+        .condition(&shell, |shell, _| {
+            shell
+                .project_home
+                .as_ref()
+                .is_some_and(|home| match &home.completed_work {
+                    crate::project_home::ProjectHomeSection::Ready(items) => items
+                        .iter()
+                        .any(|item| item.task == task && item.accepted_at.is_some()),
+                    _ => false,
+                })
+        })
+        .await;
+    assert!(
+        executor
+            .block_on(runtime.work_snapshot(project, task, 16))
+            .unwrap()
+            .accepted_at
+            .is_some()
+    );
+
+    let mut rejected_result = result[0].clone();
+    rejected_result.task = hull_core::TaskId::new();
+    rejected_result.accepted_at = None;
+    window.update(|window, cx| {
+        let shell_entity = harness.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            let home = shell
+                .project_home
+                .as_mut()
+                .expect("Project Home is mounted");
+            home.completed_work =
+                crate::project_home::ProjectHomeSection::Ready(vec![rejected_result.clone()]);
+            home.acceptance_error = None;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let rejected_button = window
+        .debug_bounds("project-home-accept")
+        .expect("unaccepted result remains actionable");
+    window.simulate_click(rejected_button.center(), gpui::Modifiers::default());
+
+    let error = "Couldn't accept this result. Try again.";
+    window
+        .condition(&shell, |shell, _| {
+            shell
+                .project_home
+                .as_ref()
+                .and_then(|home| home.acceptance_error.as_deref())
+                == Some(error)
+        })
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry_button = window
+        .debug_bounds("project-home-accept")
+        .expect("failed result keeps its Accept button available");
+    window.simulate_click(retry_button.center(), gpui::Modifiers::default());
+    assert_eq!(
+        window.update(|_, cx| {
+            harness
+                .read(cx)
+                .shell
+                .read(cx)
+                .project_home
+                .as_ref()
+                .and_then(|home| home.acceptance_error.clone())
+        }),
+        None,
+        "retry click clears the prior failure and dispatches the action again"
+    );
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .expect("Runtime drains after the acceptance action test");
+}

@@ -10,7 +10,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 pub const MAX_WORK_OUTCOME_BYTES: usize = 8 * 1024;
 pub const MAX_WORK_OUTCOME_EVIDENCE_REFS: usize = 32;
-const MAX_WORK_OUTCOME_PAYLOAD_BYTES: usize = 64 * 1024;
+pub const MAX_WORK_OUTCOME_PAYLOAD_BYTES: usize = 64 * 1024;
 
 struct WorkOutcomeDeclaration {
     task: TaskId,
@@ -50,7 +50,10 @@ impl Store {
     ///
     /// Returns an error when the run, attempt, owner, task, evidence,
     /// or result is invalid, or when persistence fails.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The declaration binds the outcome to its work revision and run identity."
+    )]
     pub fn declare_work_completed(
         &self,
         _command_id: CommandId,

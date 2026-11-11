@@ -9,8 +9,7 @@ macro_rules! opaque_id {
         pub struct $name(Uuid);
 
         impl $name {
-            // Defaulting an identity to a generated value hides allocation at call sites.
-            #[allow(clippy::new_without_default)]
+            #[expect(clippy::new_without_default, reason = "Defaulting an identity hides allocation at call sites.")]
             #[must_use]
             pub fn new() -> Self {
                 Self(Uuid::now_v7())

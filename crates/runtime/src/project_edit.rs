@@ -137,7 +137,7 @@ pub(super) fn invalidate_read(
         .remove_path_receipts(project, seat, run, path);
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Read-receipt validation, stale-content detection, and staged mutation are one edit transaction."
 )]

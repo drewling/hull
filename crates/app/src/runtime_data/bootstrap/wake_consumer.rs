@@ -68,16 +68,7 @@ pub(super) async fn run(
                     continue;
                 }
             };
-            match scan_due_wakes(
-                &context.runtime,
-                project,
-                route,
-                scan_now,
-                MAX_DUE_WAKE_PAGE_SIZE,
-                &mut stop,
-            )
-            .await
-            {
+            match scan_due_wakes(&context.runtime, project, route, scan_now, &mut stop).await {
                 Ok((ScanOutcome::Complete, report)) => {
                     tracing::debug!(%project, dispatched = report.dispatched, "completed due-wake scan");
                 }
@@ -99,13 +90,11 @@ pub(super) async fn run(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn scan_due_wakes(
     runtime: &Runtime,
     project: ProjectId,
     route: Option<hull_runtime::RouteId>,
     scan_now: Timestamp,
-    limit: usize,
     stop: &mut oneshot::Receiver<()>,
 ) -> Result<(ScanOutcome, ScanReport), RuntimeError> {
     let mut cursor: Option<WakeId> = None;
@@ -115,7 +104,7 @@ async fn scan_due_wakes(
             return Ok((ScanOutcome::Stopping, report));
         }
         let page = runtime
-            .pending_wakes_due_page(project, scan_now, cursor, limit)
+            .pending_wakes_due_page(project, scan_now, cursor, MAX_DUE_WAKE_PAGE_SIZE)
             .await?;
         for wake in page.wakes {
             if shutdown_requested(stop) {

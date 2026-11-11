@@ -1,4 +1,3 @@
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 pub(crate) fn has_hook_completion(messages: &[Message]) -> bool {

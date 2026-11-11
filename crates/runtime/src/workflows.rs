@@ -158,6 +158,10 @@ impl Runtime {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The helper preserves the canonical Store receipt tuple plus a non-authoritative project lookup hint."
+    )]
     pub(super) async fn complete_work_with_evidence_inner(
         &self,
         command_id: CommandId,

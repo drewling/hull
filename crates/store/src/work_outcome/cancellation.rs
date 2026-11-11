@@ -26,7 +26,10 @@ impl Store {
     /// # Errors
     /// Returns an error when the run, attempt, owner, task, evidence, or
     /// reason is invalid, or when persistence fails.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The cancellation binds the outcome to its work revision and run identity."
+    )]
     pub fn declare_work_cancelled(
         &self,
         _command_id: CommandId,

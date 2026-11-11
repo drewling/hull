@@ -244,7 +244,7 @@ impl RoutinesView {
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Keeps command dispatch and matching completion handling together."
     )]

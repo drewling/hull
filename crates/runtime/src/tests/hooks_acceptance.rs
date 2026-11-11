@@ -15,6 +15,67 @@ fn hook_transcript_text(messages: &[Message]) -> String {
 }
 
 #[tokio::test]
+async fn session_start_preserves_context_diagnostics_and_matching_handler_count() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    write_hook_config(
+        &project_root,
+        &serde_json::json!({
+            "hooks": { "SessionStart": [
+                { "matcher": "resume", "hooks": [{ "type": "command", "command": "printf skipped" }] },
+                { "matcher": "startup", "hooks": [{ "type": "command", "command":
+                    "printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"first context\"}}'"
+                }] },
+                { "hooks": [{ "type": "command", "command": "printf not-json" }] }
+            ] }
+        }),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("done")]));
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        provider.clone(),
+        Vec::new(),
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::of_project(project),
+        seat,
+        MessageId::new(),
+        "Read the hook context",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    let text = hook_transcript_text(&transcript);
+    let context = text
+        .find("Context from SessionStart hooks:\nfirst context")
+        .unwrap();
+    let diagnostic = text
+        .find("SessionStart hook output from project hooks.json:")
+        .unwrap();
+    let completion = text
+        .find("hull_hook.SessionStartComplete: 2 handler(s)")
+        .unwrap();
+    assert!(context < diagnostic && diagnostic < completion, "{text}");
+    assert_eq!(provider.request_count(), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn post_tool_use_failure_keeps_the_written_file_and_recorded_result() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -150,7 +211,7 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
 }
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Keep cancellation, paired-result, and no-effect checks in one end-to-end regression."
 )]

@@ -542,6 +542,16 @@ async fn accept_completed_task(
     let completed = runtime.work_snapshot(project, task, 16).await.unwrap();
     assert_eq!(completed.accepted_at, None);
     assert_eq!(completed.state, hull_store::TaskState::Completed);
+    let home_results = runtime
+        .project_completed_work(project, hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE, 0)
+        .await
+        .unwrap();
+    let projected = home_results
+        .iter()
+        .find(|item| item.task == task)
+        .expect("completed task with a result appears on Project Home");
+    assert_eq!(projected.completion, completed.completion);
+    assert_eq!(projected.evidence, completed.evidence);
     assert!(matches!(
         runtime.accept_task(task, Actor::Seat(seat)).await,
         Err(RuntimeError::Store(StoreError::WorkNotAuthorized))
@@ -557,6 +567,17 @@ async fn accept_completed_task(
     runtime.accept_task(task, Actor::User).await.unwrap();
     let accepted = runtime.work_snapshot(project, task, 16).await.unwrap();
     let accepted_at = accepted.accepted_at.unwrap();
+    let home_results = runtime
+        .project_completed_work(project, hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE, 0)
+        .await
+        .unwrap();
+    assert_eq!(
+        home_results
+            .iter()
+            .find(|item| item.task == task)
+            .and_then(|item| item.accepted_at),
+        Some(accepted_at)
+    );
     runtime.accept_task(task, Actor::User).await.unwrap();
     assert_eq!(
         runtime

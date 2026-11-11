@@ -319,22 +319,24 @@ fn valid_arguments(arguments: &CompleteWorkArguments) -> bool {
     !arguments.result.trim().is_empty()
         && !arguments.result.contains('\0')
         && arguments.result.len() <= 8 * 1024
-        && valid_evidence(&arguments.evidence)
+        && valid_evidence(&arguments.result, &arguments.evidence)
 }
 
 fn valid_cancellation_arguments(arguments: &CancelWorkArguments) -> bool {
     !arguments.reason.trim().is_empty()
         && !arguments.reason.contains('\0')
         && arguments.reason.len() <= 8 * 1024
-        && valid_evidence(&arguments.evidence)
+        && valid_evidence(&arguments.reason, &arguments.evidence)
 }
 
-fn valid_evidence(evidence: &[ArtifactRef]) -> bool {
+fn valid_evidence(result: &str, evidence: &[ArtifactRef]) -> bool {
     evidence.len() <= 32
         && !evidence
             .iter()
             .enumerate()
             .any(|(index, artifact)| evidence[..index].contains(artifact))
+        && serde_json::to_vec(&(result, evidence))
+            .is_ok_and(|payload| payload.len() <= hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES)
 }
 
 fn invalid_arguments() -> ToolOutcome {
@@ -396,6 +398,31 @@ mod tests {
         assert!(!valid_cancellation_arguments(&CancelWorkArguments {
             reason: "é".repeat(4 * 1024 + 1),
             evidence: Vec::new(),
+        }));
+    }
+
+    #[test]
+    fn oversized_evidence_is_rejected_before_outcome_verification() {
+        let mut evidence = hull_core::ArtifactRef {
+            path: hull_core::ProjectRelativePath::new("output.txt").unwrap(),
+            content_hash: hull_core::ContentHash::sha256(b"output"),
+            media_type: Some("x".repeat(64 * 1024)),
+        };
+        for media_type in ["x".repeat(64 * 1024), "\\".repeat(32 * 1024)] {
+            evidence.media_type = Some(media_type);
+            assert!(!valid_arguments(&CompleteWorkArguments {
+                result: "Completed output".into(),
+                evidence: vec![evidence.clone()],
+            }));
+            assert!(!valid_cancellation_arguments(&CancelWorkArguments {
+                reason: "Output is no longer needed".into(),
+                evidence: vec![evidence.clone()],
+            }));
+        }
+        evidence.media_type = Some("text/plain".into());
+        assert!(valid_arguments(&CompleteWorkArguments {
+            result: "Completed output".into(),
+            evidence: vec![evidence],
         }));
     }
 }

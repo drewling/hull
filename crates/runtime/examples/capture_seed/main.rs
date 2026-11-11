@@ -5,6 +5,7 @@
 //! active work and open questions. Its loading/error capture states are injected only by the
 //! offscreen-capture app and are not Runtime-backed failures.
 
+mod completed_results;
 mod root_preflight;
 
 use hull_core::{
@@ -205,7 +206,10 @@ fn print_usage() {
     );
 }
 
-#[allow(clippy::too_many_lines)] // Keep one fixture's setup, population, and teardown in lifecycle order.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep one fixture's setup, population, and teardown in lifecycle order."
+)]
 async fn seed(
     root: &std::path::Path,
     fixture: CaptureFixture,
@@ -279,6 +283,7 @@ async fn seed(
             source_revision: Some(source_revision.clone()),
         })?;
         seed_failed_project_run(&store, designer, failed_task, scope)?;
+        completed_results::seed(&store, project, designer)?;
     }
     if matches!(fixture, CaptureFixture::RevokedLead) {
         seed_revoked_lead_fixture(&runtime, project).await?;
@@ -486,7 +491,7 @@ fn seed_failed_project_run(
     Ok(())
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "The capture seed creates one coherent transcript fixture through the public Store API."
 )]

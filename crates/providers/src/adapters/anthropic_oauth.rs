@@ -114,7 +114,6 @@ pub struct AnthropicOAuthSessionManager {
     endpoints: Endpoints,
     lock_root: PathBuf,
     #[cfg(test)]
-    #[allow(dead_code)] // Retains the test TempDir for the manager's lifetime.
     test_lock_root: Option<Arc<tempfile::TempDir>>,
 }
 

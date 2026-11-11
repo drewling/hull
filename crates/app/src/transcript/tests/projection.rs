@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Covers hidden lifecycle and diagnostic rows, paired hook results, generic Result labels, and unchanged source data."
 )]

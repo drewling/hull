@@ -514,7 +514,10 @@ fn own_routine_deletion_uses_run_owner_identity() {
 mod scheduled;
 
 #[test]
-#[allow(clippy::too_many_lines)] // One integration test deliberately verifies the complete persisted graph.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The test verifies caller identities and every persisted record for one complete occurrence."
+)]
 fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
     let fixture = fixture();
     let original = fixture.run_now(fixture.input.clone()).unwrap();

@@ -1,7 +1,10 @@
 use hull_core::{
     CommandId, EventCursor, MissionId, ProjectId, RunId, Scope, SeatId, SliceId, TaskId,
 };
-use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput, Store, StoreError};
+use hull_store::{
+    CreateMissionInput, CreateSliceInput, CreateWorkInput, MAX_WORK_OUTCOME_EVIDENCE_REFS,
+    MAX_WORK_OUTCOME_PAYLOAD_BYTES, Store, StoreError,
+};
 use tempfile::TempDir;
 
 fn database(directory: &TempDir) -> std::path::PathBuf {
@@ -40,6 +43,65 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
         })
         .unwrap();
     task
+}
+
+#[test]
+fn snapshot_rejects_oversized_persisted_outcome_evidence() {
+    let directory = TempDir::new().unwrap();
+    let path = database(&directory);
+    let store = Store::open(&path).unwrap();
+    let (project, owner) = create_project_and_owner(&store);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let actor = serde_json::to_string(&hull_core::Actor::User).unwrap();
+
+    for cancellation in [false, true] {
+        let task = create_work(&store, project, owner);
+        if cancellation {
+            let run = RunId::new();
+            store
+                .begin_run(&hull_store::NewRun {
+                    id: run,
+                    target: hull_core::RunTarget::Project { project, task },
+                    seat: owner,
+                    route_id: "test".into(),
+                    model: "test".into(),
+                })
+                .unwrap();
+            connection.execute(
+                "UPDATE tasks SET cancellation_revision=1,cancellation_reason='cancelled',cancellation_actor_json=?2,cancellation_declared_at='2026-01-01T00:00:00Z',cancellation_source_task_id=?1,cancellation_source_run_id=?3,cancellation_source_attempt=1,cancellation_evidence_json='[]' WHERE id=?1",
+                rusqlite::params![task.to_string(), actor, run.to_string()],
+            ).unwrap();
+        } else {
+            connection.execute(
+                "UPDATE tasks SET outcome_revision=1,outcome_result='done',outcome_actor_json=?2,outcome_declared_at='2026-01-01T00:00:00Z',outcome_source_task_id=?1,outcome_evidence_json='[]' WHERE id=?1",
+                rusqlite::params![task.to_string(), actor],
+            ).unwrap();
+        }
+        let snapshot = store.work_snapshot(project, task, 10).unwrap();
+        assert_eq!(snapshot.cancellation.is_some(), cancellation);
+        assert_eq!(snapshot.completion.is_some(), !cancellation);
+
+        for evidence in [
+            format!("[\"{}\"]", "x".repeat(MAX_WORK_OUTCOME_PAYLOAD_BYTES)),
+            format!(
+                "[{}]",
+                vec!["null"; MAX_WORK_OUTCOME_EVIDENCE_REFS + 1].join(",")
+            ),
+        ] {
+            let sql = if cancellation {
+                "UPDATE tasks SET cancellation_evidence_json=?2 WHERE id=?1"
+            } else {
+                "UPDATE tasks SET outcome_evidence_json=?2 WHERE id=?1"
+            };
+            connection
+                .execute(sql, rusqlite::params![task.to_string(), evidence])
+                .unwrap();
+            assert!(matches!(
+                store.work_snapshot(project, task, 10),
+                Err(StoreError::LimitExceeded)
+            ));
+        }
+    }
 }
 
 #[test]
@@ -164,9 +226,9 @@ fn foreign_scope_and_owner_rejections_leave_no_work_events() {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
-    reason = "One workflow test covers blocker changes and run admission against the same durable state."
+    reason = "The workflow proves a blocked obligation prevents run admission through the public Store API."
 )]
 fn blocker_gates_run_admission() {
     let directory = TempDir::new().unwrap();
