@@ -298,14 +298,6 @@ impl Runtime {
                 })
                 .await
             }
-            RuntimeCommand::ReorderProject {
-                command_id,
-                project,
-                before,
-            } => {
-                self.store_call(move |store| store.reorder_project(command_id, project, before))
-                    .await
-            }
             RuntimeCommand::CreateSeat {
                 command_id,
                 project,

@@ -24,11 +24,6 @@ pub enum RuntimeCommand {
         project: ProjectId,
         archived: bool,
     },
-    ReorderProject {
-        command_id: CommandId,
-        project: ProjectId,
-        before: Option<ProjectId>,
-    },
     CreateSeat {
         command_id: CommandId,
         project: ProjectId,

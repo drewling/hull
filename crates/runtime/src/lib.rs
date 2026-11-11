@@ -591,7 +591,6 @@ impl Runtime {
             command @ (RuntimeCommand::CreateProject { .. }
             | RuntimeCommand::RenameProject { .. }
             | RuntimeCommand::ArchiveProject { .. }
-            | RuntimeCommand::ReorderProject { .. }
             | RuntimeCommand::CreateSeat { .. }
             | RuntimeCommand::CreateTask { .. }
             | RuntimeCommand::CreateTaskWithInput { .. }
