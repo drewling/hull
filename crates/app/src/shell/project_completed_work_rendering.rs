@@ -10,12 +10,25 @@ use gpui_component::{Disableable, Sizable, h_flex};
 pub(super) fn project_home_completed_work(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
+    focus: &gpui::FocusHandle,
+    window: &gpui::Window,
     cx: &gpui::App,
 ) -> gpui::AnyElement {
     let items = match &model.completed_work {
-        ProjectHomeSection::Loading => return div().into_any_element(),
+        ProjectHomeSection::Loading => {
+            return crate::theme::focus_ring(div().child("Loading results…"), focus, window, cx)
+                .into_any_element();
+        }
         ProjectHomeSection::Failed(_) => {
-            return project_home_error_section("Completed results", shell, cx).into_any_element();
+            return div()
+                .child(project_home_error_section("Completed results", shell, cx))
+                .child(crate::theme::focus_ring(
+                    div().child("Results could not be loaded"),
+                    focus,
+                    window,
+                    cx,
+                ))
+                .into_any_element();
         }
         ProjectHomeSection::Ready(items) => items,
     };
@@ -86,7 +99,7 @@ pub(super) fn project_home_completed_work(
                         })
                         .on_click(move |_, window, cx| {
                             weak.update(cx, |shell, cx| {
-                                shell.project_home_title_focus.focus(window, cx);
+                                shell.project_completed_work_focus.focus(window, cx);
                                 shell.accept_completed_work(task, cx)
                             })
                             .ok();
@@ -114,10 +127,11 @@ pub(super) fn project_home_completed_work(
                     .small()
                     .ghost()
                     .disabled(offset == 0 || model.accepting_work.is_some())
+                    .tab_stop(offset != 0 && model.accepting_work.is_none())
                     .on_click(move |_, window, cx| {
                         previous_shell
                             .update(cx, |shell, cx| {
-                                shell.project_home_title_focus.focus(window, cx);
+                                shell.project_completed_work_focus.focus(window, cx);
                                 shell.load_completed_work_page(
                                     offset.saturating_sub(
                                         hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
@@ -138,10 +152,14 @@ pub(super) fn project_home_completed_work(
                         items.len() <= hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE
                             || model.accepting_work.is_some(),
                     )
+                    .tab_stop(
+                        items.len() > hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE
+                            && model.accepting_work.is_none(),
+                    )
                     .on_click(move |_, window, cx| {
                         next_shell
                             .update(cx, |shell, cx| {
-                                shell.project_home_title_focus.focus(window, cx);
+                                shell.project_completed_work_focus.focus(window, cx);
                                 shell.load_completed_work_page(
                                     offset.saturating_add(
                                         hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
@@ -161,8 +179,18 @@ pub(super) fn project_home_completed_work(
                 .child(error.clone()),
         );
     }
-    if let Some(notice) = &model.acceptance_notice {
-        section = section.child(div().text_size(px(META_SIZE)).child(notice.clone()));
-    }
+    let status = model.acceptance_notice.clone().unwrap_or_else(|| {
+        if model.accepting_work.is_some() {
+            "Accepting result…".to_owned()
+        } else {
+            "Completed results navigation".to_owned()
+        }
+    });
+    section = section.child(crate::theme::focus_ring(
+        div().text_size(px(META_SIZE)).child(status),
+        focus,
+        window,
+        cx,
+    ));
     section.into_any_element()
 }
