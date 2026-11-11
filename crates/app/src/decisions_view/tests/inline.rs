@@ -59,9 +59,20 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
     });
     window.simulate_input("Keep this exact draft");
     executor.shutdown_background();
-    window.simulate_keystrokes("secondary-enter");
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.answer_footer(cx);
+            assert!(view.state.answer_in_flight);
+            view.refresh_inline_projects(&[project], cx);
+            assert!(view.inline_refresh_pending);
+        });
+    });
     window
-        .condition(&view, |view, _| view.state.can_retry_answer())
+        .condition(&view, |view, _| {
+            view.state.can_retry_answer()
+                && !view.inline_refresh_pending
+                && view.direct_decision_loading.is_none()
+        })
         .await;
     let pending = window.update(|_, cx| {
         let view = view.read(cx);
@@ -74,6 +85,7 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
                 .contains("Couldn't confirm")
         );
         assert!(!view.state.can_answer());
+        assert!(view.state.selected().is_some());
         view.state.pending_answer.clone().unwrap()
     });
     window.update(|window, cx| view.read(cx).focus_handle.focus(window, cx));
@@ -180,10 +192,17 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
     let decision = input.answer.decision;
     let host = data.host_data();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new_inline(host, None, decision, window, cx)
+        let mut view = DecisionsView::new_inline(host, None, decision, window, cx);
+        view.refresh_inline_projects(&[project], cx);
+        assert!(view.inline_refresh_pending);
+        view
     });
     window
-        .condition(&view, |view, _| view.state.can_answer())
+        .condition(&view, |view, _| {
+            view.state.can_answer()
+                && !view.inline_refresh_pending
+                && view.direct_decision_loading.is_none()
+        })
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -195,12 +214,24 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
     });
     window.simulate_input("My unsent custom answer");
     executor.block_on(data.answer_decision(input)).unwrap();
-    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_inline_answer(cx)));
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            assert_eq!(view.direct_decision_target, Some((Some(project), decision)));
+            view.refresh_inline_projects(&[ProjectId::new()], cx);
+            assert!(view.direct_decision_loading.is_none());
+            view.refresh_inline_projects(&[project], cx);
+            view.refresh_inline_projects(&[project], cx);
+            assert!(view.inline_refresh_pending);
+        });
+    });
     window
         .condition(&view, |view, _| {
-            view.state
-                .selected()
-                .is_some_and(|snapshot| snapshot.request.state == DecisionState::Answered)
+            !view.inline_refresh_pending
+                && view.direct_decision_loading.is_none()
+                && view
+                    .state
+                    .selected()
+                    .is_some_and(|snapshot| snapshot.request.state == DecisionState::Answered)
         })
         .await;
     window.update(|window, cx| {

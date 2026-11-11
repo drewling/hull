@@ -6,6 +6,12 @@ use hull_core::DecisionId;
 mod tests;
 
 impl TranscriptView {
+    pub(crate) fn hide_question_answers(&self, cx: &mut Context<Self>) {
+        for answer in self.question_answers.values() {
+            answer.update(cx, |answer, _| answer.set_inline_visibility(false));
+        }
+    }
+
     pub(super) fn prepare_question_answers(&self, cx: &mut Context<Self>) {
         let decisions: HashSet<_> = self
             .rows
@@ -58,11 +64,36 @@ impl TranscriptView {
         });
     }
 
-    pub(crate) fn refresh_questions(&mut self, decisions: &[DecisionId], cx: &mut Context<Self>) {
-        for decision in decisions {
-            if let Some(answer) = self.question_answers.get(decision) {
-                answer.update(cx, |answer, cx| answer.refresh_inline_answer(cx));
-            }
+    pub(crate) fn refresh_question_projects(
+        &mut self,
+        projects: &[hull_core::ProjectId],
+        cx: &mut Context<Self>,
+    ) {
+        for answer in self.question_answers.values() {
+            answer.update(cx, |answer, cx| {
+                answer.refresh_inline_projects(projects, cx)
+            });
+        }
+    }
+
+    pub(super) fn update_question_visibility(&self, cx: &mut Context<Self>) {
+        let pairs = transcript_tool_pairs(&self.rows);
+        let viewport = self.list.viewport_bounds();
+        let visible: HashSet<_> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                self.list
+                    .bounds_for_item(*index)
+                    .is_some_and(|bounds| bounds.intersects(&viewport))
+            })
+            .flat_map(|(_, row)| row_question_decisions(row, &pairs))
+            .collect();
+        for (decision, answer) in &self.question_answers {
+            answer.update(cx, |answer, _| {
+                answer.set_inline_visibility(visible.contains(decision))
+            });
         }
     }
 }

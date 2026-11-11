@@ -244,6 +244,7 @@ impl DecisionsView {
                         }
                     }
                 }
+                this.refresh_pending_inline_answer(cx);
                 cx.notify();
             });
         }));

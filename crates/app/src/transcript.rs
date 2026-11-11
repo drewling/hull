@@ -533,6 +533,7 @@ impl TranscriptView {
         self.summary_scroll_controls.clear();
         self.expanded_message_details.clear();
         self.expanded_tool_calls.clear();
+        self.hide_question_answers(cx);
         self.data = data;
         self.target = target;
         self.seat_name = seat_name;

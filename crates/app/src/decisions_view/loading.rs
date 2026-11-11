@@ -10,11 +10,41 @@ use super::{
 
 impl DecisionsView {
     pub(crate) fn refresh_inline_answer(&mut self, cx: &mut Context<Self>) {
-        if !self.inline || self.state.answer_in_flight || self.direct_decision_loading.is_some() {
+        if !self.inline {
+            return;
+        }
+        self.inline_refresh_pending = true;
+        self.refresh_pending_inline_answer(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn refresh_inline_projects(
+        &mut self,
+        projects: &[ProjectId],
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .direct_decision_target
+            .is_some_and(|(project, _)| project.is_none_or(|project| projects.contains(&project)))
+        {
+            self.refresh_inline_answer(cx);
+        }
+    }
+
+    pub(super) fn refresh_pending_inline_answer(&mut self, cx: &mut Context<Self>) {
+        if !self.inline_refresh_pending
+            || self.state.answer_in_flight
+            || self.direct_decision_loading.is_some()
+        {
             return;
         }
         if let Some((project, decision)) = self.direct_decision_target {
-            self.load_direct_decision(project, decision, cx);
+            self.inline_refresh_pending = false;
+            if let Some(snapshot) = self.state.selected().cloned() {
+                self.reconcile_decision(&snapshot, cx);
+            } else {
+                self.load_direct_decision(project, decision, cx);
+            }
         }
     }
 
@@ -155,9 +185,18 @@ impl DecisionsView {
         let project = snapshot.request.scope.project();
         let projects = self.state.authorized_projects.clone();
         let data = self.data.clone();
+        let pending_answer_status = self
+            .state
+            .pending_answer
+            .as_ref()
+            .map(|input| (input.answer.command, self.state.answer_status.clone()));
         let Some(request) = self.state.begin_reconciliation(decision) else {
             return;
         };
+        if self.inline {
+            self.invalidate_review_link_activation();
+            self.direct_decision_loading = Some(decision);
+        }
         cx.spawn(async move |this, cx| {
             let result = data
                 .load_decision_snapshot(projects, project, decision)
@@ -165,6 +204,20 @@ impl DecisionsView {
                 .map_err(|error| read_error(&error).to_owned());
             let _ = this.update(cx, |this, cx| {
                 if this.state.finish_reconciliation(decision, request, result) {
+                    if this.inline {
+                        this.direct_decision_loading = None;
+                        if let Some((command, status)) = pending_answer_status
+                            && this
+                                .state
+                                .pending_answer
+                                .as_ref()
+                                .is_some_and(|input| input.answer.command == command)
+                        {
+                            this.state.answer_status = status;
+                        }
+                        this.refresh_history(cx);
+                        this.refresh_pending_inline_answer(cx);
+                    }
                     cx.notify();
                 }
             });
@@ -232,6 +285,10 @@ impl DecisionsView {
                 this.direct_decision_loading = None;
                 match result {
                     Ok((projects, names, Some(snapshot))) => {
+                        if this.inline {
+                            this.direct_decision_target =
+                                Some((Some(snapshot.request.scope.project()), decision));
+                        }
                         this.state.project_names.extend(names);
                         this.state.seat_names.extend(seat_names);
                         this.state.authorized_projects.clone_from(&projects);
@@ -256,6 +313,7 @@ impl DecisionsView {
                         }
                     }
                 }
+                this.refresh_pending_inline_answer(cx);
                 cx.notify();
             });
         })

@@ -34,13 +34,17 @@ impl DecisionsView {
         if let Some(snapshot) = self.state.selected().cloned() {
             content = self.render_selected_detail(content, &snapshot, window, cx);
             if !self.state.can_answer() && self.state.pending_answer.is_none() {
-                content = content.child(div().text_color(cx.hull_theme().text_muted).child(
-                    match snapshot.request.state {
-                        hull_core::DecisionState::Open => "Waiting elsewhere",
-                        hull_core::DecisionState::Answered => "Answered",
-                        hull_core::DecisionState::Cancelled => "Question cancelled",
-                    },
-                ));
+                let state = snapshot.request.state;
+                content = content.child(
+                    div()
+                        .debug_selector(move || format!("inline-question-state-{state:?}"))
+                        .text_color(cx.hull_theme().text_muted)
+                        .child(match state {
+                            hull_core::DecisionState::Open => "Waiting elsewhere",
+                            hull_core::DecisionState::Answered => "Answered",
+                            hull_core::DecisionState::Cancelled => "Question cancelled",
+                        }),
+                );
             }
         } else if self.direct_decision_loading.is_some() {
             content = content.child(loading_state("Loading question…", cx));

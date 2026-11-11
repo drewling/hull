@@ -103,6 +103,7 @@ pub(crate) struct DecisionsView {
     data: RuntimeHostData,
     project_scope: Option<ProjectId>,
     scope_reload_after_answer_pending: bool,
+    inline_refresh_pending: bool,
     editor: Entity<TextareaState>,
     editor_decision: Option<DecisionId>,
     dictation: Entity<Dictation>,
@@ -353,6 +354,7 @@ impl DecisionsView {
             data,
             project_scope,
             scope_reload_after_answer_pending: false,
+            inline_refresh_pending: false,
             editor,
             editor_decision: None,
             dictation,
@@ -660,6 +662,15 @@ impl DecisionsView {
     fn close_detail(&mut self) {
         self.detail_open = false;
         self.invalidate_review_link_activation();
+    }
+
+    pub(crate) fn set_inline_visibility(&mut self, visible: bool) {
+        if self.inline {
+            if self.detail_visible && !visible {
+                self.invalidate_review_link_activation();
+            }
+            self.detail_visible = visible;
+        }
     }
 
     fn review_link_activation_is_current(

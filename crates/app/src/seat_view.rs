@@ -478,13 +478,13 @@ impl SeatView {
         });
     }
 
-    pub(crate) fn refresh_questions(
+    pub(crate) fn refresh_question_projects(
         &mut self,
-        decisions: &[hull_core::DecisionId],
+        projects: &[ProjectId],
         cx: &mut Context<Self>,
     ) {
         self.transcript.update(cx, |transcript, cx| {
-            transcript.refresh_questions(decisions, cx);
+            transcript.refresh_question_projects(projects, cx);
         });
     }
 

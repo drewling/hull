@@ -206,6 +206,7 @@ impl Render for DecisionsView {
                 .update(cx, |editor, cx| editor.set_value(draft, window, cx));
         }
         if self.inline {
+            self.set_inline_visibility(self.detail_open);
             self.focus_confirmation_if_pending(window, cx);
             return self.render_inline_answer(window, cx).into_any_element();
         }

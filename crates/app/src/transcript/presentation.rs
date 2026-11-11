@@ -304,6 +304,7 @@ impl TranscriptView {
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
         let question_answers = self.question_answers.clone();
+        let visibility_owner = weak.clone();
         let find_results = self.find.as_ref().map(|find| find.results.clone());
         let mut content = div()
             .flex_1()
@@ -312,6 +313,11 @@ impl TranscriptView {
             .flex()
             .flex_col()
             .justify_center()
+            .on_children_prepainted(move |_, _, cx| {
+                let _ = visibility_owner.update(cx, |this, cx| {
+                    this.update_question_visibility(cx);
+                });
+            })
             .child(
                 chat_column().h_full().child(
                     list(self.list.clone(), move |index, window, cx| {

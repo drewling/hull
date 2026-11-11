@@ -107,6 +107,9 @@ impl SeatView {
         self.active = active;
         if active {
             self.unread = false;
+        } else {
+            self.transcript
+                .update(cx, |transcript, cx| transcript.hide_question_answers(cx));
         }
         cx.notify();
     }

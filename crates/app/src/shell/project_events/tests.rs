@@ -1,4 +1,5 @@
 use super::ProjectEventProgress;
+mod inline_questions;
 use crate::shell::ProjectSelection;
 use crate::sidebar::PROJECT_PAGE_SIZE;
 use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};

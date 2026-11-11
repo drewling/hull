@@ -66,6 +66,9 @@ impl AppShell {
                 cx.notify();
             }
             SidebarEvent::ProjectsChanged(projects) => {
+                for view in self.seat_view.iter().chain(self.hull_conversation.iter()) {
+                    view.update(cx, |view, cx| view.refresh_question_projects(projects, cx));
+                }
                 if let Some(inbox) = &self.inbox {
                     drop(inbox.update(cx, |inbox, cx| {
                         inbox.refresh_external_projects(projects, cx)
