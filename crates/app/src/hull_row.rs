@@ -265,7 +265,8 @@ mod tests {
         });
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            root.read(cx).row.focus(window, cx);
+            let row = root.read(cx).row.clone();
+            row.focus(window, cx);
         });
         window.simulate_keystrokes("enter");
         assert_eq!(observed.get(), 1);
