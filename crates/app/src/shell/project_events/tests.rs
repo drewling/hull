@@ -795,6 +795,8 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
             home.completed_work = crate::project_home::ProjectHomeSection::Failed(
                 crate::runtime_data::ProjectLoadError::Busy,
             );
+            home.completed_work_offset = 5;
+            home.pods = crate::project_home::ProjectHomeSection::Ready(Vec::new());
             shell.project_home = Some(home);
             cx.notify();
         });
@@ -825,13 +827,67 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
     window
         .condition(&shell, |shell, _| {
             shell.project_home.as_ref().is_some_and(|home| {
-                matches!(
-                    home.completed_work,
-                    crate::project_home::ProjectHomeSection::Ready(_)
-                )
+                home.completed_work_offset == 5
+                    && matches!(
+                        home.completed_work,
+                        crate::project_home::ProjectHomeSection::Ready(_)
+                    )
+                    && matches!(home.pods, crate::project_home::ProjectHomeSection::Ready(_))
             })
         })
         .await;
+    window.update(|window, cx| {
+        assert!(
+            shell
+                .read(cx)
+                .project_completed_work_focus
+                .is_focused(window)
+        );
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| {
+                    snapshot.role() == Some(gpui::Role::Status)
+                        && snapshot.label() == Some("No more results")
+                        && snapshot.focused() == Some(true)
+                })
+        );
+        shell.update(cx, |shell, cx| {
+            let home = shell.project_home.as_mut().unwrap();
+            home.completed_work_offset = 0;
+            home.completed_work = crate::project_home::ProjectHomeSection::Failed(
+                crate::runtime_data::ProjectLoadError::Busy,
+            );
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let retry = window.debug_bounds("retry-completed-results").unwrap();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.condition(&shell, |shell, _| {
+        shell.project_home.as_ref().is_some_and(|home| {
+            home.completed_work_offset == 0 && matches!(&home.completed_work, crate::project_home::ProjectHomeSection::Ready(items) if items.is_empty())
+        })
+    }).await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            shell
+                .read(cx)
+                .project_completed_work_focus
+                .is_focused(window)
+        );
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| {
+                    snapshot.role() == Some(gpui::Role::Status)
+                        && snapshot.label() == Some("No more results")
+                        && snapshot.focused() == Some(true)
+                })
+        );
+    });
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
