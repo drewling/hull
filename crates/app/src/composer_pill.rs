@@ -291,13 +291,11 @@ impl Composer {
     }
 
     fn voice_state(&self, cx: &App) -> VoiceControlState {
-        crate::voice_controls::capture_fixture_state().unwrap_or_else(|| {
-            self.dictation
-                .as_ref()
-                .map_or(VoiceControlState::Hidden, |dictation| {
-                    dictation.read(cx).control_state(cx)
-                })
-        })
+        self.dictation
+            .as_ref()
+            .map_or(VoiceControlState::Hidden, |dictation| {
+                dictation.read(cx).control_state(cx)
+            })
     }
 
     fn is_new_work(&self) -> bool {

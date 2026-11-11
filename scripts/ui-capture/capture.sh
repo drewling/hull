@@ -32,6 +32,27 @@ while (($#)); do
 done
 BIN=${HULL_APP_BIN:-$HOME/.hull-target-dev/release/hull-app}
 
+python3 - "${APP_ARGS[@]}" <<'PYTHON'
+import os
+import sys
+from pathlib import Path
+args = sys.argv[1:]
+try:
+    indexes = [i for i, value in enumerate(args) if value == "--data-dir"]
+    if len(indexes) != 1:
+        raise ValueError("one --data-dir is required")
+    index = indexes[0]
+    data = Path(args[index + 1]).resolve(strict=True)
+except (ValueError, IndexError, OSError):
+    sys.exit("capture.sh: one valid --data-dir scratch path is required")
+temporary = Path(os.environ.get("TMPDIR", "/tmp")).resolve()
+owner = (Path.home() / "Library/Application Support/Hull").resolve()
+if temporary not in data.parents or data == temporary or data == owner or owner in data.parents or data in owner.parents:
+    sys.exit("capture.sh: --data-dir must be inside TMPDIR and outside Application Support/Hull")
+if data.name.split(".", 1)[0] not in {"hull-shot", "hull-recording"} or not (data / ".hull-capture-scratch").is_file():
+    sys.exit("capture.sh: --data-dir must be created by dev.sh for this capture")
+PYTHON
+
 if [[ $HAS_ENV_ARGS == 1 ]]; then
   for arg in "${ENV_ARGS[@]}"; do
     case "$arg" in
@@ -60,7 +81,10 @@ mkdir -p "$OUT"
 [[ -f $SCEN ]] || SCEN="$(dirname "$0")/$SCEN"
 cp "$SCEN" "$OUT/scenario.scn"
 SCEN=$(cd "$OUT" && pwd)/scenario.scn
-APP_ENV_ARGS=("HULL_APPEARANCE=$THEME" "HULL_OFFSCREEN_SCENARIO=$SCEN" "HULL_OFFSCREEN_OUT=$OUT"
+APP_ENV_ARGS=(-u HULL_DATA_DIR -u HULL_CAPTURE_PROJECT_HOME_STATE -u HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE
+  -u HULL_AWAY_CAPTURE -u HULL_USER_MODEL_CAPTURE_ERROR -u HULL_USER_MODEL_CAPTURE_UPDATE_ERROR
+  -u HULL_VOICE_CAPTURE -u HULL_VOICE_CAPTURE_ELAPSED_SECONDS -u HULL_INCREASE_CONTRAST
+  "HULL_APPEARANCE=$THEME" "HULL_OFFSCREEN_SCENARIO=$SCEN" "HULL_OFFSCREEN_OUT=$OUT"
   "HULL_OFFSCREEN_SIZE=$SIZE" "HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1")
 if [[ $HAS_ENV_ARGS == 1 ]]; then
   APP_ENV_ARGS+=("${ENV_ARGS[@]}")
