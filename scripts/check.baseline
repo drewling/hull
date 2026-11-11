@@ -38,4 +38,4 @@ store_json_extract 20
 test_targets 0
 tokio_runtime_builder 7
 ui_colour 4
-ui_px 115
+ui_px 114

@@ -5,6 +5,7 @@ mod copy_tests;
 mod find;
 mod history;
 mod presentation;
+mod repeated_prompts;
 #[cfg(test)]
 mod scroll_tests;
 mod toolbar;

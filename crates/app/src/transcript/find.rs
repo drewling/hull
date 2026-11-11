@@ -88,8 +88,13 @@ impl TranscriptView {
         }
         let mut segments = HashMap::new();
         let mut subscriptions = Vec::new();
+        let repeated_prompts =
+            super::repeated_prompts::repeated_failed_prompts(&self.rows, &self.loaded_runs);
         for (row_index, row) in self.rows.iter().enumerate() {
-            let Some(message) = row.message() else {
+            let Some(message) = row
+                .message()
+                .filter(|_| !repeated_prompts.contains(&row_index))
+            else {
                 continue;
             };
             if !matches!(
