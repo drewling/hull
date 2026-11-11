@@ -521,10 +521,7 @@ mod tests {
         );
         let cancellation = queued.cancellation.clone();
         let mut waiting = Box::pin(tasks.acquire_active_slot(&cancellation));
-        tokio::select! {
-            result = &mut waiting => panic!("capacity was unexpectedly available: {result:?}"),
-            () = tokio::task::yield_now() => {}
-        }
+        assert!(futures_util::poll!(&mut waiting).is_pending());
         let completed = &handles[0];
         tasks.finish(
             &completed.id,
@@ -571,10 +568,7 @@ mod tests {
             .start(project, owner, run)
             .expect("register task beyond active capacity");
         let mut waiting = Box::pin(tasks.acquire_active_slot(&queued.cancellation));
-        tokio::select! {
-            result = &mut waiting => panic!("capacity was unexpectedly available: {result:?}"),
-            () = tokio::task::yield_now() => {}
-        }
+        assert!(futures_util::poll!(&mut waiting).is_pending());
         queued.cancellation.cancel();
         assert!(matches!(
             waiting.await,
