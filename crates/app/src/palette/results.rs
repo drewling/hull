@@ -532,7 +532,7 @@ fn palette_project_actions(
                 Availability::Unavailable(NO_PROJECT_REASON.to_owned())
             } else if selected_seat_exists {
                 Availability::Available
-            } else if snapshot.availability == hull_core::ViewAvailability::Available(())
+            } else if snapshot.availability == crate::view_model::RosterAvailability::Available
                 && snapshot.seats.is_empty()
             {
                 Availability::Unavailable("No seats in this project".to_owned())
@@ -571,9 +571,7 @@ fn palette_seat_result(
     pod_labels: &HashMap<hull_core::PodId, String>,
 ) -> PaletteResult {
     let pod = match &seat.pod {
-        hull_core::ViewAvailability::Available(Some(pod)) => {
-            pod_labels.get(pod).map(String::as_str)
-        }
+        Ok(Some(pod)) => pod_labels.get(pod).map(String::as_str),
         _ => None,
     };
     let (age, _) =

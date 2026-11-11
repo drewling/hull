@@ -162,7 +162,8 @@ impl AppShell {
                     home.folder_issue.is_some() || home.recovery_issue.is_some()
                 });
                 SeatList::Ready(
-                    if self.snapshot.availability == hull_core::ViewAvailability::Unknown {
+                    if self.snapshot.availability == crate::view_model::RosterAvailability::Loading
+                    {
                         Vec::new()
                     } else {
                         self.snapshot
@@ -214,9 +215,11 @@ impl AppShell {
             },
             roster_focus: self.overlay_focus_handle.clone(),
             seats,
-            no_seats: self.snapshot.availability == hull_core::ViewAvailability::Available(())
+            no_seats: self.snapshot.availability
+                == crate::view_model::RosterAvailability::Available
                 && self.snapshot.seats.is_empty(),
-            screen_loading: self.snapshot.availability == hull_core::ViewAvailability::Unknown,
+            screen_loading: self.snapshot.availability
+                == crate::view_model::RosterAvailability::Loading,
             root_issue: home.and_then(root_issue_copy),
             needs_you: home.and_then(ProjectHomeModel::exact_visible_needs_you_count),
             inbox: self.inbox_count,

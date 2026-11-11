@@ -1,7 +1,7 @@
 use crate::format::relative_age;
 use hull_core::{
     AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatView, SeatViewSnapshot,
-    Timestamp, ViewError,
+    Timestamp,
 };
 use std::collections::HashMap;
 
@@ -34,15 +34,22 @@ impl AppSeatStatus {
 #[derive(Clone, Debug)]
 pub struct SeatRoster {
     pub project_name: Option<String>,
-    pub availability: ViewAvailability<()>,
+    pub availability: RosterAvailability,
     pub seats: Vec<SeatView>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RosterAvailability {
+    Loading,
+    Available,
+    Unavailable,
 }
 
 impl SeatRoster {
     pub fn loading(project_name: String) -> Self {
         Self {
             project_name: Some(project_name),
-            availability: ViewAvailability::Unknown,
+            availability: RosterAvailability::Loading,
             seats: Vec::new(),
         }
     }
@@ -50,19 +57,25 @@ impl SeatRoster {
     pub fn load_error(project_name: String) -> Self {
         Self {
             project_name: Some(project_name),
-            availability: ViewAvailability::Unavailable,
+            availability: RosterAvailability::Unavailable,
             seats: Vec::new(),
         }
     }
 
     pub fn from_runtime(project_name: String, snapshot: SeatViewSnapshot) -> Self {
-        if snapshot.availability != Ok(()) {
-            return Self::load_error(project_name);
-        }
+        let availability = if snapshot.availability.is_ok() {
+            RosterAvailability::Available
+        } else {
+            RosterAvailability::Unavailable
+        };
         Self {
             project_name: Some(project_name),
-            availability: snapshot.availability,
-            seats: snapshot.seats,
+            availability,
+            seats: if availability == RosterAvailability::Available {
+                snapshot.seats
+            } else {
+                Vec::new()
+            },
         }
     }
 }
@@ -70,7 +83,7 @@ impl SeatRoster {
 pub(crate) fn pod_labels(seats: &[SeatView]) -> HashMap<hull_core::PodId, String> {
     let mut labels = HashMap::new();
     for seat in seats {
-        if let ViewAvailability::Available(Some(pod)) = seat.pod {
+        if let Ok(Some(pod)) = seat.pod {
             let next = format!("Pod {}", labels.len() + 1);
             labels.entry(pod).or_insert(next);
         }

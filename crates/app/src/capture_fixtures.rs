@@ -1,7 +1,7 @@
-use crate::view_model::SeatRoster;
+use crate::view_model::{RosterAvailability, SeatRoster};
 use hull_core::{
     AttentionReason, ExecutionState, LastActivity, PodId, ProjectId, SeatAttention, SeatId,
-    SeatView, Timestamp, UsageSubject, UsageTotals, ViewAvailability,
+    SeatView, Timestamp, UsageSubject, UsageTotals, ViewError,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -28,9 +28,9 @@ use crate::{
 pub(crate) fn fixture_snapshot(state: CaptureState) -> SeatRoster {
     SeatRoster {
         availability: match state {
-            CaptureState::Loading => ViewAvailability::Unknown,
-            CaptureState::LoadError => ViewAvailability::Unavailable,
-            _ => ViewAvailability::Available(()),
+            CaptureState::Loading => RosterAvailability::Loading,
+            CaptureState::LoadError => RosterAvailability::Unavailable,
+            _ => RosterAvailability::Available,
         },
         project_name: (state != CaptureState::NoProject).then(|| "Hull".to_owned()),
         seats: if state == CaptureState::Populated {
@@ -71,9 +71,7 @@ fn realistic_fixture_seats() -> Vec<SeatView> {
         SeatView {
             project,
             seat,
-            pod: ViewAvailability::Available(
-                pod.map(|id| PodId::from_uuid(uuid::Uuid::from_u128(id))),
-            ),
+            pod: Ok(pod.map(|id| PodId::from_uuid(uuid::Uuid::from_u128(id)))),
             display_name: name.to_owned(),
             execution: if running {
                 ExecutionState::Running
@@ -83,12 +81,15 @@ fn realistic_fixture_seats() -> Vec<SeatView> {
             attention: attention.map_or(SeatAttention::None, |reason| {
                 SeatAttention::NeedsAttention { reason }
             }),
-            current_task: ViewAvailability::Available(None),
-            current_run: ViewAvailability::Available(None),
-            route_label: ViewAvailability::Unknown,
-            last_activity: LastActivity::At(Timestamp::from_utc(
-                Timestamp::now().as_utc() - chrono::Duration::seconds(age),
-            )),
+            current_task: Ok(None),
+            current_run: Ok(None),
+            route_label: Err(ViewError::Unknown),
+            last_activity: LastActivity::At(
+                Timestamp::from_utc(
+                    Timestamp::now().as_utc() - jiff::SignedDuration::from_secs(age),
+                )
+                .unwrap_or_else(Timestamp::now),
+            ),
             usage: UsageTotals::empty(UsageSubject::Seat(seat)),
         }
     })

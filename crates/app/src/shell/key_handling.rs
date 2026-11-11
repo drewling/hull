@@ -95,7 +95,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.snapshot.availability != hull_core::ViewAvailability::Unknown {
+        if self.snapshot.availability != crate::view_model::RosterAvailability::Loading {
             return false;
         }
 
