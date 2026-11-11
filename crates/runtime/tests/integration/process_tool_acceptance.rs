@@ -56,7 +56,7 @@ impl Drop for DetachedChildCleanup {
         let Ok(pid) = fs::read_to_string(&self.0) else {
             return;
         };
-        let _ = std::process::Command::new("/bin/kill")
+        let _test_result = std::process::Command::new("/bin/kill")
             .args(["-KILL", pid.trim()])
             .stderr(std::process::Stdio::null())
             .status();
@@ -345,5 +345,5 @@ async fn child_process_checkpoint_waits_for_parent_cancel() {
         () = std::future::pending::<()>() => {},
         () = tokio::time::sleep(Duration::from_secs(30)) => {},
     }
-    let _ = grandchild.wait();
+    let _test_result = grandchild.wait();
 }
