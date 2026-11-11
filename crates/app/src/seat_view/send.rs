@@ -159,6 +159,18 @@ impl SeatView {
                     view.target == pending.target
                         && view.composer_send_generation == pending.send_generation
                         && !view.dictation_active(cx)
+                        && (view.data.data_dir().is_none() || match crate::voice_preferences::load_seat_composer_draft(
+                            &view.draft_preferences_path,
+                            view.data.data_dir(),
+                            pending.target.project,
+                            pending.target.seat,
+                        ) {
+                            Ok(saved) => saved.as_deref() == Some(pending.text.as_str()),
+                            Err(error) => {
+                                tracing::warn!(%error, "Could not check the submitted draft before clearing");
+                                false
+                            }
+                        })
                 });
                 if can_clear {
                     editor.update(cx, |editor, editor_cx| {

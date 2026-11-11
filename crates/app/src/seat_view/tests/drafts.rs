@@ -580,3 +580,101 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
         .is_valid()
     );
 }
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises completion of a retained view after the same seat is reopened"
+)]
+fn completing_a_hidden_send_preserves_the_reopened_seats_newer_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    let directory = TempDir::new().unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let seat = seat_view_with_route(ViewAvailability::Available(None));
+    let target = SeatViewTarget {
+        project: Some(seat.project),
+        seat: seat.seat,
+    };
+    let data = RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        seat.project,
+        "Project",
+        directory.path().to_owned(),
+    );
+    let preferences = directory.path().join("preferences.json");
+    let (retained, retained_window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat.clone())),
+            preferences.clone(),
+            window,
+            cx,
+        )
+    });
+    retained_window
+        .update(|window, cx| retained.read(cx).editor.focus_handle(cx).focus(window, cx));
+    retained_window.simulate_input("submitted message");
+    let run = RunId::new();
+    retained_window.update(|_, cx| {
+        retained.update(cx, |view, _| {
+            view.record_pending_sent_draft(target, run, "submitted message".into());
+        })
+    });
+    let reopened = retained_window.update(|window, cx| {
+        cx.new(|cx| {
+            SeatView::new_with_draft_preferences_path(
+                data.host_data(),
+                target,
+                Some((data.clone(), seat.clone())),
+                preferences.clone(),
+                window,
+                cx,
+            )
+        })
+    });
+    retained_window.update(|window, cx| {
+        reopened.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("a newer draft", window, cx);
+                cx.emit(gpui_component::input::InputEvent::Change);
+            });
+        })
+    });
+    retained_window.run_until_parked();
+    retained_window.update(|_, cx| {
+        retained.update(cx, |view, cx| {
+            view.apply_run_transition(target, run, RunState::Completed, cx);
+        })
+    });
+    retained_window.run_until_parked();
+    assert_eq!(
+        crate::voice_preferences::load_seat_composer_draft(
+            &preferences,
+            Some(directory.path()),
+            target.project,
+            target.seat,
+        )
+        .unwrap()
+        .as_deref(),
+        Some("a newer draft")
+    );
+    retained_window
+        .update(|_, cx| assert_eq!(reopened.read(cx).editor.read(cx).value(), "a newer draft"));
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
