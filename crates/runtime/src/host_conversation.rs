@@ -15,7 +15,6 @@ use hull_store::{
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-#[path = "host_conversation/stream.rs"]
 mod stream;
 pub use stream::{HostConversationStreamEvent, HostConversationStreamUpdate};
 
@@ -573,5 +572,4 @@ fn text_message(role: Role, text: String) -> Message {
 }
 
 #[cfg(test)]
-#[path = "host_conversation/tests.rs"]
 mod tests;

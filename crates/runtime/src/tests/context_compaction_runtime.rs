@@ -13,13 +13,9 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
-#[path = "context_compaction_runtime/generation.rs"]
 mod generation;
-#[path = "context_compaction_runtime/manual.rs"]
 mod manual;
-#[path = "context_compaction_runtime/precompact.rs"]
 mod precompact;
-#[path = "context_compaction_runtime/retry.rs"]
 mod retry;
 
 // Bespoke: its token counts and failures depend on the request and shift between calls.

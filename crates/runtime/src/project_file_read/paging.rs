@@ -241,5 +241,4 @@ fn scan(
 }
 
 #[cfg(test)]
-#[path = "paging_tests.rs"]
 mod tests;

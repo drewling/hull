@@ -515,5 +515,4 @@ mod stream;
 use stream::OpenAiStreamState;
 
 #[cfg(test)]
-#[path = "openai_tests.rs"]
 mod tests;

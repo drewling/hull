@@ -1,4 +1,3 @@
-#[path = "openai_siwc_tests/session.rs"]
 mod session;
 
 use super::*;
@@ -95,7 +94,7 @@ fn manager_with_jwks_at_lock_root(
 }
 
 fn test_signing_key() -> EncodingKey {
-    let pem = include_str!("fixtures/openai_siwc_test_key.pem");
+    let pem = include_str!("../fixtures/openai_siwc_test_key.pem");
     let der = base64::engine::general_purpose::STANDARD
         .decode(
             pem.lines()

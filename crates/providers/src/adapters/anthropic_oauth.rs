@@ -625,5 +625,4 @@ fn validate_tokens(tokens: &StoredTokens) -> Result<(), OAuthError> {
 }
 
 #[cfg(test)]
-#[path = "anthropic_oauth_tests.rs"]
 mod tests;
