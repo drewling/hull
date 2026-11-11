@@ -106,7 +106,7 @@ async fn provider_failure_keeps_draft_visible_until_explicit_send(
         .condition(&view, |view, _| {
             view.composer_error
                 .as_ref()
-                .is_some_and(|error| error.contains("HTTP 500"))
+                .is_some_and(|error| error.contains("Couldn't get a reply"))
         })
         .await;
     window.update(|window, cx| {
@@ -119,9 +119,9 @@ async fn provider_failure_keeps_draft_visible_until_explicit_send(
                 .iter()
                 .any(|snapshot| {
                     snapshot.role() == Some(gpui::Role::Status)
-                        && snapshot.label().is_some_and(|label| {
-                            label.contains("HTTP 500") && label.contains("Send")
-                        })
+                        && snapshot
+                            .label()
+                            .is_some_and(|label| label.contains("Couldn't get a reply"))
                 })
         );
     });

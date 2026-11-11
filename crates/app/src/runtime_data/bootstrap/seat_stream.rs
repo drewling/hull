@@ -47,8 +47,13 @@ impl RuntimeHostData {
                 }
             }
             .await;
-            // A dropped view no longer needs the completion.
-            let _ = sender.send(result);
+            if let Err(error) = result {
+                // A failed observation does not establish the run's outcome.
+                tracing::warn!(%error, run = %admitted.run, "Could not confirm observed run outcome");
+            } else {
+                // A dropped view no longer needs the completion.
+                let _ = sender.send(Ok(()));
+            }
         });
         Ok(StartedRun {
             project: admitted.project,

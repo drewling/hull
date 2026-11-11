@@ -122,7 +122,7 @@ impl SeatView {
         }
     }
 
-    fn discard_pending_sent_draft(&mut self, run: RunId) {
+    pub(super) fn discard_pending_sent_draft(&mut self, run: RunId) {
         if self
             .pending_sent_draft
             .as_ref()
