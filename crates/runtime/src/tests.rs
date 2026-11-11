@@ -485,7 +485,7 @@ async fn create_test_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
         .unwrap();
 }
 
-async fn create_project_and_task(
+pub(crate) async fn create_project_and_task(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
