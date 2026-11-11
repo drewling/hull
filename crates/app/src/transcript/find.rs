@@ -356,30 +356,36 @@ impl FindResults {
 
 fn find_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
     let needle: Vec<_> = query.chars().flat_map(char::to_lowercase).collect();
-    if needle.is_empty() {
+    if needle.is_empty() || query.trim().is_empty() {
         return Vec::new();
     }
+    let folded: Vec<_> = text
+        .char_indices()
+        .flat_map(|(start, character)| {
+            let end = start + character.len_utf8();
+            character
+                .to_lowercase()
+                .map(move |scalar| (scalar, start, end))
+        })
+        .collect();
     let mut matches = Vec::new();
+    let mut next_scalar = 0;
     let mut previous_end = 0;
-    'start: for (start, _) in text.char_indices() {
-        if start < previous_end {
+    for (index, window) in folded.windows(needle.len()).enumerate() {
+        if index < next_scalar
+            || !window
+                .iter()
+                .map(|(scalar, _, _)| *scalar)
+                .eq(needle.iter().copied())
+        {
             continue;
         }
-        let Some(tail) = text.get(start..) else {
-            continue;
-        };
-        let mut expected = needle.iter();
-        for (offset, character) in tail.char_indices() {
-            for folded in character.to_lowercase() {
-                if expected.next() != Some(&folded) {
-                    continue 'start;
-                }
-                if expected.len() == 0 {
-                    previous_end = start + offset + character.len_utf8();
-                    matches.push(start..previous_end);
-                    continue 'start;
-                }
-            }
+        if let (Some(first), Some(last)) = (window.first(), window.last())
+            && first.1 >= previous_end
+        {
+            previous_end = last.2;
+            matches.push(first.1..last.2);
+            next_scalar = index + needle.len();
         }
     }
     matches
@@ -423,6 +429,15 @@ mod tests {
             vec![start..start + 'İ'.len_utf8()]
         );
         assert!(find_ranges(text, "ix").is_empty());
+        assert_eq!(
+            find_ranges(text, "\u{307}"),
+            vec![start..start + 'İ'.len_utf8()]
+        );
+        assert_eq!(find_ranges("İ İ", "\u{307}"), vec![0..2, 3..5]);
+        assert_eq!(find_ranges("İİ", "i"), vec![0..2, 2..4]);
+        assert_eq!(find_ranges("İİ", "\u{307}i"), vec![0..4]);
+        assert!(find_ranges(text, "").is_empty());
+        assert!(find_ranges(text, " ").is_empty());
     }
 
     #[gpui::test]
