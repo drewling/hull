@@ -8,6 +8,7 @@ use crate::provider_usage::ResponseSource;
 use std::sync::atomic::Ordering;
 
 mod context;
+mod fallback;
 mod model_call;
 mod response;
 mod setup;
@@ -41,7 +42,7 @@ impl Runtime {
         let generation_activation::GenerationActivation {
             _tool_activity,
             run,
-            attempt,
+            mut attempt,
             scope,
             owner,
             messages,
@@ -51,8 +52,9 @@ impl Runtime {
             tool_dispatch,
             rewrite_pin,
             has_tools,
-            route,
-            provider,
+            mut route,
+            mut provider,
+            mut fallbacks,
             admission_receipt,
             context,
             transcript_history,
@@ -68,17 +70,6 @@ impl Runtime {
         let task = context.task();
         let mut max_turns_stop_requested = false;
         {
-            let provider_name = provider.name.clone();
-            let model_name = route.model.clone();
-            let usage_source = ResponseSource {
-                run,
-                attempt,
-                seat: owner,
-                scope,
-                provider: &provider_name,
-                model: &model_name,
-            };
-
             let project = context.project();
             let mut pre_dispatch_error = pre_dispatch_error.take();
             let tool_schemas = setup::prepare_tool_schemas(
@@ -147,6 +138,14 @@ impl Runtime {
                     return Ok(());
                 }
                 'generation_turns: loop {
+                    let usage_source = ResponseSource {
+                        run,
+                        attempt,
+                        seat: owner,
+                        scope,
+                        provider: &provider.name,
+                        model: &route.model,
+                    };
                     let completed_work_landing_turn = std::mem::take(&mut completed_work_landing);
                     let call_kind = if completed_work_landing_turn {
                         turn_loop::CallKind::Landing
@@ -433,6 +432,37 @@ impl Runtime {
                             continue 'generation_turns;
                         }
                         model_call::ProviderCallOutcome::Failed(error) => {
+                            if !generation_activity_started
+                                && rewrite_pin.is_none()
+                                && !cancellation.is_cancelled()
+                                && let RuntimeError::Provider(provider_failure) = &error
+                                && (matches!(provider_failure.failure_kind(),
+                                        hull_providers::FailureKind::RateLimited
+                                            | hull_providers::FailureKind::Transient)
+                                    || matches!(provider_failure, ProviderError::MaxTokens { .. }))
+                                && let Some((next_route, next_provider)) = fallbacks.next()
+                            {
+                                let _switch_guard = finalization.lock().await;
+                                if cancellation.is_cancelled()
+                                    || active_run.cancellation_committed.load(Ordering::Acquire)
+                                {
+                                    provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
+                                    break;
+                                }
+                                attempt = fallback::advance(
+                                    self, run, &route, &next_route,
+                                    crate::provider_error_class::provider_error_class(provider_failure),
+                                ).await?;
+                                transcript_sequence = transcript_sequence.saturating_add(1);
+                                route = next_route;
+                                provider = next_provider;
+                                context_window_retry_used = false;
+                                context_window_retry_pending = false;
+                                context_window_retry_original = None;
+                                retry_call_kind = Some(call_kind);
+                                completed_work_landing = completed_work_landing_turn;
+                                continue 'generation_turns;
+                            }
                             provider_error = Some(error);
                             break;
                         }
