@@ -543,7 +543,9 @@ fn render_plain_message_row(
         {
             let weak = weak.clone();
             move |_, cx| {
-                let _ = weak.update(cx, |this, cx| this.show_copied(message_target, cx));
+                // The view or window may already be closed.
+                weak.update(cx, |this, cx| this.show_copied(message_target, cx))
+                    .ok();
             }
         },
         cx,
@@ -617,7 +619,8 @@ fn render_compaction_summary_row(
         .on_click({
             let weak = render_context.weak.clone();
             move |event, window, cx| {
-                let _ = weak.update(cx, |this, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |this, cx| {
                     if event.click_count() == 0 {
                         return;
                     }
@@ -637,7 +640,8 @@ fn render_compaction_summary_row(
                         });
                     }
                     cx.notify();
-                });
+                })
+                .ok();
             }
         });
     if let Some(control) = summary_control {
@@ -1117,7 +1121,8 @@ pub(super) fn compaction_summary_scroll_handoff(
 
 fn notify_transcript_after_scroll(window: &mut Window, weak: gpui::WeakEntity<TranscriptView>) {
     window.on_next_frame(move |_, cx| {
-        let _ = weak.update(cx, |_, cx| cx.notify());
+        // The view or window may already be closed.
+        weak.update(cx, |_, cx| cx.notify()).ok();
     });
 }
 
@@ -1149,7 +1154,8 @@ fn scroll_compaction_summary_viewport(
     scroll.set_offset(point(current.x, next_y));
     window.prevent_default();
     cx.stop_propagation();
-    let _ = weak.update(cx, |_, cx| cx.notify());
+    // The view or window may already be closed.
+    weak.update(cx, |_, cx| cx.notify()).ok();
 }
 
 pub(super) fn next_compaction_summary_scroll_offset(

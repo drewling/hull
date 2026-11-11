@@ -179,7 +179,8 @@ impl RoutinesView {
             let artifact = data
                 .author_routine_input(selection, author.request, author.instruction.clone())
                 .await;
-            let _ = this.update(cx, |view, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |view, cx| {
                 if view.selection != selection {
                     return;
                 }
@@ -231,7 +232,8 @@ impl RoutinesView {
                 view.pending_author = None;
                 view.mutation_busy = false;
                 view.submit_command(PendingCommand::Create(input), cx);
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -302,7 +304,8 @@ impl RoutinesView {
                     (outcome.selection, outcome.command_id, outcome.result)
                 }
             };
-            let _ = this.update(cx, move |view, cx| {
+            // The view or window may already be closed.
+            this.update(cx, move |view, cx| {
                 let matches_pending = view
                     .pending_command
                     .as_ref()
@@ -333,7 +336,7 @@ impl RoutinesView {
                         cx.notify();
                     }
                 }
-            });
+            }).ok();
         })
         .detach();
         cx.notify();

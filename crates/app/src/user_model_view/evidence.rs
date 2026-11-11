@@ -4,7 +4,6 @@
 
 use crate::theme::ActiveHullTheme as _;
 use std::collections::HashSet;
-use std::fmt::Write as _;
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, Window, div, prelude::*, px,
@@ -105,7 +104,8 @@ fn evidence_lines(
             let direction = if against { "Against · " } else { "" };
             let mut secondary = episode.situation().to_owned();
             if let Some(rationale) = episode.rationale() {
-                let _ = write!(secondary, " · Why: {rationale}");
+                secondary.push_str(" · Why: ");
+                secondary.push_str(rationale);
             }
             EvidenceLine {
                 id: episode.id(),
@@ -272,10 +272,14 @@ impl UserModelView {
                                     .ghost()
                                     .w_full()
                                     .on_click(move |_, _, cx| {
-                                        let _ = expand_weak.update(cx, |view, cx| {
-                                            view.expanded = if expanded { None } else { Some(id) };
-                                            cx.notify();
-                                        });
+                                        // The view or window may already be closed.
+                                        expand_weak
+                                            .update(cx, |view, cx| {
+                                                view.expanded =
+                                                    if expanded { None } else { Some(id) };
+                                                cx.notify();
+                                            })
+                                            .ok();
                                     }),
                             ),
                     )
@@ -293,9 +297,12 @@ impl UserModelView {
                             .ghost()
                             .disabled(busy)
                             .on_click(move |_, window, cx| {
-                                let _ = correct_weak.update(cx, |view, cx| {
-                                    view.begin_correction(id, None, window, cx);
-                                });
+                                // The view or window may already be closed.
+                                correct_weak
+                                    .update(cx, |view, cx| {
+                                        view.begin_correction(id, None, window, cx);
+                                    })
+                                    .ok();
                             }),
                     )
                     .child(
@@ -305,10 +312,13 @@ impl UserModelView {
                             .ghost()
                             .disabled(busy)
                             .on_click(move |_, _, cx| {
-                                let _ = forget_weak.update(cx, |view, cx| {
-                                    view.forgetting = Some(source);
-                                    cx.notify();
-                                });
+                                // The view or window may already be closed.
+                                forget_weak
+                                    .update(cx, |view, cx| {
+                                        view.forgetting = Some(source);
+                                        cx.notify();
+                                    })
+                                    .ok();
                             }),
                     ),
             )
@@ -439,13 +449,15 @@ impl UserModelView {
                     .h(px(CONTROL_HEIGHT_SM))
                     .px(px(spacing::SM))
                     .on_click(move |_, _, cx| {
-                        let _ = weak.update(cx, |view, cx| {
+                        // The view or window may already be closed.
+                        weak.update(cx, |view, cx| {
                             view.show_all_evidence = toggle_belief_evidence_visibility(
                                 view.show_all_evidence.as_ref(),
                                 &row_id,
                             );
                             cx.notify();
-                        });
+                        })
+                        .ok();
                     }),
             )
     }

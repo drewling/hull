@@ -86,7 +86,9 @@ impl Sidebar {
                 if !open {
                     *open_menu.borrow_mut() = None;
                 }
-                let _ = weak.update(cx, |sidebar, cx| sidebar.set_switcher_open(open, cx));
+                // The view or window may already be closed.
+                weak.update(cx, |sidebar, cx| sidebar.set_switcher_open(open, cx))
+                    .ok();
             })
             .into_any_element()
     }
@@ -139,10 +141,13 @@ pub(super) fn project_actions_button(
         })
         .on_open_change(move |open, _, cx| {
             let open = *open;
-            let _ = open_weak.update(cx, |sidebar, cx| {
-                sidebar.menu_project = open.then_some(id);
-                cx.notify();
-            });
+            // The view or window may already be closed.
+            open_weak
+                .update(cx, |sidebar, cx| {
+                    sidebar.menu_project = open.then_some(id);
+                    cx.notify();
+                })
+                .ok();
         })
 }
 
@@ -159,10 +164,12 @@ pub(super) fn project_actions_menu(
         PopupMenuItem::new(label)
             .disabled(busy)
             .on_click(move |_, _, cx| {
-                let _ = weak.update(cx, |sidebar, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |sidebar, cx| {
                     sidebar.menu_project = None;
                     cx.emit(event(id, active));
-                });
+                })
+                .ok();
             })
     };
     popup

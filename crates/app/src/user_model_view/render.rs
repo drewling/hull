@@ -240,11 +240,14 @@ impl UserModelView {
                         .disabled(scope_disabled)
                         .tab_stop(false)
                         .on_click(move |_, _, cx| {
-                            let _ = project_weak.update(cx, |view, cx| {
-                                if !matches!(view.scope, ModelScope::Project(_)) {
-                                    view.toggle_scope(cx);
-                                }
-                            });
+                            // The view or window may already be closed.
+                            project_weak
+                                .update(cx, |view, cx| {
+                                    if !matches!(view.scope, ModelScope::Project(_)) {
+                                        view.toggle_scope(cx);
+                                    }
+                                })
+                                .ok();
                         }),
                 )
                 .child(
@@ -255,11 +258,14 @@ impl UserModelView {
                         .disabled(scope_disabled)
                         .tab_stop(false)
                         .on_click(move |_, _, cx| {
-                            let _ = everywhere_weak.update(cx, |view, cx| {
-                                if matches!(view.scope, ModelScope::Project(_)) {
-                                    view.toggle_scope(cx);
-                                }
-                            });
+                            // The view or window may already be closed.
+                            everywhere_weak
+                                .update(cx, |view, cx| {
+                                    if matches!(view.scope, ModelScope::Project(_)) {
+                                        view.toggle_scope(cx);
+                                    }
+                                })
+                                .ok();
                         }),
                 ),
             cx,
@@ -300,9 +306,11 @@ impl UserModelView {
                             .tab_stop(false)
                             .accessibility_label(label)
                             .on_change(move |_, _, cx| {
-                                let _ = weak.update(cx, |view, cx| {
+                                // The view or window may already be closed.
+                                weak.update(cx, |view, cx| {
                                     view.toggle_control(learning, cx);
-                                });
+                                })
+                                .ok();
                             }),
                     )
                 })
@@ -389,9 +397,11 @@ impl UserModelView {
             }))
             .tooltip(update_reason.unwrap_or("Rebuild the project model from active sources."))
             .on_click(move |_, _, cx| {
-                let _ = weak.update(cx, |view, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |view, cx| {
                     view.update_user_model(cx);
-                });
+                })
+                .ok();
             });
         let update_button = div()
             .border_1()
@@ -528,10 +538,13 @@ impl UserModelView {
                                 .ghost()
                                 .disabled(self.activity.is_busy())
                                 .on_click(move |_, _, cx| {
-                                    let _ = cancel_weak.update(cx, |view, cx| {
-                                        view.forgetting = None;
-                                        cx.notify();
-                                    });
+                                    // The view or window may already be closed.
+                                    cancel_weak
+                                        .update(cx, |view, cx| {
+                                            view.forgetting = None;
+                                            cx.notify();
+                                        })
+                                        .ok();
                                 }),
                         )
                         .child(
@@ -540,9 +553,12 @@ impl UserModelView {
                                 .small()
                                 .disabled(self.activity.is_busy())
                                 .on_click(move |_, _, cx| {
-                                    let _ = confirm_weak.update(cx, |view, cx| {
-                                        view.confirm_forget(source, cx);
-                                    });
+                                    // The view or window may already be closed.
+                                    confirm_weak
+                                        .update(cx, |view, cx| {
+                                            view.confirm_forget(source, cx);
+                                        })
+                                        .ok();
                                 }),
                         ),
                 )

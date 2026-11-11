@@ -104,7 +104,9 @@ impl OffscreenCapture {
                     image
                         .save(&path)
                         .map_err(|error| format!("save {}: {error}", path.display()))?;
-                    let _ = writeln!(std::io::stdout().lock(), "{}", path.display());
+                    if writeln!(std::io::stdout().lock(), "{}", path.display()).is_err() {
+                        tracing::warn!("Could not report capture path");
+                    }
                 }
                 input => {
                     cx.update_window(window, |_, window, cx| {

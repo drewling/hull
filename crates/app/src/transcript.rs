@@ -493,7 +493,8 @@ impl TranscriptView {
                 // run can splice the same state, so defer the update until the callback returns.
                 let weak = weak.clone();
                 cx.defer(move |cx| {
-                    let _ = weak.update(cx, TranscriptView::request_older_run);
+                    // The view or window may already be closed.
+                    weak.update(cx, TranscriptView::request_older_run).ok();
                 });
             }
         });
@@ -689,7 +690,8 @@ impl TranscriptView {
                             (snapshot.run == run).then_some(snapshot.attempt)
                         });
                         let event_run_matches = event.run == run;
-                        let _ = this.update(cx, |this, cx| {
+                        // The view or window may already be closed.
+                        this.update(cx, |this, cx| {
                             this.apply_provisional_event(
                                 target,
                                 run,
@@ -698,24 +700,27 @@ impl TranscriptView {
                                 &event,
                                 cx,
                             );
-                        });
+                        }).ok();
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        let _ = this.update(cx, |this, cx| {
+                        // The view or window may already be closed.
+                        this.update(cx, |this, cx| {
                             this.recover_after_stream_lag(target, run, cx);
-                        });
+                        }).ok();
                     }
                     Err(broadcast::error::RecvError::Closed) => {
-                        let _ = this.update(cx, |this, cx| {
+                        // The view or window may already be closed.
+                        this.update(cx, |this, cx| {
                             this.close_run_stream(target, run, cx);
-                        });
+                        }).ok();
                         break;
                     },
                 },
                 _ = &mut completion => {
-                    let _ = this.update(cx, |this, cx| {
+                    // The view or window may already be closed.
+                    this.update(cx, |this, cx| {
                         this.finish_run_stream(target, run, cx);
-                    });
+                    }).ok();
                     break;
                 }
             }
@@ -822,12 +827,14 @@ impl TranscriptView {
             cx.background_executor()
                 .timer(Duration::from_millis(1500))
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.copy_generation == generation {
                     this.copied_target = None;
                     cx.notify();
                 }
-            });
+            })
+            .ok();
         }));
     }
 }

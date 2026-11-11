@@ -673,7 +673,8 @@ impl RuntimeProjectData {
         )
         .await?;
         if let Some(seat_ready) = seat_ready {
-            let _ = seat_ready.send(());
+            // The caller may have stopped waiting for seat admission.
+            drop(seat_ready.send(()));
         }
         let mut dispatch_plan = plan;
         dispatch_plan.create.owner = seat;
@@ -766,7 +767,10 @@ impl RuntimeProjectData {
         let owner = plan.create.owner;
         let run = plan.run;
         let attempt = AttemptId::FIRST;
-        let tool_activity = runtime.prepare_tool_activity(run).ok();
+        let tool_activity = runtime
+            .prepare_tool_activity(run)
+            .inspect_err(|_| tracing::warn!("Could not prepare tool activity"))
+            .ok();
         let message = plan.authored_message.clone();
         let (completion_tx, mut completion) = oneshot::channel();
         let project_contexts = self.project_contexts.clone();
@@ -785,7 +789,8 @@ impl RuntimeProjectData {
                 .await;
             // The run may have created due seat work. Recheck it before the polling interval ends.
             project_contexts.changed().notify_one();
-            let _ = completion_tx.send(result);
+            // A closed view no longer needs the completion receipt.
+            drop(completion_tx.send(result));
         });
         loop {
             tokio::select! {
@@ -806,7 +811,8 @@ impl RuntimeProjectData {
                     };
                     if result.is_ok() || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
                         let (completion_tx, completion) = oneshot::channel();
-                        let _ = completion_tx.send(result);
+                        // The receiver is returned with the completed run below.
+                        drop(completion_tx.send(result));
                         return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
                     }
                     match result {

@@ -14,7 +14,8 @@ impl TranscriptView {
         self.error = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target.seat).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.target != target || this.request_generation != request_generation {
                     return;
                 }
@@ -68,7 +69,7 @@ impl TranscriptView {
                     this.load_history(cx);
                 }
                 cx.notify();
-            });
+            }).ok();
         }));
         cx.notify();
     }
@@ -387,7 +388,8 @@ impl TranscriptView {
             let result = data
                 .load_transcript_content_page(target.seat, run, cursor)
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.target != target || this.request_generation != request_generation {
                     return;
                 }
@@ -448,7 +450,7 @@ impl TranscriptView {
                     this.load_history(cx);
                 }
                 cx.notify();
-            });
+            }).ok();
         }));
         cx.notify();
     }

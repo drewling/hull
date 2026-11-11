@@ -122,12 +122,14 @@ fn render_tool_call_card(
                         ),
                 )
                 .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |this, cx| {
+                    // The view or window may already be closed.
+                    weak.update(cx, |this, cx| {
                         if !this.expanded_tool_calls.remove(&call_key) {
                             this.expanded_tool_calls.insert(call_key);
                         }
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 }),
         );
     if expanded {

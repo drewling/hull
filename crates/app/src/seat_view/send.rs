@@ -35,14 +35,16 @@ impl SeatView {
         let window_handle = self.window_handle;
         self.message_task = Some(cx.spawn(async move |this, cx| {
             let result = data.send_seat_message(seat, message, submitted_run).await;
-            let _ = window_handle.update(cx, |_, _, cx| {
-                let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            window_handle.update(cx, |_, _, cx| {
+                // The view may have been released before the window.
+                this.update(cx, |this, cx| {
                     if this.target != target {
                         return;
                     }
                     this.apply_send_result(result, submitted_run, cx);
-                });
-            });
+                }).ok();
+            }).ok();
         }));
         cx.notify();
     }

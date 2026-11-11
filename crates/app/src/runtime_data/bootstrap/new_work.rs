@@ -501,9 +501,12 @@ impl NewWorkComposer {
         self.cancel_dictation(cx);
         self.open = false;
         self.status.error = None;
-        let _ = self.shell.update(cx, |shell, cx| {
-            shell.restore_focus_after_new_work(window, cx);
-        });
+        // The view or window may already be closed.
+        self.shell
+            .update(cx, |shell, cx| {
+                shell.restore_focus_after_new_work(window, cx);
+            })
+            .ok();
         cx.notify();
     }
 
