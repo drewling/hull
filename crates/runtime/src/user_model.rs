@@ -100,7 +100,10 @@ impl crate::Runtime {
             .map(|_| ())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The ingestion boundary carries the user, scope, cursor, limits, and cancellation context."
+    )]
     async fn ingest_user_behavior_bounded(
         &self,
         command_id: hull_core::CommandId,
@@ -187,7 +190,10 @@ impl crate::Runtime {
     ///
     /// # Errors
     /// Returns a missing-registration, stale-state, Store, evidence, or Runtime shutdown error.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The ingestion boundary carries the user, scope, cursor range, and cancellation context."
+    )]
     pub async fn ingest_user_behavior_from_cursor_through(
         &self,
         command_id: hull_core::CommandId,

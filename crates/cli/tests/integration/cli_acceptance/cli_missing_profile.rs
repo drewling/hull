@@ -104,22 +104,22 @@ async fn create_fixture(
     )
     .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Missing profile".into(),
-            root: std::env::temp_dir(),
-        })
+            "Missing profile".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        })
+            "Builder".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

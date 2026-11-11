@@ -4,8 +4,7 @@ use hull_core::{
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    HostProviderRouteSettings, ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode,
-    ToolRegistration,
+    HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use hull_store::Store;
@@ -106,12 +105,7 @@ async fn garden(root: &std::path::Path) -> Garden {
         })
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "Garden".into(),
-            root: project_root,
-        })
+        .create_project(CommandId::new(), project, "Garden".into(), project_root)
         .await
         .unwrap();
     runtime.ensure_default_project_lead(project).await.unwrap();
@@ -133,7 +127,7 @@ async fn garden(root: &std::path::Path) -> Garden {
             project,
             lead,
             revision,
-            SeatModelTarget::Explicit(SeatModelRoute::new("lead-route", source).unwrap()),
+            SeatModelTarget::Explicit(SeatModelRoute::new("lead-route").unwrap()),
         )
         .await
         .unwrap();
@@ -145,6 +139,47 @@ async fn garden(root: &std::path::Path) -> Garden {
         hull_provider,
         lead_provider,
     }
+}
+
+#[tokio::test]
+async fn hull_lead_reads_global_instructions_on_each_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("one"),
+        text_turn("two"),
+    ]));
+    let (route, provider_id) = route("host");
+    let runtime = Runtime::new(
+        Store::open(root.path().join("hull.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "Scripted".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("host")),
+            configured_routes: vec![RouteId::from("host")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    for text in ["first instructions", "updated instructions"] {
+        std::fs::write(root.path().join("AGENTS.md"), text).unwrap();
+        runtime
+            .send_to_seat(SeatId::HULL_LEAD, "hello".into())
+            .await
+            .unwrap();
+    }
+    provider.requests(|requests| {
+        assert!(format!("{:?}", requests[0].messages).contains("first instructions"));
+        assert!(format!("{:?}", requests[1].messages).contains("updated instructions"));
+        assert!(!format!("{:?}", requests[1].messages).contains("first instructions"));
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]

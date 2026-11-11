@@ -25,7 +25,6 @@ pub(super) struct ProviderCallInput<'a> {
 pub(super) struct ProviderCallState<'a> {
     pub(super) final_text: &'a mut String,
     pub(super) generation_activity_started: &'a mut bool,
-    pub(super) generation_tool_activity_started: &'a mut bool,
     pub(super) context_window_retry_used: &'a mut bool,
     pub(super) context_window_retry_pending: &'a mut bool,
     pub(super) context_window_retry_original: &'a mut Option<RuntimeError>,
@@ -67,7 +66,6 @@ pub(super) async fn run(
         Err((error, partial)) => {
             let partial = *partial;
             *state.generation_activity_started |= partial.activity_started;
-            *state.generation_tool_activity_started |= partial.tool_activity_started;
             let retryable_context_error = matches!(
                 &error,
                 RuntimeError::Provider(provider_error)
@@ -95,7 +93,6 @@ pub(super) async fn run(
         }
     };
     *state.generation_activity_started |= turn.activity_started;
-    *state.generation_tool_activity_started |= turn.tool_activity_started;
     runtime
         .record_response_usage(input.usage_source, turn.tokens)
         .await;

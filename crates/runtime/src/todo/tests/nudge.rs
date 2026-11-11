@@ -74,29 +74,25 @@ async fn run_plan_fixture(
     )
     .unwrap();
     create_todo_work(&runtime, project, seat, task).await;
-    let route_source = SourceRevision::new(
-        ProjectRelativePath::new("route.toml").unwrap(),
-        ContentHash::sha256(b"todo route"),
-    );
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: route_id,
-            route_source,
-            messages: vec![Message::new(
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: route_id,
+                max_output_tokens: Some(32),
+            },
+            vec![Message::new(
                 MessageId::new(),
                 Role::User,
                 vec![ContentBlock::Text {
                     text: "Save this todo item".into(),
                 }],
             )],
-            effort: None,
-            max_output_tokens: Some(32),
-        })
+            None,
+        )
         .await
         .unwrap();
     (
@@ -417,13 +413,7 @@ async fn cancellation_stops_open_todo_continuation_without_a_later_provider_call
         &requests_at_cancel,
         &["Keep working until cancelled"]
     ));
-    runtime
-        .submit(RuntimeCommand::Cancel {
-            command_id: CommandId::new(),
-            run,
-        })
-        .await
-        .unwrap();
+    runtime.cancel(CommandId::new(), run).await.unwrap();
     assert!(matches!(
         generation.await.unwrap(),
         Err(RuntimeError::Provider(ProviderError::Cancelled))

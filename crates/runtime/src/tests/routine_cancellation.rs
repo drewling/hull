@@ -2,7 +2,7 @@ use super::*;
 use hull_core::{
     ArtifactRef, ContentHash, DomainEvent, EventCursor, MissedRunPolicy, NextDue,
     NominalScheduledOccurrenceKey, PinnedRoutineWork, ProjectRelativePath, Recurrence,
-    RoutineDefinition, RoutineId, RoutineRevision, SourceRevision, Timestamp,
+    RoutineDefinition, RoutineId, RoutineRevision, Timestamp,
 };
 use hull_store::CreateRoutineInput;
 
@@ -60,19 +60,19 @@ async fn seat_can_cancel_only_its_routine_without_dispatching_or_leaking_foreign
         .await
         .unwrap();
 
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            RunId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "Cancel the requested routine only if it belongs to your seat",
-            Some(32),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "Cancel the requested routine only if it belongs to your seat",
+        Some(32),
+    )
+    .await
+    .unwrap();
     assert_eq!(provider.request_count(), 4);
 
     assert_tool_results(&provider, foreign_routine);
@@ -201,10 +201,6 @@ fn routine_definition(
                 content_hash: ContentHash::sha256(outcome.as_bytes()),
                 media_type: Some("application/json".into()),
             },
-            source_revision: SourceRevision::new(
-                ProjectRelativePath::new("plans/source.md").unwrap(),
-                ContentHash::sha256(b"routine cancellation fixture"),
-            ),
         },
         recurrence: Recurrence::OneOff { at },
         enabled: true,

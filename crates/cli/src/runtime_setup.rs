@@ -1,4 +1,4 @@
-use super::{CliError, ProjectId, Runtime, RuntimeCommand, STORE_COORDINATOR_BUSY_MESSAGE};
+use super::{CliError, ProjectId, Runtime, STORE_COORDINATOR_BUSY_MESSAGE};
 use hull_core::CommandId;
 use std::{
     env, fs,
@@ -10,19 +10,8 @@ use std::{
 /// # Errors
 /// Returns an error when the home directory cannot be resolved.
 pub fn default_data_dir() -> Result<PathBuf, CliError> {
-    #[cfg(target_os = "macos")]
-    {
-        let home = env::var_os("HOME").ok_or_else(|| CliError("HOME is not set".into()))?;
-        Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        if let Some(data) = env::var_os("XDG_DATA_HOME") {
-            return Ok(PathBuf::from(data).join("hull"));
-        }
-        let home = env::var_os("HOME").ok_or_else(|| CliError("HOME is not set".into()))?;
-        Ok(PathBuf::from(home).join(".local/share/hull"))
-    }
+    let home = env::var_os("HOME").ok_or_else(|| CliError("HOME is not set".into()))?;
+    Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
 }
 
 pub(super) fn data_directory_creation_error() -> CliError {
@@ -93,12 +82,12 @@ async fn open_runtime_inner(
         Ok(_) => {}
         Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => {
             runtime
-                .submit(RuntimeCommand::CreateProject {
-                    command_id: CommandId::new(),
+                .create_project(
+                    CommandId::new(),
                     project,
-                    name: "My workspace".to_owned(),
-                    root: launch_root,
-                })
+                    "My workspace".to_owned(),
+                    launch_root,
+                )
                 .await?;
         }
         Err(error) => return Err(error.into()),
@@ -118,7 +107,11 @@ pub(super) fn load_or_create_project_id(data_dir: &Path) -> Result<ProjectId, Cl
             let temporary_path = data_dir.join(format!(".project-id-{}.tmp", project.as_uuid()));
             let create_result = fs::write(&temporary_path, project.as_uuid().to_string())
                 .and_then(|()| fs::hard_link(&temporary_path, &path));
-            let _ = fs::remove_file(&temporary_path);
+            if let Err(error) = fs::remove_file(&temporary_path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, path = %temporary_path.display(), "could not remove temporary workspace identity");
+            }
             match create_result {
                 Ok(()) => Ok(project),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {

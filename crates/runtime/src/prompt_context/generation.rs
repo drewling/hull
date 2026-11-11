@@ -37,16 +37,30 @@ pub(crate) async fn prepare_generation_instructions(
     runtime: &Runtime,
     activation: &mut GenerationActivation,
 ) -> Result<Vec<Message>, RuntimeError> {
-    let Some(scope) = activation.scope else {
-        return Ok(Vec::new());
+    let (messages, warnings) = if let Some(scope) = activation.scope {
+        runtime
+            .prompt_instruction_messages(
+                scope.project(),
+                activation.owner,
+                activation.has_tools && activation.tool_dispatch != ToolDispatchMode::Disabled,
+            )
+            .await?
+    } else {
+        let data_dir = runtime
+            .inner
+            .hook_config_paths
+            .as_ref()
+            .map(|paths| paths.user_data_dir.as_path())
+            .or_else(|| runtime.inner.artifact_root.parent());
+        let instructions = super::load_prompt_instructions(None, None, data_dir, None).await?;
+        let warnings = instructions
+            .layers
+            .iter()
+            .filter(|layer| layer.truncated)
+            .map(truncation_warning)
+            .collect();
+        (super::system_messages(&instructions.layers), warnings)
     };
-    let (messages, warnings) = runtime
-        .prompt_instruction_messages(
-            scope.project(),
-            activation.owner,
-            activation.has_tools && activation.tool_dispatch != ToolDispatchMode::Disabled,
-        )
-        .await?;
     for text in warnings {
         if activation.transcript_history.iter().any(|message| {
             is_instruction_warning(message)
