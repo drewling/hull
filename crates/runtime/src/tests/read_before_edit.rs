@@ -1,5 +1,7 @@
 use super::*;
 
+mod recovery;
+
 struct FileToolsFixture {
     root: tempfile::TempDir,
     runtime: Runtime,
@@ -11,6 +13,18 @@ struct FileToolsFixture {
 
 impl FileToolsFixture {
     async fn new(contents: &str, turns: Vec<Turn>) -> Self {
+        let fixture = Self::uncreated(contents, turns);
+        create_project_and_task(
+            &fixture.runtime,
+            fixture.project,
+            fixture.seat,
+            fixture.task,
+        )
+        .await;
+        fixture
+    }
+
+    fn uncreated(contents: &str, turns: Vec<Turn>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let project_root = root.path().join("project");
         fs::create_dir_all(&project_root).unwrap();
@@ -29,9 +43,9 @@ impl FileToolsFixture {
                 ToolRegistration::project_edit(project, &project_root),
                 ToolRegistration::project_apply_patch(project, &project_root),
                 ToolRegistration::project_list_seats(project),
+                ToolRegistration::project_update_lead_seat_instructions(project, &project_root),
             ],
         );
-        create_project_and_task(&runtime, project, seat, task).await;
         Self {
             root,
             runtime,
@@ -121,6 +135,7 @@ async fn successful_writes_and_patches_authorize_edits_without_another_read() {
     let fixture = FileToolsFixture::new("before", vec![
         tool_turn("write", "project.write_file", serde_json::json!({"path":"created.txt", "content":"written", "expected_hash":null})),
         tool_turn("edit-written", "project.edit", serde_json::json!({"path":"created.txt", "old_string":"written", "new_string":"edited"})),
+        tool_turn("read", "project.read_file", serde_json::json!({"path":"notes.txt"})),
         tool_turn("patch", "project.apply_patch", serde_json::json!({"patch":"*** Begin Patch\n*** Update File: notes.txt\n@@\n-before\n+patched\n*** End Patch"})),
         tool_turn("edit-patched", "project.edit", serde_json::json!({"path":"notes.txt", "old_string":"patched", "new_string":"after"})),
         text_turn("done"),
@@ -152,6 +167,7 @@ async fn a_read_survives_run_boundaries_but_cannot_authorize_another_seat_or_lea
     let fixture = FileToolsFixture::new("before", vec![
         tool_turn("read", "project.read_file", serde_json::json!({"path":"notes.txt"})), text_turn("read done"),
         tool_turn("foreign", "project.edit", serde_json::json!({"path":"notes.txt", "old_string":"before", "new_string":"foreign"})),
+        tool_turn("foreign-patch", "project.apply_patch", serde_json::json!({"patch":"*** Begin Patch\n*** Update File: notes.txt\n@@\n-before\n+foreign\n*** End Patch"})),
         tool_turn("lead", "project.list_seats", serde_json::json!({})), text_turn("foreign done"),
         tool_turn("owner", "project.edit", serde_json::json!({"path":"notes.txt", "old_string":"before", "new_string":"after"})), text_turn("done"),
     ]).await;
@@ -186,6 +202,9 @@ async fn a_read_survives_run_boundaries_but_cannot_authorize_another_seat_or_lea
 
     assert!(
         matches!(fixture.outcome("foreign"), ToolOutcome::Error { code, .. } if code == "read_required")
+    );
+    assert!(
+        matches!(fixture.outcome("foreign-patch"), ToolOutcome::Error { code, .. } if code == "read_required")
     );
     assert!(matches!(
         fixture.outcome("lead"),
@@ -264,7 +283,7 @@ async fn normalized_edits_of_large_files_retain_authority_across_runs() {
 }
 
 #[tokio::test]
-async fn installed_write_patch_and_edit_failures_revoke_authority_until_a_fresh_read() {
+async fn uncertain_writes_patches_and_edits_retain_evidence_and_block_further_tools() {
     for (name, arguments) in [
         (
             "project.write_file",
@@ -283,6 +302,7 @@ async fn installed_write_patch_and_edit_failures_revoke_authority_until_a_fresh_
             tool_turn("read", "project.read_file", serde_json::json!({"path":"notes.txt"})), text_turn("read done"),
             tool_turn("uncertain", name, arguments), text_turn("mutation done"),
             tool_turn("without-read", "project.edit", serde_json::json!({"path":"notes.txt", "old_string":"installed", "new_string":"wrong"})), text_turn("denied"),
+            tool_turn("without-read-patch", "project.apply_patch", serde_json::json!({"patch":"*** Begin Patch\n*** Update File: notes.txt\n@@\n-installed\n+wrong\n*** End Patch"})), text_turn("patch denied"),
             tool_turn("fresh", "project.read_file", serde_json::json!({"path":"notes.txt"})),
             tool_turn("recovered", "project.edit", serde_json::json!({"path":"notes.txt", "old_string":"installed", "new_string":"recovered"})), text_turn("done"),
         ]).await;
@@ -308,19 +328,44 @@ async fn installed_write_patch_and_edit_failures_revoke_authority_until_a_fresh_
             pending, 1,
             "retain unresolved installation evidence for {name}"
         );
-        connection.execute_batch("DROP TRIGGER fail_snapshot_completion; DELETE FROM project_mutation_snapshots WHERE state='pending';").unwrap();
+        connection
+            .execute_batch("DROP TRIGGER fail_snapshot_completion;")
+            .unwrap();
         fixture.generate(fixture.seat, fixture.task).await;
         assert!(
-            matches!(fixture.outcome("without-read"), ToolOutcome::Error { code, .. } if code == "read_required"),
+            matches!(fixture.outcome("without-read"), ToolOutcome::Error { code, .. } if code == "recovery_required"),
             "{name}"
         );
         assert!(fs::read_to_string(&path).unwrap().starts_with("installed"));
         fixture.generate(fixture.seat, fixture.task).await;
         assert!(
-            matches!(fixture.outcome("recovered"), ToolOutcome::Success { .. }),
+            matches!(fixture.outcome("without-read-patch"), ToolOutcome::Error { code, .. } if code == "recovery_required"),
             "{name}"
         );
-        assert!(fs::read_to_string(path).unwrap().starts_with("recovered"));
+        fixture.generate(fixture.seat, fixture.task).await;
+        for call in ["fresh", "recovered"] {
+            assert!(
+                matches!(fixture.outcome(call), ToolOutcome::Error { code, .. } if code == "recovery_required"),
+                "{name}: {call}"
+            );
+        }
+        assert!(fs::read_to_string(path).unwrap().starts_with("installed"));
+        let pending_after: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM project_mutation_snapshots WHERE state='pending'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            pending_after, pending,
+            "recovery must not discard evidence for {name}"
+        );
+        assert_eq!(
+            fixture.provider.request_count(),
+            11,
+            "never automatically replay {name}"
+        );
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }

@@ -104,3 +104,17 @@ fn streaming_edits_match_across_buffer_boundaries_without_a_line_size_limit() {
         Some(("bb".into(), 2))
     );
 }
+
+#[test]
+fn normalized_edits_preserve_long_internal_whitespace_and_skip_long_trailing_whitespace() {
+    let whitespace = " \t".repeat(40_000);
+    let source = format!("前{whitespace}inside\r\nalpha{whitespace}\r\nbeta\r\n後{whitespace}");
+    assert_eq!(
+        replace_text(&source, "alpha\nbeta\n", "done\n", false),
+        Some((format!("前{whitespace}inside\r\ndone\r\n後{whitespace}"), 1))
+    );
+    assert_eq!(
+        replace_text("x\r\n\r\ny\rz  \nend", "x\n\ny\nz\n", "done\n", false),
+        Some(("done\r\nend".into(), 1))
+    );
+}

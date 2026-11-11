@@ -164,14 +164,26 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
     fs::write(project_root.join("updated.txt"), "before\n").unwrap();
     let project = ProjectId::new();
     let patch = "*** Begin Patch\n*** Add File: created.txt\n+created\n*** Update File: updated.txt\n@@\n-before\n+after\n*** End Patch";
-    let provider = tool_then_done("project.apply_patch", serde_json::json!({"patch": patch}));
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "read",
+            "project.read_file",
+            serde_json::json!({"path":"updated.txt"}),
+        ),
+        tool_turn(
+            "patch",
+            "project.apply_patch",
+            serde_json::json!({"patch": patch}),
+        ),
+        text_turn("done"),
+    ]));
     let runtime = test_runtime_with_tools(
         root.path(),
         provider.clone(),
-        vec![ToolRegistration::project_apply_patch(
-            project,
-            project_root.clone(),
-        )],
+        vec![
+            ToolRegistration::project_file_read(project, &project_root),
+            ToolRegistration::project_apply_patch(project, &project_root),
+        ],
     );
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -213,8 +225,8 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
 
     assert_file_contents(&project_root.join("created.txt"), "created\n");
     assert_file_contents(&project_root.join("updated.txt"), "after\n");
-    assert_eq!(provider.request_count(), 2);
-    assert!(provider.requests(|requests| has_tool_result(&requests[1])));
+    assert_eq!(provider.request_count(), 3);
+    assert!(provider.requests(|requests| has_tool_result(&requests[2])));
     let undo = runtime
         .undo_latest_project_turn(project, seat)
         .await

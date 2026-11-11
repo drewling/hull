@@ -368,6 +368,7 @@ impl ToolRegistration {
             "project.apply_patch",
             serde_json::json!({
                 "type": "object",
+                "description": "Apply a V4A patch. Every existing target must have been read or successfully written by this seat and still match its recorded whole-file hash. Revoked authority requires a fresh read; unresolved pending project recovery blocks all tools. All targets are checked before any file is installed. New files do not require a prior read.",
                 "properties": {"patch": {"type": "string"}},
                 "required": ["patch"],
                 "additionalProperties": false

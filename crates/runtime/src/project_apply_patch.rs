@@ -173,6 +173,31 @@ impl Runtime {
         }
 
         let _admission = self.project_write_lock(project).await;
+        for change in &planned {
+            let Some(before_hash) = &change.before_hash else {
+                continue;
+            };
+            match crate::project_edit::read_hash(
+                self,
+                context.run.owner,
+                &root,
+                change.path.as_str(),
+            ) {
+                None => {
+                    return patch_error(
+                        "read_required",
+                        &format!("read {} before patching it", change.path),
+                    );
+                }
+                Some(hash) if &hash != before_hash => {
+                    return patch_error(
+                        "file_changed",
+                        &format!("{} changed since you read it; read it again", change.path),
+                    );
+                }
+                Some(_) => {}
+            }
+        }
         let captures = match self
             .capture_patch_snapshots(project, &root, context, &planned)
             .await

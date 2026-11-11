@@ -2,6 +2,7 @@ use super::error;
 use hull_core::{ContentHash, ProjectRelativePath, ToolOutcome};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::VecDeque,
     fs::File,
     io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::Path,
@@ -158,39 +159,48 @@ fn normalize_needle(needle: &str) -> String {
 fn normalize(source: &NamedTempFile, cancellation: &CancellationToken) -> io::Result<MatchingText> {
     let mut text = BufWriter::new(tempfile::tempfile()?);
     let mut offsets = BufWriter::new(tempfile::tempfile()?);
-    offsets.write_all(&0_u64.to_le_bytes())?;
-    let (mut length, mut trailing) = (0_u64, 0_u64);
-    let mut previous = None;
-    for (index, byte) in BufReader::new(source.reopen()?).bytes().enumerate() {
+    let mut original = source.reopen()?;
+    let mut bytes = BufReader::new(source.reopen()?)
+        .bytes()
+        .enumerate()
+        .peekable();
+    let (mut previous_end, mut trailing) = (0_u64, 0_u64);
+    while let Some((index, byte)) = bytes.next() {
         ensure_running(cancellation)?;
         let byte = byte?;
-        let end = index as u64 + 1;
-        if byte == b'\n' && previous == Some(b'\r') {
-            offsets.seek(SeekFrom::Current(-8))?;
-            offsets.write_all(&end.to_le_bytes())?;
-        } else {
-            let output = if matches!(byte, b'\r' | b'\n') {
-                length -= trailing;
-                truncate(&mut text, length)?;
-                truncate(&mut offsets, (length + 1) * 8)?;
-                trailing = 0;
-                b'\n'
-            } else {
-                trailing = if matches!(byte, b' ' | b'\t') {
-                    trailing + 1
-                } else {
-                    0
-                };
-                byte
-            };
-            text.write_all(&[output])?;
-            offsets.write_all(&end.to_le_bytes())?;
-            length += 1;
+        let mut end = index as u64 + 1;
+        if matches!(byte, b' ' | b'\t') {
+            trailing += 1;
+            continue;
         }
-        previous = Some(byte);
+        let output = if matches!(byte, b'\r' | b'\n') {
+            if byte == b'\r'
+                && bytes
+                    .peek()
+                    .is_some_and(|(_, next)| matches!(next, Ok(b'\n')))
+            {
+                bytes.next().ok_or_else(invalid_data)?.1?;
+                end += 1;
+            }
+            b'\n'
+        } else {
+            if trailing > 0 {
+                append_whitespace(
+                    &mut original,
+                    &mut text,
+                    &mut offsets,
+                    previous_end..end - 1,
+                    cancellation,
+                )?;
+                previous_end += trailing;
+            }
+            byte
+        };
+        text.write_all(&[output])?;
+        write_offset_delta(&mut offsets, end - previous_end)?;
+        previous_end = end;
+        trailing = 0;
     }
-    truncate(&mut text, length - trailing)?;
-    truncate(&mut offsets, (length - trailing + 1) * 8)?;
     text.rewind()?;
     offsets.rewind()?;
     Ok(MatchingText {
@@ -202,9 +212,35 @@ fn normalize(source: &NamedTempFile, cancellation: &CancellationToken) -> io::Re
     })
 }
 
-fn truncate(output: &mut BufWriter<File>, length: u64) -> io::Result<()> {
-    output.seek(SeekFrom::Start(length))?;
-    output.get_ref().set_len(length)
+fn append_whitespace(
+    original: &mut File,
+    text: &mut BufWriter<File>,
+    offsets: &mut BufWriter<File>,
+    range: std::ops::Range<u64>,
+    cancellation: &CancellationToken,
+) -> io::Result<()> {
+    original.seek(SeekFrom::Start(range.start))?;
+    let mut remaining = range.end - range.start;
+    let deltas = [1; 8192];
+    let mut buffer = [0; 8192];
+    while remaining > 0 {
+        ensure_running(cancellation)?;
+        let count = remaining.min(deltas.len() as u64) as usize;
+        let bytes = buffer.get_mut(..count).ok_or_else(invalid_data)?;
+        original.read_exact(bytes)?;
+        text.write_all(bytes)?;
+        offsets.write_all(deltas.get(..count).ok_or_else(invalid_data)?)?;
+        remaining -= count as u64;
+    }
+    Ok(())
+}
+
+fn write_offset_delta(output: &mut impl Write, mut delta: u64) -> io::Result<()> {
+    while delta >= 128 {
+        output.write_all(&[(delta as u8 & 0x7f) | 0x80])?;
+        delta >>= 7;
+    }
+    output.write_all(&[delta as u8])
 }
 
 impl MatchingText {
@@ -219,10 +255,21 @@ impl MatchingText {
         let mut output = BufWriter::new(tempfile::tempfile()?);
         let prefix = prefix_table(&self.needle);
         let (mut matched, mut count, mut cursor) = (0_usize, 0_usize, 0_u64);
+        let mut boundaries = VecDeque::from([0_u64]);
+        let mut source_end = 0_u64;
         if !self.needle.is_empty() {
             for (index, byte) in self.reader.by_ref().bytes().enumerate() {
                 ensure_running(cancellation)?;
                 let byte = byte?;
+                if let Some(offsets) = self.offsets.as_mut() {
+                    source_end = source_end
+                        .checked_add(read_offset_delta(offsets)?)
+                        .ok_or_else(invalid_data)?;
+                    boundaries.push_back(source_end);
+                    if boundaries.len() > self.needle.len() + 1 {
+                        boundaries.pop_front();
+                    }
+                }
                 while matched > 0 && self.needle.get(matched) != Some(&byte) {
                     matched = *prefix.get(matched - 1).ok_or_else(invalid_data)?;
                 }
@@ -238,8 +285,8 @@ impl MatchingText {
                 }
                 let end = index as u64 + 1;
                 let start = end - self.needle.len() as u64;
-                let (start, end) = match self.offsets.as_mut() {
-                    Some(offsets) => (source_offset(offsets, start)?, source_offset(offsets, end)?),
+                let (start, end) = match self.offsets.as_ref() {
+                    Some(_) => (*boundaries.front().ok_or_else(invalid_data)?, source_end),
                     None => (start, end),
                 };
                 io::copy(&mut original.by_ref().take(start - cursor), &mut output)?;
@@ -279,13 +326,21 @@ fn prefix_table(needle: &[u8]) -> Vec<usize> {
     prefix
 }
 
-fn source_offset(offsets: &mut BufReader<File>, position: u64) -> io::Result<u64> {
-    offsets.seek(SeekFrom::Start(
-        position.checked_mul(8).ok_or_else(invalid_data)?,
-    ))?;
-    let mut bytes = [0; 8];
-    offsets.read_exact(&mut bytes)?;
-    Ok(u64::from_le_bytes(bytes))
+fn read_offset_delta(input: &mut impl Read) -> io::Result<u64> {
+    let mut delta = 0_u64;
+    for shift in (0..64).step_by(7) {
+        let mut byte = [0];
+        input.read_exact(&mut byte)?;
+        let byte = byte.first().copied().ok_or_else(invalid_data)?;
+        if shift == 63 && byte > 1 {
+            return Err(invalid_data());
+        }
+        delta |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Ok(delta);
+        }
+    }
+    Err(invalid_data())
 }
 
 fn ensure_running(cancellation: &CancellationToken) -> io::Result<()> {
