@@ -17,8 +17,10 @@ fn project_event_executor_bridge_waits_and_retries_without_tokio_context() {
     let runtime = fixture.runtime.clone();
     let handle = fixture.executor.handle().clone();
     let project = fixture.project;
+    let mut wait = Box::pin(data.next_project_event_page(subscription));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(matches!(wait.as_mut().poll(&mut context), Poll::Pending));
     let writer = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(100));
         handle.block_on(runtime.submit(RuntimeCommand::RenameProject {
             command_id: CommandId::new(),
             project,
@@ -26,9 +28,8 @@ fn project_event_executor_bridge_waits_and_retries_without_tokio_context() {
         }))
     });
 
-    let (mut subscription, page) =
-        block_on_without_tokio(data.next_project_event_page(subscription))
-            .expect("idle event page wait completes on the Runtime executor");
+    let (mut subscription, page) = block_on_without_tokio(wait)
+        .expect("idle event page wait completes on the Runtime executor");
     writer
         .join()
         .expect("Runtime event writer thread joins")

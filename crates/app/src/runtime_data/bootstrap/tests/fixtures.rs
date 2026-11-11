@@ -249,6 +249,6 @@ pub(crate) fn block_on_without_tokio<F: Future>(future: F) -> F::Output {
             Instant::now() < deadline,
             "Runtime bridge did not wake the GPUI-side task"
         );
-        thread::park_timeout(Duration::from_millis(50));
+        thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
     }
 }
