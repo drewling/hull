@@ -97,9 +97,9 @@ impl Store {
 
                 let mut carry_decisions = transaction.prepare(
                     "SELECT e.cursor,e.payload FROM events e JOIN (
-                         SELECT aggregate_id,MAX(cursor) AS cursor FROM events
-                         WHERE project_id=?1 AND cursor<=?2 AND aggregate_kind='decision'
-                         GROUP BY aggregate_id
+                         SELECT json_extract(payload,'$.event.data.snapshot.request.id') AS decision_id,MAX(cursor) AS cursor FROM events
+                         WHERE project_id=?1 AND cursor<=?2 AND json_extract(payload,'$.event.kind') IN ('decision_created','decision_route_advanced','decision_answered','decision_cancelled')
+                         GROUP BY decision_id
                      ) latest ON latest.cursor=e.cursor
                      ORDER BY e.cursor ASC",
                 )?;

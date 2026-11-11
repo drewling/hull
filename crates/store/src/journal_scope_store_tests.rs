@@ -24,9 +24,6 @@ fn owner_global_event_round_trips_in_shared_log_and_is_hidden_from_project_reads
             let cursor = append_event_with_scope(
                 &transaction,
                 JournalScope::OwnerGlobal,
-                AggregateId::AwayPolicy,
-                revision.get(),
-                CommandId::new(),
                 Actor::System,
                 DomainEvent::AwayPolicyChanged {
                     change: AwayPolicyEvent::AwayStarted {
@@ -62,8 +59,6 @@ fn owner_global_event_round_trips_in_shared_log_and_is_hidden_from_project_reads
             assert_eq!(envelope.cursor, global_cursor);
             assert_eq!(envelope.scope, JournalScope::OwnerGlobal);
             assert_eq!(envelope.actor, Actor::System);
-            assert_eq!(envelope.aggregate, AggregateId::AwayPolicy);
-            assert_eq!(envelope.aggregate_version, revision.get());
             assert_eq!(
                 envelope.event,
                 DomainEvent::AwayPolicyChanged {

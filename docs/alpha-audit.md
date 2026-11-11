@@ -152,12 +152,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2a. Store hot paths and store replacement
 
-**P2-03 Away policy as two plain tables, and delete aggregate versioning**, high, rewrite, S
-- Merges: STORE-04, STORE-02.
-- Evidence: `away.rs:138-200` replays every owner-global event on every decision command (`load_presence`). `next_aggregate_version` (`lib.rs:669-686`) runs a MAX over events in 34 call expressions, including every transcript message and usage report. The scan is now an index lookup on `events.aggregate_kind` and `aggregate_id`, so only the versioning itself remains to delete. Nothing outside the store reads the value, and only `away.rs:204,237` reads it inside.
-- How: add a `settings` singleton (away, current interval, revision) and `away_intervals(id, started_at, ended_at)`. Derive blockers at briefing time. Then delete `next_aggregate_version` and the envelope fields aggregate, aggregate_version, correlation, causation and schema_version. `away.rs` and its tests go from about 730 to about 150 LOC.
-- Depends on: none.
-
 **P2-04 Replace the fat event journal with a slim activity log and real columns**, high, rewrite, XL
 - Merges: STORE-03, STORE-19, STORE-22, STORE-30, STORE-M6, ARCH-02.
 - Evidence: there are 41 tables, 54 DomainEvent variants and 130 `append_event` sites. Full Message and outcome payloads are duplicated into events (`transcript.rs:49-63`, EffectSettled, UsageRecorded). CHECK constraints `json_extract` scope and actor and hardcode the lead UUID (`current_schema.sql:31-45`, `:174-191`, `:240`, `:271`). The briefing replays payload JSON (`briefing.rs:81-113`, `projection.rs:343`). One Mutex<Connection> serialises O(history) reads ahead of every write.

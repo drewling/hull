@@ -50,7 +50,6 @@ fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(cx: &mut gpui
                     run: RunId::new(),
                     attempt: AttemptId::FIRST,
                     reason: RunStopReason::MaxTurns,
-                    command_id: CommandId::new(),
                     decision_created_cursor: EventCursor::new(4),
                 },
             );
