@@ -1,6 +1,4 @@
 use crate::theme::ActiveHullTheme as _;
-#[cfg(any(debug_assertions, feature = "offscreen-capture"))]
-use std::sync::OnceLock;
 
 use gpui::{AnyElement, ParentElement, Styled, div, prelude::*, px};
 
@@ -9,10 +7,7 @@ use super::{
     VoiceStatusSource,
 };
 
-#[cfg(any(debug_assertions, feature = "offscreen-capture"))]
-static CAPTURE_FIXTURE_STATE: OnceLock<Option<VoiceControlState>> = OnceLock::new();
-
-#[cfg(any(test, debug_assertions, feature = "offscreen-capture"))]
+#[cfg(test)]
 fn state_for_setting(setting: Option<&str>) -> Option<VoiceControlState> {
     match setting {
         Some("ready") => Some(VoiceControlState::Ready),
@@ -30,50 +25,33 @@ fn simulated_status(state: VoiceControlState) -> Option<&'static str> {
     }
 }
 
-#[cfg(any(debug_assertions, feature = "offscreen-capture"))]
-fn capture_fixture_mode_enabled() -> bool {
-    cfg!(test)
-        || std::env::args_os().any(|argument| argument == std::ffi::OsStr::new("--capture-fixture"))
-}
-
-pub(crate) fn capture_fixture_state() -> Option<VoiceControlState> {
-    #[cfg(any(debug_assertions, feature = "offscreen-capture"))]
+pub(crate) fn capture_fixture_state(cx: &gpui::App) -> Option<VoiceControlState> {
+    let _ = cx;
+    #[cfg(feature = "offscreen-capture")]
     {
-        *CAPTURE_FIXTURE_STATE.get_or_init(|| {
-            if capture_fixture_mode_enabled() {
-                state_for_setting(std::env::var("HULL_VOICE_CAPTURE").ok().as_deref())
-            } else {
-                None
-            }
-        })
+        if let Some(scenario) = cx.try_global::<crate::offscreen_capture::CaptureScenario>() {
+            return scenario.voice;
+        }
     }
-    #[cfg(not(any(debug_assertions, feature = "offscreen-capture")))]
+    #[cfg(test)]
+    {
+        return state_for_setting(std::env::var("HULL_VOICE_CAPTURE").ok().as_deref());
+    }
+    #[cfg(not(test))]
     {
         None
     }
 }
 
-#[cfg(any(test, debug_assertions, feature = "offscreen-capture"))]
-fn elapsed_seconds_for_setting(setting: Option<&str>) -> u64 {
-    setting
-        .and_then(|value| value.parse().ok())
-        .filter(|seconds: &u64| *seconds <= 3_600)
-        .unwrap_or(7)
-}
-
-pub(crate) fn capture_fixture_elapsed_seconds() -> u64 {
-    #[cfg(any(debug_assertions, feature = "offscreen-capture"))]
+pub(crate) fn capture_fixture_elapsed_seconds(cx: &gpui::App) -> u64 {
+    #[cfg(feature = "offscreen-capture")]
     {
-        elapsed_seconds_for_setting(
-            std::env::var("HULL_VOICE_CAPTURE_ELAPSED_SECONDS")
-                .ok()
-                .as_deref(),
-        )
+        if let Some(scenario) = cx.try_global::<crate::offscreen_capture::CaptureScenario>() {
+            return scenario.voice_elapsed_seconds;
+        }
     }
-    #[cfg(not(any(debug_assertions, feature = "offscreen-capture")))]
-    {
-        7
-    }
+    let _ = cx;
+    7
 }
 
 #[cfg(test)]

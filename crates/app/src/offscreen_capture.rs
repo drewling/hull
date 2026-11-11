@@ -41,6 +41,9 @@ pub(crate) struct CaptureScenario {
     pub away: Option<crate::away::capture::Scenario>,
     pub user_model_error: bool,
     pub user_model_update_error: bool,
+    pub voice: Option<crate::voice_controls::VoiceControlState>,
+    pub voice_elapsed_seconds: u64,
+    pub appearance: crate::theme::AppearanceOverrides,
 }
 
 impl gpui::Global for CaptureScenario {}
@@ -54,7 +57,7 @@ enum Step {
 
 impl OffscreenCapture {
     /// Reads the capture configuration, or `None` when `HULL_OFFSCREEN_SCENARIO` is unset.
-    pub fn from_env() -> Result<Option<Self>, String> {
+    pub fn from_env(voice_fixture: bool) -> Result<Option<Self>, String> {
         let Some(scenario) = std::env::var_os("HULL_OFFSCREEN_SCENARIO") else {
             return Ok(None);
         };
@@ -98,6 +101,33 @@ impl OffscreenCapture {
                 .is_some_and(|value| value == "1"),
             user_model_update_error: std::env::var_os("HULL_USER_MODEL_CAPTURE_UPDATE_ERROR")
                 .is_some_and(|value| value == "1"),
+            voice: voice_fixture
+                .then(|| match std::env::var("HULL_VOICE_CAPTURE").as_deref() {
+                    Ok("ready") => Some(crate::voice_controls::VoiceControlState::Ready),
+                    Ok("recording") => Some(crate::voice_controls::VoiceControlState::Recording),
+                    Ok("transcribing") => {
+                        Some(crate::voice_controls::VoiceControlState::Transcribing)
+                    }
+                    _ => None,
+                })
+                .flatten(),
+            voice_elapsed_seconds: std::env::var("HULL_VOICE_CAPTURE_ELAPSED_SECONDS")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .filter(|seconds: &u64| *seconds <= 3_600)
+                .unwrap_or(7),
+            appearance: crate::theme::AppearanceOverrides {
+                appearance: match std::env::var("HULL_APPEARANCE").as_deref() {
+                    Ok("dark") => Some(gpui::WindowAppearance::Dark),
+                    Ok("light") => Some(gpui::WindowAppearance::Light),
+                    _ => None,
+                },
+                increase_contrast: match std::env::var("HULL_INCREASE_CONTRAST").as_deref() {
+                    Ok("1") => Some(true),
+                    Ok("0") => Some(false),
+                    _ => None,
+                },
+            },
         };
         Ok(Some(Self {
             steps,

@@ -291,7 +291,7 @@ impl Composer {
     }
 
     fn voice_state(&self, cx: &App) -> VoiceControlState {
-        crate::voice_controls::capture_fixture_state().unwrap_or_else(|| {
+        crate::voice_controls::capture_fixture_state(cx).unwrap_or_else(|| {
             self.dictation
                 .as_ref()
                 .map_or(VoiceControlState::Hidden, |dictation| {

@@ -161,14 +161,14 @@ impl Composer {
                 .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
                 .child(text)
         };
-        if let Some(state) = crate::voice_controls::capture_fixture_state() {
+        if let Some(state) = crate::voice_controls::capture_fixture_state(cx) {
             let mut row = status_row(format!("{id_prefix}.status-0"))
                 .child(crate::voice_controls::simulated_marker(id_prefix, cx));
             let text = match state {
                 VoiceControlState::Recording => Some(format!(
                     "Recording {}",
                     crate::voice_controls::format_recording_elapsed(Duration::from_secs(
-                        crate::voice_controls::capture_fixture_elapsed_seconds(),
+                        crate::voice_controls::capture_fixture_elapsed_seconds(cx),
                     ))
                 )),
                 VoiceControlState::Transcribing => Some("Transcribing…".to_owned()),

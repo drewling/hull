@@ -309,7 +309,7 @@ impl AppShell {
             .fixture
             .as_ref()
             .is_some_and(|snapshot| snapshot.screen == AppScreen::Populated)
-            && crate::voice_controls::capture_fixture_state()
+            && crate::voice_controls::capture_fixture_state(cx)
                 == Some(crate::voice_controls::VoiceControlState::Recording)
         {
             Some(cx.new(|cx| crate::capture_fixtures::NewWorkRecordingFixture::new(window, cx)))
@@ -357,7 +357,7 @@ impl AppShell {
                 });
             });
         }
-        let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
+        let increase_contrast = current_increase_contrast(cx);
         let contrast_task = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
         let window_handle = window.window_handle();
@@ -629,26 +629,10 @@ fn system_increase_contrast_enabled() -> bool {
     false
 }
 
-fn fixture_increase_contrast(system_setting: bool) -> bool {
-    if !crate::theme::overrides_enabled() {
-        return system_setting;
-    }
-    increase_contrast_override(
-        std::env::var("HULL_INCREASE_CONTRAST").ok().as_deref(),
-        system_setting,
-    )
-}
-
-pub(crate) fn current_increase_contrast() -> bool {
-    fixture_increase_contrast(system_increase_contrast_enabled())
-}
-
-fn increase_contrast_override(value: Option<&str>, fallback: bool) -> bool {
-    match value {
-        Some("1") => true,
-        Some("0") => false,
-        _ => fallback,
-    }
+pub(crate) fn current_increase_contrast(cx: &gpui::App) -> bool {
+    cx.try_global::<crate::theme::AppearanceOverrides>()
+        .and_then(|overrides| overrides.increase_contrast)
+        .unwrap_or_else(system_increase_contrast_enabled)
 }
 
 impl AppShell {

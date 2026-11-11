@@ -215,7 +215,10 @@ pub(super) fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> 
     cx.spawn(async move |this, cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
-            let next = fixture_increase_contrast(system_increase_contrast_enabled());
+            let next = match this.read_with(cx, |_, cx| current_increase_contrast(cx)) {
+                Ok(next) => next,
+                Err(_) => break,
+            };
             if this
                 .read_with(cx, |shell, _| shell.ui.increase_contrast)
                 .ok()

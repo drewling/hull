@@ -367,41 +367,19 @@ pub mod spacing {
     pub const XXXL: f32 = 64.0;
 }
 
-static CAPTURE_MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-/// Marks this process as a capture run (`--capture-fixture` or a scratch `--data-dir`).
-/// Call once at launch.
-pub fn set_capture_mode(enabled: bool) {
-    let _ = CAPTURE_MODE.set(enabled);
+#[derive(Default, Clone, Copy)]
+pub(crate) struct AppearanceOverrides {
+    pub appearance: Option<WindowAppearance>,
+    pub increase_contrast: Option<bool>,
 }
 
-/// Whether `HULL_APPEARANCE` and `HULL_INCREASE_CONTRAST` apply: debug builds and
-/// capture runs only. A normal release launch always follows the system.
-pub fn overrides_enabled() -> bool {
-    overrides_apply(
-        cfg!(debug_assertions),
-        CAPTURE_MODE.get().copied().unwrap_or(false),
-    )
-}
-
-fn overrides_apply(debug_build: bool, capture_mode: bool) -> bool {
-    debug_build || capture_mode
-}
+impl gpui::Global for AppearanceOverrides {}
 
 /// The appearance every view renders with, so release grades can cover dark mode.
-pub fn effective_appearance(system: WindowAppearance) -> WindowAppearance {
-    if !overrides_enabled() {
-        return system;
-    }
-    appearance_override(std::env::var("HULL_APPEARANCE").ok().as_deref(), system)
-}
-
-pub fn appearance_override(value: Option<&str>, fallback: WindowAppearance) -> WindowAppearance {
-    match value {
-        Some("dark") => WindowAppearance::Dark,
-        Some("light") => WindowAppearance::Light,
-        _ => fallback,
-    }
+pub fn effective_appearance(system: WindowAppearance, cx: &gpui::App) -> WindowAppearance {
+    cx.try_global::<AppearanceOverrides>()
+        .and_then(|overrides| overrides.appearance)
+        .unwrap_or(system)
 }
 
 #[cfg(test)]

@@ -432,7 +432,7 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
 }
 
 pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
-    if let Some(state) = capture_fixture_state() {
+    if let Some(state) = capture_fixture_state(props.cx) {
         return fixture::render(props, state);
     }
     render_voice_controls_inner(props)
