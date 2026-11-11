@@ -178,11 +178,12 @@ impl HullConversationView {
                         "Could not load Hull chat.",
                         false,
                         move |_, _, app| {
-                            let _ = weak.update(app, |this, cx| {
+                            // The view or window may already be closed.
+                            weak.update(app, |this, cx| {
                                 this.history_load = HistoryLoad::Loading;
                                 this.load_task = Some(this.startup_load(cx));
                                 cx.notify();
-                            });
+                            }).ok();
                         },
                         cx,
                     ))
@@ -330,7 +331,8 @@ fn command_suggestion_row(entry: &CommandEntry, cx: &gpui::App) -> impl IntoElem
         |path| format!("Source: {}", path.display()),
     );
     for source in &entry.shadowed_sources {
-        let _ = std::fmt::Write::write_fmt(
+        // Formatting into a String cannot fail.
+        let _format_result = std::fmt::Write::write_fmt(
             &mut source_details,
             format_args!("\nShadowed source: {}", source.display()),
         );

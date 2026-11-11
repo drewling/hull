@@ -107,8 +107,10 @@ impl DecisionsView {
                 cx.notify();
                 load_succeeded
             });
-            if let Some(completion) = completion.take() {
-                let _ = completion.send(applied.unwrap_or(false));
+            if let Some(completion) = completion.take()
+                && completion.send(applied.unwrap_or(false)).is_err()
+            {
+                tracing::debug!("Completion receiver was dropped");
             }
         }));
         cx.notify();
@@ -122,7 +124,8 @@ impl DecisionsView {
         append: bool,
         completion: &mut Option<oneshot::Sender<bool>>,
     ) {
-        let _ = this.update(cx, |this, cx| {
+        // The view or window may already be closed.
+        this.update(cx, |this, cx| {
             let accepted =
                 this.state
                     .finish_load(request, Err(read_error(error).to_owned()), append);
@@ -131,9 +134,12 @@ impl DecisionsView {
             }
             this.state.inbox_count = crate::decisions::InboxCountState::Failed;
             cx.notify();
-        });
-        if let Some(completion) = completion.take() {
-            let _ = completion.send(false);
+        })
+        .ok();
+        if let Some(completion) = completion.take()
+            && completion.send(false).is_err()
+        {
+            tracing::debug!("Completion receiver was dropped");
         }
     }
 
@@ -154,11 +160,13 @@ impl DecisionsView {
                 .load_decision_snapshot(projects, project, decision)
                 .await
                 .map_err(|error| read_error(&error).to_owned());
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.state.finish_reconciliation(decision, request, result) {
                     cx.notify();
                 }
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -207,7 +215,8 @@ impl DecisionsView {
                 }
                 Err(error) => Err(error),
             };
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.direct_decision_request_id != request_id
                     || this.direct_decision_target != Some((project, decision))
                     || this.state.selected != Some(decision)
@@ -239,7 +248,8 @@ impl DecisionsView {
                     }
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -276,7 +286,8 @@ impl DecisionsView {
             let history = data
                 .load_decision_history(projects, project, id, None)
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.state.selected != Some(id) || this.history_for != Some(id) {
                     return;
                 }
@@ -327,7 +338,8 @@ impl DecisionsView {
                     }
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         }));
     }
 }

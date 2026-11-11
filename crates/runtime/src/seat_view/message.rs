@@ -217,7 +217,8 @@ impl Runtime {
                 event = admitted.recv() => match event {
                     Ok(event) if event.run == run => {
                         if let Some(started) = started.take() {
-                            let _ = started.send(Ok(event));
+                            // The caller may have stopped waiting for admission.
+                            drop(started.send(Ok(event)));
                         }
                         start_notified = true;
                         break;
@@ -236,7 +237,8 @@ impl Runtime {
                 match admitted.try_recv() {
                     Ok(event) if event.run == run => {
                         if let Some(started) = started.take() {
-                            let _ = started.send(Ok(event));
+                            // The caller may have stopped waiting for admission.
+                            drop(started.send(Ok(event)));
                         }
                         start_notified = true;
                         break;
@@ -249,18 +251,19 @@ impl Runtime {
                 }
             }
         }
+        // Dropped receipt receivers do not cancel generation or its cleanup.
         match result {
             Ok(()) => {
                 if !start_notified && let Some(started) = started.take() {
-                    let _ = started.send(Err(RuntimeError::RunNotActive));
+                    drop(started.send(Err(RuntimeError::RunNotActive)));
                 }
-                let _ = completion.send(Ok(()));
+                drop(completion.send(Ok(())));
             }
             Err(error) => {
                 if start_notified {
-                    let _ = completion.send(Err(error));
+                    drop(completion.send(Err(error)));
                 } else if let Some(started) = started.take() {
-                    let _ = started.send(Err(error));
+                    drop(started.send(Err(error)));
                 }
             }
         }
