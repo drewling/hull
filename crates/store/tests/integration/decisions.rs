@@ -66,7 +66,6 @@ fn setup() -> (TempDir, Store, ProjectId, SeatId, TaskId, TaskId, SeatId) {
             title: "Work".to_owned(),
             outcome: "Outcome".to_owned(),
             done_condition: "Done".to_owned(),
-            first_obligation: item,
             owner: requester,
             source_revision: None,
         })
@@ -75,7 +74,7 @@ fn setup() -> (TempDir, Store, ProjectId, SeatId, TaskId, TaskId, SeatId) {
     (directory, store, project, requester, task, item, requester)
 }
 
-fn request(project: ProjectId, requester: SeatId, task: TaskId, item: TaskId) -> DecisionRequest {
+fn request(project: ProjectId, requester: SeatId, task: TaskId, _item: TaskId) -> DecisionRequest {
     let now = Timestamp::from_utc(chrono::Utc::now());
     DecisionRequest {
         id: DecisionId::new(),
@@ -84,7 +83,6 @@ fn request(project: ProjectId, requester: SeatId, task: TaskId, item: TaskId) ->
         created_at: now,
         origin: DecisionOrigin {
             task: Some(task),
-            obligation: Some(item),
             requester,
         },
         route: vec![
@@ -735,7 +733,6 @@ fn create_inbox_project_scope(
             title: "Inbox work".to_owned(),
             outcome: "Answer the question".to_owned(),
             done_condition: "The choice is recorded".to_owned(),
-            first_obligation: item,
             owner: requester,
             source_revision: None,
         })

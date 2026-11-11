@@ -110,7 +110,6 @@ fn scheduled_history_occurrence(
         },
         disposition,
         task: None,
-        obligation: None,
         wake: None,
         run: None,
         created_at: now,
@@ -215,14 +214,10 @@ fn prepare_scheduled_input(
         };
         OccurrenceDisposition::Skipped { reason }
     };
-    let (task, obligation, wake) = if is_candidate {
-        (
-            Some(TaskId::new()),
-            Some(TaskId::new()),
-            Some(WakeId::new()),
-        )
+    let (task, wake) = if is_candidate {
+        (Some(TaskId::new()), Some(WakeId::new()))
     } else {
-        (None, None, None)
+        (None, None)
     };
     let occurrence = Occurrence {
         id: occurrence_id,
@@ -234,7 +229,6 @@ fn prepare_scheduled_input(
         },
         disposition,
         task,
-        obligation,
         wake,
         run: None,
         created_at: now,
@@ -300,7 +294,7 @@ impl Runtime {
 
     /// Freezes one due routine occurrence candidate for exact retry.
     ///
-    /// The returned input owns its command, occurrence, task, obligation, and wake identifiers.
+    /// The returned input owns its command, occurrence, task, and wake identifiers.
     /// Keep and resubmit this exact value after an ambiguous admission result. Missing, disabled,
     /// or not-yet-due routines return `None` without side effects.
     ///
@@ -580,7 +574,7 @@ impl Runtime {
             .await
     }
 
-    /// Creates the task, pending obligation, pinned input, wake, and occurrence atomically.
+    /// Creates the task, pinned input, wake, and occurrence atomically.
     ///
     /// Runtime verifies the routine's authored payload before entering the Store transaction. The
     /// Store still performs revision CAS inside that transaction.

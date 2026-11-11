@@ -163,7 +163,6 @@ async fn completion_fixture(
                 title: "Explicit task completion".into(),
                 outcome: "An attributed recorded result".into(),
                 done_condition: "Declare the result".into(),
-                first_obligation: TaskId::new(),
                 owner: seat,
                 source_revision: None,
             },
@@ -220,7 +219,6 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
                 title: "Canceled task".into(),
                 outcome: "A durable cancellation reason".into(),
                 done_condition: "Declare the cancellation".into(),
-                first_obligation: TaskId::new(),
                 owner: seat,
                 source_revision: None,
             },
@@ -249,11 +247,7 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
         "The source material is no longer available"
     );
     assert!(snapshot.completion.is_none());
-    assert_eq!(snapshot.obligations.len(), 1);
-    assert_eq!(
-        snapshot.obligations[0].state,
-        hull_store::QueueItemState::Pending
-    );
+    assert_eq!(snapshot.state, hull_store::TaskState::Pending);
     assert_eq!(
         runtime
             .run_record(Some(project), run)
@@ -269,10 +263,7 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let reopened = store.work_snapshot(project, task, 16).unwrap();
     assert_eq!(reopened.cancellation, Some(cancellation));
-    assert_eq!(
-        reopened.obligations[0].state,
-        hull_store::QueueItemState::Pending
-    );
+    assert_eq!(reopened.state, hull_store::TaskState::Pending);
 }
 
 #[tokio::test]

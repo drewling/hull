@@ -703,10 +703,10 @@ impl Runtime {
                 && !predispatch_failure
                 && !awaiting_user_answer
                 && !cancellation.is_cancelled()
-                && let Some((item, evidence)) = source_work_item
+                && let Some((_source_task, evidence)) = source_work_item
                 && let (Some(project), Some(task)) = (project, task)
                 && let Err(error) = generation_finalization::complete_source_work(
-                    self, project, task, item, owner, evidence,
+                    self, project, task, owner, evidence,
                 )
                 .await
             {

@@ -21,16 +21,15 @@ fn persist_routine_work(
     actor: Actor,
 ) -> Result<(), StoreError> {
     let task = occurrence.task.ok_or(StoreError::InvalidRoutine)?;
-    let obligation = occurrence.obligation.ok_or(StoreError::InvalidRoutine)?;
     let wake = occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
     let work = &definition.work;
     let scope = &definition.scope;
     let payload = work.payload.clone();
 
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,item_id,owner,mission_id,slice_id,outcome,done_condition,source_revision_json,execution_input_revision,execution_input_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,?11)",
-        params![task.to_string(), project.to_string(), title, obligation.to_string(),
+        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,source_revision_json,execution_input_revision,execution_input_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,1,?10)",
+        params![task.to_string(), project.to_string(), title,
             definition.target.to_string(), scope.mission().map(|id| id.to_string()),
             scope.slice().map(|id| id.to_string()), work.outcome, work.done_condition,
             serde_json::to_string(&Some(work.source_revision.clone()))?, serde_json::to_string(&payload)?],
@@ -59,7 +58,6 @@ fn append_routine_work_events(
     actor: Actor,
 ) -> Result<(), StoreError> {
     let task = occurrence.task.ok_or(StoreError::InvalidRoutine)?;
-    let obligation = occurrence.obligation.ok_or(StoreError::InvalidRoutine)?;
     let wake = occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
     let scope = &definition.scope;
     let work = &definition.work;
@@ -84,20 +82,6 @@ fn append_routine_work_events(
         2,
         command_id,
         actor,
-        DomainEvent::WorkIntentRecorded {
-            task,
-            outcome: work.outcome.clone(),
-            done_condition: work.done_condition.clone(),
-            source_revision: Some(work.source_revision.clone()),
-        },
-    )?;
-    append_event(
-        transaction,
-        scope,
-        AggregateId::Task(task),
-        3,
-        command_id,
-        actor,
         DomainEvent::WorkExecutionInputPinned {
             task,
             revision: 1,
@@ -108,7 +92,7 @@ fn append_routine_work_events(
         transaction,
         scope,
         AggregateId::Task(task),
-        4,
+        3,
         command_id,
         actor,
         DomainEvent::WakeRequested { wake, task },
@@ -117,7 +101,7 @@ fn append_routine_work_events(
 }
 
 impl Store {
-    /// Creates a `RunNow` occurrence, task, obligation, wake, and pinned execution input atomically.
+    /// Creates a `RunNow` occurrence, task, wake, and pinned execution input atomically.
     ///
     /// Runtime must verify the authored payload artifact before calling this method.
     ///
@@ -153,16 +137,13 @@ impl Store {
             validate_seat_membership(&transaction, project, definition.target)?;
 
             let task = input.occurrence.task.ok_or(StoreError::InvalidRoutine)?;
-            let obligation = input.occurrence.obligation.ok_or(StoreError::InvalidRoutine)?;
             let wake = input.occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
             let identifiers_exist: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)
-                     OR EXISTS(SELECT 1 FROM tasks WHERE item_id=?2)
-                     OR EXISTS(SELECT 1 FROM wake_intents WHERE id=?3)
-                     OR EXISTS(SELECT 1 FROM routine_occurrences WHERE occurrence_id=?4)",
+                     OR EXISTS(SELECT 1 FROM wake_intents WHERE id=?2)
+                     OR EXISTS(SELECT 1 FROM routine_occurrences WHERE occurrence_id=?3)",
                 rusqlite::params![
                     task.to_string(),
-                    obligation.to_string(),
                     wake.to_string(),
                     input.occurrence.id.to_string(),
                 ],
@@ -277,30 +258,26 @@ impl Store {
                     reason: hull_core::HoldReason::ActiveOccurrence,
                 };
                 occurrence.task = None;
-                occurrence.obligation = None;
                 occurrence.wake = None;
             }
             let creates_work = occurrence.disposition == OccurrenceDisposition::Pending;
             let task = occurrence.task;
-            let obligation = occurrence.obligation;
             let wake = occurrence.wake;
             if creates_work {
-                let (Some(task), Some(obligation), Some(wake)) = (task, obligation, wake) else {
+                let (Some(task), Some(wake)) = (task, wake) else {
                     return Err(StoreError::InvalidRoutine);
                 };
                 let identifiers_exist: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)
-                         OR EXISTS(SELECT 1 FROM tasks WHERE item_id=?2)
-                         OR EXISTS(SELECT 1 FROM wake_intents WHERE id=?3)
-                         OR EXISTS(SELECT 1 FROM routine_occurrences WHERE occurrence_id=?4)",
-                    params![task.to_string(), obligation.to_string(), wake.to_string(), occurrence.id.to_string()],
+                         OR EXISTS(SELECT 1 FROM wake_intents WHERE id=?2)
+                         OR EXISTS(SELECT 1 FROM routine_occurrences WHERE occurrence_id=?3)",
+                    params![task.to_string(), wake.to_string(), occurrence.id.to_string()],
                     |row| row.get(0),
                 )?;
                 if identifiers_exist {
                     return Err(StoreError::RoutineRunIdentifierConflict);
                 }
             } else if occurrence.task.is_some()
-                || occurrence.obligation.is_some()
                 || occurrence.wake.is_some()
             {
                 return Err(StoreError::InvalidRoutine);

@@ -118,7 +118,7 @@ fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
         })
         .collect();
     BriefingItem {
-        event: EventId::new(),
+        event: Some(EventId::new()),
         cursor: EventCursor::new(u64::try_from(index + 1).unwrap_or(u64::MAX)),
         project,
         kind,

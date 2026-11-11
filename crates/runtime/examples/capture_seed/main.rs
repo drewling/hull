@@ -269,7 +269,6 @@ async fn seed(
             title: "Resolve the failed review check".to_owned(),
             outcome: "Confirm the review checklist is complete".to_owned(),
             done_condition: "The checklist has a passing review result".to_owned(),
-            first_obligation: TaskId::new(),
             owner: designer,
             source_revision: Some(source_revision.clone()),
         })?;
@@ -380,7 +379,7 @@ async fn create_capture_seats(
             .await?;
         if let Some(title) = task_title {
             let task = TaskId::new();
-            store.create_task(CommandId::new(), project, task, title, TaskId::new(), seat)?;
+            store.create_task(CommandId::new(), project, task, title, seat)?;
             transcript_seat.get_or_insert((seat, task));
         }
     }
@@ -640,7 +639,6 @@ fn seed_question(
         created_at,
         origin: DecisionOrigin {
             task: None,
-            obligation: None,
             requester: seat,
         },
         route: vec![

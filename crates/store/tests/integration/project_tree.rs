@@ -125,7 +125,6 @@ fn create_slice_decisions(
             title: "Implement projection".to_owned(),
             outcome: "Sidebar has durable tree data".to_owned(),
             done_condition: "Projection returns counts".to_owned(),
-            first_obligation: item,
             owner: seat,
             source_revision: None,
         })
@@ -188,7 +187,7 @@ fn decision_request(
     scope: Scope,
     requester: SeatId,
     task: TaskId,
-    item: TaskId,
+    _item: TaskId,
 ) -> DecisionRequest {
     let now = Timestamp::from_utc(chrono::Utc::now());
     DecisionRequest {
@@ -198,7 +197,6 @@ fn decision_request(
         created_at: now,
         origin: DecisionOrigin {
             task: Some(task),
-            obligation: Some(item),
             requester,
         },
         route: vec![

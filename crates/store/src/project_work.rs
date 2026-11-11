@@ -114,25 +114,16 @@ pub struct CreateWorkInput {
     pub title: String,
     pub outcome: String,
     pub done_condition: String,
-    pub first_obligation: TaskId,
     pub owner: SeatId,
     pub source_revision: Option<SourceRevision>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum QueueItemState {
+pub enum TaskState {
     Pending,
     Completed,
     Cancelled,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WorkObligationRecord {
-    pub id: TaskId,
-    pub owner: SeatId,
-    pub state: QueueItemState,
-    pub blocked_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -149,7 +140,7 @@ pub struct WorkOutcomeRecord {
     pub result: String,
     pub actor: Actor,
     pub declared_at: Timestamp,
-    pub source_item: TaskId,
+    pub source_task: TaskId,
     pub evidence: Vec<ArtifactRef>,
     pub current: bool,
 }
@@ -160,7 +151,7 @@ pub struct WorkCancellationRecord {
     pub reason: String,
     pub actor: Actor,
     pub declared_at: Timestamp,
-    pub source_item: TaskId,
+    pub source_task: TaskId,
     pub source_run: hull_core::RunId,
     pub source_attempt: hull_core::AttemptId,
     pub evidence: Vec<ArtifactRef>,
@@ -174,11 +165,12 @@ pub struct WorkSnapshot {
     pub task: TaskId,
     pub scope: Scope,
     pub title: String,
-    pub outcome: String,
-    pub done_condition: String,
-    pub revision: u64,
+    pub outcome: Option<String>,
+    pub done_condition: Option<String>,
     pub execution_input: Option<hull_core::WorkExecutionInputPin>,
-    pub obligations: Vec<WorkObligationRecord>,
+    pub owner: SeatId,
+    pub state: TaskState,
+    pub blocked_reason: Option<String>,
     pub evidence: Vec<WorkEvidenceRecord>,
     pub completion: Option<WorkOutcomeRecord>,
     pub cancellation: Option<WorkCancellationRecord>,

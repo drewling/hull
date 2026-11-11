@@ -1,11 +1,11 @@
 use super::{
-    MissionId, ProjectId, Scope, SliceId, StoreError, TaskId, WorkCancellationRecord,
-    WorkEvidenceRecord, WorkObligationRecord, WorkSnapshot, current_cursor, parse_id,
-    parse_queue_item_state, parse_timestamp, to_sql_conversion_error,
+    MissionId, ProjectId, Scope, SliceId, StoreError, TaskId, TaskState, WorkCancellationRecord,
+    WorkEvidenceRecord, WorkSnapshot, current_cursor, parse_id, parse_task_state, parse_timestamp,
+    to_sql_conversion_error,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
-const MAX_WORK_EVIDENCE_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_WORK_EVIDENCE_BYTES: usize = 1024 * 1024;
 
 type SnapshotHeaderRow = (
     String,
@@ -13,16 +13,22 @@ type SnapshotHeaderRow = (
     Option<String>,
     Option<String>,
     Option<String>,
-    String,
-    String,
+    Option<String>,
+    Option<String>,
     i64,
+    Option<String>,
+    String,
+    Option<String>,
 );
 
 struct SnapshotHeader {
     title: String,
     scope: Scope,
-    outcome: String,
-    done_condition: String,
+    outcome: Option<String>,
+    done_condition: Option<String>,
+    owner: Option<super::SeatId>,
+    state: TaskState,
+    blocked_reason: Option<String>,
     revision: i64,
 }
 
@@ -33,11 +39,7 @@ pub(super) fn load(
     limit: usize,
 ) -> Result<WorkSnapshot, StoreError> {
     let header = load_header(transaction, project, task)?;
-    let obligations = load_obligations(transaction, task, limit)?;
     let evidence = load_evidence(transaction, task, limit)?;
-    if obligations.len() + evidence.len() > limit {
-        return Err(StoreError::LimitExceeded);
-    }
     let completion = load_completion(transaction, task, header.revision)?;
     let cancellation = load_cancellation(transaction, task)?;
     let execution_input = load_execution_input(transaction, project, task)?;
@@ -49,10 +51,10 @@ pub(super) fn load(
         title: header.title,
         outcome: header.outcome,
         done_condition: header.done_condition,
-        revision: u64::try_from(header.revision)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         execution_input,
-        obligations,
+        owner: header.owner.ok_or(StoreError::TaskNotActive)?,
+        state: header.state,
+        blocked_reason: header.blocked_reason,
         evidence,
         completion,
         cancellation,
@@ -67,9 +69,9 @@ fn load_header(
 ) -> Result<SnapshotHeader, StoreError> {
     let row: Option<SnapshotHeaderRow> = transaction
             .query_row(
-                "SELECT project_id,title,mission_id,slice_id,source_revision_json,outcome,done_condition,revision FROM tasks WHERE id=?1 AND outcome IS NOT NULL",
+                "SELECT project_id,title,mission_id,slice_id,source_revision_json,outcome,done_condition,revision,owner,state,blocked_reason FROM tasks WHERE id=?1",
                 [task.to_string()],
-                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?,row.get(10)?)),
             )
             .optional()?;
     let Some((
@@ -81,6 +83,9 @@ fn load_header(
         outcome,
         done_condition,
         revision,
+        owner,
+        state,
+        blocked_reason,
     )) = row
     else {
         return Err(StoreError::WorkNotFound);
@@ -102,43 +107,13 @@ fn load_header(
         scope,
         outcome,
         done_condition,
+        owner: owner
+            .map(|value| parse_id::<super::SeatId>(&value))
+            .transpose()?,
+        state: parse_task_state(&state).map_err(to_sql_conversion_error)?,
+        blocked_reason,
         revision,
     })
-}
-
-fn load_obligations(
-    transaction: &Transaction<'_>,
-    task: TaskId,
-    limit: usize,
-) -> Result<Vec<WorkObligationRecord>, StoreError> {
-    let query_limit = i64::try_from(limit.saturating_add(1))
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let mut statement = transaction.prepare(
-        "SELECT item_id,owner,state,blocked_reason FROM tasks WHERE id=?1 AND item_id IS NOT NULL LIMIT ?2",
-    )?;
-    let obligations = statement
-        .query_map(params![task.to_string(), query_limit], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?,
-            ))
-        })?
-        .map(|row| {
-            let (id, owner, state, blocked_reason) = row?;
-            Ok(WorkObligationRecord {
-                id: parse_id(&id).map_err(to_sql_conversion_error)?,
-                owner: parse_id(&owner).map_err(to_sql_conversion_error)?,
-                state: parse_queue_item_state(&state).map_err(to_sql_conversion_error)?,
-                blocked_reason,
-            })
-        })
-        .collect::<Result<Vec<_>, rusqlite::Error>>()?;
-    if obligations.len() > limit {
-        return Err(StoreError::LimitExceeded);
-    }
-    Ok(obligations)
 }
 
 fn load_evidence(
@@ -188,7 +163,7 @@ fn load_completion(
             result,
             actor: serde_json::from_str(&actor)?,
             declared_at: parse_timestamp(&declared_at)?,
-            source_item: parse_id(&item)?,
+            source_task: parse_id(&item)?,
             evidence: serde_json::from_str(&evidence)?,
             current,
         })
@@ -217,7 +192,7 @@ pub(super) fn load_cancellation(
                 reason,
                 actor: serde_json::from_str(&actor)?,
                 declared_at: parse_timestamp(&declared_at)?,
-                source_item: parse_id(&item)?,
+                source_task: parse_id(&item)?,
                 source_run: parse_id(&run)?,
                 source_attempt: hull_core::AttemptId::from_number(attempt)
                     .ok_or(StoreError::MalformedRecord)?,

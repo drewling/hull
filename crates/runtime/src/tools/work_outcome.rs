@@ -1,7 +1,7 @@
 use super::{ToolBackend, ToolRegistration, schema};
 use crate::{CommandId, ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::{ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome};
-use hull_store::QueueItemState;
+use hull_store::TaskState;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -261,20 +261,14 @@ async fn record_work_outcome(
     if snapshot.completion.is_some() || snapshot.cancellation.is_some() {
         return kind.rejected();
     }
-    let mut active = snapshot.obligations.iter().filter(|obligation| {
-        obligation.owner == context.run.owner
-            && obligation.state == QueueItemState::Pending
-            && obligation.blocked_reason.is_none()
-    });
-    let Some(item) = active.next().map(|obligation| obligation.id) else {
-        return kind.rejected();
-    };
-    if active.next().is_some() {
+    if snapshot.owner != context.run.owner
+        || snapshot.state != TaskState::Pending
+        || snapshot.blocked_reason.is_some()
+    {
         return kind.rejected();
     }
     let run = context.run.run;
     let attempt = context.attempt;
-    let expected_revision = snapshot.revision;
     let evidence = declaration.evidence().to_vec();
     if runtime
         .verify_work_artifacts(project, task, evidence.clone())
@@ -290,10 +284,8 @@ async fn record_work_outcome(
                     store.declare_work_completed(
                         command_id,
                         task,
-                        item,
                         run,
                         attempt,
-                        expected_revision,
                         context.run.owner,
                         result,
                         evidence,
@@ -307,10 +299,8 @@ async fn record_work_outcome(
                     store.declare_work_cancelled(
                         command_id,
                         task,
-                        item,
                         run,
                         attempt,
-                        expected_revision,
                         context.run.owner,
                         reason,
                         evidence,

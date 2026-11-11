@@ -4,7 +4,7 @@ use super::{
     WakeId, WakeIntent, WakeRetryDecision, WakeState, WakeStopReason, wake_backoff, workflows,
 };
 use hull_core::{ContentBlock, Message, MessageId, Role};
-use hull_store::QueueItemState;
+use hull_store::TaskState;
 
 fn answer_context_message(context: &str) -> Message {
     Message::new(
@@ -258,26 +258,19 @@ impl Runtime {
                         reason: WakeUnavailableReason::ExecutorUnavailable,
                     });
                 }
-                let mut pending_for_target = snapshot.obligations.iter().filter(|obligation| {
-                    obligation.owner == input.wake.target
-                        && obligation.state == QueueItemState::Pending
-                });
-                let (Some(pending_obligation), None) =
-                    (pending_for_target.next(), pending_for_target.next())
-                else {
+                if snapshot.owner != input.wake.target || snapshot.state != TaskState::Pending {
                     return Ok(WakeDispatchOutcome::Unavailable {
                         wake: wake_id,
                         reason: WakeUnavailableReason::ExecutorUnavailable,
                     });
-                };
-                let pending_obligation = pending_obligation.id;
+                }
                 let Some(pin) = snapshot.execution_input else {
                     return Ok(WakeDispatchOutcome::Unavailable {
                         wake: wake_id,
                         reason: WakeUnavailableReason::MissingWorkInput,
                     });
                 };
-                (snapshot.scope, pin, Some(pending_obligation))
+                (snapshot.scope, pin, Some(task))
             }
             Err(RuntimeError::Store(StoreError::WorkNotFound))
                 if input.wake.continuation_context.is_some() =>

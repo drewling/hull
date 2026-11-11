@@ -50,7 +50,6 @@ impl Store {
                     .any(|hop| hop.state != DecisionHopState::Waiting)
                 || request.question_kind != DecisionQuestionKind::Choose
                 || request.origin.task.is_some()
-                || request.origin.obligation.is_some()
                 || request.origin.requester != input.owner
                 || request.scope.project() != project
                 || !request.blocked.items.is_empty()
@@ -349,11 +348,10 @@ impl Store {
             if resolves_block {
                 let pin = snapshot.blocker_pin.ok_or(StoreError::DecisionBlockerChanged)?;
                 let changed = transaction.execute(
-                    "UPDATE tasks SET blocked_reason=NULL,blocked_event_cursor=NULL
-                     WHERE item_id=?1 AND id=?2 AND state='pending' AND blocked_reason IS NOT NULL AND owner=?3",
+                    "UPDATE tasks SET blocked_reason=NULL
+                     WHERE id=?1 AND state='pending' AND blocked_reason IS NOT NULL AND owner=?2",
                     params![
-                        pin.item.to_string(), pin.task.to_string(),
-                        pin.owner.to_string(),
+                        pin.task.to_string(), pin.owner.to_string(),
                     ],
                 )?;
                 if changed != 1 {
@@ -504,13 +502,9 @@ fn append_cancelled_block_wake(
         .ok_or(StoreError::DecisionBlockerChanged)?;
     let wake = wake.ok_or(StoreError::InvalidDecision)?;
     let changed = transaction.execute(
-        "UPDATE tasks SET blocked_reason=NULL,blocked_event_cursor=NULL
-         WHERE item_id=?1 AND id=?2 AND state='pending' AND blocked_reason IS NOT NULL AND owner=?3",
-        params![
-            pin.item.to_string(),
-            pin.task.to_string(),
-            pin.owner.to_string(),
-        ],
+        "UPDATE tasks SET blocked_reason=NULL
+         WHERE id=?1 AND state='pending' AND blocked_reason IS NOT NULL AND owner=?2",
+        params![pin.task.to_string(), pin.owner.to_string(),],
     )?;
     if changed != 1 {
         return Err(StoreError::DecisionBlockerChanged);

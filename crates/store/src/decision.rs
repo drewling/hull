@@ -218,21 +218,20 @@ fn validate_linked_work(
     transaction: &Transaction<'_>,
     request: &DecisionRequest,
     task: TaskId,
-    item: TaskId,
 ) -> Result<(), StoreError> {
     let scope = crate::work_scope(transaction, task)?;
     if scope != request.scope {
         return Err(StoreError::InvalidDecision);
     }
     let linked: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tasks WHERE item_id=?1 AND id=?2)",
-        params![item.to_string(), task.to_string()],
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)",
+        [task.to_string()],
         |row| row.get(0),
     )?;
     if linked {
         Ok(())
     } else {
-        Err(StoreError::WorkObligationNotFound)
+        Err(StoreError::TaskNotFound)
     }
 }
 
@@ -240,18 +239,17 @@ fn load_blocker_pin(
     transaction: &Transaction<'_>,
     request: &DecisionRequest,
     task: TaskId,
-    item: TaskId,
 ) -> Result<DecisionBlockerPin, StoreError> {
-    validate_linked_work(transaction, request, task, item)?;
+    validate_linked_work(transaction, request, task)?;
     let row: Option<(String, String, Option<String>)> = transaction
         .query_row(
-            "SELECT owner,state,blocked_reason FROM tasks WHERE item_id=?1 AND id=?2",
-            params![item.to_string(), task.to_string()],
+            "SELECT owner,state,blocked_reason FROM tasks WHERE id=?1",
+            [task.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
     let Some((owner_text, state, reason)) = row else {
-        return Err(StoreError::WorkObligationNotFound);
+        return Err(StoreError::TaskNotFound);
     };
     if state != "pending"
         || reason
@@ -261,7 +259,7 @@ fn load_blocker_pin(
         return Err(StoreError::WorkBlocked);
     }
     let owner = crate::parse_id::<SeatId>(&owner_text)?;
-    Ok(DecisionBlockerPin { task, item, owner })
+    Ok(DecisionBlockerPin { task, owner })
 }
 
 fn save_snapshot(
@@ -359,8 +357,8 @@ fn validate_pinned_blocker(
         .ok_or(StoreError::DecisionBlockerChanged)?;
     let current: Option<(String, String, Option<String>)> = transaction
         .query_row(
-            "SELECT owner,state,blocked_reason FROM tasks WHERE item_id=?1 AND id=?2",
-            params![pin.item.to_string(), pin.task.to_string()],
+            "SELECT owner,state,blocked_reason FROM tasks WHERE id=?1",
+            [pin.task.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;

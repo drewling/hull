@@ -163,11 +163,11 @@ fn insert_lead_work_rows(
     wake: WakeId,
 ) -> Result<(), StoreError> {
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,item_id,owner,mission_id,slice_id,outcome,done_condition,source_revision_json,execution_input_revision,execution_input_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,?11)",
+        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,source_revision_json,execution_input_revision,execution_input_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,1,?10)",
         params![
             work.task.to_string(), work.scope.project().to_string(), work.title,
-            work.first_obligation.to_string(), work.owner.to_string(),
+            work.owner.to_string(),
             work.scope.mission().map(|id| id.to_string()),
             work.scope.slice().map(|id| id.to_string()), work.outcome, work.done_condition,
             serde_json::to_string(&work.source_revision)?, serde_json::to_string(artifact)?
@@ -203,25 +203,11 @@ fn append_lead_work_events(
             title: work.title.clone(),
         },
     )?;
-    append_event(
-        transaction,
-        &work.scope,
-        AggregateId::Task(work.task),
-        2,
-        work.command_id,
-        actor,
-        DomainEvent::WorkIntentRecorded {
-            task: work.task,
-            outcome: work.outcome.clone(),
-            done_condition: work.done_condition.clone(),
-            source_revision: work.source_revision.clone(),
-        },
-    )?;
     let input_cursor = append_event(
         transaction,
         &work.scope,
         AggregateId::Task(work.task),
-        3,
+        2,
         work.command_id,
         actor,
         DomainEvent::WorkExecutionInputPinned {
@@ -275,14 +261,7 @@ mod tests {
             .create_seat(CommandId::new(), project, worker, "Worker", "worker")
             .unwrap();
         store
-            .create_task(
-                CommandId::new(),
-                project,
-                lead_task,
-                "Lead task",
-                hull_core::TaskId::new(),
-                lead,
-            )
+            .create_task(CommandId::new(), project, lead_task, "Lead task", lead)
             .unwrap();
         assert_eq!(
             store.task_execution_input(project, lead_task).unwrap(),
@@ -292,7 +271,6 @@ mod tests {
         let run = start_lead_run(&store, project, lead, lead_task);
 
         let task = TaskId::new();
-        let first_obligation = hull_core::TaskId::new();
         let command_id = CommandId::new();
         let artifact = ArtifactRef {
             path: ProjectRelativePath::new(format!(
@@ -310,7 +288,6 @@ mod tests {
                 title: "Review the change".into(),
                 outcome: "A reviewed result".into(),
                 done_condition: "Findings are recorded".into(),
-                first_obligation,
                 owner: worker,
                 source_revision: None,
             },
@@ -326,15 +303,14 @@ mod tests {
         assert_eq!(wakes[0].task, task);
         assert_eq!(wakes[0].target, worker);
         let snapshot = store.work_snapshot(project, task, 8).unwrap();
-        assert_eq!(snapshot.obligations[0].id, first_obligation);
-        assert_eq!(snapshot.obligations[0].owner, worker);
+        assert_eq!(snapshot.owner, worker);
+        assert_eq!(snapshot.state, crate::TaskState::Pending);
         assert_eq!(snapshot.execution_input.as_ref().unwrap().revision, 1);
         store
             .revoke_project_lead(CommandId::new(), project, lead)
             .unwrap();
         let mut stale_input = input.clone();
         stale_input.work.task = TaskId::new();
-        stale_input.work.first_obligation = hull_core::TaskId::new();
         stale_input.work.command_id = CommandId::new();
         assert!(matches!(
             store.create_project_lead_work(&stale_input),
@@ -346,7 +322,8 @@ mod tests {
         let reopened_snapshot = reopened.work_snapshot(project, task, 8).unwrap();
         assert_eq!(reopened_snapshot.title, snapshot.title);
         assert_eq!(reopened_snapshot.execution_input, snapshot.execution_input);
-        assert_eq!(reopened_snapshot.obligations, snapshot.obligations);
+        assert_eq!(reopened_snapshot.owner, snapshot.owner);
+        assert_eq!(reopened_snapshot.state, snapshot.state);
         assert!(reopened_snapshot.cursor > snapshot.cursor);
         assert_eq!(reopened.pending_wakes(project).unwrap(), wakes);
     }
@@ -390,7 +367,6 @@ mod tests {
         assert_eq!(turn.state, super::super::HostConversationTurnState::Pending);
 
         let task = TaskId::new();
-        let first_obligation = hull_core::TaskId::new();
         let input = CreateHostDelegatedProjectLeadWorkInput {
             work: CreateWorkInput {
                 command_id,
@@ -399,7 +375,6 @@ mod tests {
                 title: "Review release readiness".into(),
                 outcome: source_text.into(),
                 done_condition: "Record review findings in project work.".into(),
-                first_obligation,
                 owner: lead,
                 source_revision: None,
             },
@@ -442,8 +417,8 @@ mod tests {
 
         store.create_host_project_lead_work(&input).unwrap();
         let snapshot = store.work_snapshot(project, task, 8).unwrap();
-        assert_eq!(snapshot.obligations[0].id, first_obligation);
-        assert_eq!(snapshot.obligations[0].owner, lead);
+        assert_eq!(snapshot.owner, lead);
+        assert_eq!(snapshot.state, crate::TaskState::Pending);
         assert_eq!(store.pending_wakes(project).unwrap()[0].target, lead);
         let events = store
             .events_after(project, hull_core::EventCursor::ZERO, 32)
@@ -453,7 +428,7 @@ mod tests {
             .iter()
             .filter(|event| event.correlation == command_id)
             .collect();
-        assert_eq!(work_events.len(), 4);
+        assert_eq!(work_events.len(), 2);
         assert!(
             work_events
                 .iter()

@@ -6,13 +6,12 @@ use super::{
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-/// Input for atomically creating a task, an optional first obligation, and its pinned user message.
+/// Input for atomically creating a task and its pinned user message.
 pub struct CreateTaskWithInput {
     pub command_id: CommandId,
     pub project: ProjectId,
     pub task: TaskId,
     pub title: String,
-    pub queue_item: Option<TaskId>,
     pub owner: SeatId,
     pub input: ArtifactRef,
 }
@@ -24,13 +23,12 @@ pub(super) fn persist_create_work(
     validate_scope_parents(transaction, &input.scope)?;
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,item_id,owner,mission_id,slice_id,outcome,done_condition,source_revision_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,source_revision_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         params![
             input.task.to_string(),
             input.scope.project().to_string(),
             input.title,
-            input.first_obligation.to_string(),
             input.owner.to_string(),
             input.scope.mission().map(|id| id.to_string()),
             input.scope.slice().map(|id| id.to_string()),
@@ -39,7 +37,7 @@ pub(super) fn persist_create_work(
             serde_json::to_string(&input.source_revision)?
         ],
     )?;
-    append_event(
+    let last = append_event(
         transaction,
         &input.scope,
         AggregateId::Task(input.task),
@@ -49,20 +47,6 @@ pub(super) fn persist_create_work(
         DomainEvent::TaskCreated {
             task: input.task,
             title: input.title.clone(),
-        },
-    )?;
-    let last = append_event(
-        transaction,
-        &input.scope,
-        AggregateId::Task(input.task),
-        2,
-        input.command_id,
-        Actor::User,
-        DomainEvent::WorkIntentRecorded {
-            task: input.task,
-            outcome: input.outcome.clone(),
-            done_condition: input.done_condition.clone(),
-            source_revision: input.source_revision.clone(),
         },
     )?;
     let receipt = CommitReceipt {
@@ -233,7 +217,7 @@ impl Store {
         })
     }
 
-    /// Creates a task with immutable W2a intent and its first queue obligation atomically.
+    /// Creates a task with immutable intent atomically.
     ///
     /// # Errors
     ///
@@ -253,7 +237,7 @@ impl Store {
         })
     }
 
-    /// Creates a project-scoped task and its initial queue obligation atomically.
+    /// Creates a project-scoped task atomically.
     ///
     /// # Errors
     ///
@@ -265,7 +249,6 @@ impl Store {
         project: ProjectId,
         task: TaskId,
         title: &str,
-        queue_item: TaskId,
         owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
         self.with_connection(|connection| {
@@ -280,12 +263,11 @@ impl Store {
                 return Err(StoreError::ProjectNotFound);
             }
             transaction.execute(
-                "INSERT INTO tasks(id,project_id,title,item_id,owner) VALUES(?1,?2,?3,?4,?5)",
+                "INSERT INTO tasks(id,project_id,title,owner) VALUES(?1,?2,?3,?4)",
                 params![
                     task.to_string(),
                     project.to_string(),
                     title,
-                    queue_item.to_string(),
                     owner.to_string()
                 ],
             )?;
@@ -311,7 +293,7 @@ impl Store {
         })
     }
 
-    /// Creates a project-scoped task, its first queue obligation, and its exact input pin in one
+    /// Creates a project-scoped task and its exact input pin in one
     /// transaction. The artifact itself must already be durable and is verified by Runtime before
     /// this method is called.
     ///
@@ -328,7 +310,6 @@ impl Store {
             project,
             task,
             title,
-            queue_item,
             owner,
             input,
         } = input;
@@ -342,13 +323,12 @@ impl Store {
             validate_scope_parents(&transaction, &scope)?;
             validate_seat_membership(&transaction, project, owner)?;
             transaction.execute(
-                "INSERT INTO tasks(id,project_id,title,item_id,owner,execution_input_revision,execution_input_json)
-                 VALUES(?1,?2,?3,?4,?5,1,?6)",
+                "INSERT INTO tasks(id,project_id,title,owner,execution_input_revision,execution_input_json)
+                 VALUES(?1,?2,?3,?4,1,?5)",
                 params![task.to_string(), project.to_string(), title,
-                    queue_item.map(|item| item.to_string()),
-                    queue_item.map(|_| owner.to_string()), serde_json::to_string(&input)?],
+                    owner.to_string(), serde_json::to_string(&input)?],
             )?;
-            append_event(
+            let created = append_event(
                 &transaction,
                 &scope,
                 AggregateId::Task(task),
@@ -360,21 +340,8 @@ impl Store {
                     title: title.clone(),
                 },
             )?;
-            let pinned = append_event(
-                &transaction,
-                &scope,
-                AggregateId::Task(task),
-                2,
-                command_id,
-                Actor::User,
-                DomainEvent::WorkExecutionInputPinned {
-                    task,
-                    revision: 1,
-                    artifact: input,
-                },
-            )?;
             let receipt = CommitReceipt {
-                last_cursor: Some(pinned),
+                last_cursor: Some(created),
             };
             transaction.commit()?;
             Ok(receipt)
@@ -418,7 +385,7 @@ impl Store {
         })
     }
 
-    /// Returns the revisioned input pin for a persisted task, including queue-less execution tasks.
+    /// Returns the revisioned input pin for a persisted task.
     ///
     /// # Errors
     /// Returns [`StoreError::TaskNotFound`] or [`StoreError::ProjectNotFound`] when the task is

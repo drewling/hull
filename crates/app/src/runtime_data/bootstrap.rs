@@ -435,7 +435,6 @@ impl RuntimeProjectData {
                         .collect(),
                     outcome: text,
                     done_condition: "The requested work is complete and verified.".to_owned(),
-                    first_obligation: TaskId::new(),
                     owner: seat.seat,
                     source_revision: None,
                 },

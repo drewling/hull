@@ -28,13 +28,8 @@ fn create_project(store: &Store) -> ProjectId {
     project
 }
 
-fn create_run(
-    store: &Store,
-    project: ProjectId,
-    owner: SeatId,
-) -> (TaskId, TaskId, hull_store::NewRun) {
+fn create_run(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, hull_store::NewRun) {
     let task = TaskId::new();
-    let source_item = TaskId::new();
     super::ensure_test_seat(store, project, owner).unwrap();
     store
         .create_work(CreateWorkInput {
@@ -44,7 +39,6 @@ fn create_run(
             title: "Replay task".into(),
             outcome: "Complete the replay task".into(),
             done_condition: "The task is complete".into(),
-            first_obligation: source_item,
             owner,
             source_revision: None,
         })
@@ -56,11 +50,11 @@ fn create_run(
         route_id: "route".to_owned(),
         model: "model".to_owned(),
     };
-    (task, source_item, run)
+    (task, run)
 }
 
 fn start_attempt(store: &Store, project: ProjectId, owner: SeatId) -> (RunId, AttemptId) {
-    let (run, attempt, _, _) = start_attempt_with_source(store, project, owner);
+    let (run, attempt, _) = start_attempt_with_source(store, project, owner);
     (run, attempt)
 }
 
@@ -68,20 +62,15 @@ fn start_attempt_with_source(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (RunId, AttemptId, TaskId, TaskId) {
-    let (task, source_item, context) = create_run(store, project, owner);
+) -> (RunId, AttemptId, TaskId) {
+    let (task, context) = create_run(store, project, owner);
     let run = context.id;
     store.begin_run(&context).unwrap();
     let attempt = AttemptId::FIRST;
-    (run, attempt, task, source_item)
+    (run, attempt, task)
 }
 
-fn run_decision_request(
-    project: ProjectId,
-    owner: SeatId,
-    task: TaskId,
-    source_item: TaskId,
-) -> DecisionRequest {
+fn run_decision_request(project: ProjectId, owner: SeatId, task: TaskId) -> DecisionRequest {
     let now = Timestamp::now();
     DecisionRequest {
         id: DecisionId::new(),
@@ -90,7 +79,6 @@ fn run_decision_request(
         created_at: now,
         origin: DecisionOrigin {
             task: Some(task),
-            obligation: Some(source_item),
             requester: owner,
         },
         route: vec![DecisionRouteHop {
@@ -127,7 +115,6 @@ fn task_input_creation_persists_the_exact_artifact() {
     let owner = SeatId::new();
     super::ensure_test_seat(&store, project, owner).unwrap();
     let task = TaskId::new();
-    let queue_item = TaskId::new();
     let command = CommandId::new();
     let input = ArtifactRef {
         path: ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
@@ -142,7 +129,6 @@ fn task_input_creation_persists_the_exact_artifact() {
             project,
             task,
             title: "First line".into(),
-            queue_item: Some(queue_item),
             owner,
             input: input.clone(),
         })
@@ -166,24 +152,16 @@ fn task_input_creation_persists_the_exact_artifact() {
 }
 
 #[test]
-fn failed_task_input_creation_leaves_no_partial_task() {
+fn failed_task_input_creation_does_not_replace_existing_task_input() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
     super::ensure_test_seat(&store, project, owner).unwrap();
-    let occupied_queue_item = TaskId::new();
-    store
-        .create_task(
-            CommandId::new(),
-            project,
-            TaskId::new(),
-            "Existing task",
-            occupied_queue_item,
-            owner,
-        )
-        .unwrap();
     let task = TaskId::new();
+    store
+        .create_task(CommandId::new(), project, task, "Existing task", owner)
+        .unwrap();
     let input = ArtifactRef {
         path: ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
             .unwrap(),
@@ -198,16 +176,12 @@ fn failed_task_input_creation_leaves_no_partial_task() {
                 project,
                 task,
                 title: "Should roll back".into(),
-                queue_item: Some(occupied_queue_item),
                 owner,
                 input,
             },)
             .is_err()
     );
-    assert!(matches!(
-        store.task_execution_input(project, task),
-        Err(StoreError::TaskNotFound)
-    ));
+    assert_eq!(store.task_execution_input(project, task).unwrap(), None);
 }
 
 fn max_turns_stop_input(
@@ -230,7 +204,6 @@ fn max_turns_stop_input(
             created_at: now,
             origin: DecisionOrigin {
                 task: None,
-                obligation: None,
                 requester: owner,
             },
             route: vec![DecisionRouteHop {
@@ -350,7 +323,6 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
             project,
             task,
             "Seat message admission",
-            TaskId::new(),
             owner,
         )
         .unwrap();

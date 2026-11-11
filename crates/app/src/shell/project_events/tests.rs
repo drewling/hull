@@ -76,7 +76,6 @@ fn create_routed_decision(
         .expect("decision requester is created");
 
     let task = hull_core::TaskId::new();
-    let obligation = hull_core::TaskId::new();
     executor
         .block_on(runtime.submit(RuntimeCommand::CreateWork {
             input: hull_runtime::CreateWorkInput {
@@ -86,7 +85,6 @@ fn create_routed_decision(
                 title: name.to_owned(),
                 outcome: "The question is answered".to_owned(),
                 done_condition: "The selected option is recorded".to_owned(),
-                first_obligation: obligation,
                 owner: requester,
                 source_revision: None,
             },
@@ -101,7 +99,6 @@ fn create_routed_decision(
     request.created_at = now;
     request.origin = DecisionOrigin {
         task: Some(task),
-        obligation: Some(obligation),
         requester,
     };
     request.route = vec![
@@ -178,7 +175,6 @@ fn create_inbox_count_fixture_decision(
     request.question = name.to_owned();
     request.origin = DecisionOrigin {
         task: None,
-        obligation: None,
         requester,
     };
     request.route = vec![
@@ -378,7 +374,6 @@ fn inbox_decision_event(project: ProjectId) -> EventEnvelope {
                     created_at: now,
                     origin: DecisionOrigin {
                         task: None,
-                        obligation: None,
                         requester: SeatId::new(),
                     },
                     route: vec![DecisionRouteHop {

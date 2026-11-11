@@ -165,12 +165,12 @@ pub use hull_store::{
     PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
     ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListChangePage,
     ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord,
-    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, QueueItemState, RemoveModelSourceInput,
-    RenamePodInput, RenameSeatInput, ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState,
+    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, RemoveModelSourceInput, RenamePodInput,
+    RenameSeatInput, ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState,
     RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
     RunRoutineNowOutcome, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store,
-    StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord,
-    WorkObligationRecord, WorkSnapshot,
+    StoreError, TaskState, UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord,
+    WorkSnapshot,
 };
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
@@ -183,8 +183,6 @@ pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableRe
 
 #[cfg(test)]
 use hull_core::Scope;
-#[cfg(test)]
-use hull_core::TaskId;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId,
     ProjectId, Role, RunContext, RunId, RunState, SeatId, SourceRevision, TaskId, Timestamp,
@@ -627,20 +625,10 @@ impl Runtime {
                 command_id,
                 project,
                 task,
-                item,
-                expected_work_revision,
                 seat,
                 evidence,
             } => self
-                .complete_work_with_evidence(
-                    command_id,
-                    project,
-                    task,
-                    item,
-                    expected_work_revision,
-                    seat,
-                    evidence,
-                )
+                .complete_work_with_evidence(command_id, project, task, seat, evidence)
                 .await
                 .map(|_| ()),
             RuntimeCommand::Generate {

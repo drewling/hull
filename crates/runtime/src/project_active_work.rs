@@ -363,7 +363,6 @@ mod tests {
                 project,
                 task,
                 title: "Ship feature".to_owned(),
-                queue_item: TaskId::new(),
                 owner: seat,
             })
             .await
@@ -438,14 +437,7 @@ mod tests {
         }
         let task = TaskId::new();
         store
-            .create_task(
-                CommandId::new(),
-                project,
-                task,
-                "Ship feature",
-                TaskId::new(),
-                owner,
-            )
+            .create_task(CommandId::new(), project, task, "Ship feature", owner)
             .unwrap();
         let runtime =
             Runtime::new(store, root.path().join("artifacts"), Vec::new(), Vec::new()).unwrap();

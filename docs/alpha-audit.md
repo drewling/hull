@@ -176,12 +176,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `HullConversationView` wraps `TranscriptView::new(SeatId::HULL_LEAD, TranscriptChrome::None)` with the composer and `send_to_seat`; read the Hull lead's runs through the same seat transcript queries as any seat (a Host run has no project, so those reads need a host form). Replace the draft table with `drafts(seat_id PK, text, revision)`. Move `find.rs` into `transcript/` so both chats get Cmd-F. Delete `host_conversation*` (runtime and store), its 2 tables, `HostConversationStreamEvent`, the host broadcast, `hull_conversation/{render,turns,send_tests}.rs`, `runtime_data/hull_conversation.rs` and `render_turn`. About -3.5K LOC, with hull_conversation at about 900.
 - Depends on: none.
 
-**P2-08 Work: one tasks table**, high, rewrite, L
-- Merges: STORE-07, ARCH-04.
-- Evidence: work is spread over `tasks`, `queue_items` (with DEFERRABLE FKs), `work_intents`, `work_execution_inputs`, `work_evidence`, `work_outcomes`, `work_acceptances`, `work_cancellations` and `away_interval_blockers`, with about 11 events and about 20 errors, including "task does not have a W2a work intent". Delegation and handoff are already plain `send_message` (`project.handoff_work` and `project.delegate_work` are gone), so no queue successor, handoff context or handed-off state remains.
-- How: one tasks table (section 2): a task is what a seat tracks for itself, with no delegation or handoff transaction. Edit GOAL.md item 19 ("task rows" instead of queues) in the same PR if it names the mechanism. Target about 1.5-2K LOC.
-- Depends on: none.
-
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
 - Merges: STORE-08, ARCH-19.
 - Evidence: `decision_snapshots` is keyed by `(decision_id, cursor)` with an FK to events (`current_schema.sql:9-19`). The inbox query uses an as-of `MAX(cursor)` correlated subquery (`decision/queries.rs:43-52`). DecisionBlockerPin and expected_revision appear on every command. The store family is about 2.1K LOC.

@@ -61,7 +61,7 @@ impl Store {
                      FROM tasks t
                      WHERE t.project_id=?1
                        AND (
-                         (t.item_id IS NOT NULL AND t.state='pending')
+                         (t.owner IS NOT NULL AND t.state='pending')
                          OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running')
                        )
                      ORDER BY
@@ -126,12 +126,12 @@ fn load_pending_obligations(
     task: TaskId,
 ) -> Result<PendingWorkObligations, StoreError> {
     let count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE id=?1 AND item_id IS NOT NULL AND state='pending'",
+        "SELECT COUNT(*) FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending'",
         [task.to_string()],
         |row| row.get(0),
     )?;
     let mut statement = transaction.prepare(
-        "SELECT owner FROM tasks WHERE id=?1 AND item_id IS NOT NULL AND state='pending' AND owner IS NOT NULL ORDER BY owner",
+        "SELECT owner FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending' ORDER BY owner",
     )?;
     let owner_rows = statement.query_map([task.to_string()], |row| row.get::<_, String>(0))?;
     let owner_seat_ids = owner_rows

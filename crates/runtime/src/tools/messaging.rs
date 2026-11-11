@@ -320,7 +320,6 @@ fn message_work(message: &PendingMessage) -> Result<Option<CreateWorkInput>, Run
             .collect(),
         outcome: message.text.clone(),
         done_condition: "The message is handled and any reply it needs has been sent.".into(),
-        first_obligation: TaskId::new(),
         owner: message.seat,
         source_revision: None,
     }))

@@ -6,8 +6,8 @@ fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (run, attempt, task, source_item) = start_attempt_with_source(&store, project, owner);
-    let request = run_decision_request(project, owner, task, source_item);
+    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
+    let request = run_decision_request(project, owner, task);
     let decision = request.id;
     store
         .create_decision_for_run(CreateDecisionForRunInput {
@@ -21,13 +21,8 @@ fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
         .unwrap();
 
     let blocked = store.work_snapshot(project, task, 10).unwrap();
-    let source = blocked
-        .obligations
-        .iter()
-        .find(|item| item.id == source_item)
-        .unwrap();
     assert!(
-        source
+        blocked
             .blocked_reason
             .as_deref()
             .is_some_and(|reason| reason.contains(&decision.to_string()))
@@ -49,12 +44,7 @@ fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
         .unwrap();
     assert_eq!(cancelled.snapshot.request.state, DecisionState::Cancelled);
     let settled = store.work_snapshot(project, task, 10).unwrap();
-    let source = settled
-        .obligations
-        .iter()
-        .find(|item| item.id == source_item)
-        .unwrap();
-    assert_eq!(source.blocked_reason, None);
+    assert_eq!(settled.blocked_reason, None);
 
     let wakes = store.pending_wakes(project).unwrap();
     assert_eq!(
@@ -91,9 +81,8 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (run, attempt, _, _) = start_attempt_with_source(&store, project, owner);
+    let (run, attempt, _) = start_attempt_with_source(&store, project, owner);
     let foreign_task = TaskId::new();
-    let foreign_source = TaskId::new();
     store
         .create_work(CreateWorkInput {
             command_id: CommandId::new(),
@@ -102,7 +91,6 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
             title: "Unrelated same-scope task".into(),
             outcome: "Complete unrelated work".into(),
             done_condition: "The unrelated task is complete".into(),
-            first_obligation: foreign_source,
             owner,
             source_revision: None,
         })
@@ -113,7 +101,7 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
         attempt,
         actor: Actor::Seat(owner),
         owner,
-        request: run_decision_request(project, owner, foreign_task, foreign_source),
+        request: run_decision_request(project, owner, foreign_task),
     };
 
     assert!(matches!(

@@ -25,7 +25,6 @@ pub(super) fn validate_run_now_occurrence(input: &RunRoutineNowInput) -> Result<
             })
         || occurrence.disposition != OccurrenceDisposition::Pending
         || occurrence.task.is_none()
-        || occurrence.obligation.is_none()
         || occurrence.wake.is_none()
         || occurrence.run.is_some()
     {
@@ -151,7 +150,6 @@ pub(super) fn validate_scheduled_occurrence_input(
             && (key != &input.expected_due.nominal
                 || input.expected_due.resolved_at == Some(*scheduled_for))
             && occurrence.task.is_some()
-            && occurrence.obligation.is_some()
             && occurrence.wake.is_some() => {}
         (
             OccurrenceTiming::Scheduled {
@@ -164,7 +162,6 @@ pub(super) fn validate_scheduled_occurrence_input(
             && (key != &input.expected_due.nominal
                 || input.expected_due.resolved_at == Some(*scheduled_for))
             && occurrence.task.is_none()
-            && occurrence.obligation.is_none()
             && occurrence.wake.is_none() => {}
         (
             OccurrenceTiming::Scheduled {
@@ -176,7 +173,6 @@ pub(super) fn validate_scheduled_occurrence_input(
         ) if matches!(key, NominalScheduledOccurrenceKey::Recurring { .. })
             && (key != &input.expected_due.nominal || input.expected_due.resolved_at.is_none())
             && occurrence.task.is_none()
-            && occurrence.obligation.is_none()
             && occurrence.wake.is_none() => {}
         (
             OccurrenceTiming::Scheduled {
@@ -188,7 +184,6 @@ pub(super) fn validate_scheduled_occurrence_input(
             },
         ) if *scheduled_for <= input.scheduled_at
             && occurrence.task.is_none()
-            && occurrence.obligation.is_none()
             && occurrence.wake.is_none() => {}
         (
             OccurrenceTiming::Scheduled {
@@ -199,7 +194,6 @@ pub(super) fn validate_scheduled_occurrence_input(
             },
         ) if (key != &input.expected_due.nominal || input.expected_due.resolved_at.is_none())
             && occurrence.task.is_none()
-            && occurrence.obligation.is_none()
             && occurrence.wake.is_none() => {}
         _ => return Err(StoreError::InvalidRoutine),
     }

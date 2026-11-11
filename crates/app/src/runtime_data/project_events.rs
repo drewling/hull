@@ -41,7 +41,6 @@ mod tests {
                 project,
                 TaskId::new(),
                 "Project event validation",
-                TaskId::new(),
                 seat,
             )
             .expect("task creates");

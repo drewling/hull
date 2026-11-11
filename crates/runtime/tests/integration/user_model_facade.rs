@@ -71,7 +71,6 @@ async fn create_rewrite_task(
             project,
             task,
             title: "Rebuild the user model".into(),
-            queue_item: TaskId::new(),
             owner,
         })
         .await
@@ -92,7 +91,6 @@ fn rewrite_decision(
         created_at,
         origin: DecisionOrigin {
             task: None,
-            obligation: None,
             requester: owner,
         },
         route: vec![

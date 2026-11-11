@@ -1,8 +1,8 @@
 use hull_core::{
     Actor, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, PresenceMode, ProjectId,
-    Scope, SeatId, SetPresenceInput, TaskId,
+    SetPresenceInput,
 };
-use hull_store::{CreateWorkInput, Store, StoreError};
+use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
 fn create_project(store: &Store, name: &str) -> ProjectId {
@@ -16,37 +16,6 @@ fn create_project(store: &Store, name: &str) -> ProjectId {
         )
         .expect("public Store project creation succeeds");
     project
-}
-
-fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, TaskId) {
-    let task = TaskId::new();
-    let item = TaskId::new();
-    store
-        .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Work during owner absence".to_owned(),
-            outcome: "Durable event appears in briefing".to_owned(),
-            done_condition: "Completion and evidence are committed".to_owned(),
-            first_obligation: item,
-            owner,
-            source_revision: None,
-        })
-        .unwrap();
-    (task, item)
-}
-
-fn create_seat(store: &Store, project: ProjectId, seat: SeatId) {
-    store
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Away-period worker",
-            "worker",
-        )
-        .expect("public Store seat creation succeeds");
 }
 
 #[test]
@@ -147,5 +116,5 @@ fn public_store_presence_is_revisioned_and_durable() {
     assert_eq!(saved.ended.unwrap().end_cursor, end_cursor);
 }
 
-#[test]
+#[cfg(test)]
 mod work_outcome_cancellation;

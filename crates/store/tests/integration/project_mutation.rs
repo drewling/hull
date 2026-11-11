@@ -57,14 +57,7 @@ fn create_project_and_run(store: &Store, owner: SeatId, project: ProjectId) -> R
         .unwrap();
     let task = TaskId::new();
     store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Capture edits",
-            TaskId::new(),
-            owner,
-        )
+        .create_task(CommandId::new(), project, task, "Capture edits", owner)
         .unwrap();
     let target = RunTarget::Project { project, task };
     let run = RunId::new();

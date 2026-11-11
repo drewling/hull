@@ -55,7 +55,6 @@ fn source_fixture_base() -> SourceFixtureBase {
             project,
             task,
             title: "Queue-less chat".to_owned(),
-            queue_item: None,
             owner: seat,
             input: input.clone(),
         })

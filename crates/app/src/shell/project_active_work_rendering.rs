@@ -789,7 +789,7 @@ mod tests {
                 reason: "The requested scope is no longer needed".to_owned(),
                 actor: Actor::User,
                 declared_at: Timestamp::now(),
-                source_item: TaskId::new(),
+                source_task: TaskId::new(),
                 source_run: RunId::new(),
                 source_attempt: AttemptId::FIRST,
                 evidence: Vec::new(),

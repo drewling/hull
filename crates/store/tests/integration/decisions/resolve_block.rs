@@ -17,7 +17,6 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
     request.blocked = BlockedWorkContext {
         items: vec![BlockedWorkItem {
             task: Some(task),
-            obligation: Some(item),
             scope: request.scope,
             summary: "Resolve the blocked obligation".to_owned(),
         }],
@@ -39,7 +38,6 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
         .unwrap();
     let pin = record.snapshot.blocker_pin.unwrap();
     assert_eq!(pin.task, task);
-    assert_eq!(pin.item, item);
     assert_eq!(pin.owner, requester);
 
     let wake = WakeId::new();
@@ -70,7 +68,7 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
     assert!(answer_context.contains("Which option should we use?"));
     assert!(answer_context.contains("Proceed with the reviewed remediation"));
     let work = store.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(work.obligations[0].blocked_reason, None);
+    assert_eq!(work.blocked_reason, None);
 }
 
 #[test]
@@ -89,7 +87,6 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     request.blocked = BlockedWorkContext {
         items: vec![BlockedWorkItem {
             task: Some(task),
-            obligation: Some(item),
             scope: request.scope,
             summary: "Resolve the blocked obligation".to_owned(),
         }],
@@ -107,7 +104,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
         })
         .unwrap();
     store
-        .set_task_blocked(CommandId::new(), task, 2, owner, None)
+        .set_task_blocked(CommandId::new(), task, owner, None)
         .unwrap();
     let before = store
         .events_after(project, hull_core::EventCursor::ZERO, 100)

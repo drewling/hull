@@ -191,7 +191,6 @@ mod tests {
         let project = ProjectId::new();
         let seat = SeatId::new();
         let task = hull_core::TaskId::new();
-        let source_item = hull_core::TaskId::new();
         store
             .create_project(
                 CommandId::new(),
@@ -211,7 +210,6 @@ mod tests {
                 title: "Set working directory".into(),
                 outcome: "The active seat sets its working directory".into(),
                 done_condition: "The preference is persisted".into(),
-                first_obligation: source_item,
                 owner: seat,
                 source_revision: None,
             })

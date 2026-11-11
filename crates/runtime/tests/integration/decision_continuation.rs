@@ -64,7 +64,6 @@ fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, Task
             title: "W3b blocked obligation".into(),
             outcome: "The routed decision is answered".into(),
             done_condition: "The obligation can continue".into(),
-            first_obligation: item,
             owner: seat,
             source_revision: None,
         })
@@ -76,7 +75,6 @@ fn decision_request(
     project: ProjectId,
     requester: SeatId,
     task: TaskId,
-    item: TaskId,
     created_at: Timestamp,
 ) -> DecisionRequest {
     DecisionRequest {
@@ -86,7 +84,6 @@ fn decision_request(
         created_at,
         origin: DecisionOrigin {
             task: Some(task),
-            obligation: Some(item),
             requester,
         },
         route: vec![
@@ -148,8 +145,8 @@ async fn create_and_route_to_user_with_review_links(
     created_at: Timestamp,
     review_links: Vec<ReviewLink>,
 ) -> (DecisionRequest, SeatId) {
-    let (task, item, owner) = create_work(store, project, requester);
-    let mut request = decision_request(project, requester, task, item, created_at);
+    let (task, _, owner) = create_work(store, project, requester);
+    let mut request = decision_request(project, requester, task, created_at);
     request.evidence = review_links
         .iter()
         .filter_map(|link| match link {
