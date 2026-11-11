@@ -1,7 +1,55 @@
 use super::*;
 
 #[test]
-fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
+fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (run, attempt, task, source_item) = start_attempt_with_source(&store, project, owner);
+    store
+        .create_decision_for_run(CreateDecisionForRunInput {
+            command_id: CommandId::new(),
+            run,
+            attempt,
+            actor: Actor::Seat(owner),
+            owner,
+            request: run_decision_request(project, owner, task, source_item),
+        })
+        .unwrap();
+    let new_run = hull_store::NewRun {
+        id: RunId::new(),
+        target: hull_core::RunTarget::Project { project, task },
+        seat: owner,
+        route_id: "route".into(),
+        model: "model".into(),
+    };
+    let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    assert!(matches!(
+        store.begin_run(&new_run),
+        Err(StoreError::WorkBlocked)
+    ));
+    assert!(matches!(
+        store.admit_generate(
+            CommandId::new(),
+            &new_run,
+            &[],
+            hull_store::GenerateAdmissionOptions::default()
+        ),
+        Err(StoreError::WorkBlocked)
+    ));
+    assert_eq!(
+        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
+        before
+    );
+    assert!(matches!(
+        store.transcript_page(Some(project), new_run.id, None, 1, 1024),
+        Err(StoreError::RunNotFound)
+    ));
+}
+
+#[test]
+fn briefing_includes_pre_interval_waiting_from_its_source_event() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
@@ -9,6 +57,7 @@ fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
     let (run, attempt, task, source_item) = start_attempt_with_source(&store, project, owner);
     let request = run_decision_request(project, owner, task, source_item);
     let decision = request.id;
+    let option = request.response_options[0].id;
     store
         .create_decision_for_run(CreateDecisionForRunInput {
             command_id: CommandId::new(),
@@ -19,70 +68,79 @@ fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
             request,
         })
         .unwrap();
-
-    let blocked = store.work_snapshot(project, task, 10).unwrap();
+    let blocked = store.events_after(project, EventCursor::ZERO, 100).unwrap();
     let source = blocked
-        .obligations
+        .events
         .iter()
-        .find(|item| item.id == source_item)
+        .find(|event| {
+            matches!(
+                event.event,
+                hull_core::DomainEvent::ObligationBlocked { item, .. } if item == source_item
+            )
+        })
         .unwrap();
-    assert!(
-        source
-            .blocked_reason
-            .as_deref()
-            .is_some_and(|reason| reason.contains(&decision.to_string()))
-    );
-
-    let cancel = CancelDecisionInput {
-        command_id: CommandId::new(),
-        decision,
-        expected_revision: hull_core::DecisionRevision::FIRST,
+    assert!(matches!(
+        store.next_attempt(run, "route", "model", None),
+        Err(StoreError::WorkBlocked)
+    ));
+    let interval = hull_core::AwayIntervalId::new();
+    store
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: hull_core::AwayPolicyRevision::FIRST,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .unwrap();
+    let input = hull_store::AwayBriefingInput {
+        interval,
         actor: Actor::User,
-        owner: None,
-        reason: "Question withdrawn".to_owned(),
-        continuation_wake: Some(WakeId::new()),
+        authorized_projects: vec![project],
     };
-    store.cancel_decision(cancel.clone()).unwrap();
-
-    let cancelled = store
-        .get_decision(Actor::User, &[project], project, decision)
-        .unwrap();
-    assert_eq!(cancelled.snapshot.request.state, DecisionState::Cancelled);
-    let settled = store.work_snapshot(project, task, 10).unwrap();
-    let source = settled
-        .obligations
+    let briefing = store.away_briefing(input.clone()).unwrap();
+    let waiting = briefing
+        .items
         .iter()
-        .find(|item| item.id == source_item)
+        .find(|item| item.kind == hull_core::BriefingKind::Waiting)
         .unwrap();
-    assert_eq!(source.blocked_reason, None);
-
-    let wakes = store.pending_wakes(project).unwrap();
-    assert_eq!(
-        wakes
-            .iter()
-            .filter(|wake| Some(wake.id) == cancel.continuation_wake)
-            .count(),
-        1
-    );
-    let wake = wakes
-        .iter()
-        .find(|wake| Some(wake.id) == cancel.continuation_wake)
-        .expect("cancellation should schedule one continuation");
-    let context: serde_json::Value = serde_json::from_str(
-        wake.continuation_context
-            .as_deref()
-            .expect("cancellation continuation should explain its outcome"),
-    )
-    .unwrap();
-    assert_eq!(context["kind"], "cancelled");
-    assert_eq!(context["question"], "Which option should we use?");
-    assert_eq!(context["reason"], "Question withdrawn");
-    assert_eq!(context["answer_supplied"], false);
+    assert_eq!(waiting.task, Some(task));
+    assert_eq!(waiting.cursor, source.cursor);
+    assert_eq!(waiting.summary.as_deref(), Some("Replay task"));
     assert!(
-        context["safe_next_step"]
-            .as_str()
-            .is_some_and(|instruction| instruction.contains("Do not infer an answer"))
+        waiting
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains(&decision.to_string())
     );
+    store
+        .answer_decision(hull_store::AnswerDecisionInput {
+            answer: hull_core::DecisionAnswer {
+                decision,
+                expected_revision: DecisionRevision::FIRST,
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: hull_core::AnswerOrigin::Manual,
+                selected_option: option,
+                payload: hull_core::DecisionResponsePayload::Choose {
+                    value: hull_core::DecisionValue::Text("Use the proposed option".into()),
+                },
+                proposal: None,
+                note: None,
+            },
+            owner: None,
+            continuation_wake: Some(WakeId::new()),
+        })
+        .unwrap();
+    let after_unblock = store.away_briefing(input).unwrap();
+    assert!(
+        after_unblock
+            .items
+            .iter()
+            .all(|item| item.kind != hull_core::BriefingKind::Waiting)
+    );
+    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
 }
 
 #[test]

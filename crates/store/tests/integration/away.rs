@@ -1,7 +1,6 @@
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId,
-    ContentHash, PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, RunId, RunState, Scope,
-    SeatId, SetPresenceInput, TaskId,
+    Actor, AttemptId, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, PresenceMode,
+    ProjectId, QueueItemId, RunId, RunState, Scope, SeatId, SetPresenceInput, TaskId,
 };
 use hull_store::{CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -170,26 +169,13 @@ fn public_store_presence_is_revisioned_and_durable() {
 }
 
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "One durable workflow test protects the atomic outcome, terminalization, and acceptance linkage across reopen."
-)]
-fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen() {
+fn declared_work_outcome_closes_final_assignment_and_survives_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("work-outcome.sqlite3");
     let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Outcome project");
     let owner = SeatId::new();
     let (task, item, run, attempt, owner) = start_run(&store, project, owner);
-    let artifact = ArtifactRef {
-        path: ProjectRelativePath::new("evidence/result.txt").unwrap(),
-        content_hash: ContentHash::sha256(b"recorded result"),
-        media_type: Some("text/plain".to_owned()),
-    };
-    store
-        .attach_work_evidence(CommandId::new(), task, item, 1, owner, artifact.clone())
-        .unwrap();
-
     let declaration = CommandId::new();
     store
         .declare_work_completed(
@@ -198,20 +184,20 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             item,
             run,
             attempt,
-            2,
+            1,
             owner,
             "Implemented and verified the result".to_owned(),
-            vec![artifact.clone()],
+            Vec::new(),
         )
         .unwrap();
 
     let declared = store.work_snapshot(project, task, 10).unwrap();
     let outcome = declared.completion.as_ref().unwrap();
-    assert_eq!(outcome.revision, 3);
+    assert_eq!(outcome.revision, 2);
     assert_eq!(outcome.result, "Implemented and verified the result");
     assert_eq!(outcome.actor, Actor::Seat(owner));
     assert_eq!(outcome.source_item, item);
-    assert_eq!(outcome.evidence, vec![artifact.clone()]);
+    assert!(outcome.evidence.is_empty());
     assert!(outcome.current);
     assert!(!outcome.accepted);
     assert_eq!(
@@ -223,20 +209,15 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
         .finish_run(CommandId::new(), run, RunState::Completed, owner, None)
         .unwrap();
 
-    store
-        .accept_work(CommandId::new(), task, Actor::User, 3, vec![artifact])
-        .unwrap();
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
-    let accepted = reopened.work_snapshot(project, task, 10).unwrap();
-    let outcome = accepted.completion.as_ref().unwrap();
-    assert_eq!(
-        accepted.acceptance.as_ref().unwrap().outcome_revision,
-        Some(3)
-    );
+    let persisted = reopened.work_snapshot(project, task, 10).unwrap();
+    assert_eq!(persisted.completion, declared.completion);
+    assert!(persisted.acceptance.is_none());
+    let outcome = persisted.completion.as_ref().unwrap();
     assert!(outcome.current);
-    assert!(outcome.accepted);
+    assert!(!outcome.accepted);
 }
 
 mod work_outcome_cancellation;

@@ -246,16 +246,6 @@ pub(super) fn insert_work_evidence(
     Ok(cursor)
 }
 
-pub(super) fn load_work_artifacts(
-    transaction: &Transaction<'_>,
-    task: TaskId,
-) -> Result<Vec<ArtifactRef>, StoreError> {
-    let mut statement = transaction
-        .prepare("SELECT artifact_json FROM work_evidence WHERE task_id=?1 ORDER BY rowid")?;
-    let rows = statement.query_map([task.to_string()], |row| row.get::<_, String>(0))?;
-    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
-}
-
 pub(super) fn parse_queue_item_state(value: &str) -> Result<QueueItemState, StoreError> {
     match value {
         "pending" => Ok(QueueItemState::Pending),

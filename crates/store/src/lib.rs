@@ -55,11 +55,11 @@ mod work_outcome;
 mod work_snapshot;
 mod work_validation;
 pub use decision::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionForRunInput,
-    CreateDecisionInput, DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter,
-    DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionNotification,
-    DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
-    DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink, StopRunWithDecisionInput,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, CreateDecisionInput,
+    DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
+    DecisionInboxFilter, DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
+    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DecisionRecord,
+    InterruptedRunDecisionLink, StopRunWithDecisionInput,
 };
 pub(crate) use events::{append_event, append_event_with_scope, current_cursor};
 pub use generation_admission::{
@@ -93,7 +93,7 @@ pub(crate) use runs::{
     parse_run, raw_run, validate_run_attempt_owner, validate_run_owner,
 };
 pub(crate) use work_validation::{
-    increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
+    increment_work_revision, insert_work_evidence, parse_queue_item_state,
     validate_evidence_obligation, validate_scope_parents, validate_seat_membership,
     validate_unblocked_pending_obligation, validate_work_not_cancelled, validate_work_revision,
     work_scope,

@@ -1,11 +1,11 @@
 use hull_core::{
-    Actor, AnswerOrigin, ArtifactRef, AwayIntervalId, BlockedWorkContext, BlockedWorkItem,
-    CommandId, ContentBlock, ContentHash, DecisionAnswer, DecisionHopState, DecisionId,
-    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
-    DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
-    DecisionState, DecisionUrgency, Message, MessageId, PresenceMode, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, Scope, SeatId, SetPresenceInput, SourceRevision,
-    TaskId, Timestamp, WakeId,
+    Actor, AnswerOrigin, ArtifactRef, AttemptId, AwayIntervalId, BlockedWorkContext,
+    BlockedWorkItem, CommandId, ContentBlock, ContentHash, DecisionAnswer, DecisionHopState,
+    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
+    DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
+    DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId, PresenceMode, ProjectId,
+    ProjectRelativePath, QueueItemId, Role, RunId, RunState, Scope, SeatId, SetPresenceInput,
+    SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -14,7 +14,8 @@ use hull_runtime::{
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, CreateWorkInput,
+    Store,
 };
 use std::{fs, path::Path, sync::Arc};
 
@@ -146,15 +147,15 @@ async fn create_routed_block(
     task: TaskId,
     obligation: QueueItemId,
 ) -> (DecisionId, DecisionOptionId) {
+    let run = RunId::new();
     store
-        .set_obligation_blocked(
-            CommandId::new(),
-            task,
-            obligation,
-            1,
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
             seat,
-            Some("Waiting for a routine decision".into()),
-        )
+            route_id: "automatic-answer-continuation-route".into(),
+            model: "automatic-answer-continuation-model".into(),
+        })
         .unwrap();
     let decision = DecisionId::new();
     let option = DecisionOptionId::new();
@@ -169,14 +170,18 @@ async fn create_routed_block(
         created_at,
     };
     let request = decision_request(&fixture);
-    runtime
-        .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
+    store
+        .create_decision_for_run(CreateDecisionForRunInput {
             command_id: CommandId::new(),
+            run,
+            attempt: AttemptId::FIRST,
             actor: Actor::Seat(seat),
             owner: seat,
             request,
-        }))
-        .await
+        })
+        .unwrap();
+    store
+        .finish_run(CommandId::new(), run, RunState::Completed, seat, None)
         .unwrap();
     runtime
         .submit(RuntimeCommand::AdvanceDecisionRoute(
