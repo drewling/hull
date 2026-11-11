@@ -52,32 +52,28 @@ pub(crate) async fn dispatch(
     mut call: ToolCall,
     cancellation: CancellationToken,
 ) -> Result<(ToolCall, ToolOutcome), RuntimeError> {
-    let skill = runtime
-        .inner
-        .tools
-        .get(&(None, "skill".to_owned()))
-        .filter(|tool| {
-            matches!(
-                tool.backend,
-                crate::ToolBackend::Skill {
-                    project_root: None,
-                    ..
-                }
-            )
-        });
     let schema = tool_schemas()
         .into_iter()
         .find(|schema| schema.name == call.name())
         .or_else(|| {
-            skill
-                .filter(|_| call.name() == "skill")
+            runtime
+                .inner
+                .tools
+                .get(&(None, call.name().to_owned()))
+                .filter(|tool| {
+                    matches!(
+                        tool.backend,
+                        crate::ToolBackend::Skill {
+                            project_root: None,
+                            ..
+                        }
+                    )
+                })
                 .map(|tool| tool.schema().clone())
         });
     let Some(schema) = schema else {
-        let outcome = tool_error(
-            "unknown_tool",
-            format!("`{}` is not a Hull lead tool.", call.name()),
-        );
+        let name = call.name();
+        let outcome = tool_error("unknown_tool", format!("`{name}` is not a Hull lead tool."));
         return Ok((call, outcome));
     };
     if !crate::tool_schema::tool_arguments_match(&schema.schema, call.arguments()) {
