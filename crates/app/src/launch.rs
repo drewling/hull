@@ -12,6 +12,8 @@ use std::{
 #[derive(Clone)]
 pub struct AppLaunch {
     pub data_dir: Option<PathBuf>,
+    pub shell_path: Option<PathBuf>,
+    pub inherited_shell_environment: Vec<(OsString, OsString)>,
     #[cfg(any(test, feature = "offscreen-capture"))]
     pub fixture: Option<SeatRoster>,
 }
@@ -63,6 +65,8 @@ impl AppLaunch {
         let fixture = fixture.map(fixture_snapshot);
         Ok(Self {
             data_dir,
+            shell_path: None,
+            inherited_shell_environment: Vec::new(),
             #[cfg(any(test, feature = "offscreen-capture"))]
             fixture,
         })

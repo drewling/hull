@@ -133,6 +133,9 @@ pub struct AppShell {
     away_return_destination: Option<AppDestination>,
     away_return_focus: Option<FocusHandle>,
     runtime_data_dir: Option<std::path::PathBuf>,
+    shell_path: Option<std::path::PathBuf>,
+    inherited_shell_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    startup_cancellation: tokio_util::sync::CancellationToken,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_startup_error: Option<String>,
     runtime_data: Option<RuntimeProjectData>,
@@ -206,6 +209,12 @@ enum WideSidebarVisibility {
     #[default]
     Visible,
     Hidden,
+}
+
+impl Drop for AppShell {
+    fn drop(&mut self) {
+        self.startup_cancellation.cancel();
+    }
 }
 
 impl AppShell {
@@ -419,6 +428,9 @@ impl AppShell {
             away_return_destination: None,
             away_return_focus: None,
             runtime_data_dir: launch.data_dir,
+            shell_path: launch.shell_path,
+            inherited_shell_environment: launch.inherited_shell_environment,
+            startup_cancellation: tokio_util::sync::CancellationToken::new(),
             runtime_host: None,
             runtime_startup_error: None,
             runtime_data: None,
@@ -529,9 +541,13 @@ impl AppShell {
             view.update(cx, |view, cx| view.set_runtime_state(None, true, cx));
         }
         let data_dir = self.runtime_data_dir.clone();
+        let shell_path = self.shell_path.clone();
+        let inherited_environment = self.inherited_shell_environment.clone();
+        let cancellation = self.startup_cancellation.clone();
         let bootstrap = cx.background_spawn(async move {
             let root = data_dir.map_or_else(RuntimeHost::app_data_dir, Ok)?;
-            RuntimeHost::start_at(root).map(Arc::new)
+            let shell_path = shell_path.ok_or_else(|| "Hull could not determine your login shell.".to_owned())?;
+            RuntimeHost::start_at(root, shell_path, inherited_environment, cancellation).map(Arc::new)
         });
         self.runtime_bootstrap_task = Some(cx.spawn(async move |this, cx| {
             let result = bootstrap.await;

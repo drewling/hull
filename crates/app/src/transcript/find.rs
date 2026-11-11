@@ -395,7 +395,7 @@ fn find_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
 mod tests {
     use super::super::{TranscriptRow, TranscriptRowKind};
     use super::*;
-    use crate::{runtime_data::RuntimeHost, seat_view::SeatViewTarget};
+    use crate::seat_view::SeatViewTarget;
     use hull_core::{ContentBlock, Message, MessageId, Role, RunId, SeatId};
     use hull_runtime::TranscriptMessageBlock;
 
@@ -444,7 +444,7 @@ mod tests {
     fn find_searches_rendered_markdown_and_code_and_wraps(test_cx: &mut gpui::TestAppContext) {
         test_cx.update(crate::theme::init_test_app);
         let directory = tempfile::tempdir().unwrap();
-        let host = RuntimeHost::start_at(directory.path().to_owned()).unwrap();
+        let host = crate::runtime_data::test_support::start_test_host(directory.path().to_owned()).unwrap();
         let data = host.data();
         let target = SeatViewTarget {
             project: None,

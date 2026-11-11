@@ -219,6 +219,8 @@ fn shell_harness_view(
                 cx,
                 crate::launch::AppLaunch {
                     data_dir: None,
+                    shell_path: None,
+                    inherited_shell_environment: Vec::new(),
                     fixture: Some(crate::view_model::fixture_snapshot(
                         crate::view_model::CaptureState::NoSeats,
                     )),

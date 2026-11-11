@@ -17,12 +17,13 @@ impl SeatView {
         {
             return;
         }
-        let Some((data, _)) = &self.project_seat else {
-            return;
-        };
-        let data = data.clone();
+        let project = self.project_seat.as_ref().map(|(data, _)| data.clone());
+        let host = self.data.clone();
         self.command_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.discover_commands().await;
+            let result = match project {
+                Some(project) => project.discover_commands().await,
+                None => host.discover_host_commands().await,
+            };
             // A released seat view no longer needs the discovery result.
             this.update(cx, |view, cx| {
                 view.command_task = None;
