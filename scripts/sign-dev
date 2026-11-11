@@ -7,7 +7,7 @@ identity=${HULL_DEV_SIGN_IDENTITY:-$(security find-identity -v -p codesigning |
 [ -n "$identity" ] || { echo 'sign-dev: no Apple Development identity found' >&2; exit 1; }
 for binary in "$@"; do
     case ${binary##*/} in
-        hull-app) identifier=com.hull.desktop.app ;;
+        hull-app|*.app) identifier=com.hull.desktop.app ;;
         *) identifier=com.hull.desktop.dev ;;
     esac
     codesign --force --timestamp=none --sign "$identity" --identifier "$identifier" "$binary"
