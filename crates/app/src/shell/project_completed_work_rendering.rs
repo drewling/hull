@@ -96,22 +96,24 @@ pub(super) fn project_home_completed_work(
                                 .test_support(),
                         ),
                 )
-                .child(
+                .child(if accepted {
+                    div()
+                        .id(format!("project-home-accepted-{task}"))
+                        .role(gpui::Role::Label)
+                        .aria_label(format!("Accepted: {}", item.title))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Accepted")
+                        .test_support()
+                        .into_any_element()
+                } else {
                     Button::new(format!("project-home-accept-{task}"))
                         .debug_selector(|| "project-home-accept".to_owned())
-                        .label(if accepted {
-                            "Accepted"
-                        } else if pending {
-                            "Accepting…"
-                        } else {
-                            "Accept"
-                        })
+                        .label(if pending { "Accepting…" } else { "Accept" })
                         .small()
                         .ghost()
-                        .disabled(accepted || pending)
-                        .accessibility_label(if accepted {
-                            format!("Accepted: {}", item.title)
-                        } else if pending {
+                        .disabled(pending)
+                        .accessibility_label(if pending {
                             format!("Accepting: {}", item.title)
                         } else {
                             format!("Accept completed result: {}", item.title)
@@ -122,8 +124,9 @@ pub(super) fn project_home_completed_work(
                                 shell.accept_completed_work(task, cx)
                             })
                             .ok();
-                        }),
-                ),
+                        })
+                        .into_any_element()
+                }),
         );
     }
     let mut section = div()
