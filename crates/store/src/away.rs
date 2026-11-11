@@ -6,12 +6,8 @@ use hull_core::{
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::{
-    MAX_PROJECT_LIST_LIMIT, MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError,
-    append_event_with_scope, parse_id, parse_timestamp, timestamp_text,
-    work_snapshot::MAX_WORK_EVIDENCE_BYTES,
+    Store, StoreError, append_event_with_scope, parse_id, parse_timestamp, timestamp_text,
 };
-
-pub(super) const AWAY_BLOCKER_SNAPSHOT_BYTE_LIMIT: usize = 32 * 1024 * 1024;
 
 impl Store {
     /// Returns the current app-wide presence policy.
@@ -107,46 +103,6 @@ fn snapshot_blockers(
     transaction: &Transaction<'_>,
     interval_id: AwayIntervalId,
 ) -> Result<(), StoreError> {
-    let blocker_count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE state='pending' AND blocked_reason IS NOT NULL",
-        [],
-        |row| row.get(0),
-    )?;
-    if usize::try_from(blocker_count)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?
-        > MAX_PROJECT_LIST_LIMIT
-    {
-        return Err(StoreError::LimitExceeded);
-    }
-    let evidence_bytes = i64::try_from(MAX_WORK_EVIDENCE_BYTES)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let evidence_count = i64::try_from(MAX_WORK_OUTCOME_EVIDENCE_REFS)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let oversized: bool = transaction.query_row(
-        "SELECT EXISTS(
-             SELECT 1 FROM tasks
-             WHERE state='pending' AND blocked_reason IS NOT NULL
-               AND CASE WHEN length(CAST(evidence_json AS BLOB))<=?1 THEN
-                   CASE WHEN json_array_length(evidence_json)>?2 THEN 1 ELSE 0 END
-               ELSE 1 END=1
-         )",
-        params![evidence_bytes, evidence_count],
-        |row| row.get(0),
-    )?;
-    if oversized {
-        return Err(StoreError::LimitExceeded);
-    }
-    let snapshot_bytes: i64 = transaction.query_row(
-        "SELECT COALESCE(SUM(length(CAST(evidence_json AS BLOB))),0)
-         FROM tasks WHERE state='pending' AND blocked_reason IS NOT NULL",
-        [],
-        |row| row.get(0),
-    )?;
-    let snapshot_byte_limit = i64::try_from(AWAY_BLOCKER_SNAPSHOT_BYTE_LIMIT)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    if snapshot_bytes > snapshot_byte_limit {
-        return Err(StoreError::LimitExceeded);
-    }
     transaction.execute(
         "UPDATE away_intervals SET blockers_json=(
              SELECT json_group_array(json_object(
@@ -156,14 +112,6 @@ fn snapshot_blockers(
          ) WHERE id=?1",
         [interval_id.to_string()],
     )?;
-    let stored_bytes: i64 = transaction.query_row(
-        "SELECT length(CAST(blockers_json AS BLOB)) FROM away_intervals WHERE id=?1",
-        [interval_id.to_string()],
-        |row| row.get(0),
-    )?;
-    if stored_bytes > snapshot_byte_limit {
-        return Err(StoreError::LimitExceeded);
-    }
     Ok(())
 }
 

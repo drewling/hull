@@ -220,4 +220,49 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
     );
 }
 
+#[test]
+fn away_mode_and_briefing_include_more_than_500_blocked_tasks() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("away.sqlite3")).unwrap();
+    let project = create_project(&store, "Many blockers");
+    let owner = SeatId::new();
+    store
+        .create_seat(CommandId::new(), project, owner, "Owner", "worker")
+        .unwrap();
+    for _ in 0..501 {
+        let task = TaskId::new();
+        store
+            .create_task(CommandId::new(), project, task, "Work", owner)
+            .unwrap();
+        store
+            .set_task_blocked(CommandId::new(), task, owner, Some("Waiting".into()))
+            .unwrap();
+    }
+    let interval = AwayIntervalId::new();
+    store
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::FIRST,
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .unwrap();
+    let briefing = store
+        .away_briefing(AwayBriefingInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+        })
+        .unwrap();
+    assert_eq!(
+        briefing
+            .items
+            .iter()
+            .filter(|item| item.kind == BriefingKind::Waiting)
+            .count(),
+        501
+    );
+}
+
 mod work_outcome_cancellation;
