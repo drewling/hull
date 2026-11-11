@@ -8,8 +8,8 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 impl Store {
     /// Appends a message to a run attempt and emits its transcript event atomically.
     /// Ordinary messages require a running attempt. A covered-up-to summary may also be appended
-    /// to a completed attempt for manual compaction. Tool results and hook notes may arrive after
-    /// cancellation. Store assigns the next sequence and event identity.
+    /// to a completed attempt for manual compaction. Received assistant text, tool results and
+    /// hook notes may arrive after cancellation. Store assigns the next sequence and event identity.
     ///
     /// # Errors
     /// Returns `RunNotFound` for a missing run, `AttemptNotFound` for a missing attempt,
@@ -33,7 +33,7 @@ impl Store {
                         matches!(
                             (message.role(), block),
                             (Role::Tool, ContentBlock::ToolResult(_))
-                                | (Role::HookNote, ContentBlock::Text { .. })
+                                | (Role::Assistant | Role::HookNote, ContentBlock::Text { .. })
                         )
                     }),
             )?;
