@@ -124,12 +124,20 @@ impl DecisionsView {
                                 theme.text_muted
                             })
                             .disabled(self.state.answer_in_flight)
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.state.filter == filter || this.state.answer_in_flight {
                                     return;
                                 }
+                                let selected = this.state.selected;
                                 this.state.change_filter(filter);
-                                this.close_detail();
+                                if this.state.selected != selected {
+                                    this.cancel_answer_recording(cx);
+                                    this.editor_decision = None;
+                                    this.editor.update(cx, |editor, cx| {
+                                        editor.set_value(String::new(), window, cx);
+                                    });
+                                }
+                                this.close_detail(window, cx);
                                 this.confirmation = None;
                                 this.reload(false, cx);
                             })),
@@ -190,29 +198,7 @@ fn waiting_tab_label(state: &InboxState) -> String {
 
 impl Render for DecisionsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Button owns a keyed child handle, while an empty inbox focuses this scope directly.
-        // Sync the timer from the rendered focus tree to cover both paths.
-        let undo_focused = self.snoozed_toast.is_some()
-            && (self.snooze_undo_focus_handle.is_focused(window)
-                || self.snooze_undo_focus_handle.contains_focused(window, cx));
-        if let Some(toast) = &mut self.notices.toast {
-            toast.set_focused(undo_focused, Instant::now());
-        }
-        if self.editor_decision != self.state.selected {
-            self.cancel_answer_recording(cx);
-            self.editor_decision = self.state.selected;
-            let draft = self.state.draft.clone();
-            self.editor
-                .update(cx, |editor, cx| editor.set_value(draft, window, cx));
-        }
         let theme = cx.hull_theme();
-        let detail_visible = self.inbox_detail_is_visible(window);
-        if self.detail_visible && !detail_visible {
-            self.invalidate_review_link_activation();
-        }
-        self.detail_visible = detail_visible;
-        self.schedule_pending_row_focus(window, cx);
-        self.focus_confirmation_if_pending(window, cx);
         let tabs = self.render_tabs(cx);
         let list = self.render_list(window, cx);
         let detail = self.render_detail(window, cx);
@@ -230,8 +216,8 @@ impl Render for DecisionsView {
                             .label("‹ Questions")
                             .small()
                             .ghost()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_detail();
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.close_detail(window, cx);
                                 cx.notify();
                             })),
                     ),

@@ -8,7 +8,7 @@ use super::interaction::{
     selected_belief_forget_evidence, toggle_belief_evidence_visibility,
     toggle_selected_belief_expansion, update_disabled_reason, update_key_action,
 };
-use gpui::{FocusHandle, IntoElement, Render, Window, div, prelude::*};
+use gpui::{FocusHandle, Focusable, IntoElement, Render, Window, div, prelude::*};
 use hull_core::{ModelDimension, ModelScope};
 use std::collections::HashSet;
 
@@ -18,6 +18,187 @@ struct UpdateKeyHarness {
     after: FocusHandle,
     enabled: bool,
     activations: usize,
+}
+
+#[gpui::test]
+fn cancelling_a_correction_restores_focus_only_while_the_list_is_current(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::runtime_data::RuntimeProjectData;
+    use hull_core::{EvidenceEpisodeId, ProjectId};
+    use hull_runtime::{Runtime, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().expect("model focus data directory");
+    let runtime = Runtime::new(
+        Store::open(root.path().join("focus.sqlite")).expect("model focus store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("model focus runtime");
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("model focus executor");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        ProjectId::new(),
+        "Focus review",
+    );
+    let (view, window) =
+        test_cx.add_window_view(move |window, cx| super::UserModelView::new(data, window, cx));
+    window.update(|window, cx| {
+        for next_action in 0..3 {
+            let other_destination = cx.focus_handle();
+            view.update(cx, |view, cx| {
+                view.load_task = None;
+                view.begin_correction(EvidenceEpisodeId::new(), None, window, cx);
+                view.cancel_correction(window, cx);
+                match next_action {
+                    1 => view.begin_correction(EvidenceEpisodeId::new(), None, window, cx),
+                    2 => other_destination.focus(window, cx),
+                    _ => {}
+                }
+            });
+            assert!(window.simulate_next_frame(cx) > 0);
+            let model = view.read(cx);
+            match next_action {
+                1 => assert!(
+                    model
+                        .correction_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                ),
+                2 => assert!(other_destination.is_focused(window)),
+                _ => assert!(model.list_focus.is_focused(window)),
+            }
+        }
+    });
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises a real correction save through navigation, async reload and reopening the editor."
+)]
+async fn saving_a_correction_preserves_navigation_and_reopened_editor_focus(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::runtime_data::{RuntimeProjectData, test_support};
+    use hull_core::{CommandId, LearningControls, ProjectId};
+    use hull_runtime::{Runtime, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().expect("correction focus directory");
+    let store = Store::open(root.path().join("correction.sqlite")).expect("correction store");
+    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
+        .expect("correction runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("correction executor");
+    let project = ProjectId::new();
+    executor
+        .block_on(runtime.create_project(
+            CommandId::new(),
+            project,
+            "Correction focus".into(),
+            root.path().to_path_buf(),
+        ))
+        .expect("correction project");
+    let scope = ModelScope::Project(project);
+    let snapshot = executor
+        .block_on(runtime.get_or_create_default_user_model(scope.clone()))
+        .expect("default model");
+    executor
+        .block_on(runtime.set_user_model_controls(
+            CommandId::new(),
+            snapshot.model,
+            scope,
+            snapshot.state_revision,
+            LearningControls::new(true, true),
+        ))
+        .expect("enable learning");
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Correction focus",
+    );
+    let answer = test_support::create_routed_question(&data, &store);
+    executor
+        .block_on(data.answer_decision(answer))
+        .expect("learn answer");
+    let load_data = data.clone();
+    let (view, window) =
+        test_cx.add_window_view(move |window, cx| super::UserModelView::new(data, window, cx));
+    let selection = window.update(|_, cx| view.read(cx).selection);
+    let bundle = executor
+        .block_on(load_data.load_user_model(selection, ModelScope::Project(project)))
+        .result
+        .expect("learned evidence");
+    let episode = bundle
+        .evidence
+        .episodes
+        .first()
+        .expect("learned answer")
+        .id();
+    let other_destination = window.update(|window, cx| {
+        let other_destination = cx.focus_handle();
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            view.loading = false;
+            view.bundle = Some(bundle);
+            view.begin_correction(episode, None, window, cx);
+            view.correction_input.update(cx, |input, cx| {
+                input.set_value("Use the corrected answer", window, cx);
+            });
+            view.save_correction(episode, window, cx);
+            assert!(view.activity.is_busy());
+        });
+        other_destination.focus(window, cx);
+        other_destination
+    });
+    window
+        .condition(&view, |view, _| !view.activity.is_busy() && !view.loading)
+        .await;
+    window.update(|window, cx| {
+        assert!(other_destination.is_focused(window));
+        let model = view.read(cx);
+        assert!(model.correcting.is_none());
+        assert!(
+            model
+                .notice
+                .as_deref()
+                .is_some_and(|notice| notice.starts_with("Saved."))
+        );
+        assert!(
+            model
+                .bundle
+                .as_ref()
+                .expect("reloaded model")
+                .evidence
+                .episodes
+                .iter()
+                .any(|episode| episode.selection_or_correction() == "Use the corrected answer")
+        );
+        view.update(cx, |view, cx| {
+            view.begin_correction(episode, None, window, cx)
+        });
+        window.simulate_next_frame(cx);
+        assert!(
+            view.read(cx)
+                .correction_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+    });
 }
 
 impl Render for UpdateKeyHarness {

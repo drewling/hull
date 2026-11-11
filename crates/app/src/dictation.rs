@@ -494,4 +494,4 @@ pub(crate) fn replace_at_selection(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

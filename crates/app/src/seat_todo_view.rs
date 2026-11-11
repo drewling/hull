@@ -33,7 +33,6 @@ pub(crate) struct SeatTodoView {
     plan_scroll: ScrollHandle,
     load_task: Option<Task<()>>,
     load_generation: u64,
-    cue_measure_scheduled: bool,
     attention: SeatAttention,
 }
 
@@ -42,6 +41,7 @@ impl SeatTodoView {
         data: RuntimeProjectData,
         target: SeatViewTarget,
         attention: SeatAttention,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
@@ -54,20 +54,24 @@ impl SeatTodoView {
             plan_scroll: ScrollHandle::new(),
             load_task: None,
             load_generation: 0,
-            cue_measure_scheduled: false,
             attention,
         };
-        view.load(cx);
+        view.load(window, cx);
         view
     }
 
     pub(crate) fn set_target(
         &mut self,
         data: RuntimeProjectData,
-        target: SeatViewTarget,
-        attention: SeatAttention,
+        seat: &hull_core::SeatView,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let target = SeatViewTarget {
+            project: data.project(),
+            seat: seat.seat,
+        };
+        let attention = seat.attention;
         if self.target == target {
             if self.attention != attention {
                 self.attention = attention;
@@ -83,14 +87,14 @@ impl SeatTodoView {
         self.has_completed_initial_load = false;
         self.initial_expansion_override = None;
         self.plan_scroll = ScrollHandle::new();
-        self.cue_measure_scheduled = false;
-        self.load(cx);
+        self.load(window, cx);
     }
 
     pub(crate) fn apply_projection(
         &mut self,
         target: SeatViewTarget,
         result: Result<TodoPlan, ProjectLoadError>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.target != target {
@@ -104,30 +108,48 @@ impl SeatTodoView {
         if preserve_expansion {
             self.expanded = expanded;
         }
+        self.schedule_plan_measurement(window, cx);
         cx.notify();
     }
 
-    fn load(&mut self, cx: &mut Context<Self>) {
+    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let data = self.data.clone();
         let target = self.target;
         self.load_generation = self.load_generation.wrapping_add(1);
         let generation = self.load_generation;
         self.state = TodoPlanLoadState::Loading;
-        self.cue_measure_scheduled = false;
-        self.load_task = Some(cx.spawn(async move |this, cx| {
+        self.load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = data.load_seat_todo_plan(target.seat).await;
-            // The view or window may already be closed.
-            this.update(cx, |this, cx| {
+            let expanded = this.update(cx, |this, cx| {
                 if this.target != target || this.load_generation != generation {
-                    return;
+                    return false;
                 }
                 this.apply_result(result);
                 this.load_task.take();
                 cx.notify();
-            })
-            .ok();
+                this.expanded
+                    && matches!(&this.state, TodoPlanLoadState::Ready(plan) if !plan.items.is_empty())
+            }).unwrap_or(false);
+            if expanded {
+                cx.on_next_frame(move |window, cx| {
+                    // The view may have closed before the next frame.
+                    this.update(cx, |this, cx| {
+                        this.schedule_plan_measurement(window, cx);
+                    }).ok();
+                });
+            }
         }));
         cx.notify();
+    }
+
+    fn schedule_plan_measurement(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.expanded
+            && matches!(&self.state, TodoPlanLoadState::Ready(plan) if !plan.items.is_empty())
+        {
+            cx.on_next_frame(window, |_, window, cx| {
+                cx.on_next_frame(window, |_, _, cx| cx.notify());
+            });
+        }
     }
 
     fn apply_result(&mut self, result: Result<TodoPlan, ProjectLoadError>) {
@@ -197,11 +219,12 @@ impl SeatTodoView {
             } else {
                 "Expand work plan"
             })
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.expanded = !this.expanded;
                 if !this.has_completed_initial_load {
                     this.initial_expansion_override = Some(this.expanded);
                 }
+                this.schedule_plan_measurement(window, cx);
                 cx.notify();
             }))
             .child(
@@ -269,7 +292,7 @@ impl SeatTodoView {
             .flex_shrink_0()
             .accessibility_label(label)
             .tooltip(label)
-            .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.load(window, cx)))
     }
 
     fn render_expanded_plan(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -364,18 +387,9 @@ fn seat_needs_restart(attention: SeatAttention) -> bool {
 }
 
 impl Render for SeatTodoView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if matches!(&self.state, TodoPlanLoadState::Ready(plan) if plan.items.is_empty()) {
             return div();
-        }
-        if self.expanded
-            && matches!(&self.state, TodoPlanLoadState::Ready(plan) if !plan.items.is_empty())
-            && !self.cue_measure_scheduled
-        {
-            self.cue_measure_scheduled = true;
-            cx.on_next_frame(window, |_, window, cx| {
-                cx.on_next_frame(window, |_, _, cx| cx.notify());
-            });
         }
         let mut panel = div().w_full().flex().flex_col();
         panel = panel.child(self.render_header(cx));
@@ -524,3 +538,6 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
         )
         .child(details)
 }
+
+#[cfg(test)]
+mod tests;
