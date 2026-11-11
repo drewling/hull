@@ -27,7 +27,7 @@ pub(super) struct ProcessRunConfig {
     pub(super) capture_error_output: bool,
 }
 
-enum ProcessScope<'a> {
+pub(super) enum ProcessScope<'a> {
     Run {
         authority: ProcessAuthority,
         context: &'a RunContext,
@@ -35,12 +35,12 @@ enum ProcessScope<'a> {
     StartupEnvironment,
 }
 
-enum ProcessSpawnError {
+pub(super) enum ProcessSpawnError {
     Unauthorized,
     Failed,
 }
 
-fn spawn_sanitized_process(
+pub(super) fn spawn_sanitized_process(
     mut command: TokioCommand,
     environment: Vec<(OsString, OsString)>,
     scope: ProcessScope<'_>,
@@ -58,93 +58,6 @@ fn spawn_sanitized_process(
     command.env_clear().envs(environment).kill_on_drop(true);
     command.as_std_mut().process_group(0);
     command.spawn().map_err(|_| ProcessSpawnError::Failed)
-}
-
-struct StartupProcessGuard {
-    process_group: u32,
-    reader: tokio::task::AbortHandle,
-    armed: bool,
-}
-
-impl Drop for StartupProcessGuard {
-    fn drop(&mut self) {
-        if self.armed {
-            kill_group_best_effort(self.process_group, libc::SIGKILL);
-            self.reader.abort();
-        }
-    }
-}
-
-/// Runs only the startup login-shell probe and never exposes its raw output in errors or logs.
-pub(super) async fn capture_login_output(
-    shell: PathBuf,
-    script: String,
-    environment: Vec<(OsString, OsString)>,
-    cancellation: CancellationToken,
-) -> Result<Vec<u8>, crate::RuntimeError> {
-    const OUTPUT_LIMIT: usize = 1024 * 1024;
-    if cancellation.is_cancelled() {
-        return Err(crate::RuntimeError::LoginShellEnvironment("cancelled"));
-    }
-    let mut command = TokioCommand::new(shell);
-    command
-        .args(["-l", "-c", &script])
-        .current_dir("/")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = spawn_sanitized_process(command, environment, ProcessScope::StartupEnvironment)
-        .map_err(|_| crate::RuntimeError::LoginShellEnvironment("could not start"))?;
-    let group = child
-        .id()
-        .ok_or(crate::RuntimeError::LoginShellEnvironment(
-            "process identity unavailable",
-        ))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or(crate::RuntimeError::LoginShellEnvironment(
-            "output unavailable",
-        ))?;
-    let mut reader = tokio::spawn(read_limited(stdout, OUTPUT_LIMIT, None));
-    let mut guard = StartupProcessGuard {
-        process_group: group,
-        reader: reader.abort_handle(),
-        armed: true,
-    };
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-    let status = tokio::select! {
-        status = child.wait() => status.map_err(|_| crate::RuntimeError::LoginShellEnvironment("could not wait"))?,
-        () = cancellation.cancelled() => {
-            terminate_process_group(&mut child, group).await;
-            return Err(crate::RuntimeError::LoginShellEnvironment("cancelled"));
-        }
-        () = tokio::time::sleep_until(deadline) => {
-            terminate_process_group(&mut child, group).await;
-            return Err(crate::RuntimeError::LoginShellEnvironment("timed out after 10 seconds"));
-        }
-    };
-    if process_group_exists(group) {
-        kill_group_best_effort(group, libc::SIGKILL);
-    }
-    let output = tokio::select! {
-        output = &mut reader => output.map_err(|_| crate::RuntimeError::LoginShellEnvironment("output unavailable"))?
-            .map_err(|_| crate::RuntimeError::LoginShellEnvironment("output unavailable"))?,
-        () = cancellation.cancelled() => return Err(crate::RuntimeError::LoginShellEnvironment("cancelled")),
-        () = tokio::time::sleep_until(deadline) => return Err(crate::RuntimeError::LoginShellEnvironment("timed out after 10 seconds")),
-    };
-    guard.armed = false;
-    if !status.success() {
-        return Err(crate::RuntimeError::LoginShellEnvironment(
-            "shell exited unsuccessfully",
-        ));
-    }
-    if output.1 {
-        return Err(crate::RuntimeError::LoginShellEnvironment(
-            "output exceeded 1 MiB",
-        ));
-    }
-    Ok(output.0)
 }
 
 enum ProcessWait {
@@ -460,7 +373,7 @@ async fn wait_for_deadline(deadline: Option<tokio::time::Instant>) {
     }
 }
 
-async fn read_limited<R>(
+pub(super) async fn read_limited<R>(
     mut reader: R,
     limit: usize,
     task_output: Option<(shell::ShellTaskOutput, &'static str)>,
@@ -491,7 +404,10 @@ where
 }
 
 #[cfg(unix)]
-async fn terminate_process_group(child: &mut tokio::process::Child, process_group: u32) -> bool {
+pub(super) async fn terminate_process_group(
+    child: &mut tokio::process::Child,
+    process_group: u32,
+) -> bool {
     kill_group_best_effort(process_group, libc::SIGKILL);
     if let Err(error) = child.start_kill() {
         tracing::warn!(kind = ?error.kind(), "could not kill child process");
@@ -516,7 +432,7 @@ async fn terminate_process_group(child: &mut tokio::process::Child, process_grou
 }
 
 #[cfg(unix)]
-fn kill_group_best_effort(process_group: u32, signal: i32) {
+pub(super) fn kill_group_best_effort(process_group: u32, signal: i32) {
     // SAFETY: negative pid addresses only the process group created for this child.
     if unsafe { libc::kill(-process_group.cast_signed(), signal) } != 0 {
         let error = std::io::Error::last_os_error();
@@ -621,7 +537,7 @@ mod tests {
 }
 
 #[cfg(unix)]
-fn process_group_exists(process_group: u32) -> bool {
+pub(super) fn process_group_exists(process_group: u32) -> bool {
     // SAFETY: signal zero probes existence without delivering a signal.
     if unsafe { libc::kill(-process_group.cast_signed(), 0) } == 0 {
         return true;
