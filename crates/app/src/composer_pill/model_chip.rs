@@ -5,7 +5,6 @@ use gpui_component::{
     Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     popover::Popover,
-    spinner::Spinner,
 };
 use std::rc::Rc;
 
@@ -72,10 +71,7 @@ fn inactive_model_chip(
         theme.text_muted
     };
     let icon = if state == ModelChipState::Loading {
-        Spinner::new()
-            .xsmall()
-            .color(theme.text_muted.into())
-            .into_any_element()
+        crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, true, cx)
     } else if unavailable {
         Icon::new(IconName::TriangleAlert)
             .size(px(ICON_SIZE_SM))
