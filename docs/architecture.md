@@ -31,6 +31,10 @@ queue, retry policy or orchestration, and never names `hull_store` types. Select
 focus are presentation state and never wake a seat. View rules: [RUST.md#gpui](RUST.md#gpui).
 Screens and references: [design/ia.md](design/ia.md).
 
+Keep Hull's branded spinner rather than the toolkit spinner: its animated mark is a product
+choice, with static rendering for reduced motion and increased contrast. Other widgets follow
+[RUST.md#gpui](RUST.md#gpui).
+
 ## Safety invariants
 
 The nine invariants and the test guarding each are in [RUST.md#invariants](RUST.md#invariants).
