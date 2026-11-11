@@ -91,17 +91,6 @@ impl Store {
                 input.actor,
                 DomainEvent::AwayPolicyChanged { change },
             )?;
-            if starting {
-                transaction.execute(
-                    "INSERT INTO away_interval_blockers(interval_id,project_id,event_cursor)
-                     SELECT ?1,t.project_id,t.blocked_event_cursor
-                     FROM tasks t
-                     WHERE t.item_id IS NOT NULL AND t.state='pending'
-                       AND t.blocked_reason IS NOT NULL
-                       AND t.blocked_event_cursor IS NOT NULL",
-                    rusqlite::params![interval_id.to_string()],
-                )?;
-            }
             transaction.commit()?;
             Ok(())
         })

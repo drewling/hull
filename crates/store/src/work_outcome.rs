@@ -195,7 +195,7 @@ fn persist_declaration(
     if changed != 1 {
         return Err(StoreError::QueueItemNotActive);
     }
-    append_event(
+    let cursor = append_event(
         transaction,
         scope,
         AggregateId::Task(declaration.task),
@@ -210,21 +210,8 @@ fn persist_declaration(
             evidence: declaration.evidence,
         },
     )?;
-    let close_cursor = append_event(
-        transaction,
-        scope,
-        AggregateId::QueueItem(declaration.item),
-        next_aggregate_version(transaction, "queue_item", &declaration.item.to_string())?,
-        declaration.command_id,
-        Actor::Seat(declaration.owner),
-        DomainEvent::QueueItemClosed {
-            task: declaration.task,
-            item: declaration.item,
-            reason: hull_core::QueueItemCloseReason::Completed,
-        },
-    )?;
     let receipt = CommitReceipt {
-        last_cursor: Some(close_cursor),
+        last_cursor: Some(cursor),
     };
     Ok(receipt)
 }

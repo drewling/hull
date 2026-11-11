@@ -128,6 +128,77 @@ fn complete_work(store: &Store, task: TaskId, item: QueueItemId, owner: SeatId) 
 }
 
 #[test]
+fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("oversized-evidence.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "evidence bounds",
+            "/project".as_ref(),
+        )
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, owner, "Evidence seat", "Worker")
+        .unwrap();
+    let (task, item) = create_work(&store, project, owner);
+    let interval = AwayIntervalId::new();
+    store
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::FIRST,
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .unwrap();
+    complete_work(&store, task, item, owner);
+
+    let oversized_evidence = format!("[\"{}\"]", "x".repeat(MAX_BRIEFING_EVIDENCE_BYTES + 1));
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .execute(
+            "UPDATE tasks SET evidence_json=?1 WHERE id=?2",
+            params![oversized_evidence, task.to_string()],
+        )
+        .unwrap();
+
+    assert!(matches!(
+        store.work_snapshot(project, task, 50),
+        Err(StoreError::LimitExceeded)
+    ));
+    assert!(matches!(
+        store.away_briefing(AwayBriefingInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+        }),
+        Err(StoreError::LimitExceeded)
+    ));
+
+    let excessive_count = format!("[{}]", vec!["null"; MAX_BRIEFING_EVIDENCE + 1].join(","));
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .execute(
+            "UPDATE tasks SET evidence_json=?1 WHERE id=?2",
+            params![excessive_count, task.to_string()],
+        )
+        .unwrap();
+    assert!(matches!(
+        store.away_briefing(AwayBriefingInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+        }),
+        Err(StoreError::LimitExceeded)
+    ));
+}
+
+#[test]
 fn briefing_includes_evidence_linked_to_the_completed_obligation() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("evidence.sqlite3")).unwrap();
@@ -227,25 +298,17 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
         })
         .unwrap();
     let blocked = store
-        .set_obligation_blocked(
-            CommandId::new(),
-            task,
-            item,
-            1,
-            owner,
-            Some("waiting".into()),
-        )
+        .set_task_blocked(CommandId::new(), task, 1, owner, Some("waiting".into()))
         .unwrap();
     let first_blocked_cursor = blocked.last_cursor.unwrap();
     let unblocked = store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
+        .set_task_blocked(CommandId::new(), task, 2, owner, None)
         .unwrap();
     let unblocked_cursor = unblocked.last_cursor.unwrap();
     let blocked_again = store
-        .set_obligation_blocked(
+        .set_task_blocked(
             CommandId::new(),
             task,
-            item,
             3,
             owner,
             Some("waiting again".into()),
@@ -289,7 +352,7 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
     assert!(briefing.items[0].cursor < start_cursor);
 
     store
-        .set_obligation_blocked(CommandId::new(), task, item, 4, owner, None)
+        .set_task_blocked(CommandId::new(), task, 4, owner, None)
         .unwrap();
     let after_unblock = store
         .away_briefing(AwayBriefingInput {

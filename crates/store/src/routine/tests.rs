@@ -613,6 +613,45 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
     assert_eq!(persisted_occurrence(&reopened, original.id), original);
+    let task = original.task.unwrap();
+    let task_snapshot = reopened.work_snapshot(fixture.project, task, 50).unwrap();
+    assert_eq!(task_snapshot.task, task);
+    assert_eq!(task_snapshot.outcome, definition.work.outcome);
+    assert_eq!(task_snapshot.done_condition, definition.work.done_condition);
+    assert_eq!(task_snapshot.obligations.len(), 1);
+    assert_eq!(
+        task_snapshot.obligations[0].id,
+        original.obligation.unwrap()
+    );
+    assert_eq!(task_snapshot.obligations[0].owner, definition.target);
+    let active_work = reopened.project_active_work(fixture.project).unwrap();
+    let admitted = active_work
+        .items
+        .iter()
+        .find(|candidate| candidate.task == task)
+        .expect("reopened routine task remains admitted as active work");
+    assert_eq!(admitted.title, fixture.input.title);
+    assert_eq!(
+        admitted.pending_obligations,
+        hull_core::ViewAvailability::Available(crate::PendingWorkObligations {
+            count: 1,
+            owner_seat_ids: vec![definition.target],
+        })
+    );
+    assert_eq!(
+        reopened
+            .task_execution_input(fixture.project, task)
+            .unwrap(),
+        Some(fixture.payload.clone())
+    );
+    let wake = reopened
+        .wake_history(fixture.project, 10)
+        .unwrap()
+        .into_iter()
+        .find(|wake| Some(wake.id) == original.wake)
+        .unwrap();
+    assert_eq!(wake.task, task);
+    assert_eq!(wake.target, definition.target);
     assert_eq!(
         persisted_count(
             &reopened,

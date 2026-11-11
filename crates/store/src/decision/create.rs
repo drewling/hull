@@ -216,21 +216,20 @@ fn block_source_obligation(
     if changed != 1 {
         return Err(StoreError::RevisionConflict);
     }
-    let aggregate_version =
-        crate::next_aggregate_version(transaction, "queue_item", &item.to_string())?;
+    let aggregate_version = crate::next_aggregate_version(transaction, "task", &task.to_string())?;
     let cursor = crate::append_event(
         transaction,
         &request.scope,
-        AggregateId::QueueItem(item),
+        AggregateId::Task(task),
         aggregate_version,
         command_id,
         Actor::Seat(request.origin.requester),
-        DomainEvent::ObligationBlocked { task, item, reason },
+        DomainEvent::TaskBlocked { task, reason },
     )?;
     transaction.execute(
-        "UPDATE tasks SET blocked_event_cursor=?2 WHERE item_id=?1",
+        "UPDATE tasks SET blocked_event_cursor=?2 WHERE id=?1",
         rusqlite::params![
-            item.to_string(),
+            task.to_string(),
             i64::try_from(cursor.get())
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
         ],

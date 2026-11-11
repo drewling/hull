@@ -4,10 +4,9 @@ use super::*;
 fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     store
-        .set_obligation_blocked(
+        .set_task_blocked(
             CommandId::new(),
             task,
-            item,
             1,
             owner,
             Some("Needs a decision".to_owned()),
@@ -81,10 +80,9 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
 fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     store
-        .set_obligation_blocked(
+        .set_task_blocked(
             CommandId::new(),
             task,
-            item,
             1,
             owner,
             Some("Needs a decision".to_owned()),
@@ -113,7 +111,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
         })
         .unwrap();
     store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
+        .set_task_blocked(CommandId::new(), task, 2, owner, None)
         .unwrap();
     let before = store
         .events_after(project, hull_core::EventCursor::ZERO, 100)

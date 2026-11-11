@@ -72,7 +72,6 @@ pub enum AggregateId {
     SeatTodoPlan(SeatId),
     Pod(crate::PodId),
     Task(crate::TaskId),
-    QueueItem(crate::QueueItemId),
     Run(RunId),
     Decision(DecisionId),
     Routine(RoutineId),
@@ -195,14 +194,12 @@ pub enum DomainEvent {
         revision: u64,
         artifact: ArtifactRef,
     },
-    ObligationBlocked {
+    TaskBlocked {
         task: crate::TaskId,
-        item: crate::QueueItemId,
         reason: String,
     },
-    ObligationUnblocked {
+    TaskUnblocked {
         task: crate::TaskId,
-        item: crate::QueueItemId,
     },
     WorkEvidenceAttached {
         task: crate::TaskId,
@@ -225,20 +222,8 @@ pub enum DomainEvent {
         reason: String,
         evidence: Vec<ArtifactRef>,
     },
-    WorkAccepted {
+    TaskCompleted {
         task: crate::TaskId,
-        revision: u64,
-        evidence: Vec<crate::ArtifactRef>,
-    },
-    QueueItemCreated {
-        task: TaskId,
-        item: QueueItemId,
-        owner: SeatId,
-    },
-    QueueItemClosed {
-        task: TaskId,
-        item: QueueItemId,
-        reason: QueueItemCloseReason,
     },
     RunTransitioned {
         run: RunId,
@@ -399,13 +384,6 @@ mod journal_scope_tests {
         );
         assert_eq!(JournalScope::OwnerGlobal.project(), None);
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum QueueItemCloseReason {
-    Completed,
-    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

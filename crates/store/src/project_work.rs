@@ -146,15 +146,6 @@ pub struct WorkEvidenceRecord {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WorkAcceptanceRecord {
-    pub revision: u64,
-    pub actor: Actor,
-    pub accepted_at: Timestamp,
-    pub evidence: Vec<ArtifactRef>,
-    pub outcome_revision: Option<u64>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WorkOutcomeRecord {
     pub revision: u64,
     pub result: String,
@@ -163,7 +154,6 @@ pub struct WorkOutcomeRecord {
     pub source_item: QueueItemId,
     pub evidence: Vec<ArtifactRef>,
     pub current: bool,
-    pub accepted: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -194,7 +184,6 @@ pub struct WorkSnapshot {
     pub evidence: Vec<WorkEvidenceRecord>,
     pub completion: Option<WorkOutcomeRecord>,
     pub cancellation: Option<WorkCancellationRecord>,
-    pub acceptance: Option<WorkAcceptanceRecord>,
     pub cursor: EventCursor,
 }
 

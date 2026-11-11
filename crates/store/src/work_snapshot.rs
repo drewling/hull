@@ -1,9 +1,11 @@
 use super::{
-    MissionId, ProjectId, Scope, SliceId, StoreError, TaskId, WorkAcceptanceRecord,
-    WorkCancellationRecord, WorkEvidenceRecord, WorkObligationRecord, WorkSnapshot, current_cursor,
-    parse_id, parse_queue_item_state, parse_timestamp, to_sql_conversion_error,
+    MissionId, ProjectId, Scope, SliceId, StoreError, TaskId, WorkCancellationRecord,
+    WorkEvidenceRecord, WorkObligationRecord, WorkSnapshot, current_cursor, parse_id,
+    parse_queue_item_state, parse_timestamp, to_sql_conversion_error,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
+
+const MAX_WORK_EVIDENCE_BYTES: usize = 1024 * 1024;
 
 type SnapshotHeaderRow = (
     String,
@@ -36,8 +38,7 @@ pub(super) fn load(
     if obligations.len() + evidence.len() > limit {
         return Err(StoreError::LimitExceeded);
     }
-    let acceptance = load_acceptance(transaction, task)?;
-    let completion = load_completion(transaction, task, header.revision, acceptance.as_ref())?;
+    let completion = load_completion(transaction, task, header.revision)?;
     let cancellation = load_cancellation(transaction, task)?;
     let execution_input = load_execution_input(transaction, project, task)?;
     let cursor = current_cursor(transaction)?;
@@ -55,7 +56,6 @@ pub(super) fn load(
         evidence,
         completion,
         cancellation,
-        acceptance,
         cursor,
     })
 }
@@ -154,11 +154,19 @@ fn load_evidence(
     task: TaskId,
     limit: usize,
 ) -> Result<Vec<WorkEvidenceRecord>, StoreError> {
-    let evidence_json: String = transaction.query_row(
-        "SELECT evidence_json FROM tasks WHERE id=?1",
-        [task.to_string()],
+    let evidence_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let evidence_count_limit = i64::try_from(limit)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let evidence_json: Option<String> = transaction.query_row(
+        "SELECT CASE WHEN length(CAST(evidence_json AS BLOB))<=?2 THEN
+                         CASE WHEN json_array_length(evidence_json)<=?3 THEN evidence_json END
+                     END
+         FROM tasks WHERE id=?1",
+        params![task.to_string(), evidence_byte_limit, evidence_count_limit],
         |row| row.get(0),
     )?;
+    let evidence_json = evidence_json.ok_or(StoreError::LimitExceeded)?;
     let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
     if evidence.len() > limit {
         return Err(StoreError::LimitExceeded);
@@ -166,43 +174,10 @@ fn load_evidence(
     Ok(evidence)
 }
 
-fn load_acceptance(
-    transaction: &Transaction<'_>,
-    task: TaskId,
-) -> Result<Option<WorkAcceptanceRecord>, StoreError> {
-    let row: Option<(i64, String, String, String, Option<i64>)> = transaction
-        .query_row(
-            "SELECT acceptance_revision,acceptance_actor_json,accepted_at,acceptance_evidence_json,acceptance_outcome_revision FROM tasks WHERE id=?1 AND acceptance_revision IS NOT NULL",
-            [task.to_string()],
-            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
-        )
-        .optional()?;
-    row.map(
-        |(revision, actor, accepted_at, evidence, outcome_revision)| {
-            Ok(WorkAcceptanceRecord {
-                revision: u64::try_from(revision)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                actor: serde_json::from_str(&actor)?,
-                accepted_at: parse_timestamp(&accepted_at)?,
-                evidence: serde_json::from_str(&evidence)?,
-                outcome_revision: outcome_revision
-                    .map(|value| {
-                        u64::try_from(value).map_err(|source| {
-                            StoreError::caused(StoreError::MalformedRecord, source)
-                        })
-                    })
-                    .transpose()?,
-            })
-        },
-    )
-    .transpose()
-}
-
 fn load_completion(
     transaction: &Transaction<'_>,
     task: TaskId,
     current_revision: i64,
-    acceptance: Option<&WorkAcceptanceRecord>,
 ) -> Result<Option<super::project_work::WorkOutcomeRecord>, StoreError> {
     type CompletionRow = (i64, String, String, String, String, String);
     let row: Option<CompletionRow> = transaction
@@ -215,8 +190,7 @@ fn load_completion(
     row.map(|(revision, result, actor, declared_at, item, evidence)| {
         let revision = u64::try_from(revision)
             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-        let accepted = acceptance.is_some_and(|record| record.outcome_revision == Some(revision));
-        let current = i64::try_from(revision).ok() == Some(current_revision) || accepted;
+        let current = i64::try_from(revision).ok() == Some(current_revision);
         Ok(super::project_work::WorkOutcomeRecord {
             revision,
             result,
@@ -225,7 +199,6 @@ fn load_completion(
             source_item: parse_id(&item)?,
             evidence: serde_json::from_str(&evidence)?,
             current,
-            accepted,
         })
     })
     .transpose()

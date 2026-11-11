@@ -189,10 +189,9 @@ fn blocker_gates_run_admission() {
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
     store
-        .set_obligation_blocked(
+        .set_task_blocked(
             CommandId::new(),
             task,
-            item,
             1,
             owner,
             Some("Awaiting input".to_owned()),
@@ -238,17 +237,16 @@ fn blocker_gates_run_admission() {
     ));
 
     store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
+        .set_task_blocked(CommandId::new(), task, 2, owner, None)
         .unwrap();
     let unblocked = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(unblocked.obligations[0].blocked_reason, None);
 
     store.begin_run(&new_run).unwrap();
     store
-        .set_obligation_blocked(
+        .set_task_blocked(
             CommandId::new(),
             task,
-            item,
             3,
             owner,
             Some("Pause before provider attempt".to_owned()),
@@ -259,8 +257,6 @@ fn blocker_gates_run_admission() {
         Err(StoreError::WorkBlocked)
     ));
     store
-        .set_obligation_blocked(CommandId::new(), task, item, 4, owner, None)
+        .set_task_blocked(CommandId::new(), task, 4, owner, None)
         .unwrap();
 }
-
-mod completion;

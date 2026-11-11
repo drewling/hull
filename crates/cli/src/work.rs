@@ -188,7 +188,6 @@ pub(super) async fn work_status(
         "run_status": latest_run.as_ref().map(|record| run_state_name(record.state)),
         "obligations": work.obligations,
         "evidence": work.evidence,
-        "acceptance": work.acceptance
     }))
 }
 

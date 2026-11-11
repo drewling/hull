@@ -4,9 +4,9 @@ pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, ContentHash, DomainEvent, EventCursor,
-    EventEnvelope, Message, MissionId, ProjectId, ProjectRelativePath, QueueItemCloseReason,
-    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
-    SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, WakeId,
+    EventEnvelope, Message, MissionId, ProjectId, ProjectRelativePath, QueueItemId, RunContext,
+    RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
+    SliceId, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 pub use seat_context::ChatHistory;
@@ -104,8 +104,8 @@ use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor,
-    ProjectSeatPage, QueueItemState, SeatRecord, WorkAcceptanceRecord, WorkCancellationRecord,
-    WorkEvidenceRecord, WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
+    ProjectSeatPage, QueueItemState, SeatRecord, WorkCancellationRecord, WorkEvidenceRecord,
+    WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -135,7 +135,7 @@ pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 78;
+pub const CURRENT_SCHEMA_VERSION: i64 = 79;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -250,8 +250,6 @@ pub enum StoreError {
     WorkBlocked,
     #[error("work evidence does not match an attached artifact")]
     WorkEvidenceMismatch,
-    #[error("work has already been accepted or its intent is immutable")]
-    WorkAlreadyAccepted,
     #[error("work obligation chain is not complete")]
     WorkIncomplete,
     #[error("transcript cursor is not valid for this project and run")]

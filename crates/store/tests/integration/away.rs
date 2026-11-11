@@ -1,7 +1,6 @@
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId,
-    ContentHash, PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, RunId, RunState, Scope,
-    SeatId, SetPresenceInput, TaskId,
+    Actor, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, PresenceMode, ProjectId,
+    QueueItemId, Scope, SeatId, SetPresenceInput, TaskId,
 };
 use hull_store::{CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -48,27 +47,6 @@ fn create_seat(store: &Store, project: ProjectId, seat: SeatId) {
             "worker",
         )
         .expect("public Store seat creation succeeds");
-}
-
-fn start_run(
-    store: &Store,
-    project: ProjectId,
-    owner: SeatId,
-) -> (TaskId, QueueItemId, RunId, AttemptId, SeatId) {
-    create_seat(store, project, owner);
-    let (task, source_item) = create_work(store, project, owner);
-    let run = RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: owner,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
-    let attempt = AttemptId::FIRST;
-    (task, source_item, run, attempt, owner)
 }
 
 #[test]
@@ -170,73 +148,4 @@ fn public_store_presence_is_revisioned_and_durable() {
 }
 
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "One durable workflow test protects the atomic outcome, terminalization, and acceptance linkage across reopen."
-)]
-fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("work-outcome.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = create_project(&store, "Outcome project");
-    let owner = SeatId::new();
-    let (task, item, run, attempt, owner) = start_run(&store, project, owner);
-    let artifact = ArtifactRef {
-        path: ProjectRelativePath::new("evidence/result.txt").unwrap(),
-        content_hash: ContentHash::sha256(b"recorded result"),
-        media_type: Some("text/plain".to_owned()),
-    };
-    store
-        .attach_work_evidence(CommandId::new(), task, item, 1, owner, artifact.clone())
-        .unwrap();
-
-    let declaration = CommandId::new();
-    store
-        .declare_work_completed(
-            declaration,
-            task,
-            item,
-            run,
-            attempt,
-            2,
-            owner,
-            "Implemented and verified the result".to_owned(),
-            vec![artifact.clone()],
-        )
-        .unwrap();
-
-    let declared = store.work_snapshot(project, task, 10).unwrap();
-    let outcome = declared.completion.as_ref().unwrap();
-    assert_eq!(outcome.revision, 3);
-    assert_eq!(outcome.result, "Implemented and verified the result");
-    assert_eq!(outcome.actor, Actor::Seat(owner));
-    assert_eq!(outcome.source_item, item);
-    assert_eq!(outcome.evidence, vec![artifact.clone()]);
-    assert!(outcome.current);
-    assert!(!outcome.accepted);
-    assert_eq!(
-        declared.obligations[0].state,
-        hull_store::QueueItemState::Completed
-    );
-
-    store
-        .finish_run(CommandId::new(), run, RunState::Completed, owner, None)
-        .unwrap();
-
-    store
-        .accept_work(CommandId::new(), task, Actor::User, 3, vec![artifact])
-        .unwrap();
-    drop(store);
-
-    let reopened = Store::open(&database).unwrap();
-    let accepted = reopened.work_snapshot(project, task, 10).unwrap();
-    let outcome = accepted.completion.as_ref().unwrap();
-    assert_eq!(
-        accepted.acceptance.as_ref().unwrap().outcome_revision,
-        Some(3)
-    );
-    assert!(outcome.current);
-    assert!(outcome.accepted);
-}
-
 mod work_outcome_cancellation;

@@ -91,14 +91,6 @@ pub(super) fn validate_work_revision(
     let Some(revision) = revision else {
         return Err(StoreError::WorkNotFound);
     };
-    let accepted: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND acceptance_revision IS NOT NULL)",
-        [task.to_string()],
-        |row| row.get(0),
-    )?;
-    if accepted {
-        return Err(StoreError::WorkAlreadyAccepted);
-    }
     if u64::try_from(revision)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
         != expected_revision
@@ -188,11 +180,13 @@ pub(super) fn increment_work_revision(
         .checked_add(1)
         .ok_or(StoreError::MalformedRecord)?;
     let changed = transaction.execute(
-        "UPDATE tasks SET revision=?2 WHERE id=?1 AND revision=?3 AND outcome IS NOT NULL AND acceptance_revision IS NULL",
+        "UPDATE tasks SET revision=?2 WHERE id=?1 AND revision=?3 AND outcome IS NOT NULL",
         params![
             task.to_string(),
-            i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            i64::try_from(expected_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
+            i64::try_from(revision)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            i64::try_from(expected_revision)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
         ],
     )?;
     if changed == 1 {

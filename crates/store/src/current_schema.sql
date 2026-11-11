@@ -111,12 +111,6 @@ CREATE TABLE projects(
     lead_seat_id TEXT REFERENCES seats(id),
     CHECK((lead_state='designated' AND lead_seat_id IS NOT NULL) OR (lead_state IN ('uninitialized','revoked') AND lead_seat_id IS NULL))
 );
-CREATE TABLE away_interval_blockers(
-    interval_id TEXT NOT NULL,
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    event_cursor INTEGER NOT NULL REFERENCES events(cursor),
-    PRIMARY KEY(interval_id,event_cursor)
-);
 CREATE TABLE routine_occurrences(
     project_id TEXT NOT NULL REFERENCES projects(id),
     occurrence_id TEXT NOT NULL UNIQUE,
@@ -228,11 +222,6 @@ CREATE TABLE tasks(
     cancellation_actor_json TEXT,
     cancellation_declared_at TEXT,
     cancellation_evidence_json TEXT,
-    acceptance_revision INTEGER CHECK(acceptance_revision IS NULL OR acceptance_revision > 0),
-    acceptance_actor_json TEXT,
-    accepted_at TEXT,
-    acceptance_evidence_json TEXT,
-    acceptance_outcome_revision INTEGER CHECK(acceptance_outcome_revision IS NULL OR acceptance_outcome_revision > 0),
     FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
     FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id),
     CHECK((outcome IS NULL)=(done_condition IS NULL)),
@@ -240,8 +229,7 @@ CREATE TABLE tasks(
     CHECK(json_valid(evidence_json)),
     CHECK((execution_input_revision IS NULL)=(execution_input_json IS NULL)),
     CHECK((outcome_revision IS NULL AND outcome_source_item_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL AND outcome_evidence_json IS NULL) OR (outcome_revision IS NOT NULL AND outcome_source_item_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL AND outcome_evidence_json IS NOT NULL)),
-    CHECK((cancellation_revision IS NULL AND cancellation_source_item_id IS NULL AND cancellation_source_run_id IS NULL AND cancellation_source_attempt IS NULL AND cancellation_reason IS NULL AND cancellation_actor_json IS NULL AND cancellation_declared_at IS NULL AND cancellation_evidence_json IS NULL) OR (cancellation_revision IS NOT NULL AND cancellation_source_item_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL AND cancellation_evidence_json IS NOT NULL)),
-    CHECK((acceptance_revision IS NULL AND acceptance_actor_json IS NULL AND accepted_at IS NULL AND acceptance_evidence_json IS NULL AND acceptance_outcome_revision IS NULL) OR (acceptance_revision IS NOT NULL AND acceptance_actor_json IS NOT NULL AND accepted_at IS NOT NULL AND acceptance_evidence_json IS NOT NULL))
+    CHECK((cancellation_revision IS NULL AND cancellation_source_item_id IS NULL AND cancellation_source_run_id IS NULL AND cancellation_source_attempt IS NULL AND cancellation_reason IS NULL AND cancellation_actor_json IS NULL AND cancellation_declared_at IS NULL AND cancellation_evidence_json IS NULL) OR (cancellation_revision IS NOT NULL AND cancellation_source_item_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL AND cancellation_evidence_json IS NOT NULL))
 );
 CREATE TABLE transcripts(
     id INTEGER PRIMARY KEY,

@@ -77,9 +77,10 @@ impl Store {
                 let mut carry_in = transaction.prepare(
                     "SELECT e.cursor,e.payload
                      FROM events e JOIN (
-                         SELECT b.event_cursor AS cursor
-                         FROM away_interval_blockers b
-                         WHERE b.interval_id=?1 AND b.project_id=?2 AND b.event_cursor<=?3
+                         SELECT t.blocked_event_cursor AS cursor
+                         FROM tasks t
+                         WHERE t.project_id=?2 AND t.state='pending'
+                           AND t.blocked_reason IS NOT NULL AND t.blocked_event_cursor<=?3
                          UNION
                          SELECT d.cursor
                          FROM decision_snapshots d
@@ -93,7 +94,7 @@ impl Store {
                      WHERE e.project_id=?2 ORDER BY e.cursor ASC",
                 )?;
                 let carry_rows = carry_in.query_map(
-                    params![input.interval.to_string(), project.to_string(), to_i64(start)?],
+                    params![project.to_string(), to_i64(start)?],
                     |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
                 )?;
                 for row in carry_rows {
@@ -158,14 +159,26 @@ fn load_work_evidence(
     item: hull_core::QueueItemId,
     completion_cursor: EventCursor,
 ) -> Result<Vec<ArtifactRef>, StoreError> {
-    let (stored_project, evidence_json): (String, String) = transaction.query_row(
-        "SELECT project_id,evidence_json FROM tasks WHERE id=?1",
-        [task.to_string()],
+    let evidence_byte_limit = i64::try_from(MAX_BRIEFING_EVIDENCE_BYTES)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let (stored_project, evidence_json): (String, Option<String>) = transaction.query_row(
+        "SELECT project_id,
+                CASE WHEN length(CAST(evidence_json AS BLOB))<=?2
+                           AND json_array_length(evidence_json)<=?3
+                     THEN evidence_json END
+         FROM tasks WHERE id=?1",
+        params![
+            task.to_string(),
+            evidence_byte_limit,
+            i64::try_from(MAX_BRIEFING_EVIDENCE)
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+        ],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if parse_id::<ProjectId>(&stored_project)? != project {
         return Err(StoreError::ProjectNotFound);
     }
+    let evidence_json = evidence_json.ok_or(StoreError::LimitExceeded)?;
     let records: Vec<serde_json::Value> = serde_json::from_str(&evidence_json)?;
     let completion_cursor = completion_cursor.get();
     let item_text = item.to_string();

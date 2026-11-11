@@ -80,19 +80,6 @@ fn append_routine_work_events(
     append_event(
         transaction,
         scope,
-        AggregateId::QueueItem(obligation),
-        1,
-        command_id,
-        actor,
-        DomainEvent::QueueItemCreated {
-            task,
-            item: obligation,
-            owner: definition.target,
-        },
-    )?;
-    append_event(
-        transaction,
-        scope,
         AggregateId::Task(task),
         2,
         command_id,
