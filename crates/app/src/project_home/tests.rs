@@ -244,7 +244,7 @@ fn active_work_with_seats(
         items: vec![hull_runtime::ProjectActiveWorkItem {
             task,
             title: title.to_owned(),
-            scope: ViewAvailability::Unknown,
+            scope: None,
             cancellation: None,
             observed_active_seat_ids: match &seat_snapshot {
                 ViewAvailability::Available(_) => ViewAvailability::Available(running_seats),

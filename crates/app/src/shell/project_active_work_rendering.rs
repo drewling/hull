@@ -335,10 +335,8 @@ fn active_work_scope_label(
     model: &ProjectHomeModel,
 ) -> String {
     let scope = match &item.scope {
-        hull_core::ViewAvailability::Available(scope) => scope,
-        hull_core::ViewAvailability::Unknown => return "Scope unknown".to_owned(),
-        hull_core::ViewAvailability::Unavailable => return "Scope unavailable".to_owned(),
-        hull_core::ViewAvailability::Unsupported => return "Scope not supported".to_owned(),
+        Some(scope) => scope,
+        None => return "Scope unavailable".to_owned(),
     };
     if scope.project() != model.project {
         return "Scope unknown".to_owned();
@@ -610,7 +608,7 @@ mod tests {
         hull_runtime::ProjectActiveWorkItem {
             task: TaskId::new(),
             title: "Continue project work".to_owned(),
-            scope: ViewAvailability::Unknown,
+            scope: None,
             cancellation: None,
             observed_active_seat_ids: running_seats,
             observed_active_seat_ids_coverage: ViewAvailability::Available(()),

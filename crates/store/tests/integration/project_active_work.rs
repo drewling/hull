@@ -47,8 +47,11 @@ fn active_work_lists_all_work_for_the_project() {
     let page = store.project_active_work(project).unwrap();
     assert_eq!(page.items.len(), 9);
     assert!(!page.has_more);
-    assert!(page.items.iter().all(|item| item.scope
-        == hull_core::ViewAvailability::Available(Scope::new(project, None, None).unwrap())));
+    assert!(
+        page.items
+            .iter()
+            .all(|item| item.scope == Some(Scope::new(project, None, None).unwrap()))
+    );
     assert!(page.items.iter().all(|item| {
         item.pending_obligations
             == hull_core::ViewAvailability::Available(hull_store::PendingWorkObligations {
