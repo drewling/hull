@@ -39,42 +39,39 @@ fn write_host_turn(store: &Store, run: RunId, prompt: &str, reply: &str) {
         .unwrap();
 }
 
-fn wait_for_rows(
-    window: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<super::TranscriptView>,
-    count: usize,
-) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        window.run_until_parked();
-        if window.update(|_, cx| view.read(cx).rows.len() == count) {
-            return;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "transcript rows did not load"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-}
-
 #[gpui::test]
-fn consecutive_host_turns_stay_chronological_after_admission(test_cx: &mut gpui::TestAppContext) {
+async fn consecutive_host_turns_stay_chronological_after_admission(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let first = RunId::new();
     let second = RunId::new();
     write_host_turn(&store, first, "First question", "First answer");
-    let host = RuntimeHost::start_at(root.path().to_owned()).unwrap();
-    let data = host.data();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime =
+        hull_runtime::Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
+            .unwrap();
+    let data = crate::runtime_data::RuntimeHostData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        hull_core::ProjectId::new(),
+        Default::default(),
+    );
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
     };
     let (view, window) = test_cx
         .add_window_view(move |_, cx| super::TranscriptView::new(data, target, "Hull".into(), cx));
-    wait_for_rows(window, &view, 2);
+    window
+        .condition(&view, |view, _| view.rows.len() == 2)
+        .await;
     write_host_turn(&store, second, "Second question", "Second answer");
     let (_provisional_sender, provisional) = tokio::sync::broadcast::channel(8);
     let (_completion_sender, completion) = tokio::sync::oneshot::channel();
@@ -96,7 +93,9 @@ fn consecutive_host_turns_stay_chronological_after_admission(test_cx: &mut gpui:
             )
         })
     });
-    wait_for_rows(window, &view, 4);
+    window
+        .condition(&view, |view, _| view.rows.len() == 4)
+        .await;
     window.update(|_, cx| {
         let view = view.read(cx);
         let rows = view

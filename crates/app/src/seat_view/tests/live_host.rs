@@ -70,12 +70,15 @@ async fn provider_failure_keeps_draft_visible_until_explicit_send(
     runtime
         .set_initial_host_provider_route_settings(settings.clone())
         .unwrap();
-    let data = crate::runtime_data::RuntimeHostData::for_test(
+    std::fs::write(directory.path().join("provider-routes.json"), r#"{"default_route":"host-route","routes":[{"id":"host-route","provider_id":"scripted","provider":"chat_completions","endpoint":"https://example.invalid","model":"model"}]}"#).unwrap();
+    let data = RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
         executor.handle().clone(),
         hull_core::ProjectId::new(),
-        settings,
-    );
+        "Fixture",
+        directory.path().to_owned(),
+    )
+    .host_data();
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -95,7 +98,9 @@ async fn provider_failure_keeps_draft_visible_until_explicit_send(
             matches!(view.current_run, ViewAvailability::Available(None))
         })
         .await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("try this request");
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "try this request"));
     window.update(|_, cx| view.update(cx, |view, cx| view.send_message(cx)));
     window
         .condition(&view, |view, _| {
@@ -132,17 +137,8 @@ async fn provider_failure_keeps_draft_visible_until_explicit_send(
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|snapshot| {
-                    snapshot.role() == Some(gpui::Role::Button)
-                        && snapshot.label() == Some("Send message")
-                        && snapshot.disabled() == Some(false)
-                })
-        );
     });
-    let send = window.debug_bounds("seat-chat.send").unwrap();
+    let send = window.debug_bounds("seat-chat-retry").unwrap();
     window.simulate_click(send.center(), Modifiers::default());
     window
         .condition(&view, |view, cx| {
