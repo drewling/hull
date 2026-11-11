@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One restart-safe workflow proves forgetting a source purges dependent content before rebuild."
 )]

@@ -140,7 +140,7 @@ fn openrouter_final_events() -> Vec<serde_json::Value> {
 }
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "This acceptance test keeps route loading, adapter dispatch, durable tool execution, and the follow-up request in one end-to-end proof."
 )]

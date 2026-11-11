@@ -184,7 +184,6 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    #[allow(clippy::too_many_lines)] // Keep scope, owner, and change behavior together.
     fn run_bound_working_directory_change_checks_scope_and_current_owner() {
         let directory = TempDir::new().unwrap();
         let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();

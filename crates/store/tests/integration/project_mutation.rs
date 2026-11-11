@@ -418,10 +418,6 @@ fn over_budget_before_image_does_not_block_staged_sibling_write() {
 }
 
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "This regression verifies the complete capture, install, conflict, and preserved-undo transaction sequence."
-)]
 fn rejected_conflicting_write_preserves_prior_installed_undo_snapshot() {
     let directory = TempDir::new().unwrap();
     let project_root = directory.path().join("project");

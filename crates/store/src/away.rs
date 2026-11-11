@@ -132,7 +132,7 @@ pub(super) fn load_presence(
     Ok((policy, requested))
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "This bounded read validates presence history and reconstructs requested and returned intervals in one transaction."
 )]

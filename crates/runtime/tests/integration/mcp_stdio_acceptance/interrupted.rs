@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One public disconnect/reopen acceptance journey keeps dispatch, no-replay, and fresh-work assertions together."
 )]

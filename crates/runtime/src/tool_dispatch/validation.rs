@@ -3,7 +3,7 @@ use super::{
     validate_project_shell_arguments,
 };
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Backend-specific argument validation is kept in one exhaustive guard before tool dispatch."
 )]

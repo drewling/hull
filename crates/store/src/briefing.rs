@@ -50,10 +50,6 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error when authorization, journal integrity, or bounds fail.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "The owned query input defines the authorization and cursor boundary for one briefing read."
-    )]
     pub fn away_briefing(&self, input: AwayBriefingInput) -> Result<AwayBriefing, StoreError> {
         if input.actor != Actor::User {
             return Err(StoreError::BriefingNotAuthorized);

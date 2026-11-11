@@ -57,7 +57,7 @@ fn create_test_mission(
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One Store lifecycle test protects membership transitions, scope rejection, and reopen persistence as a connected contract."
 )]
@@ -240,7 +240,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One Store lifecycle test protects rename atomicity, domain no-op behavior, project scope, and the emitted event contract."
 )]

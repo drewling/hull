@@ -247,10 +247,6 @@ fn usage_totals_sum_by_seat_and_mission_and_keep_unpriced_responses_visible() {
 }
 
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "One pagination scenario verifies a stable high-water cursor while later transcript commits arrive."
-)]
 fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");

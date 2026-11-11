@@ -179,10 +179,6 @@ fn foreign_scope_and_owner_rejections_leave_no_work_events() {
 }
 
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "One workflow test covers blocker changes and run admission against the same durable state."
-)]
 fn blocker_gates_run_admission() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(database(&directory)).unwrap();

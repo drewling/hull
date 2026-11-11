@@ -14,9 +14,7 @@ use crate::{
     project_search, skill_tool, tool_schema,
     tools::ToolBackend,
 };
-use hull_core::{
-    AttemptId, ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
-};
+use hull_core::{ContentHash, ProjectId, ProjectRelativePath, ToolCall, ToolOutcome};
 use hull_core::{McpCall, Timestamp};
 use hull_mcp::{McpError, McpSession};
 use hull_providers::ProviderError;
@@ -32,7 +30,7 @@ fn not_dispatched(
 }
 
 impl Runtime {
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "One linear validate-then-dispatch path."
     )]
@@ -40,29 +38,25 @@ impl Runtime {
         name = "runtime.tool",
         skip_all,
         fields(
-            run_id = %context.run,
-            attempt_id = %attempt,
+            run_id = %execution_context.run.run,
+            attempt_id = %execution_context.attempt,
             tool_call_id = %call.id(),
             tool_round,
         )
     )]
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn dispatch_tool(
         &self,
-        context: &RunContext,
-        attempt: AttemptId,
+        execution_context: ToolExecutionContext,
         mut call: ToolCall,
         tool_round: u64,
         cancellation: CancellationToken,
         native_search: Option<NativeSearchContext>,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
+        let context = &execution_context.run;
+        let attempt = execution_context.attempt;
         let call_id = call.id();
         let Some(project) = context.project() else {
-            let context = ToolExecutionContext {
-                run: context.clone(),
-                attempt,
-            };
-            let outcome = crate::tools::host::dispatch(self, context, &call).await;
+            let outcome = crate::tools::host::dispatch(self, execution_context, &call).await;
             return not_dispatched(&call, outcome);
         };
         let pending_mutation_snapshots = self
@@ -249,10 +243,7 @@ impl Runtime {
                 .tool_activity
                 .begin(context.run, attempt, call.id())
         };
-        let tool_execution_context = ToolExecutionContext {
-            run: context.clone(),
-            attempt,
-        };
+        let tool_execution_context = execution_context.clone();
         let outcome = if cancellation.is_cancelled() && !is_mcp {
             ToolOutcome::Cancelled
         } else if let ToolBackend::ProjectFileRead { project, root } = &registration.backend {

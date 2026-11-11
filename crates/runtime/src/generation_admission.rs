@@ -105,7 +105,6 @@ async fn add_portable_instructions(
     }
 }
 
-#[allow(clippy::too_many_lines)]
 pub(super) async fn prepare(
     runtime: &Runtime,
     mut input: GenerateInnerInput,
@@ -296,7 +295,6 @@ async fn prepare_first_admission(
     })
 }
 
-#[allow(clippy::too_many_lines)]
 fn admit_first_generate(
     store: &hull_store::Store,
     input: FirstAdmissionInput,

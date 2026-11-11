@@ -32,7 +32,7 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) tool_dispatched: &'a mut bool,
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Keep tool-turn persistence and dispatch ordering intact during this pure extraction."
 )]
@@ -138,8 +138,10 @@ pub(super) async fn run(
             *tool_dispatched = true;
             match runtime
                 .dispatch_tool(
-                    context,
-                    attempt,
+                    crate::ToolExecutionContext {
+                        run: context.clone(),
+                        attempt,
+                    },
                     call.clone(),
                     tool_round,
                     cancellation.clone(),

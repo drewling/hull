@@ -103,10 +103,6 @@ struct SettingsReturnState {
     focus: Option<WeakFocusHandle>,
 }
 
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "AppShell stores independent UI state flags for concurrently active shell surfaces."
-)]
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
     inbox_subscription: Option<Subscription>,
@@ -295,7 +291,7 @@ impl AppShell {
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Initializes the shell's owned views, focus handles, and runtime state as one setup sequence."
     )]

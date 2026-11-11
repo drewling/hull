@@ -39,7 +39,6 @@ impl Store {
     /// # Errors
     /// Returns an error when the expected revision is stale, the
     /// target is invalid, or the Store cannot persist the selection.
-    #[allow(clippy::too_many_lines)]
     pub fn request_seat_model_change(
         &self,
         command_id: CommandId,
@@ -332,7 +331,10 @@ fn validate_seat(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The selection and its event share the same transaction and command identity."
+)]
 fn persist_selection(
     transaction: &Transaction<'_>,
     project: ProjectId,
