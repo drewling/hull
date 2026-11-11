@@ -57,7 +57,6 @@ mod routine_scheduler;
 mod routine_scheduler_task;
 mod routines;
 mod runtime_builder;
-mod runtime_command;
 mod runtime_error;
 mod runtime_lifecycle;
 use message_helpers::{
@@ -128,7 +127,6 @@ pub use provider_connection::{
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use routine_scheduler_task::SchedulerClock;
-pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
 pub use runtime_read::{ReviewLinkActivation, ReviewLinkUnavailableReason};
@@ -152,14 +150,14 @@ mod wake_runtime;
 
 pub use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdvanceDecisionRouteInput,
-    AnswerDecisionInput, CancelDecisionInput, CommitReceipt, CorrectUserModelEvidenceInput,
-    CreateDecisionInput, CreateMissionInput, CreatePodInput, CreateProjectLeadWorkInput,
-    CreateRoutineInput, CreateSliceInput, CreateWorkInput, DecisionHistoryCursor,
-    DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter,
-    DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
-    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
-    DueWakePage, EditRoutineInput, EventPage, EvidenceEpisodePage, EvidencePageCursor,
-    HostConversationDraft, HostConversationTurn, HostConversationTurnState, MAX_DUE_WAKE_PAGE_SIZE,
+    AnswerDecisionInput, CommitReceipt, CorrectUserModelEvidenceInput, CreateDecisionInput,
+    CreateMissionInput, CreatePodInput, CreateProjectLeadWorkInput, CreateRoutineInput,
+    CreateSliceInput, CreateWorkInput, DecisionHistoryCursor, DecisionHistoryPage,
+    DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
+    DecisionNotification, DecisionNotificationEligibility, DecisionNotificationKind,
+    DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput, DueWakePage, EditRoutineInput,
+    EventPage, EvidenceEpisodePage, EvidencePageCursor, HostConversationDraft,
+    HostConversationTurn, HostConversationTurnState, MAX_DUE_WAKE_PAGE_SIZE,
     MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor, NewRun,
     PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
     ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListChangePage,
@@ -210,16 +208,6 @@ use tools::ToolBackend;
 const STORE_CONCURRENCY: usize = 4;
 const PROVISIONAL_CAPACITY: usize = 128;
 const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.";
-
-fn is_route_fallback_error(error: &RuntimeError) -> bool {
-    let RuntimeError::Provider(provider_error) = error else {
-        return false;
-    };
-    matches!(
-        provider_error.failure_kind(),
-        hull_providers::FailureKind::RateLimited | hull_providers::FailureKind::Transient
-    ) || matches!(provider_error, ProviderError::MaxTokens { .. })
-}
 
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 
@@ -584,88 +572,6 @@ impl Runtime {
         Ok(clock
             .as_ref()
             .map_or_else(Timestamp::now, |clock| clock.now()))
-    }
-
-    /// Submits one project, task, generation or cancellation command.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store, provider, routing, shutdown, or artifact error when the command cannot be
-    /// safely accepted or finalized.
-    pub async fn submit(&self, command: RuntimeCommand) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        match command {
-            command @ (RuntimeCommand::CreateProject { .. }
-            | RuntimeCommand::RenameProject { .. }
-            | RuntimeCommand::ArchiveProject { .. }
-            | RuntimeCommand::ReorderProject { .. }
-            | RuntimeCommand::CreateSeat { .. }
-            | RuntimeCommand::CreateTask { .. }
-            | RuntimeCommand::CreateTaskWithInput { .. }
-            | RuntimeCommand::SetWorkExecutionInput { .. }) => {
-                self.submit_store_command(command).await.map(|_| ())
-            }
-            RuntimeCommand::CreateDecision(input) => {
-                self.store_call(move |store| store.create_decision(input))
-                    .await
-            }
-            RuntimeCommand::AdvanceDecisionRoute(input) => {
-                self.store_call(move |store| store.advance_decision_route(input))
-                    .await
-            }
-            RuntimeCommand::AnswerDecision(input) => {
-                self.submit_answer_decision_inner(input).await.map(|_| ())
-            }
-            RuntimeCommand::CreateWork { input } => self
-                .store_call(move |store| store.create_work(input))
-                .await
-                .map(|_| ()),
-            RuntimeCommand::CompleteWorkWithEvidence {
-                command_id,
-                project,
-                task,
-                seat,
-                evidence,
-            } => self
-                .complete_work_with_evidence(command_id, project, task, seat, evidence)
-                .await
-                .map(|_| ()),
-            RuntimeCommand::Generate {
-                command_id,
-                run,
-                task,
-                scope,
-                owner,
-                route,
-                messages,
-                max_output_tokens,
-                effort,
-            } => self
-                .generate(
-                    command_id,
-                    run,
-                    Some((scope, task)),
-                    owner,
-                    route,
-                    messages,
-                    max_output_tokens,
-                    effort,
-                    None,
-                    None,
-                    ToolDispatchMode::Enabled,
-                    None,
-                    None,
-                    false,
-                    None,
-                    false,
-                )
-                .await
-                .map(|_| ()),
-            RuntimeCommand::Cancel { command_id, run } => {
-                self.cancel(command_id, run).await.map(|_| ())
-            }
-        }
-        .map(|()| self.inner.routine_scheduler_changed.notify_one())
     }
 
     /// Discovers the project's command and skill shortcuts from the shared on-disk registry.

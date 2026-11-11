@@ -1,6 +1,4 @@
-use crate::{
-    Runtime, RuntimeCommand, ShutdownMode, ToolExecutionContext, ToolFuture, ToolRegistration,
-};
+use crate::{Runtime, ShutdownMode, ToolExecutionContext, ToolFuture, ToolRegistration};
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope,
     SeatId, TaskId, ToolSchema,
@@ -217,52 +215,53 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "OpenRouter fixture".into(),
-            root: temp.path().to_path_buf(),
-        })
+            "OpenRouter fixture".into(),
+            temp.path().to_path_buf(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Fixture runner".into(),
-            role: "builder".into(),
-        })
+            "Fixture runner".into(),
+            "builder".into(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "Use the inert add tool".into(),
-            owner: seat,
-        })
+            "Use the inert add tool".into(),
+            seat,
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: route_id,
-            messages: vec![Message::new(
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: route_id,
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
                 MessageId::new(),
                 Role::User,
                 vec![ContentBlock::Text {
                     text: "Add 2 and 3 using the add tool".into(),
                 }],
             )],
-            effort: None,
-            max_output_tokens: Some(64),
-        })
+            None,
+        )
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

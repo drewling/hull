@@ -1,9 +1,8 @@
 use super::{
     Actor, ArtifactRef, CommandId, CommitReceipt, DomainEvent, MAX_PROJECT_ROSTER_LIMIT,
     MAX_WORK_OUTCOME_EVIDENCE_REFS, ProjectId, Scope, SeatId, Store, StoreError, TaskId, Timestamp,
-    WorkEvidenceRecord, WorkSnapshot, append_event, increment_work_revision, parse_id,
-    timestamp_text, validate_evidence_obligation, validate_work_not_cancelled, work_scope,
-    work_snapshot,
+    WorkSnapshot, append_event, increment_work_revision, parse_id, timestamp_text,
+    validate_evidence_obligation, validate_work_not_cancelled, work_scope, work_snapshot,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -142,34 +141,7 @@ impl Store {
             validate_work_not_cancelled(&transaction, task)?;
             validate_evidence_obligation(&transaction, task, owner)?;
             let scope = work_scope(&transaction, task)?;
-            let mut records = work_snapshot::load_evidence(
-                &transaction, task, MAX_WORK_OUTCOME_EVIDENCE_REFS,
-            )?;
-            if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS - records.len() {
-                return Err(StoreError::LimitExceeded);
-            }
-            for artifact in &evidence {
-                if records.iter().any(|record| record.artifact == *artifact) {
-                    return Err(StoreError::WorkEvidenceMismatch);
-                }
-                records.push(WorkEvidenceRecord {
-                    task,
-                    artifact: artifact.clone(),
-                    actor: Actor::Seat(owner),
-                    attached_at: Timestamp::now(),
-                });
-            }
-            if records.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS {
-                return Err(StoreError::LimitExceeded);
-            }
-            let evidence_json = serde_json::to_string(&records)?;
-            if evidence_json.len() > work_snapshot::MAX_WORK_EVIDENCE_BYTES {
-                return Err(StoreError::LimitExceeded);
-            }
-            transaction.execute(
-                "UPDATE tasks SET evidence_json=?2 WHERE id=?1",
-                params![task.to_string(), evidence_json],
-            )?;
+            super::work_validation::persist_work_evidence(&transaction, task, owner, &evidence)?;
             increment_work_revision(&transaction, task)?;
             let changed = transaction.execute(
                 "UPDATE tasks SET state='completed' WHERE id=?1 AND owner=?2 AND state='pending' AND blocked_reason IS NULL",

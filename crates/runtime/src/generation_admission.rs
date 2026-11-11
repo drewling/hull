@@ -109,7 +109,6 @@ pub(super) async fn prepare(
 ) -> Result<Box<PreparedGenerationAdmission>, RuntimeError> {
     generation_payload::validate(&input)?;
     add_operator_instructions(runtime, &mut input).await?;
-    let route_plan = input.route_plan.take();
     let wake_admission = input.wake_admission.take();
     let mut route_registry = input.route_registry.take();
 
@@ -126,7 +125,6 @@ pub(super) async fn prepare(
         .prepare_generation_routes(RoutePreparationInput {
             project: input.project(),
             route_id: &input.route_id,
-            route_plan: route_plan.as_deref(),
             tool_dispatch: input.tool_dispatch,
             route_registry: route_registry.as_ref(),
         })

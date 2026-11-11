@@ -1,11 +1,11 @@
 use super::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
-    authorize_cancel, latest_decision, save_snapshot, validate_pinned_blocker,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, latest_decision,
+    save_snapshot, validate_pinned_blocker,
 };
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, AnswerOrigin, CommandId, DecisionHopState, DecisionQuestionKind, DecisionRevision,
-    DecisionSnapshot, DecisionState, DomainEvent, RunState, Scope, Timestamp, WakeId,
+    Actor, AnswerOrigin, DecisionHopState, DecisionQuestionKind, DecisionRevision,
+    DecisionSnapshot, DecisionState, DomainEvent, RunState, Scope, Timestamp,
 };
 use rusqlite::{TransactionBehavior, params};
 
@@ -385,133 +385,6 @@ impl Store {
             Ok(())
         })
     }
-
-    /// Cancels an open decision with a durable reason and actor.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for stale state, unauthorized actors, or an empty cancellation reason.
-    pub fn cancel_decision(&self, input: CancelDecisionInput) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if input.reason.trim().is_empty() {
-                return Err(StoreError::InvalidDecision);
-            }
-            let mut snapshot = latest_decision(&transaction, input.decision)?;
-            if snapshot.request.state != DecisionState::Open {
-                return Err(StoreError::InvalidTransition);
-            }
-            if snapshot.request.revision != input.expected_revision {
-                return Err(StoreError::RevisionConflict);
-            }
-            authorize_cancel(&transaction, &snapshot, input.actor, input.owner)?;
-            let resolves_block = snapshot.blocker_pin.is_some();
-            if resolves_block != input.continuation_wake.is_some() {
-                return Err(StoreError::InvalidDecision);
-            }
-            if resolves_block {
-                validate_pinned_blocker(&transaction, &snapshot)?;
-            }
-            let continuation_context = if resolves_block {
-                decision_cancellation_context(&snapshot, &input.reason)?
-            } else {
-                None
-            };
-            cancel_decision_snapshot(&mut snapshot)?;
-            let cursor = crate::append_event(
-                &transaction,
-                &snapshot.request.scope,
-                input.actor,
-                DomainEvent::DecisionCancelled {
-                    snapshot: snapshot.clone(),
-                    reason: input.reason,
-                },
-            )?;
-            save_snapshot(&transaction, &snapshot, cursor)?;
-            if resolves_block {
-                append_cancelled_block_wake(
-                    &transaction,
-                    &snapshot,
-                    input.command_id,
-                    input.actor,
-                    input.continuation_wake,
-                    continuation_context.as_deref(),
-                )?;
-            }
-            transaction.commit()?;
-            Ok(())
-        })
-    }
-}
-
-fn cancel_decision_snapshot(snapshot: &mut DecisionSnapshot) -> Result<(), StoreError> {
-    let revision = snapshot
-        .request
-        .revision
-        .next()
-        .ok_or(StoreError::LimitExceeded)?;
-    snapshot.request.state = DecisionState::Cancelled;
-    snapshot.request.current_hop = None;
-    for hop in &mut snapshot.request.route {
-        if matches!(
-            hop.state,
-            DecisionHopState::Current | DecisionHopState::Waiting
-        ) {
-            hop.state = DecisionHopState::Superseded;
-        }
-    }
-    snapshot.request.revision = revision;
-    Ok(())
-}
-
-fn append_cancelled_block_wake(
-    transaction: &rusqlite::Transaction<'_>,
-    snapshot: &DecisionSnapshot,
-    _command_id: CommandId,
-    actor: Actor,
-    wake: Option<WakeId>,
-    continuation_context: Option<&str>,
-) -> Result<(), StoreError> {
-    let pin = snapshot
-        .blocker_pin
-        .ok_or(StoreError::DecisionBlockerChanged)?;
-    let wake = wake.ok_or(StoreError::InvalidDecision)?;
-    let changed = transaction.execute(
-        "UPDATE tasks SET blocked_reason=NULL
-         WHERE id=?1 AND state='pending' AND blocked_reason IS NOT NULL AND owner=?2",
-        params![pin.task.to_string(), pin.owner.to_string(),],
-    )?;
-    if changed != 1 {
-        return Err(StoreError::DecisionBlockerChanged);
-    }
-
-    crate::append_event(
-        transaction,
-        &snapshot.request.scope,
-        actor,
-        DomainEvent::TaskUnblocked { task: pin.task },
-    )?;
-    transaction.execute(
-        "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state,continuation_context) VALUES(?1,?2,?3,?4,'pending',?5)",
-        params![
-            wake.to_string(),
-            snapshot.request.scope.project().to_string(),
-            pin.task.to_string(),
-            pin.owner.to_string(),
-            continuation_context,
-        ],
-    )?;
-    crate::append_event(
-        transaction,
-        &snapshot.request.scope,
-        actor,
-        DomainEvent::WakeRequested {
-            wake,
-            task: pin.task,
-        },
-    )?;
-    Ok(())
 }
 
 fn decision_answer_context(
@@ -531,23 +404,6 @@ fn decision_answer_context(
         "selected_option": &option.label,
         "response": &answer.payload,
         "note": &answer.note,
-    });
-    serde_json::to_string(&context)
-        .map(Some)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-}
-
-fn decision_cancellation_context(
-    snapshot: &DecisionSnapshot,
-    reason: &str,
-) -> Result<Option<String>, StoreError> {
-    let context = serde_json::json!({
-        "kind": "cancelled",
-        "decision": snapshot.request.id,
-        "question": &snapshot.request.question,
-        "reason": reason,
-        "answer_supplied": false,
-        "safe_next_step": "Do not infer an answer. Reassess whether the task can safely continue; otherwise ask a new question or report what is blocked.",
     });
     serde_json::to_string(&context)
         .map(Some)

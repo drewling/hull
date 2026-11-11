@@ -19,7 +19,7 @@ impl ToolRegistration {
                     "evidence": {
                         "type": "array",
                         "maxItems": 32,
-                        "description": "Optional artifact references already attached to this exact active assignment. These are verified before recording; use an empty list when none apply.",
+                        "description": "Optional project artifact references to record with this outcome. These are verified before recording; use an empty list when none apply.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -55,7 +55,7 @@ impl ToolRegistration {
                     "evidence": {
                         "type": "array",
                         "maxItems": 32,
-                        "description": "Optional artifact references already attached to this exact active assignment. These are verified before recording; use an empty list when none apply.",
+                        "description": "Optional project artifact references to record with this outcome. These are verified before recording; use an empty list when none apply.",
                         "items": {
                             "type": "object",
                             "properties": {

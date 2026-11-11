@@ -4,8 +4,8 @@ use hull_core::{
     SeatViewSnapshot, TaskId, ViewAvailability,
 };
 use hull_runtime::ProviderEffort;
+use hull_runtime::Runtime;
 use hull_runtime::{CreateWorkInput, TaskState};
-use hull_runtime::{Runtime, RuntimeCommand};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
@@ -49,17 +49,15 @@ pub(super) async fn work_create(
     let title = task_title(prompt);
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: CreateWorkInput {
-                command_id: hull_core::CommandId::new(),
-                task,
-                scope,
-                title: title.clone(),
-                outcome: prompt.to_owned(),
-                done_condition: "The requested work is complete and verified.".into(),
-                owner: seat,
-                source_revision: None,
-            },
+        .create_work(CreateWorkInput {
+            command_id: hull_core::CommandId::new(),
+            task,
+            scope,
+            title: title.clone(),
+            outcome: prompt.to_owned(),
+            done_condition: "The requested work is complete and verified.".into(),
+            owner: seat,
+            source_revision: None,
         })
         .await?;
     let start_result = if let Some(route) = start_route {
@@ -253,28 +251,29 @@ async fn start_created_work(
         .write_work_execution_input_artifact(project, task, vec![message.clone()])
         .await?;
     runtime
-        .submit(RuntimeCommand::SetWorkExecutionInput {
-            command_id: hull_core::CommandId::new(),
+        .set_work_execution_input(
+            hull_core::CommandId::new(),
             project,
             task,
-            actor: Actor::User,
-            expected_revision: 0,
+            Actor::User,
+            0,
             input,
-        })
+        )
         .await?;
     let run = RunId::new();
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: hull_core::CommandId::new(),
-            run,
-            task,
-            scope,
-            owner: seat,
-            route: route.route,
-            messages: vec![message],
-            max_output_tokens: route.max_output_tokens,
-            effort: route.effort,
-        })
+        .generate(
+            hull_core::CommandId::new(),
+            seat,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((scope, task)),
+                route: route.route,
+                max_output_tokens: route.max_output_tokens,
+            },
+            vec![message],
+            route.effort,
+        )
         .await
         .map_err(|error| {
             CliError(format!(
@@ -332,13 +331,13 @@ async fn complete_created_work(
         .write_work_evidence_artifact(project, run, &message)
         .await?;
     runtime
-        .submit(RuntimeCommand::CompleteWorkWithEvidence {
-            command_id: hull_core::CommandId::new(),
+        .complete_work_with_evidence(
+            hull_core::CommandId::new(),
             project,
             task,
             seat,
-            evidence: vec![evidence],
-        })
+            vec![evidence],
+        )
         .await
         .map_err(|error| {
             CliError(format!(

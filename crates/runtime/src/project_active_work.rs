@@ -339,32 +339,32 @@ mod tests {
         )
         .unwrap();
         runtime
-            .submit(super::super::RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
+            .create_project(
+                CommandId::new(),
                 project,
-                name: "Active work".to_owned(),
-                root: std::env::temp_dir(),
-            })
+                "Active work".to_owned(),
+                std::env::temp_dir(),
+            )
             .await
             .unwrap();
         runtime
-            .submit(super::super::RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
+            .create_seat(
+                CommandId::new(),
                 project,
                 seat,
-                name: "Builder".to_owned(),
-                role: "implementer".to_owned(),
-            })
+                "Builder".to_owned(),
+                "implementer".to_owned(),
+            )
             .await
             .unwrap();
         runtime
-            .submit(super::super::RuntimeCommand::CreateTask {
-                command_id: CommandId::new(),
+            .create_task(
+                CommandId::new(),
                 project,
                 task,
-                title: "Ship feature".to_owned(),
-                owner: seat,
-            })
+                "Ship feature".to_owned(),
+                seat,
+            )
             .await
             .unwrap();
 

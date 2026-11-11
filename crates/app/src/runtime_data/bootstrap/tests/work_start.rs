@@ -72,38 +72,36 @@ fn completed_new_work_closes_only_its_project_obligation() {
         let other_task = TaskId::new();
         fixture
             .runtime
-            .submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
-                project: other_project,
-                name: "Other project".into(),
-                root: std::env::temp_dir(),
-            })
+            .create_project(
+                CommandId::new(),
+                other_project,
+                "Other project".into(),
+                std::env::temp_dir(),
+            )
             .await
             .unwrap();
         fixture
             .runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project: other_project,
-                seat: other_owner,
-                name: "Other owner".into(),
-                role: "implementer".into(),
-            })
+            .create_seat(
+                CommandId::new(),
+                other_project,
+                other_owner,
+                "Other owner".into(),
+                "implementer".into(),
+            )
             .await
             .unwrap();
         fixture
             .runtime
-            .submit(RuntimeCommand::CreateWork {
-                input: CreateWorkInput {
-                    command_id: CommandId::new(),
-                    task: other_task,
-                    scope: Scope::new(other_project, None, None).unwrap(),
-                    title: "Unrelated task".into(),
-                    outcome: "Remain pending".into(),
-                    done_condition: "Not run".into(),
-                    owner: other_owner,
-                    source_revision: None,
-                },
+            .create_work(CreateWorkInput {
+                command_id: CommandId::new(),
+                task: other_task,
+                scope: Scope::new(other_project, None, None).unwrap(),
+                title: "Unrelated task".into(),
+                outcome: "Remain pending".into(),
+                done_condition: "Not run".into(),
+                owner: other_owner,
+                source_revision: None,
             })
             .await
             .unwrap();
@@ -244,11 +242,11 @@ fn archive_after_project_selection_shows_unarchive_recovery_instead_of_retry() {
     );
     fixture
         .executor
-        .block_on(fixture.runtime.submit(RuntimeCommand::ArchiveProject {
-            command_id: CommandId::new(),
-            project: fixture.project,
-            archived: true,
-        }))
+        .block_on(
+            fixture
+                .runtime
+                .archive_project(CommandId::new(), fixture.project, true),
+        )
         .expect("project can be archived after New Work selected it");
 
     let Err(error) = fixture.executor.block_on(

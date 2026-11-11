@@ -17,22 +17,22 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "automatic-compaction-history".into(),
-            root: root.path().to_path_buf(),
-        })
+            "automatic-compaction-history".into(),
+            root.path().to_path_buf(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "compaction-worker".into(),
-            role: "worker".into(),
-        })
+            "compaction-worker".into(),
+            "worker".into(),
+        )
         .await
         .unwrap();
     let source_message = Message::new(
@@ -47,30 +47,31 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTaskWithInput {
-            command_id: CommandId::new(),
+        .create_task_with_input(
+            CommandId::new(),
             project,
             task,
-            title: "inspect the large output and finish".into(),
-            owner: seat,
-            input: source_input,
-        })
+            "inspect the large output and finish".into(),
+            seat,
+            source_input,
+        )
         .await
         .unwrap();
     let source_id = source_message.id();
     let run = RunId::new();
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run,
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("scripted-route"),
-            messages: vec![source_message],
-            effort: None,
-            max_output_tokens: Some(1024),
-        })
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(1024),
+            },
+            vec![source_message],
+            None,
+        )
         .await
         .unwrap();
 
@@ -127,34 +128,35 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .await
         .unwrap();
     reopened
-        .submit(RuntimeCommand::CreateTaskWithInput {
-            command_id: CommandId::new(),
+        .create_task_with_input(
+            CommandId::new(),
             project,
-            task: followup_task,
-            title: "continue after summary restart".into(),
-            owner: seat,
-            input: followup_input,
-        })
+            followup_task,
+            "continue after summary restart".into(),
+            seat,
+            followup_input,
+        )
         .await
         .unwrap();
     reopened
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            task: followup_task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("scripted-route"),
-            messages: vec![Message::new(
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), followup_task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(1024),
+            },
+            vec![Message::new(
                 MessageId::new(),
                 Role::User,
                 vec![ContentBlock::Text {
                     text: "continue the same conversation".into(),
                 }],
             )],
-            effort: None,
-            max_output_tokens: Some(1024),
-        })
+            None,
+        )
         .await
         .unwrap();
     {
@@ -258,33 +260,34 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
     let request_start = observed_requests.lock().unwrap().len();
     let verify_task = TaskId::new();
     reopened
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
-            task: verify_task,
-            title: "verify the saved plan after restart".into(),
-            owner: seat,
-        })
+            verify_task,
+            "verify the saved plan after restart".into(),
+            seat,
+        )
         .await
         .unwrap();
     reopened
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            task: verify_task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("scripted-route"),
-            messages: vec![Message::new(
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), verify_task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(1024),
+            },
+            vec![Message::new(
                 MessageId::new(),
                 Role::User,
                 vec![ContentBlock::Text {
                     text: "verify saved plan after restart".into(),
                 }],
             )],
-            effort: None,
-            max_output_tokens: Some(1024),
-        })
+            None,
+        )
         .await
         .unwrap();
 
@@ -378,17 +381,18 @@ async fn automatic_compaction_decline_preserves_generation() {
     );
     let run = RunId::new();
     let result = runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run,
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("scripted-route"),
-            messages: vec![source_message],
-            effort: None,
-            max_output_tokens: Some(1024),
-        })
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(1024),
+            },
+            vec![source_message],
+            None,
+        )
         .await;
 
     assert!(

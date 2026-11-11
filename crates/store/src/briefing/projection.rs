@@ -59,7 +59,6 @@ impl BriefingProjection {
                     BriefingKind::WorkCompleted,
                     Some(*task),
                     None,
-                    None,
                     refs,
                 );
                 item.summary = title.as_deref().map(briefing_text);
@@ -78,7 +77,6 @@ impl BriefingProjection {
                     envelope,
                     BriefingKind::Waiting,
                     Some(*task),
-                    None,
                     None,
                     Vec::new(),
                 );
@@ -103,7 +101,6 @@ impl BriefingProjection {
                         BriefingKind::Waiting,
                         request.origin.task,
                         Some(request.id),
-                        None,
                         decision_evidence(
                             transaction,
                             project,
@@ -129,7 +126,6 @@ impl BriefingProjection {
                     BriefingKind::DecisionAnswered,
                     request.origin.task,
                     Some(request.id),
-                    None,
                     decision_evidence(
                         transaction,
                         project,
@@ -177,7 +173,8 @@ impl BriefingProjection {
                     .flatten()
                     .as_deref()
                     .map(briefing_text);
-                let mut activity = candidate(envelope, kind, task_id, None, Some(*run), Vec::new());
+                let mut activity = candidate(envelope, kind, task_id, None, Vec::new());
+                activity.run = Some(*run);
                 activity.summary = summary;
                 self.push_terminal(activity);
             }

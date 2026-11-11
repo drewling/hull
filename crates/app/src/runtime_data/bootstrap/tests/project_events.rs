@@ -19,11 +19,11 @@ fn project_event_executor_bridge_waits_and_retries_without_tokio_context() {
     let project = fixture.project;
     let writer = thread::spawn(move || {
         thread::sleep(Duration::from_millis(100));
-        handle.block_on(runtime.submit(RuntimeCommand::RenameProject {
-            command_id: CommandId::new(),
+        handle.block_on(runtime.rename_project(
+            CommandId::new(),
             project,
-            name: "Updated from Runtime".into(),
-        }))
+            "Updated from Runtime".into(),
+        ))
     });
 
     let (mut subscription, page) =
@@ -59,11 +59,11 @@ fn unacknowledged_project_event_replays_from_last_ack_after_reconnect() {
     let subscription = fixture.data.subscribe_project_events(last_ack).unwrap();
     fixture
         .executor
-        .block_on(fixture.runtime.submit(RuntimeCommand::RenameProject {
-            command_id: CommandId::new(),
-            project: fixture.project,
-            name: "Changed while consumer is disconnected".into(),
-        }))
+        .block_on(fixture.runtime.rename_project(
+            CommandId::new(),
+            fixture.project,
+            "Changed while consumer is disconnected".into(),
+        ))
         .unwrap();
 
     let (unacked_subscription, first_page) =

@@ -142,3 +142,40 @@ pub(super) fn parse_task_state(value: &str) -> Result<TaskState, StoreError> {
         _ => Err(StoreError::MalformedRecord),
     }
 }
+
+/// Stores verified final evidence in the same transaction as its outcome.
+pub(super) fn persist_work_evidence(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    owner: SeatId,
+    evidence: &[super::ArtifactRef],
+) -> Result<(), StoreError> {
+    let limit = super::MAX_WORK_OUTCOME_EVIDENCE_REFS;
+    if evidence.len() > limit {
+        return Err(StoreError::LimitExceeded);
+    }
+    let mut records = super::work_snapshot::load_evidence(transaction, task, limit)?;
+    if evidence.len() > limit - records.len() {
+        return Err(StoreError::LimitExceeded);
+    }
+    for artifact in evidence {
+        if records.iter().any(|record| record.artifact == *artifact) {
+            return Err(StoreError::WorkEvidenceMismatch);
+        }
+        records.push(super::WorkEvidenceRecord {
+            task,
+            artifact: artifact.clone(),
+            actor: super::Actor::Seat(owner),
+            attached_at: super::Timestamp::now(),
+        });
+    }
+    let encoded = serde_json::to_string(&records)?;
+    if encoded.len() > super::work_snapshot::MAX_WORK_EVIDENCE_BYTES {
+        return Err(StoreError::LimitExceeded);
+    }
+    transaction.execute(
+        "UPDATE tasks SET evidence_json=?2 WHERE id=?1",
+        params![task.to_string(), encoded],
+    )?;
+    Ok(())
+}

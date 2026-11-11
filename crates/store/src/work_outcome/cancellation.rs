@@ -20,7 +20,7 @@ impl Store {
     /// The declaration is an attributed work outcome only. It leaves the task pending
     /// and does not stop generation, kill a provider, or roll back work. Runtime owns any separate generation-stop behavior.
     ///
-    /// Selected evidence references must already be attached to this exact task. Runtime is
+    /// Runtime is
     /// responsible for verifying referenced bytes and hashes before calling this Store boundary.
     ///
     /// # Errors
@@ -107,19 +107,12 @@ fn validate_declaration(
     if already_declared {
         return Err(StoreError::InvalidTransition);
     }
-    let evidence = crate::work_snapshot::load_evidence(
+    crate::work_validation::persist_work_evidence(
         transaction,
         declaration.task,
-        crate::MAX_WORK_OUTCOME_EVIDENCE_REFS,
+        declaration.owner,
+        &declaration.evidence,
     )?;
-    for reference in &declaration.evidence {
-        let attached = evidence
-            .iter()
-            .any(|record| record.task == declaration.task && record.artifact == *reference);
-        if !attached {
-            return Err(StoreError::WorkEvidenceMismatch);
-        }
-    }
     Ok(())
 }
 

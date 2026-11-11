@@ -10,7 +10,7 @@
 compile_error!("the desktop footprint runner currently requires macOS");
 
 use hull_core::{CommandId, ProjectId, SeatId};
-use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
+use hull_runtime::{Runtime, ShutdownMode, Store};
 use std::{
     error::Error,
     fs::{self, File},
@@ -90,12 +90,12 @@ async fn seed(data: &Path, seat_count: usize) -> Result<(), Box<dyn Error>> {
         Vec::new(),
     )?;
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Footprint sample".into(),
-            root: workspace,
-        })
+            "Footprint sample".into(),
+            workspace,
+        )
         .await?;
     runtime.shutdown(ShutdownMode::Drain).await?;
 
@@ -106,13 +106,13 @@ async fn seed(data: &Path, seat_count: usize) -> Result<(), Box<dyn Error>> {
     }
     for index in 1..seat_count {
         runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
+            .create_seat(
+                CommandId::new(),
                 project,
-                seat: SeatId::new(),
-                name: format!("Footprint seat {index}"),
-                role: "Builder".into(),
-            })
+                SeatId::new(),
+                format!("Footprint seat {index}"),
+                "Builder".into(),
+            )
             .await?;
     }
     let roster = runtime.project_roster(project, seat_count + 1).await?;

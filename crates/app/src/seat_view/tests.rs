@@ -7,7 +7,7 @@ use hull_runtime::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
     ProviderStream, Route, RouteId,
 };
-use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{ProviderRegistration, Runtime, ShutdownMode};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},

@@ -1,19 +1,21 @@
 use hull_core::{
-    Actor, AnswerOrigin, ArtifactRef, AwayIntervalId, BlockedWorkContext, BlockedWorkItem,
-    CommandId, ContentBlock, ContentHash, DecisionAnswer, DecisionHopState, DecisionId,
-    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
-    DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
-    DecisionState, DecisionUrgency, Message, MessageId, PresenceMode, ProjectId,
-    ProjectRelativePath, Role, Scope, SeatId, SetPresenceInput, TaskId, Timestamp, WakeId,
+    Actor, AnswerOrigin, ArtifactRef, AttemptId, AwayIntervalId, BlockedWorkContext,
+    BlockedWorkItem, CommandId, ContentBlock, ContentHash, DecisionAnswer, DecisionHopState,
+    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
+    DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
+    DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId, PresenceMode, ProjectId,
+    ProjectRelativePath, Role, RunId, RunState, Scope, SeatId, SetPresenceInput, TaskId, Timestamp,
+    WakeId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    DecisionReadContext, ProviderRegistration, Runtime, RuntimeCommand, WakeDispatchInput,
-    WakeDispatchOutcome, WorkExecutionInputV1,
+    DecisionReadContext, ProviderRegistration, Runtime, WakeDispatchInput, WakeDispatchOutcome,
+    WorkExecutionInputV1,
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, CreateWorkInput,
+    Store,
 };
 use std::{fs, path::Path, sync::Arc};
 
@@ -70,36 +72,34 @@ async fn seed_project_work(
     prompt: &str,
 ) -> Message {
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Automatic continuation".into(),
-            root: std::env::temp_dir(),
-        })
+            "Automatic continuation".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Worker".into(),
-            role: "worker".into(),
-        })
+            "Worker".into(),
+            "worker".into(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Continue a blocked task".into(),
-                outcome: "Resume after a routine choice".into(),
-                done_condition: "The continuation run is recorded".into(),
-                owner: seat,
-                source_revision: None,
-            },
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Continue a blocked task".into(),
+            outcome: "Resume after a routine choice".into(),
+            done_condition: "The continuation run is recorded".into(),
+            owner: seat,
+            source_revision: None,
         })
         .await
         .unwrap();
@@ -122,33 +122,27 @@ async fn seed_project_work(
     };
     write_artifact(artifact_root, &artifact, &bytes);
     runtime
-        .submit(RuntimeCommand::SetWorkExecutionInput {
-            command_id: CommandId::new(),
-            project,
-            task,
-            actor: Actor::User,
-            expected_revision: 0,
-            input: artifact,
-        })
+        .set_work_execution_input(CommandId::new(), project, task, Actor::User, 0, artifact)
         .await
         .unwrap();
     work_input
 }
 
-async fn create_routed_block(
-    runtime: &Runtime,
+fn create_routed_block(
     store: &Store,
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
 ) -> (DecisionId, DecisionOptionId) {
+    let run = RunId::new();
     store
-        .set_task_blocked(
-            CommandId::new(),
-            task,
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
             seat,
-            Some("Waiting for a routine decision".into()),
-        )
+            route_id: "automatic-answer-continuation-route".into(),
+            model: "automatic-answer-continuation-model".into(),
+        })
         .unwrap();
     let decision = DecisionId::new();
     let option = DecisionOptionId::new();
@@ -162,27 +156,28 @@ async fn create_routed_block(
         created_at,
     };
     let request = decision_request(&fixture);
-    runtime
-        .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
+    store
+        .create_decision_for_run(CreateDecisionForRunInput {
             command_id: CommandId::new(),
+            run,
+            attempt: AttemptId::FIRST,
             actor: Actor::Seat(seat),
             owner: seat,
             request,
-        }))
-        .await
+        })
         .unwrap();
-    runtime
-        .submit(RuntimeCommand::AdvanceDecisionRoute(
-            AdvanceDecisionRouteInput {
-                command_id: CommandId::new(),
-                decision,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(seat),
-                owner: Some(seat),
-                user_override_reason: None,
-            },
-        ))
-        .await
+    store
+        .finish_run(CommandId::new(), run, RunState::Completed, seat, None)
+        .unwrap();
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(seat),
+            owner: Some(seat),
+            user_override_reason: None,
+        })
         .unwrap();
     (decision, option)
 }
@@ -281,7 +276,7 @@ async fn harness() -> Harness {
         "Continue the routine task after its decision is answered",
     )
     .await;
-    let (decision, option) = create_routed_block(&runtime, &store, project, seat, task).await;
+    let (decision, option) = create_routed_block(&store, project, seat, task);
     enable_away(&runtime).await;
     Harness {
         _root: root,
@@ -422,7 +417,7 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
     let h = Box::pin(harness()).await;
     let answer = automatic_answer(&h);
     h.runtime
-        .submit(RuntimeCommand::AnswerDecision(answer))
+        .answer_decision_with_learning(answer)
         .await
         .unwrap();
 

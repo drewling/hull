@@ -131,9 +131,9 @@ Do these first. Most are small, and several stop real damage now.
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
-**P1-02 Delete public APIs and enum variants nothing uses (remainder)**, medium, delete, S
-- Evidence: four Store fns lost their only runtime producer and are exercised by tests only: `accept_work`, `attach_work_evidence`, `set_obligation_blocked`, `cancel_decision` (`scripts/dead-pub` lists them). `generate` still takes a `route_plan` and `generation_setup` still validates and walks it, but nothing builds a multi-route plan since `RuntimeCommand::GenerateRoutes` was deleted, so provider route fallback has no caller and no test.
-- How: delete the four Store fns with their tests in the units that own work tasks (P2-08) and decisions (P2-09), and delete the `route_plan` path or give it a producer when seat model selection is decided. Replace the remaining `RuntimeCommand` enum with direct typed methods.
+**P1-02 Delete unused Store work APIs**, medium, delete, S
+- Evidence: `accept_work`, `attach_work_evidence`, and `set_obligation_blocked` have no runtime producer. The blocker API still supports admission coverage.
+- How: remove unused APIs only when their behavior and tests can be replaced safely.
 - Depends on: none.
 
 **P1-07 Test-only files, seams and ticket names out of production**, medium, fix, M
@@ -164,12 +164,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `HullConversationView` wraps `TranscriptView::new(SeatId::HULL_LEAD, TranscriptChrome::None)` with the composer and `send_to_seat`; read the Hull lead's runs through the same seat transcript queries as any seat (a Host run has no project, so those reads need a host form). Replace the draft table with `drafts(seat_id PK, text, revision)`. Move `find.rs` into `transcript/` so both chats get Cmd-F. Delete `host_conversation*` (runtime and store), its 2 tables, `HostConversationStreamEvent`, the host broadcast, `hull_conversation/{render,turns,send_tests}.rs`, `runtime_data/hull_conversation.rs` and `render_turn`. About -3.5K LOC, with hull_conversation at about 900.
 - Depends on: none.
 
-**P2-08 Work: one tasks table**, high, rewrite, L
-- Merges: STORE-07, ARCH-04.
-- Evidence: task identity and lifecycle live in `tasks`; user acceptance, seat completion, completion evidence and interval-start blockers must remain distinct and bounded without queue identity or work-event replay.
-- How: expose explicit user-only acceptance of completed tasks, keep task creation and seat completion independent, snapshot blocker state at away-interval boundaries, and enforce evidence limits before writing. Remove the replaced work tables, APIs, tests and docs together.
-- Depends on: none.
-
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
 - Merges: STORE-08, ARCH-19.
 - Evidence: `decision_snapshots` is keyed by `(decision_id, cursor)` with an FK to events (`current_schema.sql:9-19`). The inbox query uses an as-of `MAX(cursor)` correlated subquery (`decision/queries.rs:43-52`). DecisionBlockerPin and expected_revision appear on every command. The store family is about 2.1K LOC.
@@ -186,7 +180,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-25, STORE-12, STORE-13, ARCH-07, ARCH-18.
 - Evidence: runtime has `routines.rs` (771), `routine_scheduler.rs` (407), `routine_scheduler_task.rs` (292), `tools/routine.rs` (791) and `wake_runtime.rs` (656), about 2.9K. Store routines are about 3K, with 11 occurrence dispositions and 3 `json_extract` indexes. `wake_intents` has attempts, backoff and `attempts_exhausted`, with continuation_context carrying answer context. There are three loops: app `wake_consumer.rs` (5s poll, plus 792 test LOC), `cli/pipe.rs:332-356` (its own 30s retry), and the SchedulerClock task. `lib.rs:191` publicly exports the backoff policy.
 - How: use `routines(id, project_id, seat_id, prompt, schedule, tz, paused, next_due_at, last_run_id, deleted_at)` plus `runs.routine_id`. One runtime scheduler started by `Runtime::start` on the handle it is given, driven by Notify plus `sleep_until`. On each tick, in one transaction: create a task for each due routine (missed occurrences collapse into one run), advance `next_due_at`, dispatch tasks whose `wake_at` has passed, and compute "due" seats with one query. Wake context becomes `pending_messages`. Keep the DST rules. Delete `wake_intents`, `occurrence_*`, `wake_consumer.rs`, the CLI loop, the public backoff API and SchedulerClock. About 900 LOC runtime and about 500 store.
-- Depends on: P2-08, P2-13.
+- Depends on: P2-13.
 
 **P2-12 User model: a short rewritten profile plus evidence**, high, rewrite, L
 - Merges: RT-12, STORE-09, ARCH-06, CORE-03.

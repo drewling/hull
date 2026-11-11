@@ -26,6 +26,21 @@ impl Runtime {
             .await
     }
 
+    /// Creates a work item.
+    ///
+    /// # Errors
+    /// Returns an error if the runtime is shutting down or the store rejects the work.
+    pub async fn create_work(
+        &self,
+        input: hull_store::CreateWorkInput,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.create_work(input))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
+    }
+
     /// Reads task intent, evidence, and outcome from one Store snapshot.
     ///
     /// # Errors
@@ -44,7 +59,7 @@ impl Runtime {
     }
 
     /// Writes a deterministic, content-addressed artifact containing the user's authored messages.
-    /// The caller pins the returned reference with `SetWorkExecutionInput` before dispatch.
+    /// The caller pins the returned reference with `set_work_execution_input` before dispatch.
     ///
     /// # Errors
     /// Returns an error if the task is not in the project or the artifact cannot be written.
@@ -124,11 +139,26 @@ impl Runtime {
             .await
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "The helper preserves the canonical Store receipt tuple plus a non-authoritative project lookup hint."
-    )]
-    pub(super) async fn complete_work_with_evidence(
+    /// Completes a task with verified evidence.
+    ///
+    /// # Errors
+    /// Returns an error if the evidence or task is invalid.
+    pub async fn complete_work_with_evidence(
+        &self,
+        command_id: CommandId,
+        project_hint: ProjectId,
+        task: TaskId,
+        owner: SeatId,
+        evidence: Vec<ArtifactRef>,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.complete_work_with_evidence_inner(command_id, project_hint, task, owner, evidence)
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
+    }
+
+    pub(super) async fn complete_work_with_evidence_inner(
         &self,
         command_id: CommandId,
         project_hint: ProjectId,
