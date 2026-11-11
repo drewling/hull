@@ -41,7 +41,10 @@ fn work_create_reports_when_the_app_holds_the_project_store() {
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The binary acceptance test verifies queued creation and the resulting status through one CLI journey."
+)]
 async fn work_commands_report_queued_creation_and_status_from_binary() {
     let directory = TempDir::new().unwrap();
     let (runtime, project) = cli::open_runtime(directory.path()).await.unwrap();

@@ -279,9 +279,9 @@ fn start_run(
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
-    reason = "One public Store scenario checks presence revisioning, interval continuity, and durability across reopen."
+    reason = "The integration test follows public presence revisioning through durable reopen behavior."
 )]
 fn public_store_presence_is_revisioned_and_durable() -> Result<(), Box<dyn std::error::Error>> {
     let directory = TempDir::new().unwrap();
@@ -465,7 +465,7 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One durable workflow test protects the atomic outcome, terminalization, and acceptance linkage across reopen."
 )]

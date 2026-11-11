@@ -14,7 +14,7 @@ mod setup;
 mod tool_turn;
 
 impl Runtime {
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Generation lifecycle ordering remains centralized while route preparation and admission are extracted as phases."
     )]

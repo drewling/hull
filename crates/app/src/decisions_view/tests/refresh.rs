@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises retained Inbox content through a real Runtime outage and mounted refresh."
 )]
@@ -194,7 +194,7 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Covers scoped direct navigation, answer submission, and refreshed read-only state."
 )]

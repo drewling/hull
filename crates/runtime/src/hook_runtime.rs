@@ -110,7 +110,7 @@ impl Runtime {
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Keep hook execution, cancellation checks, and pre-dispatch decisions in order."
     )]
@@ -148,7 +148,7 @@ impl Runtime {
                 "tool_name": call.name(),
                 "tool_input": call.arguments(),
             });
-            let handler_result = self
+            let (_, outcome) = self
                 .execute_hook_handler(
                     HookExecutionSpec {
                         paths,
@@ -159,12 +159,7 @@ impl Runtime {
                     },
                     cancellation.clone(),
                 )
-                .await;
-            let (messages, outcome) = match handler_result {
-                Ok(result) => result,
-                Err(error) => return Err(error),
-            };
-            let _ = messages;
+                .await?;
             if cancellation.is_cancelled() {
                 return Ok(Err(ToolOutcome::Cancelled));
             }
@@ -346,14 +341,12 @@ impl Runtime {
         &self,
         context: &RunContext,
         attempt: AttemptId,
-        status: &str,
+        text: String,
     ) -> Result<(), RuntimeError> {
         let message = Message::new(
             MessageId::new(),
             Role::System,
-            vec![ContentBlock::Text {
-                text: format!("hull_hook.UserPromptSubmitComplete: {status}"),
-            }],
+            vec![ContentBlock::Text { text }],
         );
         self.persist_transcript(context.run, attempt, message)
             .await?;

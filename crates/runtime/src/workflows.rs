@@ -159,7 +159,7 @@ impl Runtime {
         Ok(())
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "The helper preserves the canonical Store receipt tuple plus a non-authoritative project lookup hint."
     )]

@@ -151,7 +151,10 @@ impl Runtime {
     /// # Errors
     /// Returns an error if a Store or Runtime operation fails after preflight, or the run cannot be
     /// admitted.
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Wake dispatch coordinates admission, generation, and completion for one wake."
+    )]
     pub async fn dispatch_wake(
         &self,
         input: WakeDispatchInput,

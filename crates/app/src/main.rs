@@ -117,9 +117,21 @@ fn main() {
                 shell::current_increase_contrast(),
                 cx,
             );
-            #[cfg_attr(not(feature = "offscreen-capture"), allow(unused_mut))]
+            #[cfg_attr(
+                not(feature = "offscreen-capture"),
+                expect(
+                    unused_mut,
+                    reason = "The offscreen-capture feature updates the initial window size."
+                )
+            )]
             let mut window_size = size(px(1280.), px(800.));
-            #[cfg_attr(not(feature = "offscreen-capture"), allow(unused_mut))]
+            #[cfg_attr(
+                not(feature = "offscreen-capture"),
+                expect(
+                    unused_mut,
+                    reason = "The offscreen-capture feature hides the initial window."
+                )
+            )]
             let mut show = true;
             #[cfg(feature = "offscreen-capture")]
             if let Some(offscreen) = &offscreen {

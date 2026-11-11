@@ -30,7 +30,7 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Keep tool-turn persistence and dispatch ordering intact during this pure extraction."
 )]
@@ -132,8 +132,10 @@ pub(super) async fn run(
             };
             match runtime
                 .dispatch_tool(
-                    context,
-                    attempt,
+                    crate::ToolExecutionContext {
+                        run: context.clone(),
+                        attempt,
+                    },
                     call.clone(),
                     tool_round,
                     cancellation.clone(),

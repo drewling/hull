@@ -1,7 +1,10 @@
 use super::*;
 
 #[gpui::test]
-#[allow(clippy::too_many_lines)] // Covers typing, seat isolation, relaunch, and the failed history path together.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Covers typing, seat isolation, relaunch, and the failed history path together."
+)]
 async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -216,7 +219,7 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "This verifies that scratch stores with shared IDs do not share composer drafts."
 )]

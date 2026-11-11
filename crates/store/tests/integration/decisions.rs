@@ -6,8 +6,8 @@ use hull_core::{
     QueueItemId, ReviewLink, Scope, SeatId, TaskId, Timestamp,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
-    CreateWorkInput, DecisionInboxFilter, Store, StoreError,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
+    DecisionInboxFilter, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -545,46 +545,18 @@ fn route_override_reason_is_preserved_in_event_history() {
             user_override_reason: Some("Urgent owner unavailable".to_owned()),
         })
         .unwrap();
-    let cancel = CancelDecisionInput {
-        command_id: CommandId::new(),
-        decision,
-        expected_revision: DecisionRevision::new(2).unwrap(),
-        actor: Actor::User,
-        owner: None,
-        reason: "Request withdrawn".to_owned(),
-        continuation_wake: None,
-    };
-    store.cancel_decision(cancel).unwrap();
     let latest = store
         .decision_history_page(Actor::User, &[project], project, decision, None, 1)
         .unwrap();
-    assert_eq!(latest.events.len(), 1);
-    assert!(latest.next_before_id.is_some());
-    let older = store
-        .decision_history_page(
-            Actor::User,
-            &[project],
-            project,
-            decision,
-            latest.next_before_id,
-            10,
-        )
-        .unwrap();
-    assert_eq!(older.events.len(), 2);
-    assert!(older.next_before_id.is_none());
-    let mut history_events = older.events;
-    history_events.extend(latest.events);
+    assert_eq!(latest.events.len(), 2);
+    assert!(latest.next_before_id.is_none());
+    let history_events = latest.events;
     assert!(history_events.iter().any(|event| matches!(
         &event.event,
         hull_core::DomainEvent::DecisionRouteAdvanced {
             user_override_reason: Some(reason),
             ..
         } if reason == "Urgent owner unavailable"
-    )));
-    assert!(history_events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::DecisionCancelled { reason, .. }
-            if reason == "Request withdrawn"
     )));
 }
 

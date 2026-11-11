@@ -520,7 +520,10 @@ mod review_link_display_tests {
     use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath, ReviewLink};
 
     #[gpui::test]
-    #[allow(clippy::too_many_lines)] // Keep the mounted wide-to-narrow activation race in one end-to-end proof.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Keep the mounted wide-to-narrow activation race in one end-to-end proof."
+    )]
     fn url_requires_confirmation_and_late_result_after_resize_is_discarded(
         test_cx: &mut gpui::TestAppContext,
     ) {
