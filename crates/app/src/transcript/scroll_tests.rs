@@ -12,7 +12,7 @@ use gpui::px;
 use hull_core::{
     CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, TaskId,
 };
-use hull_runtime::{Runtime, RuntimeCommand, SeatTranscriptRun, Store, TranscriptMessageBlock};
+use hull_runtime::{Runtime, SeatTranscriptRun, Store, TranscriptMessageBlock};
 
 fn seed_loaded_transcript(
     view: &mut TranscriptView,
@@ -319,21 +319,21 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
         .build()
         .unwrap();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Scroll test".into(),
-            root: std::env::temp_dir(),
-        }))
+            "Scroll test".into(),
+            std::env::temp_dir(),
+        ))
         .unwrap();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
-            seat: seat_id,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        }))
+            seat_id,
+            "Builder".into(),
+            "implementer".into(),
+        ))
         .unwrap();
     let seat = executor
         .block_on(runtime.seat_view_snapshot(project, 10))

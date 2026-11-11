@@ -60,19 +60,19 @@ async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_roun
     );
     create_project_and_task(&runtime, project, seat, task).await;
 
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "Replace before with after",
-            Some(32),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "Replace before with after",
+        Some(32),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     assert!(saw_read_result.load(Ordering::SeqCst));
@@ -112,19 +112,19 @@ async fn public_project_edit_replaces_a_match_from_a_large_file_page() {
     );
     create_project_and_task(&runtime, project, seat, task).await;
 
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "Replace the first match",
-            Some(32),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "Replace the first match",
+        Some(32),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     assert!(saw_read_result.load(Ordering::SeqCst));
@@ -163,19 +163,19 @@ async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
     );
     create_project_and_task(&runtime, project, seat, task).await;
 
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            RunId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "Edit only if the file has not changed",
-            Some(32),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "Edit only if the file has not changed",
+        Some(32),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     assert!(saw_read_result.load(Ordering::SeqCst));
@@ -203,40 +203,40 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "fixture".into(),
-            root: project_root.clone(),
-        })
+            "fixture".into(),
+            project_root.clone(),
+        )
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "generate".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
+            "generate".into(),
+            QueueItemId::new(),
+            seat,
+        )
         .await
         .unwrap();
 
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            RunId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "create and update files with a patch",
-            Some(64),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "create and update files with a patch",
+        Some(64),
+    )
+    .await
+    .unwrap();
 
     assert_file_contents(&project_root.join("created.txt"), "created\n");
     assert_file_contents(&project_root.join("updated.txt"), "after\n");
@@ -277,24 +277,24 @@ async fn cancelled_patch_keeps_project_gate_through_snapshot_finalization() {
     let run = RunId::new();
     let runtime = test_runtime(root.path());
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "fixture".into(),
-            root: project_root.clone(),
-        })
+            "fixture".into(),
+            project_root.clone(),
+        )
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "patch".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
+            "patch".into(),
+            QueueItemId::new(),
+            seat,
+        )
         .await
         .unwrap();
     let admission = runtime
@@ -452,24 +452,24 @@ async fn dropped_project_write_keeps_undo_excluded_until_install_and_snapshot_fi
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "fixture".into(),
-            root: project_root.clone(),
-        })
+            "fixture".into(),
+            project_root.clone(),
+        )
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "mutation".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
+            "mutation".into(),
+            QueueItemId::new(),
+            seat,
+        )
         .await
         .unwrap();
     let run = RunId::new();

@@ -42,23 +42,24 @@ async fn context_window_rejection_after_tool_dispatch_does_not_replay_or_compact
     create_project_and_task(&runtime, project, seat, task).await;
 
     let result = runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("scripted-route"),
-            messages: vec![Message::new(
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(1024),
+            },
+            vec![Message::new(
                 MessageId::new(),
                 Role::User,
                 vec![ContentBlock::Text {
                     text: "run the requested tool".into(),
                 }],
             )],
-            effort: None,
-            max_output_tokens: Some(1024),
-        })
+            None,
+        )
         .await;
 
     assert!(

@@ -160,7 +160,7 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CommandId, ProjectId, RuntimeCommand, ShutdownMode, Store};
+    use crate::{CommandId, ProjectId, ShutdownMode, Store};
     use hull_core::SeatId;
     use std::time::Duration;
     use tempfile::TempDir;
@@ -187,22 +187,22 @@ mod tests {
 
         let added_project = ProjectId::new();
         runtime
-            .submit_store_command(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
-                project: added_project,
-                name: "Added after snapshot".to_owned(),
-                root: std::env::temp_dir(),
-            })
+            .create_project(
+                CommandId::new(),
+                added_project,
+                "Added after snapshot".to_owned(),
+                std::env::temp_dir(),
+            )
             .await
             .expect("project creates after the snapshot");
         runtime
-            .submit_store_command(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project: initial_project,
-                seat: SeatId::new(),
-                name: "Unrelated seat event".to_owned(),
-                role: "worker".to_owned(),
-            })
+            .create_seat(
+                CommandId::new(),
+                initial_project,
+                SeatId::new(),
+                "Unrelated seat event".to_owned(),
+                "worker".to_owned(),
+            )
             .await
             .expect("unrelated event commits after the project change");
 

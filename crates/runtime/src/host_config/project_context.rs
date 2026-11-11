@@ -30,62 +30,68 @@ impl Runtime {
         data_dir: &Path,
         project: ProjectId,
     ) -> Result<(), OpenHostRuntimeError> {
-        let root = self.canonical_project_root(project).await?;
-        let existing_root = self
-            .inner
-            .project_host_contexts
-            .read()
-            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration))?
-            .get(&project)
-            .map(|existing| existing.root.clone());
-        if let Some(existing_root) = existing_root {
-            if existing_root == root {
-                return Ok(());
+        let runtime = self.clone();
+        let data_dir = data_dir.to_path_buf();
+        self.tracked_future(async move {
+            let root = runtime.canonical_project_root(project).await?;
+            let existing_root = runtime
+                .inner
+                .project_host_contexts
+                .read()
+                .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration))?
+                .get(&project)
+                .map(|existing| existing.root.clone());
+            if let Some(existing_root) = existing_root {
+                if existing_root == root {
+                    return Ok(());
+                }
+                return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
+                    "project host context is already bound to another root",
+                )));
             }
-            return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
-                "project host context is already bound to another root",
-            )));
-        }
 
-        let mut tools = self.project_tools(project, &root, data_dir)?;
+            let mut tools = runtime.project_tools(project, &root, &data_dir)?;
 
-        let sessions = self
-            .add_project_mcp_tools(project, &root, &mut tools)
-            .await?;
+            let sessions = runtime
+                .add_project_mcp_tools(project, &root, &mut tools)
+                .await?;
 
-        let context = crate::ProjectHostContext {
-            root: root.clone(),
-            tools,
-            hooks: crate::hooks::HookConfigPaths {
-                user_data_dir: data_dir.to_path_buf(),
-                project_root: root.clone(),
-            },
-            mcp_sessions: sessions.clone(),
-        };
-        let existing_root_matches = {
-            let mut contexts = self.inner.project_host_contexts.write().map_err(|_| {
-                OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration)
-            })?;
-            if let Some(existing) = contexts.get(&project) {
-                Some(existing.root == root)
-            } else {
-                contexts.insert(project, context);
-                None
+            let context = crate::ProjectHostContext {
+                root: root.clone(),
+                tools,
+                hooks: crate::hooks::HookConfigPaths {
+                    user_data_dir: data_dir.clone(),
+                    project_root: root.clone(),
+                },
+                mcp_sessions: sessions.clone(),
+            };
+            let existing_root_matches = {
+                let mut contexts = runtime.inner.project_host_contexts.write().map_err(|_| {
+                    OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration)
+                })?;
+                if let Some(existing) = contexts.get(&project) {
+                    Some(existing.root == root)
+                } else {
+                    contexts.insert(project, context);
+                    None
+                }
+            };
+            if let Some(same_root) = existing_root_matches {
+                if let Err(error) = crate::close_mcp_sessions(&sessions).await {
+                    tracing::warn!(%error, "failed to close duplicate project MCP sessions");
+                }
+                if same_root {
+                    return Ok(());
+                }
+                return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
+                    "project host context is already bound to another root",
+                )));
             }
-        };
-        if let Some(same_root) = existing_root_matches {
-            if let Err(error) = crate::close_mcp_sessions(&sessions).await {
-                tracing::warn!(%error, "failed to close duplicate project MCP sessions");
-            }
-            if same_root {
-                return Ok(());
-            }
-            return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
-                "project host context is already bound to another root",
-            )));
-        }
-        self.deliver_pending_messages(Some(project));
-        Ok(())
+            runtime.deliver_pending_messages(Some(project));
+            Ok(())
+        })
+        .await
+        .map_err(OpenHostRuntimeError::Runtime)?
     }
 
     /// Returns the configured MCP servers that were skipped when this project opened.

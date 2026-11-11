@@ -37,7 +37,7 @@ impl Runtime {
     /// Returns a Store or blocking-worker error if cancellation persistence or active-run
     /// bookkeeping fails, or an MCP shutdown error if a session cannot close.
     pub async fn shutdown(&self, mode: ShutdownMode) -> Result<(), RuntimeError> {
-        let tokens = {
+        let cancelling = {
             let active = self
                 .inner
                 .active
@@ -45,17 +45,14 @@ impl Runtime {
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?;
             self.inner.shutting_down.store(true, Ordering::Release);
             if mode == ShutdownMode::CancelActive {
-                active
-                    .values()
-                    .map(|active| active.cancellation.clone())
-                    .collect::<Vec<_>>()
+                active.values().cloned().collect::<Vec<_>>()
             } else {
                 Vec::new()
             }
         };
         self.stop_routine_scheduler().await?;
-        for token in tokens {
-            token.cancel();
+        for active in &cancelling {
+            active.cancellation.cancel();
         }
         self.inner.tasks.close();
         self.inner.tasks.wait().await;
@@ -86,6 +83,12 @@ impl Runtime {
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .take();
         drop(store);
+        if cancelling
+            .iter()
+            .any(|active| !active.done.cancellation_persisted.load(Ordering::Acquire))
+        {
+            return Err(RuntimeError::StoreWorkerFailed);
+        }
         Ok(())
     }
 
@@ -103,7 +106,11 @@ impl Runtime {
             .map_err(|_| RuntimeError::McpShutdown)
     }
 
-    pub(super) async fn cancel(&self, run: RunId) -> Result<(), RuntimeError> {
+    /// Cancels an active run and waits for its finalization.
+    ///
+    /// # Errors
+    /// Returns an error if the run is not active or cancellation could not be saved.
+    pub async fn cancel(&self, _command_id: CommandId, run: RunId) -> Result<(), RuntimeError> {
         let active = {
             let active_runs = self
                 .inner
@@ -117,6 +124,10 @@ impl Runtime {
         };
         active.cancellation.cancel();
         active.done.wait().await;
+        if !active.done.cancellation_persisted.load(Ordering::Acquire) {
+            return Err(RuntimeError::StoreWorkerFailed);
+        }
+        self.inner.routine_scheduler_changed.notify_one();
         Ok(())
     }
 

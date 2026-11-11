@@ -4,7 +4,7 @@ use super::{
 };
 use hull_core::{CommandId, ProjectId};
 use hull_providers::ProviderEffort;
-use std::{fs, time::Duration};
+use std::{fs, future::Future, time::Duration};
 
 #[tokio::test]
 async fn project_context_registration_and_startup_preserve_file_errors() {
@@ -22,12 +22,12 @@ async fn project_context_registration_and_startup_preserve_file_errors() {
     )
     .unwrap();
     runtime
-        .submit(crate::RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Project context registration".into(),
-            root: project_root.clone(),
-        })
+            "Project context registration".into(),
+            project_root.clone(),
+        )
         .await
         .unwrap();
 
@@ -122,12 +122,12 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
     )
     .unwrap();
     runtime
-        .submit(crate::RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Concurrent MCP registration".into(),
-            root: project_root,
-        })
+            "Concurrent MCP registration".into(),
+            project_root,
+        )
         .await
         .unwrap();
 
@@ -190,6 +190,28 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
         .lines()
         .count();
 
+    let shutdown_runtime = runtime.clone();
+    let (pending, pending_receiver) = tokio::sync::oneshot::channel();
+    let shutdown = tokio::spawn(async move {
+        let shutdown = shutdown_runtime.shutdown(crate::ShutdownMode::Drain);
+        tokio::pin!(shutdown);
+        let mut pending = Some(pending);
+        std::future::poll_fn(|context| {
+            let result = shutdown.as_mut().poll(context);
+            if result.is_pending()
+                && let Some(pending) = pending.take()
+            {
+                assert!(pending.send(()).is_ok());
+            }
+            result
+        })
+        .await
+    });
+    pending_receiver.await.unwrap();
+    assert!(
+        !shutdown.is_finished(),
+        "shutdown must join project startup"
+    );
     fs::write(&request_release, "continue").unwrap();
     let first_result = first.await.ok().and_then(Result::ok);
     let second_result = if let Some(result) = second_finished_before_mcp {
@@ -203,7 +225,7 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
         .read()
         .unwrap()
         .contains_key(&project);
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    shutdown.await.unwrap().unwrap();
     let child_exited = exit_marker.exists();
     let starts = fs::read_to_string(&start_marker).unwrap_or_default();
 
@@ -266,12 +288,12 @@ async fn project_host_context_includes_web_tools_in_provider_catalog() {
     )
     .unwrap();
     runtime
-        .submit(crate::RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Web tool catalog".into(),
-            root: project_root,
-        })
+            "Web tool catalog".into(),
+            project_root,
+        )
         .await
         .unwrap();
 

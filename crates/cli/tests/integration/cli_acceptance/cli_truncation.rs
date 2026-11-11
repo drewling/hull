@@ -29,22 +29,22 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Output limit".into(),
-            root: std::env::temp_dir(),
-        })
+            "Output limit".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        })
+            "Builder".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     let request = parse_args(&[
