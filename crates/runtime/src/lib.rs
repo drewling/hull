@@ -153,7 +153,7 @@ mod wake_runtime;
 
 pub use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdvanceDecisionRouteInput,
-    AnswerDecisionInput, CancelDecisionInput, CommitReceipt, CorrectUserModelEvidenceInput,
+    AnswerDecisionInput, CommitReceipt, CorrectUserModelEvidenceInput,
     CreateDecisionInput, CreateMissionInput, CreatePodInput, CreateProjectLeadWorkInput,
     CreateRoutineInput, CreateSliceInput, CreateWorkInput, DecisionHistoryCursor,
     DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter,

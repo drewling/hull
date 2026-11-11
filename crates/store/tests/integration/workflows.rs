@@ -1,20 +1,12 @@
 use hull_core::{
-    Actor, ArtifactRef, CommandId, ContentHash, EventCursor, MissionId, ProjectId,
-    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId,
+    Actor, CommandId, EventCursor, MissionId, ProjectId, QueueItemId, Scope, SeatId, SliceId,
+    TaskId,
 };
 use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
 
 fn database(directory: &TempDir) -> std::path::PathBuf {
     directory.path().join("hull.sqlite3")
-}
-
-fn artifact(name: &str, bytes: &[u8]) -> ArtifactRef {
-    ArtifactRef {
-        path: ProjectRelativePath::new(name).unwrap(),
-        content_hash: ContentHash::sha256(bytes),
-        media_type: Some("text/plain".to_owned()),
-    }
 }
 
 fn create_project_and_owner(store: &Store) -> (ProjectId, SeatId) {
@@ -177,90 +169,3 @@ fn foreign_scope_and_owner_rejections_leave_no_work_events() {
     );
     assert!(store.work_snapshot(project, task, 10).is_err());
 }
-
-#[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "One workflow test covers blocker changes and run admission against the same durable state."
-)]
-fn blocker_gates_run_admission() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(database(&directory)).unwrap();
-    let (project, owner) = create_project_and_owner(&store);
-    let (task, item) = create_work(&store, project, owner);
-    store
-        .set_obligation_blocked(
-            CommandId::new(),
-            task,
-            item,
-            1,
-            owner,
-            Some("Awaiting input".to_owned()),
-        )
-        .unwrap();
-    let snapshot = store.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(
-        snapshot.obligations[0].blocked_reason.as_deref(),
-        Some("Awaiting input")
-    );
-
-    let run = RunId::new();
-    let new_run = hull_store::NewRun {
-        id: run,
-        target: hull_core::RunTarget::Project { project, task },
-        seat: owner,
-        route_id: "route".to_owned(),
-        model: "model".to_owned(),
-    };
-    assert!(matches!(
-        store.begin_run(&new_run),
-        Err(StoreError::WorkBlocked)
-    ));
-
-    let admission_events = store.events_after(project, EventCursor::ZERO, 50).unwrap();
-    let generated = store.admit_generate(
-        CommandId::new(),
-        &new_run,
-        &[SourceRevision::new(
-            ProjectRelativePath::new("instructions.md").unwrap(),
-            ContentHash::sha256(b"source"),
-        )],
-        hull_store::GenerateAdmissionOptions::default(),
-    );
-    assert!(matches!(generated, Err(StoreError::WorkBlocked)));
-    assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 50).unwrap(),
-        admission_events
-    );
-    assert!(matches!(
-        store.transcript_page(Some(project), run, None, 1, 1024),
-        Err(StoreError::RunNotFound)
-    ));
-
-    store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
-        .unwrap();
-    let unblocked = store.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(unblocked.obligations[0].blocked_reason, None);
-
-    store.begin_run(&new_run).unwrap();
-    store
-        .set_obligation_blocked(
-            CommandId::new(),
-            task,
-            item,
-            3,
-            owner,
-            Some("Pause before provider attempt".to_owned()),
-        )
-        .unwrap();
-    assert!(matches!(
-        store.next_attempt(run, "route", "model", None),
-        Err(StoreError::WorkBlocked)
-    ));
-    store
-        .set_obligation_blocked(CommandId::new(), task, item, 4, owner, None)
-        .unwrap();
-}
-
-mod completion;

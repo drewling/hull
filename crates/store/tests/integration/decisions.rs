@@ -1,14 +1,13 @@
 use hull_core::{
-    Actor, ArtifactRef, BlockedWorkContext, BlockedWorkItem, CommandId, ContentHash,
-    DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    Actor, ArtifactRef, BlockedWorkContext, CommandId, ContentHash, DecisionAnswer,
+    DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
     DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, EventCursor,
     ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Scope, SeatId, TaskId, Timestamp,
-    WakeId,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
-    CreateWorkInput, DecisionInboxAfter, DecisionInboxFilter, DecisionNotificationEligibility,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
+    DecisionInboxAfter, DecisionInboxFilter, DecisionNotificationEligibility,
     DecisionNotificationKind, Store, StoreError,
 };
 use tempfile::TempDir;
@@ -468,10 +467,8 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
     assert_eq!(after.events.len(), before.events.len());
 }
 
-mod resolve_block;
-
 #[test]
-fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
+fn route_override_reason_is_preserved_in_event_history() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     let request = request(project, requester, task, item);
     let decision = request.id;
@@ -493,16 +490,6 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
             user_override_reason: Some("Urgent owner unavailable".to_owned()),
         })
         .unwrap();
-    let cancel = CancelDecisionInput {
-        command_id: CommandId::new(),
-        decision,
-        expected_revision: DecisionRevision::new(2).unwrap(),
-        actor: Actor::User,
-        owner: None,
-        reason: "Request withdrawn".to_owned(),
-        continuation_wake: None,
-    };
-    store.cancel_decision(cancel).unwrap();
     let history = store
         .decision_history_page(Actor::User, &[project], project, decision, None, 10)
         .unwrap();
@@ -512,11 +499,6 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
             user_override_reason: Some(reason),
             ..
         } if reason == "Urgent owner unavailable"
-    )));
-    assert!(history.events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::DecisionCancelled { reason, .. }
-            if reason == "Request withdrawn"
     )));
 }
 
