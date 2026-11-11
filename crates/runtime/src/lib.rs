@@ -214,16 +214,6 @@ const STORE_CONCURRENCY: usize = 4;
 const PROVISIONAL_CAPACITY: usize = 128;
 const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.";
 
-fn is_route_fallback_error(error: &RuntimeError) -> bool {
-    let RuntimeError::Provider(provider_error) = error else {
-        return false;
-    };
-    matches!(
-        provider_error.failure_kind(),
-        hull_providers::FailureKind::RateLimited | hull_providers::FailureKind::Transient
-    ) || matches!(provider_error, ProviderError::MaxTokens { .. })
-}
-
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 
 /// Host-constructed read scope for local-user decision pages.
@@ -665,7 +655,6 @@ impl Runtime {
                     messages,
                     max_output_tokens,
                     effort,
-                    None,
                     None,
                     ToolDispatchMode::Enabled,
                     None,

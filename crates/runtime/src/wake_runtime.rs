@@ -373,7 +373,6 @@ impl Runtime {
             messages,
             input.max_output_tokens,
             input.effort,
-            None,
             Some(wake_admission),
             ToolDispatchMode::Enabled,
             None,

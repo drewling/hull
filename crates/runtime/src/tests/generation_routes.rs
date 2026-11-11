@@ -1,17 +1,4 @@
 use super::*;
-use crate::is_route_fallback_error;
-
-#[test]
-fn max_tokens_failure_is_eligible_for_effect_free_route_fallback() {
-    assert!(is_route_fallback_error(&RuntimeError::Provider(
-        ProviderError::MaxTokens {
-            max_output_tokens: 256,
-        }
-    )));
-    assert!(!is_route_fallback_error(&RuntimeError::Provider(
-        ProviderError::ContextWindowExceeded
-    )));
-}
 
 #[tokio::test]
 async fn provider_failure_is_persisted_without_a_transcript() {
