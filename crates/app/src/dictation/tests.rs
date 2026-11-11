@@ -40,8 +40,8 @@ impl RecognitionSession for FakeSession {
 }
 
 #[derive(Clone, Default)]
-struct FakeMicrophone {
-    capturing: Rc<RefCell<bool>>,
+pub(crate) struct FakeMicrophone {
+    pub(crate) capturing: Rc<RefCell<bool>>,
 }
 
 impl AudioInput for FakeMicrophone {
@@ -72,21 +72,30 @@ impl Render for Harness {
 fn harness(test_cx: &mut TestAppContext) -> (Entity<Harness>, &mut gpui::VisualTestContext) {
     test_cx.update(crate::theme::init_test_app);
     test_cx.add_window_view(|window, cx| {
-        let microphone = FakeMicrophone::default();
         let editor = cx.new(|cx| TextareaState::new(window, cx));
-        let speech = cx.new(|cx| {
-            SpeechState::new(cx)
-                .system_fallback(false)
-                .recognizer(FakeRecognizer)
-                .input(microphone.clone())
-        });
-        let dictation = cx.new(|cx| Dictation::with_speech(editor.clone(), speech, window, cx));
+        let (dictation, microphone) = recording_fixture(editor.clone(), window, cx);
         Harness {
             dictation,
             editor,
             microphone,
         }
     })
+}
+
+pub(crate) fn recording_fixture(
+    editor: Entity<TextareaState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Entity<Dictation>, FakeMicrophone) {
+    let microphone = FakeMicrophone::default();
+    let speech = cx.new(|cx| {
+        SpeechState::new(cx)
+            .system_fallback(false)
+            .recognizer(FakeRecognizer)
+            .input(microphone.clone())
+    });
+    let dictation = cx.new(|cx| Dictation::with_speech(editor, speech, window, cx));
+    (dictation, microphone)
 }
 
 fn type_text(harness: &Entity<Harness>, text: &str, cx: &mut gpui::VisualTestContext) {

@@ -1,4 +1,5 @@
 //! Inbox loading: reload, history refresh and direct decision lookup.
+use gpui::AppContext as _;
 use std::collections::HashMap;
 
 use tokio::sync::oneshot;
@@ -25,15 +26,12 @@ impl DecisionsView {
             self.reconcile_decision(&snapshot, cx);
         }
         self.confirmation = None;
-        let cursor = if append {
-            self.state.next.clone()
-        } else {
-            None
-        };
+        let cursor = self.state.next.clone().filter(|_| append);
         let request = self.state.begin_load(self.state.filter);
         let filter = self.state.filter;
         let project_scope = self.project_scope;
         let data = self.data.clone();
+        let window_handle = self.window_handle;
         let existing_projects = self.state.authorized_projects.clone();
         let snoozed = self.state.snoozed.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
@@ -46,7 +44,15 @@ impl DecisionsView {
             let (ids, project_names) = match projects {
                 Ok((ids, names)) => (ids, names),
                 Err(error) => {
-                    Self::finish_failed_load(&this, cx, request, &error, append, &mut completion);
+                    Self::finish_failed_load(
+                        &this,
+                        cx,
+                        window_handle,
+                        request,
+                        &error,
+                        append,
+                        &mut completion,
+                    );
                     return;
                 }
             };
@@ -54,61 +60,65 @@ impl DecisionsView {
             let result = data
                 .load_inbox(request, query_ids.clone(), filter, cursor)
                 .await;
-            let seat_names = match result.result.as_ref() {
-                Ok(page) => {
-                    load_project_seat_names(
-                        &data,
-                        page.decisions
-                            .iter()
-                            .map(|decision| decision.request.scope.project()),
-                    )
-                    .await
-                }
-                Err(_) => HashMap::new(),
-            };
+            let seat_names = load_project_seat_names(
+                &data,
+                result
+                    .result
+                    .iter()
+                    .flat_map(|page| &page.decisions)
+                    .map(|decision| decision.request.scope.project()),
+            )
+            .await;
             let count = if append {
                 None
             } else {
                 Some(data.load_inbox_count_excluding(query_ids, snoozed).await)
             };
             let load_succeeded = result.result.is_ok() && count.as_ref().is_none_or(Result::is_ok);
-            let applied = this.update(cx, |this, cx| {
-                let disconnected = matches!(&result.result, Err(ProjectLoadError::ExecutorStopped));
-                let selected_before_load = this.state.selected;
-                let accepted = this.state.finish_load(
-                    result.request,
-                    result.result.map_err(|e| read_error(&e).to_owned()),
-                    append,
-                );
-                if !accepted {
-                    return false;
-                }
-                if this.state.selected != selected_before_load {
-                    this.invalidate_review_link_activation();
-                }
-                this.state.apply_load_metadata(
-                    result.request,
-                    (!append).then_some(project_names),
-                    (!append).then_some(ids),
-                    seat_names,
-                    count.map(|result| {
-                        result.map_or(
-                            crate::decisions::InboxCountState::Failed,
-                            crate::decisions::InboxCountState::Ready,
-                        )
-                    }),
-                    append,
-                );
-                this.notices.disconnected = disconnected;
-                if disconnected {
-                    this.state.status = InboxStatus::Disconnected;
-                }
-                this.refresh_history(cx);
-                cx.notify();
-                load_succeeded
+            let applied = cx.update_window(window_handle, |_, window, app| {
+                this.update(app, |this, cx| {
+                    let disconnected =
+                        matches!(&result.result, Err(ProjectLoadError::ExecutorStopped));
+                    let selected_before_load = this.state.selected;
+                    let accepted = this.state.finish_load(
+                        result.request,
+                        result.result.map_err(|e| read_error(&e).to_owned()),
+                        append,
+                    );
+                    if !accepted {
+                        return false;
+                    }
+                    if this.state.selected != selected_before_load {
+                        this.invalidate_review_link_activation();
+                        this.sync_answer_editor(window, cx);
+                    }
+                    this.state.apply_load_metadata(
+                        result.request,
+                        (!append).then_some(project_names),
+                        (!append).then_some(ids),
+                        seat_names,
+                        count.map(|result| {
+                            result.map_or(
+                                crate::decisions::InboxCountState::Failed,
+                                crate::decisions::InboxCountState::Ready,
+                            )
+                        }),
+                        append,
+                    );
+                    this.notices.disconnected = disconnected;
+                    if disconnected {
+                        this.state.status = InboxStatus::Disconnected;
+                    }
+                    this.refresh_history(cx);
+                    this.schedule_pending_row_focus(window, cx);
+                    cx.notify();
+                    load_succeeded
+                })
             });
             if let Some(completion) = completion.take()
-                && completion.send(applied.unwrap_or(false)).is_err()
+                && completion
+                    .send(applied.ok().and_then(Result::ok).unwrap_or(false))
+                    .is_err()
             {
                 tracing::debug!("Completion receiver was dropped");
             }
@@ -119,21 +129,24 @@ impl DecisionsView {
     pub(super) fn finish_failed_load(
         this: &gpui::WeakEntity<Self>,
         cx: &mut gpui::AsyncApp,
+        window_handle: gpui::AnyWindowHandle,
         request: CommandId,
         error: &ProjectLoadError,
         append: bool,
         completion: &mut Option<oneshot::Sender<bool>>,
     ) {
-        // The view or window may already be closed.
-        this.update(cx, |this, cx| {
-            let accepted =
-                this.state
-                    .finish_load(request, Err(read_error(error).to_owned()), append);
-            if !accepted {
-                return;
-            }
-            this.state.inbox_count = crate::decisions::InboxCountState::Failed;
-            cx.notify();
+        cx.update_window(window_handle, |_, window, app| {
+            this.update(app, |this, cx| {
+                let accepted =
+                    this.state
+                        .finish_load(request, Err(read_error(error).to_owned()), append);
+                if !accepted {
+                    return;
+                }
+                this.state.inbox_count = crate::decisions::InboxCountState::Failed;
+                this.schedule_pending_row_focus(window, cx);
+                cx.notify();
+            })
         })
         .ok();
         if let Some(completion) = completion.take()

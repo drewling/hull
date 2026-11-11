@@ -502,7 +502,9 @@ impl DecisionsView {
                                     .small()
                                     .primary()
                                     .disabled(answer_disabled)
-                                    .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.answer_footer(window, cx)
+                                    })),
                             ),
                     ),
             );
