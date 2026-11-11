@@ -80,13 +80,8 @@ async fn draft_typed_during_startup_load_survives_runtime_restart(
     );
 
     let composer_value = window.update(|_, cx| {
-        host.read(cx)
-            .view
-            .read(cx)
-            .editor
-            .read(cx)
-            .value()
-            .to_string()
+        let view = host.read(cx).view.read(cx);
+        view.editor.read(cx).value().to_string()
     });
     assert_eq!(composer_value, expected_draft);
 

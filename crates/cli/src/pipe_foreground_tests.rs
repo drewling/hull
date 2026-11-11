@@ -218,8 +218,8 @@ async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
         .expect("complete initial idle-check tick")
     );
 
-    let before_due = fixture.runtime.scheduler_now().expect("read Runtime time");
-    let scheduled_at = Timestamp::from_utc(before_due.as_utc() + chrono::Duration::seconds(1));
+    let scheduled_at = fixture.runtime.scheduler_now().expect("read Runtime time");
+    let before_due = Timestamp::from_utc(scheduled_at.as_utc() - chrono::Duration::seconds(1));
     let routine = create_routine(
         &fixture.runtime,
         fixture.project,

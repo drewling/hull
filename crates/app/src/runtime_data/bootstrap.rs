@@ -96,13 +96,13 @@ pub struct RuntimeHostData {
     #[cfg(test)]
     event_page_wait_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     #[cfg(test)]
-    event_subscribed_cursor: Arc<Mutex<Option<mpsc::Sender<EventCursor>>>>,
+    event_subscribed_cursor: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<EventCursor>>>>,
     #[cfg(test)]
     fail_next_event_page: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
     event_projection_barrier: EventProjectionBarrier,
     #[cfg(test)]
-    event_apply_result: Arc<Mutex<Option<mpsc::Sender<bool>>>>,
+    event_apply_result: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<bool>>>>,
     route_settings: HostProviderRouteSettings,
 }
 

@@ -10,10 +10,8 @@ use hull_core::{
     Timestamp,
 };
 use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
-use std::{
-    sync::mpsc,
-    time::{Duration, Instant},
-};
+use std::time::Duration;
+use tokio::sync::mpsc;
 
 #[test]
 fn notification_tag_names_the_project_and_decision_to_open() {
@@ -239,23 +237,18 @@ fn shell_harness_view(
     }
 }
 
-fn receive_with_window<T>(receiver: &mpsc::Receiver<T>, mut pump: impl FnMut()) -> T {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        pump();
-        match receiver.recv_timeout(
-            Duration::from_millis(10).min(deadline.saturating_duration_since(Instant::now())),
-        ) {
-            Ok(value) => return value,
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                panic!("AppShell event consumer channel closed before reporting")
-            }
+async fn receive_with_window<T>(
+    receiver: &mut mpsc::UnboundedReceiver<T>,
+    window: &gpui::VisualTestContext,
+) -> T {
+    let timeout = window.executor().timer(Duration::from_secs(5));
+    match futures_util::future::select(Box::pin(receiver.recv()), Box::pin(timeout)).await {
+        futures_util::future::Either::Left((value, _)) => {
+            value.expect("AppShell event consumer channel closed before reporting")
         }
-        assert!(
-            Instant::now() < deadline,
-            "AppShell event consumer did not report in time"
-        );
+        futures_util::future::Either::Right(_) => {
+            panic!("AppShell event consumer did not report in time")
+        }
     }
 }
 
@@ -286,15 +279,6 @@ async fn wait_for_inbox_decision(
         },
     )
     .await;
-}
-
-fn pump_runtime_window(executor: &tokio::runtime::Runtime, window: &mut gpui::VisualTestContext) {
-    executor.block_on(async {
-        for _ in 0..16 {
-            tokio::task::yield_now().await;
-        }
-    });
-    window.run_until_parked();
 }
 
 async fn wait_for_inbox_count(
@@ -438,7 +422,7 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
         .expect("initial Inbox event cursor loads")
         .next_cursor;
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox events");
-    let (applied_tx, applied_rx) = mpsc::channel();
+    let (applied_tx, mut applied_rx) = mpsc::unbounded_channel();
     data.observe_event_apply_for_test(applied_tx);
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
@@ -475,9 +459,7 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
         .block_on(runtime.events_after(project, last_ack))
         .expect("new decision event page loads")
         .next_cursor;
-    assert!(receive_with_window(&applied_rx, || pump_runtime_window(
-        &executor, window
-    )));
+    assert!(receive_with_window(&mut applied_rx, window).await);
     wait_for_inbox_decision(window, &harness, second_decision).await;
 
     window.update(|_, cx| {
@@ -637,13 +619,16 @@ fn stale_event_projection_is_skipped_without_blocking_page_ack() {
 }
 
 #[gpui::test]
-fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui::TestAppContext) {
+async fn app_shell_consumer_retries_page_read_from_last_ack_cursor(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
     let root = tempfile::tempdir().expect("test data directory");
     let (executor, runtime) = runtime_and_executor(root.path());
     let (project, last_ack) = open_test_project(&executor, &runtime, root.path(), "Replay");
     let data = runtime_data(runtime.clone(), &executor, project, "Replay");
-    let (subscribed_tx, subscribed_rx) = mpsc::channel();
-    let (applied_tx, applied_rx) = mpsc::channel();
+    let (subscribed_tx, mut subscribed_rx) = mpsc::unbounded_channel();
+    let (applied_tx, mut applied_rx) = mpsc::unbounded_channel();
     data.observe_event_subscriptions_for_test(subscribed_tx);
     data.observe_event_apply_for_test(applied_tx);
     data.fail_next_event_page_for_test();
@@ -663,17 +648,11 @@ fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui:
         });
     });
     assert_eq!(
-        receive_with_window(&subscribed_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        }),
+        receive_with_window(&mut subscribed_rx, window).await,
         last_ack
     );
     assert_eq!(
-        receive_with_window(&subscribed_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        }),
+        receive_with_window(&mut subscribed_rx, window).await,
         last_ack,
         "page-read failure retries from the last acknowledged cursor"
     );
@@ -689,15 +668,9 @@ fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui:
         .expect("changed journal page loads")
         .next_cursor;
 
-    assert!(receive_with_window(&applied_rx, || {
-        executor.block_on(tokio::task::yield_now());
-        window.run_until_parked();
-    }));
+    assert!(receive_with_window(&mut applied_rx, window).await);
     assert_eq!(
-        receive_with_window(&subscribed_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        }),
+        receive_with_window(&mut subscribed_rx, window).await,
         expected_page_cursor
     );
     window.update(|_, cx| {

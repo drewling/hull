@@ -35,7 +35,10 @@ impl RuntimeProjectData {
     }
 
     #[cfg(test)]
-    pub(crate) fn observe_event_subscriptions_for_test(&self, sender: mpsc::Sender<EventCursor>) {
+    pub(crate) fn observe_event_subscriptions_for_test(
+        &self,
+        sender: tokio::sync::mpsc::UnboundedSender<EventCursor>,
+    ) {
         *self
             .event_subscribed_cursor
             .lock()
@@ -62,7 +65,10 @@ impl RuntimeProjectData {
     }
 
     #[cfg(test)]
-    pub(crate) fn observe_event_apply_for_test(&self, sender: mpsc::Sender<bool>) {
+    pub(crate) fn observe_event_apply_for_test(
+        &self,
+        sender: tokio::sync::mpsc::UnboundedSender<bool>,
+    ) {
         *self
             .event_apply_result
             .lock()
