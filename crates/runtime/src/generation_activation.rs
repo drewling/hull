@@ -109,17 +109,9 @@ pub(super) async fn activate_prepared(
     };
     runtime.inner.tool_activity.set_attempt(run, attempt);
     let tool_activity = runtime.inner.tool_activity.finish_guard(run);
-    let active = match register_active_run(runtime, run, owner, scope.as_ref().map(Scope::project))
-    {
-        Ok(active) => active,
-        Err(RuntimeError::ShuttingDown) => {
-            runtime
-                .cleanup_failed_attempt_admission(scope.as_ref().map(Scope::project), run, owner)
-                .await?;
-            return Err(RuntimeError::ShuttingDown);
-        }
-        Err(error) => return Err(error),
-    };
+    let active =
+        register_active_run_or_cleanup(runtime, run, owner, scope.as_ref().map(Scope::project))
+            .await?;
     let _ = runtime.inner.admitted.send(RunAdmitted {
         project: scope.as_ref().map(Scope::project),
         task,
@@ -152,6 +144,24 @@ pub(super) async fn activate_prepared(
         cancellation: active.cancellation,
         _active_guard: active.active_guard,
     }))
+}
+
+async fn register_active_run_or_cleanup(
+    runtime: &Runtime,
+    run: RunId,
+    owner: SeatId,
+    project: Option<ProjectId>,
+) -> Result<ActiveRunRegistration, RuntimeError> {
+    match register_active_run(runtime, run, owner, project) {
+        Ok(active) => Ok(active),
+        Err(RuntimeError::ShuttingDown) => {
+            runtime
+                .cleanup_failed_attempt_admission(project, run, owner)
+                .await?;
+            Err(RuntimeError::ShuttingDown)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn default_system_message(transcript_history: &[Message], prompt: &str) -> (Message, bool) {
@@ -390,13 +400,9 @@ mod tests {
                 .load(std::sync::atomic::Ordering::Acquire)
         );
         assert!(matches!(
-            register_active_run(&runtime, run, owner, None),
+            register_active_run_or_cleanup(&runtime, run, owner, None).await,
             Err(RuntimeError::ShuttingDown)
         ));
-        runtime
-            .cleanup_failed_attempt_admission(None, run, owner)
-            .await
-            .unwrap();
         let record = runtime
             .store_call(move |store| store.run_record(None, run))
             .await

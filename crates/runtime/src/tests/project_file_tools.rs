@@ -260,6 +260,157 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelled_patch_keeps_project_gate_through_snapshot_finalization() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let file_path = project_root.join("notes.txt");
+    fs::write(&file_path, "before\n").unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let runtime = test_runtime(root.path());
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "fixture".into(),
+            root: project_root.clone(),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "patch".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    let admission = runtime
+        .store_call(move |store| {
+            store.admit_generate(
+                CommandId::new(),
+                &hull_store::NewRun {
+                    id: run,
+                    target: hull_core::RunTarget::Project { project, task },
+                    seat,
+                    route_id: "route".to_owned(),
+                    model: "model".to_owned(),
+                },
+                &[],
+                hull_store::GenerateAdmissionOptions::default(),
+            )
+        })
+        .await
+        .unwrap();
+    let mutation = ProjectMutationContext::new(admission.context, 1).unwrap();
+    let call = hull_core::ToolCall::new(
+        hull_core::ToolCallId::new(),
+        "project.apply_patch",
+        serde_json::json!({
+            "patch": "*** Begin Patch\n*** Update File: notes.txt\n@@\n-before\n+after\n*** End Patch"
+        }),
+    )
+    .unwrap();
+    let cancellation = CancellationToken::new();
+    let patch_runtime = runtime.clone();
+    let patch_cancellation = cancellation.clone();
+    let patch = tokio::spawn(async move {
+        patch_runtime
+            .apply_project_patch(project, project_root, &mutation, &call, patch_cancellation)
+            .await
+    });
+
+    let store_handle = runtime.inner.store.clone();
+    let file_for_wait = file_path.clone();
+    let (installed, installed_receiver) = tokio::sync::oneshot::channel();
+    let (release_store, release_store_receiver) = mpsc::channel();
+    let store_holder = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let store_guard = store_handle.lock().unwrap();
+            let snapshots = store_guard
+                .as_ref()
+                .unwrap()
+                .project_mutation_snapshots(project, run, seat, 1)
+                .unwrap();
+            if snapshots
+                .iter()
+                .any(|snapshot| snapshot.state == hull_store::ProjectMutationSnapshotState::Pending)
+            {
+                while fs::read_to_string(&file_for_wait).unwrap() != "after\n" {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "patch install timed out"
+                    );
+                    std::thread::yield_now();
+                }
+                let _ = installed.send(());
+                release_store_receiver
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+                drop(store_guard);
+                return;
+            }
+            drop(store_guard);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "patch snapshot timed out"
+            );
+            std::thread::yield_now();
+        }
+    });
+    installed_receiver.await.unwrap();
+    cancellation.cancel();
+    patch.abort();
+    let _ = patch.await;
+
+    let gate_runtime = runtime.clone();
+    let (gate_pending, gate_pending_receiver) = tokio::sync::oneshot::channel();
+    let (gate_acquired, gate_acquired_receiver) = tokio::sync::oneshot::channel();
+    let competitor = tokio::spawn(async move {
+        let gate = gate_runtime.project_write_lock(project);
+        tokio::pin!(gate);
+        let mut pending = Some(gate_pending);
+        let gate = std::future::poll_fn(|context| {
+            let result = gate.as_mut().poll(context);
+            if let Some(pending) = pending.take() {
+                let _ = pending.send(result.is_pending());
+            }
+            result
+        })
+        .await;
+        let _gate = gate;
+        let _ = gate_acquired.send(());
+    });
+    assert!(gate_pending_receiver.await.unwrap());
+    assert!(matches!(
+        gate_acquired_receiver.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+
+    release_store.send(()).unwrap();
+    store_holder.join().unwrap();
+    gate_acquired_receiver.await.unwrap();
+    competitor.await.unwrap();
+    assert_eq!(
+        runtime
+            .store_call(move |store| store.project_mutation_snapshots(project, run, seat, 1))
+            .await
+            .unwrap()[0]
+            .state,
+        hull_store::ProjectMutationSnapshotState::Installed
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn project_writes_wait_for_each_other_but_not_for_other_projects() {
     let root = tempfile::tempdir().unwrap();
