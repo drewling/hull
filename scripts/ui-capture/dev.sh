@@ -37,6 +37,22 @@ shot)
     DATA=$(mktemp -d "${TMPDIR:-/tmp}/hull-shot.XXXXXX")
     set -- --data-dir "$DATA"
   fi
+  if [[ ${HULL_VOICE_CAPTURE:-} == recording && " $* " == *" --capture-fixture populated "* ]]; then
+    # Recording needs the real New Work composer and its Runtime, not a static shell snapshot.
+    DATA=$(mktemp -d "${TMPDIR:-/tmp}/hull-recording.XXXXXX")
+    "$TARGET/debug/examples/capture_seed" "$DATA"
+    LIVE_ARGS=()
+    while (($#)); do
+      case "$1" in
+        --capture-fixture|--data-dir) shift 2 ;;
+        *) LIVE_ARGS+=("$1"); shift ;;
+      esac
+    done
+    set -- --data-dir "$DATA" "${LIVE_ARGS[@]}"
+    [[ -f $SCEN ]] || SCEN="$HERE/$SCEN"
+    { printf 'cmd+n\n'; cat "$SCEN"; } > "$DATA/recording.scn"
+    SCEN="$DATA/recording.scn"
+  fi
   ENV_ARGS=()
   for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_AWAY_CAPTURE HULL_USER_MODEL_CAPTURE_ERROR HULL_USER_MODEL_CAPTURE_UPDATE_ERROR HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
     if [[ ${!name+x} ]]; then
