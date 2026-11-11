@@ -589,8 +589,7 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         match command {
             command @ (RuntimeCommand::CreateTask { .. }
-            | RuntimeCommand::CreateTaskWithInput { .. }
-            | RuntimeCommand::SetWorkExecutionInput { .. }) => {
+            | RuntimeCommand::CreateTaskWithInput { .. }) => {
                 self.submit_store_command(command).await.map(|_| ())
             }
             RuntimeCommand::CreateDecision(input) => {

@@ -333,7 +333,6 @@ mod tests {
     use super::super::tests::block_on_without_tokio;
     use super::super::{ProjectRootRecoveryOutcome, ProjectSelection, RuntimeHost};
     use hull_core::CommandId;
-    use hull_runtime::RuntimeCommand;
     use std::fs;
     use uuid::Uuid;
 

@@ -26,8 +26,7 @@ use hull_core::{
 use hull_runtime::{CreateWorkInput, StoreError};
 use hull_runtime::{
     HostProviderRouteSettings, ProjectListChangePage, ProjectListEventSubscription,
-    ProjectListPage, ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError,
-    open_project_free_host_runtime,
+    ProjectListPage, ProvisionalOutput, Runtime, RuntimeError, open_project_free_host_runtime,
 };
 pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
@@ -726,14 +725,14 @@ impl RuntimeProjectData {
                 "The authored request could not be attached to this work.",
                 async move {
                     runtime_for_pin
-                        .submit(RuntimeCommand::SetWorkExecutionInput {
-                            command_id: pin_command,
+                        .set_work_execution_input(
+                            pin_command,
                             project,
                             task,
-                            actor: Actor::User,
-                            expected_revision: 0,
-                            input: artifact,
-                        })
+                            Actor::User,
+                            0,
+                            artifact,
+                        )
                         .await
                 },
             )

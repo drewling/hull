@@ -229,14 +229,14 @@ async fn leave_missing_lead_history_input(
         .unwrap();
     let artifact_path = artifact.path.clone();
     runtime
-        .submit(crate::RuntimeCommand::SetWorkExecutionInput {
-            command_id: CommandId::new(),
+        .set_work_execution_input(
+            CommandId::new(),
             project,
             task,
-            actor: hull_core::Actor::User,
-            expected_revision: 0,
-            input: artifact,
-        })
+            hull_core::Actor::User,
+            0,
+            artifact,
+        )
         .await
         .unwrap();
     let run = hull_core::RunId::new();
