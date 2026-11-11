@@ -86,6 +86,15 @@ pub struct RecordedRequest {
 struct Gate {
     started: Arc<Notify>,
     release: Arc<Notify>,
+    dropped: Option<Arc<Notify>>,
+}
+
+struct StreamDropSignal(Arc<Notify>);
+
+impl Drop for StreamDropSignal {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
 }
 
 /// Replays `turns` in order and repeats the last one after that.
@@ -114,11 +123,23 @@ impl ScriptedProvider {
         self
     }
 
-    /// Notifies `started` when a stream opens, then holds back each turn's final event until
-    /// `release` is notified.
+    /// Notifies `started` when the stream reaches its held final event, then waits for `release`.
     #[must_use]
     pub fn with_gate(mut self, started: Arc<Notify>, release: Arc<Notify>) -> Self {
-        self.gate = Some(Gate { started, release });
+        self.gate = Some(Gate {
+            started,
+            release,
+            dropped: None,
+        });
+        self
+    }
+
+    /// Observes when a gated stream's held final event is dropped before release.
+    #[must_use]
+    pub fn with_gate_drop_observation(mut self, dropped: Arc<Notify>) -> Self {
+        if let Some(gate) = &mut self.gate {
+            gate.dropped = Some(dropped);
+        }
         self
     }
 
@@ -157,17 +178,21 @@ impl Provider for ScriptedProvider {
         });
         drop(requests);
         let mut events = self.turns.get(index).cloned().unwrap_or_default();
-        let gate = self
-            .gate
-            .as_ref()
-            .map(|gate| (gate.started.clone(), gate.release.clone()));
+        let gate = self.gate.as_ref().map(|gate| {
+            (
+                gate.started.clone(),
+                gate.release.clone(),
+                gate.dropped.clone(),
+            )
+        });
         Box::pin(async move {
-            let Some((started, release)) = gate else {
+            let Some((started, release, dropped)) = gate else {
                 return Ok(Box::pin(stream::iter(events)) as ProviderStream);
             };
-            started.notify_one();
             let last = events.pop();
             let held = stream::once(async move {
+                let _drop_signal = dropped.map(StreamDropSignal);
+                started.notify_one();
                 release.notified().await;
                 last
             })
