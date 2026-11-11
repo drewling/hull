@@ -67,10 +67,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"route"),
-            ),
             messages: vec![source_message],
             effort: None,
             max_output_tokens: Some(1024),
@@ -149,10 +145,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"route"),
-            ),
             messages: vec![Message::new(
                 MessageId::new(),
                 Role::User,
@@ -283,10 +275,6 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"route"),
-            ),
             messages: vec![Message::new(
                 MessageId::new(),
                 Role::User,
@@ -397,10 +385,6 @@ async fn automatic_compaction_decline_preserves_generation() {
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"route"),
-            ),
             messages: vec![source_message],
             effort: None,
             max_output_tokens: Some(1024),

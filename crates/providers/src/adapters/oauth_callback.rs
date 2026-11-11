@@ -57,7 +57,9 @@ pub(super) async fn parse_callback(
         "HTTP/1.1 {status}\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{message}",
         message.len()
     );
-    let _ = stream.write_all(reply.as_bytes()).await;
+    if let Err(error) = stream.write_all(reply.as_bytes()).await {
+        tracing::warn!(kind = ?error.kind(), "could not send sign-in callback response");
+    }
     parsed
 }
 

@@ -386,8 +386,15 @@ impl ProjectRuntimeContexts {
 
     pub async fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        let _ = std::mem::take(&mut *self.contexts.write().await);
-        let _ = self.root_runtime.shutdown(ShutdownMode::Drain).await;
+        drop(std::mem::take(&mut *self.contexts.write().await));
+        if self
+            .root_runtime
+            .shutdown(ShutdownMode::Drain)
+            .await
+            .is_err()
+        {
+            tracing::warn!("Could not drain the root runtime during shutdown");
+        }
     }
 }
 

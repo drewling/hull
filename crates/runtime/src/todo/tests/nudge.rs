@@ -74,10 +74,6 @@ async fn run_plan_fixture(
     )
     .unwrap();
     create_todo_work(&runtime, project, seat, task).await;
-    let route_source = SourceRevision::new(
-        ProjectRelativePath::new("route.toml").unwrap(),
-        ContentHash::sha256(b"todo route"),
-    );
     runtime
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
@@ -86,7 +82,6 @@ async fn run_plan_fixture(
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             route: route_id,
-            route_source,
             messages: vec![Message::new(
                 MessageId::new(),
                 Role::User,

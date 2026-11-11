@@ -2,8 +2,7 @@
 
 use super::ProjectCommandError;
 use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectData};
-use hull_core::{CommandId, RoutineDefinition, RoutineId};
-use hull_runtime::AuthoredRoutineInput;
+use hull_core::{ArtifactRef, CommandId, RoutineDefinition, RoutineId};
 use hull_runtime::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,
     RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
@@ -30,7 +29,7 @@ pub(crate) struct RoutineCommandOutcome<T> {
 pub(crate) struct RoutineArtifactOutcome {
     pub selection: ProjectSelection,
     pub request: CommandId,
-    pub result: Result<AuthoredRoutineInput, ProjectCommandError>,
+    pub result: Result<ArtifactRef, ProjectCommandError>,
 }
 
 impl RuntimeProjectData {
@@ -458,7 +457,7 @@ mod tests {
     fn routine_item(id: RoutineId, outcome: &str) -> RoutineListItem {
         use hull_core::{
             ArtifactRef, ContentHash, MissedRunPolicy, PinnedRoutineWork, ProjectRelativePath,
-            Recurrence, RoutineRevision, Scope, SeatId, SourceRevision, Timestamp,
+            Recurrence, RoutineRevision, Scope, SeatId, Timestamp,
         };
         let path = ProjectRelativePath::new("project/routine.json").unwrap();
         RoutineListItem {
@@ -475,10 +474,6 @@ mod tests {
                         content_hash: ContentHash::sha256(outcome.as_bytes()),
                         media_type: Some("application/json".to_owned()),
                     },
-                    source_revision: SourceRevision::new(
-                        path,
-                        ContentHash::sha256(outcome.as_bytes()),
-                    ),
                 },
                 recurrence: Recurrence::OneOff {
                     at: Timestamp::now(),

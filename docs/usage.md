@@ -99,7 +99,7 @@ The CLI and app share data.
 - `hull run` starts the headless runtime (Ctrl-C stops it; `--idle-after-seconds N` stops it when idle).
 - `hull status`, `hull seats`, `hull projects` list state; add `--json`.
 - `hull seat SEAT_ID transcript` reads one page; pass `next_cursor` to `--cursor` for the next.
-- `hull seat SEAT_ID send TEXT [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N]`. Sending `/undo` rolls back the seat's latest project-file changes.
+- `hull seat SEAT_ID send TEXT [--route ID] [--effort LEVEL] [--max-output-tokens N]`. Sending `/undo` rolls back the seat's latest project-file changes.
 - `hull work create [--seat ID] [--project ID] PROMPT`, `hull work list`, `hull work status TASK_ID`, `hull work accept TASK_ID` to accept a completed result.
 - `hull inbox` lists decisions; `hull inbox answer DECISION OPTION [RESPONSE]` answers one.
 - `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0). It is never installed automatically.

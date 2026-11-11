@@ -10,7 +10,6 @@ pub(super) struct RoutePreparationInput<'a> {
     /// None for the Hull lead, whose tools are all built in.
     pub(super) project: Option<ProjectId>,
     pub(super) route_id: &'a RouteId,
-    pub(super) route_source: &'a hull_core::SourceRevision,
     pub(super) route_plan: Option<&'a [RouteId]>,
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) route_registry: Option<&'a RouteRegistry>,
@@ -39,13 +38,6 @@ impl Runtime {
             Some(registry) => registry.clone(),
             None => self.route_registry_snapshot()?,
         };
-        if registry
-            .host_settings
-            .as_ref()
-            .is_some_and(|settings| settings.route_source.as_ref() != Some(input.route_source))
-        {
-            return Err(RuntimeError::ProviderRouteSettingsChanged);
-        }
         let primary = resolve_primary_route(self, &registry, &input)?;
         primary
             .provider

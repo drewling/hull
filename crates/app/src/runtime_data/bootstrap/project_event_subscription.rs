@@ -15,7 +15,7 @@ impl RuntimeProjectData {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
         {
-            let _ = observer.send(cursor);
+            let _test_result = observer.send(cursor);
         }
         let _guard = self
             .tracker
@@ -56,7 +56,7 @@ impl RuntimeProjectData {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         if let Some((started, release)) = barrier {
-            let _ = started.send(());
+            let _test_result = started.send(());
             release.notified().await;
         }
     }
@@ -77,7 +77,7 @@ impl RuntimeProjectData {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
         {
-            let _ = observer.send(applied);
+            let _test_result = observer.send(applied);
         }
     }
 
@@ -108,7 +108,7 @@ impl RuntimeProjectData {
                     if result.is_pending()
                         && let Some(sender) = wait_signal.take()
                     {
-                        let _ = sender.send(());
+                        let _test_result = sender.send(());
                     }
                     result
                 })

@@ -80,8 +80,7 @@ async fn admit_routine_task(
                 work: PinnedRoutineWork {
                     outcome: "Release plan reviewed".into(),
                     done_condition: "The plan has been checked".into(),
-                    payload: authored.payload,
-                    source_revision: authored.source_revision,
+                    payload: authored,
                 },
                 recurrence: Recurrence::OneOff { at: now },
                 enabled: true,

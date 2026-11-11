@@ -128,7 +128,6 @@ pub use provider_connection::{
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use routine_scheduler_task::SchedulerClock;
-pub use routines::AuthoredRoutineInput;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
@@ -185,8 +184,8 @@ pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableRe
 use hull_core::Scope;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId,
-    ProjectId, Role, RunContext, RunId, RunState, SeatId, SourceRevision, TaskId, Timestamp,
-    TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, WakeId,
+    ProjectId, Role, RunContext, RunId, RunState, SeatId, TaskId, Timestamp, TokenUsage, ToolCall,
+    ToolCallId, ToolOutcome, ToolResult, WakeId,
 };
 use hull_mcp::{McpError, McpSession};
 use hull_providers::{ProviderRateLimitWindow, calculate_usage_cost};
@@ -638,7 +637,6 @@ impl Runtime {
                 scope,
                 owner,
                 route,
-                route_source,
                 messages,
                 max_output_tokens,
                 effort,
@@ -649,7 +647,6 @@ impl Runtime {
                     Some((scope, task)),
                     owner,
                     route,
-                    route_source,
                     messages,
                     max_output_tokens,
                     effort,

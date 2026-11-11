@@ -1,7 +1,6 @@
 use super::{
-    ArtifactRef, CommandId, CommitReceipt, Message, NewRun, RunContext, SeatId, SourceRevision,
-    Store, StoreError, TaskId, Timestamp, TransactionBehavior, WakeId, append_run_event, params,
-    parse_id, seat_view,
+    ArtifactRef, CommandId, CommitReceipt, Message, NewRun, RunContext, SeatId, Store, StoreError,
+    TaskId, Timestamp, TransactionBehavior, WakeId, append_run_event, params, parse_id, seat_view,
 };
 use hull_core::{DomainEvent, RunTarget};
 use rusqlite::OptionalExtension;
@@ -39,7 +38,6 @@ impl Store {
         &self,
         command_id: CommandId,
         run: &NewRun,
-        sources: &[SourceRevision],
         options: GenerateAdmissionOptions<'_>,
     ) -> Result<GenerateAdmission, StoreError> {
         let GenerateAdmissionOptions {
@@ -57,7 +55,7 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let (Some(wake), Some((project, task))) = (wake, project_task) {
-                admit_wake(&transaction, wake, project, task, owner, sources)?;
+                admit_wake(&transaction, wake, project, task, owner)?;
             }
             if let (Some(seat_model_admission), Some((project, _))) = (selection, project_task) {
                 super::seat_model::validate_admission(
@@ -65,7 +63,6 @@ impl Store {
                     project,
                     owner,
                     seat_model_admission,
-                    sources,
                 )?;
                 super::seat_model::apply_pending_for_admission(
                     &transaction,
@@ -126,7 +123,6 @@ fn admit_wake(
     project: hull_core::ProjectId,
     task: TaskId,
     owner: SeatId,
-    sources: &[SourceRevision],
 ) -> Result<(), StoreError> {
     seat_view::ensure_project_active(transaction, project)?;
     let source_task = super::runs::execution_source_task_id(transaction, task, owner)?;
@@ -163,11 +159,7 @@ fn admit_wake(
         .flatten();
     let artifact: ArtifactRef =
         serde_json::from_str(&pin.ok_or(StoreError::WorkExecutionInputNotFound)?)?;
-    if artifact != wake.input
-        || !sources.iter().any(|source| {
-            source.path == artifact.path && source.content_hash == artifact.content_hash
-        })
-    {
+    if artifact != wake.input {
         return Err(StoreError::WorkExecutionInputChanged);
     }
     Ok(())

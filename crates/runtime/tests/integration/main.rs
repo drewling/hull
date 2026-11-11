@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 mod automatic_answer_continuation;
 mod away_bridge;
 mod decision_continuation;

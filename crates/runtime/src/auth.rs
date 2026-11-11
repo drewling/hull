@@ -562,16 +562,7 @@ where
 }
 
 fn launch_browser(url: &str) -> Result<bool, std::io::Error> {
-    #[cfg(target_os = "macos")]
     let mut command = Command::new("open");
-    #[cfg(target_os = "windows")]
-    let mut command = {
-        let mut command = Command::new("rundll32.exe");
-        command.arg("url.dll,FileProtocolHandler");
-        command
-    };
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mut command = Command::new("xdg-open");
     let status = command
         .arg(url)
         .stdin(Stdio::null())
