@@ -327,8 +327,6 @@ impl Composer {
         render_voice_controls(&crate::voice_controls::VoiceControlProps {
             id_prefix: &id("voice"),
             state: self.voice_state(cx),
-            preview: crate::voice_controls::VoiceControlPreview::Live,
-            status_source: crate::voice_controls::VoiceStatusSource::External,
             recording_cancel_visibility: if self.is_new_work() {
                 RecordingCancelVisibility::Hidden
             } else {

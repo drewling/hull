@@ -39,27 +39,6 @@ enum EvidencePageState {
     Failed,
 }
 
-/// Lets native captures show the failed Update now notice without dispatching a provider request.
-#[cfg(debug_assertions)]
-fn user_model_update_error_capture_fixture() -> bool {
-    std::env::var_os("HULL_USER_MODEL_CAPTURE_UPDATE_ERROR").is_some_and(|value| value == "1")
-}
-
-#[cfg(not(debug_assertions))]
-fn user_model_update_error_capture_fixture() -> bool {
-    false
-}
-
-#[cfg(debug_assertions)]
-fn user_model_error_capture_fixture() -> bool {
-    std::env::var_os("HULL_USER_MODEL_CAPTURE_ERROR").is_some_and(|value| value == "1")
-}
-
-#[cfg(not(debug_assertions))]
-fn user_model_error_capture_fixture() -> bool {
-    false
-}
-
 pub(crate) struct UserModelView {
     data: RuntimeProjectData,
     selection: ProjectSelection,
@@ -155,6 +134,15 @@ impl UserModelView {
             pending_belief_reveal: Rc::new(Cell::new(false)),
         };
         view.reload(cx);
+        #[cfg(feature = "offscreen-capture")]
+        if cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .is_some_and(|scenario| scenario.user_model_error)
+        {
+            view.load_task = None;
+            view.loading = false;
+            view.failed = true;
+        }
         view
     }
 
@@ -189,13 +177,6 @@ impl UserModelView {
         let selection = ProjectSelection::new(self.data.project(), CommandId::new());
         self.selection = selection;
         self.evidence_page = EvidencePageState::Idle;
-        if user_model_error_capture_fixture() {
-            self.loading = false;
-            self.failed = true;
-            self.bundle = None;
-            cx.notify();
-            return;
-        }
         let scope = self.scope.clone();
         let data = self.data.clone();
         self.loading = true;

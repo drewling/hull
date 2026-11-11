@@ -6,7 +6,7 @@ Use the shared dev app for screenshots. Do not build a separate app for a captur
 scripts/ui-capture/dev.sh shot ~/.jcode/scratch/frames/mine scripts/ui-capture/workbench.scn dark
 ```
 
-`shot` prints the app binary SHA and build time, then writes PNGs to the output directory. With no app arguments it creates a fresh scratch data directory. `workbench.scn` is the standard offscreen scenario. For a Runtime-backed state, seed a fresh scratch directory with the shared `capture_seed` executable, then pass it after `--`:
+`shot` prints the app binary SHA and build time, then writes PNGs to the output directory. With no app arguments it seeds a fresh scratch data directory through the shared Runtime example. `workbench.scn` is the standard offscreen scenario. For a Runtime-backed state, seed a fresh scratch directory with the shared `capture_seed` executable, then pass it after `--`:
 
 ```sh
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
@@ -15,7 +15,8 @@ DATA=$(mktemp -d "$SCRATCH_ROOT/hull-seed.XXXXXX")
 scripts/ui-capture/dev.sh shot "$SCRATCH_ROOT/frames/seeded" scripts/ui-capture/workbench.scn dark 1280x800 -- --data-dir "$DATA"
 ```
 
-Use only the fixture flags required by the screen being reviewed, and keep their seed and scenario support in place for active UI work. Seed scratch data, never the normal Hull data directory.
+Capture scripts use Runtime-backed scratch data instead of static seat snapshots. To capture an empty install, pass an empty scratch directory explicitly with `-- --data-dir PATH`. Seed scratch data, never the normal Hull data directory.
+For a simulated recording in the real New Work composer, use `dev.sh recording <out-dir> <scenario> [light|dark] [WxH]`. It creates and seeds its own scratch directory and opens New Work before playing the scenario. App arguments are rejected. Voice previews never open the microphone. Loading/error previews are initialized once on connected view state; Retry uses the normal Runtime path.
 
 The busy project-folder notice can be captured deterministically with the real shell notice component:
 

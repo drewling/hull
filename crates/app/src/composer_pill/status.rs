@@ -161,27 +161,6 @@ impl Composer {
                 .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
                 .child(text)
         };
-        if let Some(state) = crate::voice_controls::capture_fixture_state() {
-            let mut row = status_row(format!("{id_prefix}.status-0"))
-                .child(crate::voice_controls::simulated_marker(id_prefix, cx));
-            let text = match state {
-                VoiceControlState::Recording => Some(format!(
-                    "Recording {}",
-                    crate::voice_controls::format_recording_elapsed(Duration::from_secs(
-                        crate::voice_controls::capture_fixture_elapsed_seconds(),
-                    ))
-                )),
-                VoiceControlState::Transcribing => Some("Transcribing…".to_owned()),
-                _ => None,
-            };
-            if let Some(text) = text {
-                if state == VoiceControlState::Recording && new_work {
-                    row = row.child(recording_status_dot(reduce_motion, cx));
-                }
-                row = row.child(label(text));
-            }
-            return vec![row.into_any_element()];
-        }
         let Some(text) = self
             .dictation
             .as_ref()

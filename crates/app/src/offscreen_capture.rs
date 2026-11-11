@@ -3,15 +3,18 @@
 //! cannot be blocked by window placement, Spaces, focus or a locked screen.
 //!
 //! Built only with `--features offscreen-capture` and only honoured on capture runs
-//! (`--capture-fixture` or a scratch `--data-dir`). Configured by environment:
+//! (a scratch `--data-dir`). Configured by environment:
 //! `HULL_OFFSCREEN_SCENARIO` (scenario file), `HULL_OFFSCREEN_OUT` (output directory) and
 //! `HULL_OFFSCREEN_SIZE` (`WxH` in points, default 1280x800).
 
 use std::{io::Write as _, path::PathBuf, time::Duration};
 
+pub(crate) mod away;
+pub(crate) mod voice;
+
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, KeyUpEvent, Keystroke, Modifiers,
-    MouseMoveEvent, Pixels, PlatformInput, Size, Window, point, px, size,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, BorrowAppContext as _, KeyUpEvent, Keystroke,
+    Modifiers, MouseMoveEvent, Pixels, PlatformInput, Size, Window, point, px, size,
 };
 
 /// Time for the first frame and Runtime load before the first step, as `capture.sh` waits.
@@ -25,7 +28,27 @@ pub struct OffscreenCapture {
     steps: Vec<Step>,
     out: PathBuf,
     pub size: Size<Pixels>,
+    pub scenario: CaptureScenario,
 }
+
+#[derive(Clone, Copy)]
+pub(crate) enum ProjectHomeState {
+    Loading,
+    Error,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CaptureScenario {
+    pub project_home: Option<ProjectHomeState>,
+    pub project_open_busy: bool,
+    pub away: Option<away::Scenario>,
+    pub user_model_error: bool,
+    pub voice: Option<crate::voice_controls::VoiceControlState>,
+    pub voice_elapsed_seconds: u64,
+    pub appearance: crate::theme::AppearanceOverrides,
+}
+
+impl gpui::Global for CaptureScenario {}
 
 enum Step {
     Key(Keystroke),
@@ -57,7 +80,57 @@ impl OffscreenCapture {
         let steps = parse_scenario(&text)?;
         std::fs::create_dir_all(&out)
             .map_err(|error| format!("cannot create {}: {error}", out.display()))?;
-        Ok(Some(Self { steps, out, size }))
+        let project_home = match std::env::var("HULL_CAPTURE_PROJECT_HOME_STATE").as_deref() {
+            Ok("loading") => Some(ProjectHomeState::Loading),
+            Ok("error") => Some(ProjectHomeState::Error),
+            _ => None,
+        };
+        let scenario = CaptureScenario {
+            project_home,
+            project_open_busy: std::env::var("HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE")
+                .is_ok_and(|value| value == "1"),
+            away: match std::env::var("HULL_AWAY_CAPTURE").as_deref() {
+                Ok("rows") => Some(away::Scenario::Rows),
+                Ok("loading") => Some(away::Scenario::Loading),
+                Ok("empty") => Some(away::Scenario::Empty),
+                Ok("none") => Some(away::Scenario::None),
+                Ok("failed") => Some(away::Scenario::Failed),
+                Ok("partial") => Some(away::Scenario::Partial),
+                Ok("long") => Some(away::Scenario::Long),
+                _ => None,
+            },
+            user_model_error: std::env::var_os("HULL_USER_MODEL_CAPTURE_ERROR")
+                .is_some_and(|value| value == "1"),
+            voice: match std::env::var("HULL_VOICE_CAPTURE").as_deref() {
+                Ok("ready") => Some(crate::voice_controls::VoiceControlState::Ready),
+                Ok("recording") => Some(crate::voice_controls::VoiceControlState::Recording),
+                Ok("transcribing") => Some(crate::voice_controls::VoiceControlState::Transcribing),
+                _ => None,
+            },
+            voice_elapsed_seconds: std::env::var("HULL_VOICE_CAPTURE_ELAPSED_SECONDS")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .filter(|seconds: &u64| *seconds <= 3_600)
+                .unwrap_or(7),
+            appearance: crate::theme::AppearanceOverrides {
+                appearance: match std::env::var("HULL_APPEARANCE").as_deref() {
+                    Ok("dark") => Some(gpui::WindowAppearance::Dark),
+                    Ok("light") => Some(gpui::WindowAppearance::Light),
+                    _ => None,
+                },
+                increase_contrast: match std::env::var("HULL_INCREASE_CONTRAST").as_deref() {
+                    Ok("1") => Some(true),
+                    Ok("0") => Some(false),
+                    _ => None,
+                },
+            },
+        };
+        Ok(Some(Self {
+            steps,
+            out,
+            size,
+            scenario,
+        }))
     }
 
     /// Plays the scenario on `window`, then quits. Exits 1 on the first failed step.
@@ -224,4 +297,24 @@ fn parse_token(token: &str) -> Result<Step, String> {
     Keystroke::parse(&format!("{modifiers}{key}"))
         .map(Step::Key)
         .map_err(|_| format!("unknown token {token}"))
+}
+
+impl CaptureScenario {
+    pub(crate) fn initialize_project_home(
+        model: Option<&mut crate::project_home::ProjectHomeModel>,
+        cx: &mut App,
+    ) {
+        use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
+        use crate::runtime_data::ProjectLoadError;
+        let Some(model) = model else { return };
+        if cx.try_global::<Self>().is_none() {
+            return;
+        }
+        let state = cx.update_global::<Self, _>(|scenario, _| scenario.project_home.take());
+        let Some(state) = state else { return };
+        *model = ProjectHomeModel::new(model.selection, model.fallback_name.clone());
+        if matches!(state, ProjectHomeState::Error) {
+            model.active_work = ProjectHomeSection::Failed(ProjectLoadError::ExecutorStopped);
+        }
+    }
 }
