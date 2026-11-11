@@ -1,6 +1,6 @@
 # Hull app map
 
-The UX authority. The desktop captures below and screenshots in [`references/mobbin/`](references/mobbin/README.md) set the bar; they are not mockups to copy. A new or restructured screen gets a spec in `screens/` first (one page, at most 40 lines: job, primary action, layout, states, keys). Every UI PR names the job below that it serves.
+The UX authority. References are the screenshots in [`references/mobbin/`](references/mobbin/README.md): they set the bar, they are not mockups to copy. A new or restructured screen gets a spec in `screens/` first (one page, at most 40 lines: job, primary action, layout, states, keys). Every UI PR names the job below that it serves.
 
 ## Structure
 
@@ -41,15 +41,7 @@ Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-comp
 | Palette | Find a command from the keyboard | [palette](screens/palette.md) | Cmd-K, arrows, Esc | Perplexity home |
 | No project | Open a folder | [no-project](screens/no-project.md) | Cmd-O | Gemini home |
 
-Reference files are `references/mobbin/NN-name.webp`; the README there indexes them.
-
-## Desktop references
-
-Native window captures from 2026-11-10, stored losslessly in `references/desktop/`. Read the visible state, not just the app name.
-
-- [Claude Code desktop home](references/desktop/01-claude-code-home.webp): new-session environment chooser and composer, with a sign-in-again gate. Use for composer placement and empty-state hierarchy, not conversation or tool-result design. No message was sent or session imported.
-- [t3code conversation](references/desktop/02-t3code-conversation.webp): existing running thread, activity rows, delegation cards, composer, thread sidebar and workspace details. Captured read-only; the Hull project text is inside t3code, not the Hull app.
-- ChatGPT desktop: no capture. Computer use denied access to the installed `com.openai.codex` app. Neither capture substitutes for ChatGPT, and Claude's sign-in-gated home does not supply a conversation reference.
+Desktop captures from 2026-11-10: [Claude Code home](references/desktop/01-claude-code-home.webp) shows composer placement and empty-state hierarchy behind a sign-in gate; [t3code conversation](references/desktop/02-t3code-conversation.webp) shows thread hierarchy, activity, delegation and composer controls. Other references are `references/mobbin/NN-name.webp`, indexed by their README.
 
 ## Cut
 
