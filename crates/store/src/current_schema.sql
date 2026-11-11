@@ -184,19 +184,6 @@ CREATE TABLE runs(
     CHECK((project_id IS NULL)=(task_id IS NULL))
 );
 CREATE UNIQUE INDEX one_running_run_per_seat ON runs(seat_id) WHERE state='running';
-CREATE TABLE seat_todo_plans(
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    seat_id TEXT NOT NULL REFERENCES seats(id),
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    items_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    event_cursor INTEGER NOT NULL REFERENCES events(cursor),
-    PRIMARY KEY(project_id,seat_id)
-);
-CREATE TABLE seat_turn_limits(
-    seat_id TEXT PRIMARY KEY REFERENCES seats(id) ON DELETE CASCADE,
-    max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds > 0)
-);
 CREATE TABLE seats(
     id TEXT PRIMARY KEY,
     project_id TEXT REFERENCES projects(id),
@@ -211,6 +198,9 @@ CREATE TABLE seats(
     working_directory_revision INTEGER NOT NULL DEFAULT 0 CHECK(working_directory_revision >= 0),
     working_directory_path TEXT,
     context_start_id INTEGER NOT NULL DEFAULT 0,
+    max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds >= 0),
+    todo_revision INTEGER NOT NULL DEFAULT 0 CHECK(todo_revision >= 0),
+    todo_items_json TEXT NOT NULL DEFAULT '[]',
     CHECK((id='00000000-0000-4000-8000-000000000001' AND project_id IS NULL) OR (id!='00000000-0000-4000-8000-000000000001' AND project_id IS NOT NULL))
 );
 CREATE TABLE slices(
