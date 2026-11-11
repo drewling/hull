@@ -187,6 +187,9 @@ pub enum DomainEvent {
     TaskCompleted {
         task: crate::TaskId,
     },
+    TaskAccepted {
+        task: crate::TaskId,
+    },
     RunTransitioned {
         run: RunId,
         state: RunState,

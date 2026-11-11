@@ -496,7 +496,7 @@ impl ProjectHomeModel {
             seat_view,
             mission_tree,
             active_work,
-            completed_work,
+            completed_work: _,
             lead_designation,
             needs_you,
             folder_issue: _,
@@ -508,12 +508,6 @@ impl ProjectHomeModel {
         } = outcome;
         if let Some(failures) = mcp_failures {
             self.mcp_failures = failures;
-        }
-        if self.completed_work_offset == 0 && self.accepting_work.is_none() {
-            self.completed_work = match completed_work {
-                Ok(work) => ProjectHomeSection::Ready(work),
-                Err(error) => ProjectHomeSection::Failed(error),
-            };
         }
         let apply_lead_designation =
             home_seat_snapshot_is_current(snapshot_cursor, self.lead_cursor);
