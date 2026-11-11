@@ -219,6 +219,59 @@ fn restored_settings_returns_to_hull_without_a_saved_return_context(
 }
 
 #[gpui::test]
+fn startup_retry_restores_saved_destination(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("preferences.json");
+    let saved = SavedDestination {
+        destination: AppDestination::Settings,
+        project: None,
+        seat: None,
+    };
+    save_destination(&path, &saved).unwrap();
+    let blocker = hull_runtime::Store::open(directory.path().join("hull.sqlite")).unwrap();
+    let (shell, window) = test_cx.add_window_view(|window, cx| {
+        super::super::AppShell::new(
+            window,
+            cx,
+            AppLaunch {
+                data_dir: Some(directory.path().to_path_buf()),
+                fixture: None,
+            },
+        )
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        window.run_until_parked();
+        if window.update(|_, cx| shell.read(cx).runtime_startup_error.is_some()) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "startup did not fail");
+        std::thread::yield_now();
+    }
+    assert_eq!(load_destination(&path).unwrap(), Some(saved.clone()));
+    drop(blocker);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry = window.debug_bounds("runtime-bootstrap-retry").unwrap();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        window.run_until_parked();
+        if window.update(|_, cx| shell.read(cx).destination == AppDestination::Settings) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "retry did not restore Settings"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(load_destination(&path).unwrap(), Some(saved));
+}
+
+#[gpui::test]
 fn startup_failure_preserves_saved_destination_and_user_navigation(
     test_cx: &mut gpui::TestAppContext,
 ) {
