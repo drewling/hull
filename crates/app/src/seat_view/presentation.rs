@@ -419,6 +419,7 @@ impl SeatView {
                     .actions
                     .iter()
                     .map(|action| match action {
+                        super::provider_recovery::Action::OpenSettings => "Open Settings".to_owned(),
                         super::provider_recovery::Action::Connect { provider_name, .. } => {
                             format!("Sign in to {provider_name}")
                         }
@@ -449,7 +450,7 @@ impl SeatView {
         else {
             return;
         };
-        if matches!(action, super::provider_recovery::Action::Connect { .. }) {
+        if matches!(action, super::provider_recovery::Action::OpenSettings | super::provider_recovery::Action::Connect { .. }) {
             window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
             return;
         }
