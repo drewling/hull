@@ -17,7 +17,10 @@ use crate::{
 use super::{RuntimeSeatView, SeatView};
 
 fn header_role(role: &str) -> String {
-    if role.eq_ignore_ascii_case("operator") || role.eq_ignore_ascii_case("lead") {
+    if role.eq_ignore_ascii_case("operator") {
+        return "Operator".to_owned();
+    }
+    if role.eq_ignore_ascii_case("lead") {
         return "Project lead".to_owned();
     }
     let mut characters = role.chars();
@@ -90,7 +93,10 @@ impl SeatView {
             _ => seat.display_name.clone(),
         };
         let metadata = [
-            self.role.as_deref().map(header_role),
+            self.role
+                .as_deref()
+                .filter(|role| !role.eq_ignore_ascii_case(&title))
+                .map(header_role),
             model_label(seat).map(str::to_owned),
             crate::format::usage_label(&seat.usage),
         ]
@@ -542,7 +548,8 @@ mod tests {
     #[test]
     fn seat_header_capitalizes_roles_and_keeps_the_project_lead_name() {
         assert_eq!(header_role("designer"), "Designer");
-        assert_eq!(header_role("operator"), "Project lead");
+        assert_eq!(header_role("operator"), "Operator");
+        assert_eq!(header_role("lead"), "Project lead");
         assert_eq!(header_role("Project Lead"), "Project Lead");
     }
 }

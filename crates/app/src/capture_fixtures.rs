@@ -23,7 +23,7 @@ pub(crate) fn fixture_snapshot(screen: AppScreen) -> AppSnapshot {
         project_name: if screen == AppScreen::NoProject {
             None
         } else {
-            Some("Hull".to_owned())
+            Some("Northstar".to_owned())
         },
         seats,
     }
@@ -106,7 +106,7 @@ impl NewWorkRecordingFixture {
             composer.set_status(
                 ComposerStatus {
                     input_label: "Describe the work".to_owned(),
-                    project: Some("Hull".to_owned()),
+                    project: Some("Northstar".to_owned()),
                     seat: Some("Auto".to_owned()),
                     model: "Auto".to_owned(),
                     model_chip_state: ModelChipState::Ready,
