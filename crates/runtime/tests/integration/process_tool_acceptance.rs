@@ -72,14 +72,10 @@ fn process_is_alive(pid: u32) -> bool {
 }
 
 async fn wait_for_process_exit(pid: u32) {
-    tokio::time::timeout(Duration::from_secs(30), async {
-        let mut interval = tokio::time::interval(Duration::from_millis(10));
-        while process_is_alive(pid) {
-            interval.tick().await;
-        }
-    })
-    .await
-    .expect("process-group cancellation must terminate the same-group grandchild");
+    assert!(
+        crate::eventually(Duration::from_secs(30), || !process_is_alive(pid)).await,
+        "process-group cancellation must terminate the same-group grandchild"
+    );
 }
 
 impl ProviderGate {
