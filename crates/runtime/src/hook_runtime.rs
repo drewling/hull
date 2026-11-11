@@ -1,15 +1,12 @@
 use super::bounded_process::{ProcessRunConfig, run_bounded_process_with_output};
 use super::{
-    AttemptId, CancellationToken, ContentBlock, ContentHash, Message, MessageId, PathBuf,
-    PreToolUseSpec, ProviderError, Role, RunContext, Runtime, RuntimeError, ToolCall, ToolCallId,
-    ToolOutcome, ToolResult, hook_diagnostic_message, hooks, project_shell_environment,
-    tool_outcome_class, tool_schema,
+    AttemptId, CancellationToken, ContentBlock, Message, MessageId, PathBuf, PreToolUseSpec,
+    ProviderError, Role, RunContext, Runtime, RuntimeError, ToolCall, ToolOutcome,
+    hook_diagnostic_message, hooks, project_shell_environment, tool_outcome_class, tool_schema,
 };
 
-mod audit;
 mod events;
 mod precompact;
-pub(super) use audit::{hook_audit_call_ids, is_hook_audit_message};
 pub(super) use precompact::AutomaticCompactionHooks;
 
 struct HookExecutionSpec<'a> {
@@ -21,8 +18,7 @@ struct HookExecutionSpec<'a> {
 }
 
 struct PreparedHookInvocation {
-    call_id: ToolCallId,
-    call_message: Message,
+    note: Message,
     stdin: String,
 }
 
@@ -237,7 +233,7 @@ impl Runtime {
             event_input,
         } = spec;
         let invocation = Self::prepare_hook_invocation(paths, handler, context, event_input)?;
-        self.persist_transcript(context.run, attempt, invocation.call_message.clone())
+        self.persist_transcript(context.run, attempt, invocation.note.clone())
             .await?;
         // This host-built payload is already serialized in memory. Do not add a
         // separate fixed stdin ceiling to otherwise supported hook event input.
@@ -266,21 +262,21 @@ impl Runtime {
             outcome = tool_outcome_class(&outcome),
             "hook handler finished"
         );
+        let detail = if matches!(&outcome, ToolOutcome::Success { .. }) {
+            "completed".to_owned()
+        } else {
+            hook_failure_detail(handler, &outcome, "hook process did not exit successfully")
+        };
         let result = Message::new(
             MessageId::new(),
-            Role::Tool,
-            vec![ContentBlock::ToolResult(ToolResult::new(
-                invocation.call_id,
-                outcome.clone(),
-            ))],
+            Role::HookNote,
+            vec![ContentBlock::Text {
+                text: format!("{}: {detail}", handler.event.as_str()),
+            }],
         );
         self.persist_transcript(context.run, attempt, result.clone())
             .await?;
-        Ok((
-            vec![invocation.call_message, result],
-            outcome,
-            parsed_output,
-        ))
+        Ok((vec![invocation.note, result], outcome, parsed_output))
     }
 
     fn prepare_hook_invocation(
@@ -311,30 +307,19 @@ impl Runtime {
         object.insert("order".into(), serde_json::json!(handler.order));
         let stdin = serde_json::to_string(&event_input)
             .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        let call_id = ToolCallId::new();
-        let command_hash = ContentHash::sha256(handler.command.as_bytes());
-        let arguments = serde_json::json!({
-            "event": handler.event.as_str(),
-            "source": handler.source,
-            "order": handler.order,
-            "arguments_hash": command_hash.as_str(),
-        });
-        let call = ToolCall::new(
-            call_id,
-            format!("hull_hook.{}", handler.event.as_str()),
-            arguments,
-        )
-        .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        let call_message = Message::new(
+        let note = Message::new(
             MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::ToolCall(call)],
+            Role::HookNote,
+            vec![ContentBlock::Text {
+                text: format!(
+                    "{}: started ({} #{})",
+                    handler.event.as_str(),
+                    handler.source,
+                    handler.order
+                ),
+            }],
         );
-        Ok(PreparedHookInvocation {
-            call_id,
-            call_message,
-            stdin,
-        })
+        Ok(PreparedHookInvocation { note, stdin })
     }
 
     async fn persist_hook_completion(
@@ -345,7 +330,7 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let message = Message::new(
             MessageId::new(),
-            Role::System,
+            Role::HookNote,
             vec![ContentBlock::Text { text }],
         );
         self.persist_transcript(context.run, attempt, message)

@@ -148,7 +148,7 @@ async fn assert_reopened_task(
         .expect("routine task remains admitted after Runtime reopen");
     assert_eq!(
         active_task.pending_obligations,
-        hull_core::ViewAvailability::Available(PendingWorkObligations {
+        Ok(PendingWorkObligations {
             count: 1,
             owner_seat_ids: vec![seat],
         })

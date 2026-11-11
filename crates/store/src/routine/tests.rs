@@ -178,7 +178,13 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
         .unwrap()
         .unwrap();
     let routine = RoutineId::new();
-    let at = Timestamp::from_utc(Timestamp::now().as_utc() + chrono::Duration::minutes(5));
+    let at = Timestamp::from_utc(
+        Timestamp::now()
+            .as_utc()
+            .checked_add(jiff::SignedDuration::from_mins(5))
+            .expect("future routine time fits Jiff's range"),
+    )
+    .expect("future routine time fits persisted timestamp range");
     let mut definition = existing.definition;
     definition.id = routine;
     definition.recurrence = Recurrence::OneOff { at };
@@ -624,7 +630,7 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
     assert_eq!(admitted.title, fixture.input.title);
     assert_eq!(
         admitted.pending_obligations,
-        hull_core::ViewAvailability::Available(crate::PendingWorkObligations {
+        Ok(crate::PendingWorkObligations {
             count: 1,
             owner_seat_ids: vec![definition.definition.target],
         })

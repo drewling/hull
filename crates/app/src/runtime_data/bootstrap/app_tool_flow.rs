@@ -753,7 +753,7 @@ fn app_runtime_host_hook_veto_child_process() {
             assert!(transcript_dump.contains("Loopback control reached"));
         } else {
             assert!(transcript_dump.contains("Prompt blocked by configured hook"));
-            assert!(transcript_dump.contains("hull_hook.UserPromptSubmitComplete: vetoed"));
+            assert!(transcript_dump.contains("UserPromptSubmit: vetoed"));
         }
     });
     host.shutdown_and_join();

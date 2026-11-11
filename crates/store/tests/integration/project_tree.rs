@@ -189,7 +189,7 @@ fn decision_request(
     task: TaskId,
     _item: TaskId,
 ) -> DecisionRequest {
-    let now = Timestamp::from_utc(chrono::Utc::now());
+    let now = Timestamp::now();
     DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,

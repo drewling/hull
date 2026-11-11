@@ -1,5 +1,5 @@
 use crate::{Store, StoreError};
-use hull_core::CommandId;
+use hull_core::{CommandId, Timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub const MAX_HOST_CONVERSATION_TEXT_BYTES: usize = 64 * 1024;
@@ -110,7 +110,7 @@ impl Store {
                 params![
                     command_id.to_string(),
                     user_text,
-                    chrono::Utc::now().to_rfc3339(),
+                    Timestamp::now().to_string(),
                 ],
             )?;
             Ok(HostConversationTurn {
@@ -145,7 +145,7 @@ impl Store {
                     command_id.to_string(),
                     user_text,
                     failure,
-                    chrono::Utc::now().to_rfc3339(),
+                    Timestamp::now().to_string(),
                 ],
             )?;
             Ok(HostConversationTurn {

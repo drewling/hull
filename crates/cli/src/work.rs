@@ -1,7 +1,7 @@
 use super::{CliError, ROSTER_LIMIT, parse_id};
 use hull_core::{
     Actor, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId,
-    SeatViewSnapshot, TaskId, ViewAvailability,
+    SeatViewSnapshot, TaskId,
 };
 use hull_runtime::ProviderEffort;
 use hull_runtime::Runtime;
@@ -201,7 +201,7 @@ fn queue_work_owner(
     snapshot: &SeatViewSnapshot,
     requested: Option<SeatId>,
 ) -> Result<SeatId, CliError> {
-    if !matches!(snapshot.availability, ViewAvailability::Available(())) {
+    if !matches!(snapshot.availability, Ok(())) {
         return Err(CliError(
             "seat availability is unknown; try again later".into(),
         ));

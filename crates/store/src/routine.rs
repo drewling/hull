@@ -773,7 +773,7 @@ fn routine_project_optional(
 }
 
 fn timestamp_text(timestamp: Timestamp) -> String {
-    timestamp.as_utc().to_rfc3339()
+    timestamp.to_string()
 }
 
 #[cfg(test)]

@@ -16,11 +16,11 @@ impl AppShell {
     ) {
         let key = event.keystroke.key.as_str();
         let normalized_key = key.to_ascii_lowercase();
-        let away_content_enter = self.away_content_owns_enter(event, window, cx);
+        let content_enter = self.content_owns_enter(event, window, cx);
         if (matches!(
             normalized_key.as_str(),
             "tab" | "up" | "down" | "left" | "right" | "enter"
-        ) && !away_content_enter)
+        ) && !content_enter)
             || (event.keystroke.modifiers.platform
                 && matches!(normalized_key.as_str(), "1" | "2" | "\\"))
         {
@@ -52,7 +52,7 @@ impl AppShell {
         if self.handle_user_model_tab(&normalized_key, event, window, cx) {
             return;
         }
-        if away_content_enter {
+        if content_enter {
             return;
         }
         let can_dismiss_import_notice = normalized_key == "escape"
@@ -114,14 +114,16 @@ impl AppShell {
         true
     }
 
-    fn away_content_owns_enter(
+    fn content_owns_enter(
         &self,
         event: &gpui::KeyDownEvent,
         window: &Window,
         cx: &Context<Self>,
     ) -> bool {
-        self.destination == AppDestination::AwayBriefing
-            && event.keystroke.key.eq_ignore_ascii_case("enter")
+        matches!(
+            self.destination,
+            AppDestination::AwayBriefing | AppDestination::ProjectHome
+        ) && event.keystroke.key.eq_ignore_ascii_case("enter")
             && self.main_content_focus.contains_focused(window, cx)
     }
 

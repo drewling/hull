@@ -34,7 +34,6 @@ pub(super) struct GenerationActivation {
     pub(super) prior_chat_history: Vec<Message>,
     pub(super) prior_transcript_sequence: u64,
     pub(super) default_system_message: Message,
-    pub(super) default_system_is_persisted: bool,
     pub(super) cancellation: CancellationToken,
     pub(super) finalization: Arc<AsyncMutex<()>>,
     pub(super) active_run: ActiveRun,
@@ -83,14 +82,11 @@ pub(super) async fn activate_prepared(
         context,
     } = admission;
 
-    let (default_system_message, default_system_is_persisted) = default_system_message(
-        &transcript_history,
-        if scope.is_some() {
-            DEFAULT_SEAT_SYSTEM_PROMPT
-        } else {
-            crate::tools::host::HULL_LEAD_PROMPT
-        },
-    );
+    let default_system_message = default_system_message(if scope.is_some() {
+        DEFAULT_SEAT_SYSTEM_PROMPT
+    } else {
+        crate::tools::host::HULL_LEAD_PROMPT
+    });
     let reservation = reserve_run(runtime, run)?;
     let attempt = if retry_interrupted {
         let (route_id, model) = (route.id.as_str().to_owned(), route.model.clone());
@@ -156,7 +152,6 @@ pub(super) async fn activate_prepared(
         prior_chat_history,
         prior_transcript_sequence,
         default_system_message,
-        default_system_is_persisted,
         cancellation: active.cancellation,
         finalization: active.finalization,
         active_run: active.active_run,
@@ -164,24 +159,14 @@ pub(super) async fn activate_prepared(
     }))
 }
 
-fn default_system_message(transcript_history: &[Message], prompt: &str) -> (Message, bool) {
-    let message = transcript_history
-        .iter()
-        .find(|message| is_single_text_system_message(message, prompt))
-        .cloned()
-        .unwrap_or_else(|| {
-            Message::new(
-                MessageId::new(),
-                Role::System,
-                vec![ContentBlock::Text {
-                    text: prompt.to_owned(),
-                }],
-            )
-        });
-    let persisted = transcript_history
-        .iter()
-        .any(|candidate| candidate.id() == message.id());
-    (message, persisted)
+fn default_system_message(prompt: &str) -> Message {
+    Message::new(
+        MessageId::new(),
+        Role::System,
+        vec![ContentBlock::Text {
+            text: prompt.to_owned(),
+        }],
+    )
 }
 
 /// Returns whether a message is Runtime's built-in seat system prompt.
@@ -323,10 +308,9 @@ mod tests {
             }],
         );
         let history = [mixed_system.clone(), mixed_user.clone(), warning];
-        let (current, persisted) = default_system_message(&history, DEFAULT_SEAT_SYSTEM_PROMPT);
+        let current = default_system_message(DEFAULT_SEAT_SYSTEM_PROMPT);
         let projected = transcript_without_builtin_prompt(&history);
 
-        assert!(!persisted);
         assert_ne!(current.id(), mixed_system.id());
         assert_eq!(projected.len(), 2);
         assert_eq!(projected[0].id(), mixed_system.id());

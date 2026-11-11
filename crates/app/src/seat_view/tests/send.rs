@@ -203,7 +203,7 @@ fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppCo
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.seat.current_run = ViewAvailability::Unknown;
+            view.seat.current_run = Err(ViewError::Unknown);
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
             });
@@ -452,10 +452,7 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
     let stopped = tokio_runtime
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap();
-    assert!(matches!(
-        &stopped.seats[0].current_run,
-        ViewAvailability::Available(None)
-    ));
+    assert!(matches!(&stopped.seats[0].current_run, Ok(None)));
     tokio_runtime
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();

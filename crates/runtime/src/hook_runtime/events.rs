@@ -70,7 +70,7 @@ impl Runtime {
                     self.persist_hook_completion(
                         context,
                         attempt,
-                        "hull_hook.UserPromptSubmitComplete: failed".into(),
+                        "UserPromptSubmit: failed".into(),
                     )
                     .await?;
                     return Err(RuntimeError::HookFailed(failure));
@@ -78,12 +78,8 @@ impl Runtime {
             }
         }
         let status = if veto.is_some() { "vetoed" } else { "accepted" };
-        self.persist_hook_completion(
-            context,
-            attempt,
-            format!("hull_hook.UserPromptSubmitComplete: {status}"),
-        )
-        .await?;
+        self.persist_hook_completion(context, attempt, format!("UserPromptSubmit: {status}"))
+            .await?;
         let decision = match veto {
             Some(reason) => hooks::BeforeDispatchDecision::Veto { reason },
             None => hooks::BeforeDispatchDecision::Continue {
@@ -262,7 +258,7 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let message = Message::new(
             MessageId::new(),
-            Role::System,
+            Role::HookNote,
             vec![ContentBlock::Text { text }],
         );
         self.persist_transcript(context.run, attempt, message.clone())
@@ -316,24 +312,38 @@ impl Runtime {
                 )
                 .await?;
             transcript.extend(messages);
-            let text = match context_result {
-                Ok(context) => {
-                    context.map(|text| format!("{}{text}", hooks::SESSION_START_CONTEXT_LABEL))
+            match context_result {
+                Ok(Some(text)) => {
+                    let message = Message::new(
+                        MessageId::new(),
+                        Role::System,
+                        vec![ContentBlock::Text {
+                            text: format!("{}{text}", hooks::SESSION_START_CONTEXT_LABEL),
+                        }],
+                    );
+                    self.persist_transcript(context.run, attempt, message.clone())
+                        .await?;
+                    transcript.push(message);
                 }
-                Err(message) => Some(format!(
-                    "SessionStart hook output from {}: {message}",
-                    handler.source
-                )),
-            };
-            if let Some(text) = text {
-                self.persist_hook_text(context, attempt, text, &mut transcript)
-                    .await?;
+                Ok(None) => {}
+                Err(message) => {
+                    self.persist_hook_text(
+                        context,
+                        attempt,
+                        format!(
+                            "SessionStart hook output from {}: {message}",
+                            handler.source
+                        ),
+                        &mut transcript,
+                    )
+                    .await?
+                }
             }
         }
         self.persist_hook_completion(
             context,
             attempt,
-            format!("hull_hook.SessionStartComplete: {handler_count} handler(s)"),
+            format!("SessionStart: completed ({handler_count} handler(s))"),
         )
         .await?;
         Ok(transcript)

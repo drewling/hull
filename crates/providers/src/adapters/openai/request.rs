@@ -68,6 +68,7 @@ fn request_input(request: &ProviderRequest, siwc: bool) -> Result<Vec<Value>, Pr
                     input.push(json!({
                         "role": match message.role() {
                             Role::System => "system",
+                            Role::HookNote => return Err(ProviderError::InvalidRequest),
                             Role::User => "user",
                             Role::Assistant => "assistant",
                             Role::Tool => return Err(ProviderError::InvalidRequest),
