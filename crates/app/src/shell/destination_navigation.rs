@@ -1,13 +1,14 @@
 use gpui::{AppContext, Context, Window};
-use hull_core::{ProjectId, Scope};
+use hull_core::{CommandId, EventCursor, ProjectId, Scope, SeatId, ViewAvailability};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
-use crate::launch::AppLaunch;
 use crate::routines_view::RoutinesView;
 use crate::user_model_view::UserModelView;
 
 use super::{AppScreen, AppShell};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(in crate::shell) enum AppDestination {
     Seats,
     HullConversation,
@@ -19,6 +20,105 @@ pub(in crate::shell) enum AppDestination {
     AwayBriefing,
     UserModel,
     Settings,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct SavedDestination {
+    destination: AppDestination,
+    project: Option<ProjectId>,
+    seat: Option<SeatId>,
+}
+
+fn preferences_path(data_dir: Option<&Path>) -> PathBuf {
+    data_dir.map_or_else(crate::voice_preferences::preferences_path, |path| {
+        path.join("preferences.json")
+    })
+}
+
+fn load_destination(path: &Path) -> Result<Option<SavedDestination>, String> {
+    let preferences = crate::voice_preferences::read_preferences(path)?;
+    preferences
+        .get("last_destination")
+        .cloned()
+        .map(|value| {
+            serde_json::from_value(value)
+                .map_err(|error| format!("Invalid saved destination: {error}"))
+        })
+        .transpose()
+}
+
+fn save_destination(path: &Path, destination: &SavedDestination) -> Result<(), String> {
+    let value = serde_json::to_value(destination).map_err(|error| error.to_string())?;
+    crate::voice_preferences::update_preferences(path, |preferences| {
+        preferences.insert("last_destination".to_owned(), value);
+        Ok(())
+    })
+}
+
+async fn resolve_destination(
+    host: &crate::runtime_data::RuntimeHostData,
+    saved: &SavedDestination,
+) -> Option<(
+    Option<super::RuntimeProjectData>,
+    Option<hull_core::SeatViewSnapshot>,
+)> {
+    let projects = crate::sidebar::load_consistent_project_window(host, None, EventCursor::ZERO)
+        .await
+        .ok()?;
+    let find_project = |id| {
+        projects.projects.iter().find(|project| {
+            project.id == id && project.archived_at.is_none() && project.root.is_dir()
+        })
+    };
+    let project = match saved.project {
+        Some(id) => Some(find_project(id)?),
+        None => None,
+    };
+    let project_required = matches!(
+        saved.destination,
+        AppDestination::Seats
+            | AppDestination::ProjectHome
+            | AppDestination::ProjectScope(_)
+            | AppDestination::Routines
+            | AppDestination::UserModel
+    );
+    if project_required && project.is_none() {
+        return None;
+    }
+    match saved.destination {
+        AppDestination::ProjectInbox(id) if find_project(id).is_none() => return None,
+        AppDestination::ProjectScope(scope) if saved.project != Some(scope.project()) => {
+            return None;
+        }
+        _ => {}
+    }
+    let data = project.map(|project| host.for_project(project.id, project.name.clone()));
+    let mut seats = None;
+    if let Some(data) = &data {
+        let selection = super::ProjectSelection::new(data.project(), CommandId::new());
+        match saved.destination {
+            AppDestination::Seats => {
+                let snapshot = data.load_project(selection).await.result.ok()?;
+                if snapshot.availability != ViewAvailability::Available(())
+                    || !snapshot
+                        .seats
+                        .iter()
+                        .any(|seat| Some(seat.seat) == saved.seat)
+                {
+                    return None;
+                }
+                seats = Some(snapshot);
+            }
+            AppDestination::ProjectScope(scope) => {
+                let snapshot = data.load_project_home(selection).await.mission_tree.ok()?;
+                if !crate::project_home::scope_is_in_mission_snapshot(scope, &snapshot) {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    Some((data, seats))
 }
 
 impl AppDestination {
@@ -34,53 +134,75 @@ impl AppDestination {
     }
 }
 
-pub(super) fn initial_destination(
-    #[cfg(any(test, feature = "offscreen-capture"))] launch: &AppLaunch,
-    #[cfg(not(any(test, feature = "offscreen-capture")))] _: &AppLaunch,
-) -> AppDestination {
-    #[cfg(any(test, feature = "offscreen-capture"))]
-    let fixture_mode = launch.fixture.is_some();
-    #[cfg(not(any(test, feature = "offscreen-capture")))]
-    let fixture_mode = false;
-    if fixture_mode {
-        AppDestination::Seats
-    } else {
-        AppDestination::HullConversation
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn clean_launch_opens_hull_chat() {
-        let launch = AppLaunch {
-            data_dir: None,
-            fixture: None,
-        };
-        assert!(matches!(
-            initial_destination(&launch),
-            AppDestination::HullConversation
-        ));
-    }
-
-    #[test]
-    fn capture_launch_preserves_fixture_destination() {
-        let launch = AppLaunch {
-            data_dir: None,
-            fixture: Some(crate::fixtures::fixture_snapshot(
-                crate::fixtures::AppScreen::Populated,
-            )),
-        };
-        assert!(matches!(
-            initial_destination(&launch),
-            AppDestination::Seats
-        ));
-    }
-}
+mod tests;
 
 impl AppShell {
+    pub(super) fn restore_destination(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.destination_generation != 0 {
+            return false;
+        }
+        let path = preferences_path(self.runtime_data_dir.as_deref());
+        let saved = match load_destination(&path) {
+            Ok(Some(saved)) => saved,
+            Ok(None) => return false,
+            Err(error) => {
+                tracing::warn!(%error, "could not read saved destination");
+                return false;
+            }
+        };
+        let Some(host) = self.host_runtime_data() else {
+            return false;
+        };
+        let generation = self.destination_generation;
+        cx.spawn(async move |this, cx| {
+            let resolved = resolve_destination(&host, &saved).await;
+            if let Err(error) = this.update(cx, |shell, cx| {
+                if shell.destination_generation != generation {
+                    shell.request_project_entry_load(cx);
+                    return;
+                }
+                let Some((data, seat_snapshot)) = resolved else {
+                    shell.set_destination(AppDestination::HullConversation, cx);
+                    shell.request_project_entry_load(cx);
+                    cx.notify();
+                    return;
+                };
+                if let Some(data) = data {
+                    let changed_project = shell
+                        .runtime_data
+                        .as_ref()
+                        .is_none_or(|current| current.project() != data.project());
+                    shell.runtime_data = Some(data.clone());
+                    if let Some(snapshot) = seat_snapshot {
+                        shell.runtime_seats.clone_from(&snapshot.seats);
+                        shell.snapshot = crate::fixtures::AppSnapshot::from_runtime(
+                            data.project_name().to_owned(),
+                            snapshot,
+                        );
+                        shell.selected_index = shell.snapshot.seats.iter().position(|seat| {
+                            saved.seat.is_some_and(|id| seat.id == id.to_string())
+                        });
+                    } else if changed_project || shell.snapshot.screen == AppScreen::NoProject {
+                        shell.snapshot =
+                            crate::fixtures::AppSnapshot::loading(data.project_name().to_owned());
+                        shell.selected_index = None;
+                    }
+                }
+                shell.set_destination(saved.destination, cx);
+                if saved.destination == AppDestination::AwayBriefing {
+                    shell.away.update(cx, |away, cx| away.show(cx));
+                }
+                shell.request_project_entry_load(cx);
+                cx.notify();
+            }) {
+                tracing::debug!(?error, "shell closed while restoring destination");
+            }
+        })
+        .detach();
+        true
+    }
+
     pub(super) fn host_runtime_data(&self) -> Option<crate::runtime_data::RuntimeHostData> {
         self.runtime_host
             .as_ref()
@@ -93,11 +215,11 @@ impl AppShell {
     }
 
     pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
+        self.destination_generation = self.destination_generation.wrapping_add(1);
         if self.destination == AppDestination::Settings && destination != AppDestination::Settings {
             self.settings_return = None;
         }
         if self.destination != destination {
-            self.destination_generation = self.destination_generation.wrapping_add(1);
             self.no_project_open_folder_focus_pending = self.snapshot.screen
                 == AppScreen::NoProject
                 && (destination == AppDestination::ProjectHome || destination.is_inbox());
@@ -129,6 +251,31 @@ impl AppShell {
             view.update(cx, |view, cx| view.set_active(true, cx));
         }
         self.destination = destination;
+        if !self.capture_mode {
+            let seat = self
+                .selected_index
+                .and_then(|index| self.snapshot.seats.get(index))
+                .and_then(|selected| {
+                    self.runtime_seats
+                        .iter()
+                        .find(|seat| seat.seat.to_string() == selected.id)
+                })
+                .map(|seat| seat.seat);
+            let saved = SavedDestination {
+                destination,
+                project: self.runtime_data.as_ref().map(|data| data.project()),
+                seat: if destination == AppDestination::Seats {
+                    seat
+                } else {
+                    None
+                },
+            };
+            if let Err(error) =
+                save_destination(&preferences_path(self.runtime_data_dir.as_deref()), &saved)
+            {
+                tracing::warn!(%error, "could not save destination");
+            }
+        }
     }
 
     pub(super) fn ensure_hull_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -256,9 +403,9 @@ impl AppShell {
         let Some(return_state) = self.settings_return.take() else {
             return false;
         };
-        self.set_destination(return_state.destination, cx);
         self.selected_index = return_state.selected_index;
         self.seat_view_target = return_state.seat_view_target;
+        self.set_destination(return_state.destination, cx);
         let resumed_new_work = return_state.reopen_new_work
             && self.new_work.as_ref().is_some_and(|composer| {
                 composer.update(cx, |composer, cx| {

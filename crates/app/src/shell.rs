@@ -71,7 +71,21 @@ use crate::runtime_data::{
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
 pub(in crate::shell) use destination_navigation::AppDestination;
-use destination_navigation::initial_destination;
+
+pub(super) fn initial_destination(
+    #[cfg(any(test, feature = "offscreen-capture"))] launch: &AppLaunch,
+    #[cfg(not(any(test, feature = "offscreen-capture")))] _: &AppLaunch,
+) -> AppDestination {
+    #[cfg(any(test, feature = "offscreen-capture"))]
+    let fixture_mode = launch.fixture.is_some();
+    #[cfg(not(any(test, feature = "offscreen-capture")))]
+    let fixture_mode = false;
+    if fixture_mode {
+        AppDestination::Seats
+    } else {
+        AppDestination::HullConversation
+    }
+}
 
 #[derive(Clone)]
 struct PortableImportNotice {
@@ -257,13 +271,14 @@ impl AppShell {
                 project_name: None,
                 seats: Vec::new(),
             };
-            if self.destination != AppDestination::HullConversation {
+            if self.destination == AppDestination::ProjectHome {
                 self.no_project_open_folder_focus_pending = true;
-                self.set_destination(AppDestination::ProjectHome, cx);
             }
         }
         self.request_project_list(cx);
-        self.request_project_entry_load(cx);
+        if !self.restore_destination(cx) {
+            self.request_project_entry_load(cx);
+        }
     }
 
     fn install_global_runtime_host(
@@ -495,6 +510,15 @@ impl AppShell {
             shell.sync_seat_view(window, cx);
             shell.sync_sidebar(cx);
             shell.ensure_hull_view(window, cx);
+            if shell.destination == AppDestination::Routines && shell.routines_view.is_none() {
+                shell.open_routines(window, cx);
+            }
+            if shell.destination == AppDestination::UserModel && shell.user_model_view.is_none() {
+                shell.open_user_model(window, cx);
+            }
+            if shell.destination == AppDestination::Settings && shell.settings_view.is_none() {
+                shell.open_settings(window, cx);
+            }
             if shell.destination == AppDestination::AwayBriefing {
                 let projects = shell.sidebar.read(cx).projects().to_vec();
                 shell
