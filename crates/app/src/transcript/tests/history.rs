@@ -99,13 +99,8 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let first = RunId::new();
     let second = RunId::new();
-    write_host_turn(
-        &store,
-        first,
-        "Repeated question",
-        "First answer",
-        RunState::Completed,
-    );
+    let prompt = "Repeated question";
+    write_host_turn(&store, first, prompt, "First answer", RunState::Completed);
     let (data, _executor) = host_data(&store, root.path());
     let target = SeatViewTarget {
         project: None,
@@ -117,13 +112,7 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
     window
         .condition(&view, |view, _| view.rows.len() == 2)
         .await;
-    write_host_turn(
-        &store,
-        second,
-        "Repeated question",
-        "Second answer",
-        RunState::Completed,
-    );
+    write_host_turn(&store, second, prompt, "Second answer", RunState::Completed);
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.attach_started_run(completed_host_run(second), None, cx)
@@ -363,13 +352,8 @@ async fn retry_keeps_one_visible_prompt_and_preserves_the_failed_attempt(
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let failed = RunId::new();
-    write_host_turn(
-        &store,
-        failed,
-        "Repeat request",
-        "Partial reply",
-        RunState::Failed,
-    );
+    let prompt = "Repeat request";
+    write_host_turn(&store, failed, prompt, "Partial reply", RunState::Failed);
     let (data, _executor) = host_data(&store, root.path());
     let target = SeatViewTarget {
         project: None,
@@ -382,13 +366,7 @@ async fn retry_keeps_one_visible_prompt_and_preserves_the_failed_attempt(
         .condition(&view, |view, _| view.rows.len() == 2)
         .await;
     let retry = RunId::new();
-    write_host_turn(
-        &store,
-        retry,
-        "Repeat request",
-        "Final reply",
-        RunState::Completed,
-    );
+    write_host_turn(&store, retry, prompt, "Final reply", RunState::Completed);
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.attach_started_run(completed_host_run(retry), None, cx)

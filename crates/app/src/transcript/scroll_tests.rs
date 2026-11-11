@@ -153,36 +153,20 @@ fn retried_failure_is_historical_without_hiding_the_latest_failure_or_stop() {
             (RunState::Cancelled, Some("Run stopped")),
         ] {
             for prompt in ["same prompt", "different request"] {
-                let rows = [
+                let rows = [(previous, "same prompt"), (current, prompt)].map(|(run, text)| {
                     TranscriptRow {
-                        run: previous,
+                        run,
                         kind: TranscriptRowKind::Prompt {
                             task: TaskId::new(),
                             index: 0,
                             message: Message::new(
                                 MessageId::new(),
                                 Role::User,
-                                vec![ContentBlock::Text {
-                                    text: "same prompt".into(),
-                                }],
+                                vec![ContentBlock::Text { text: text.into() }],
                             ),
                         },
-                    },
-                    TranscriptRow {
-                        run: current,
-                        kind: TranscriptRowKind::Prompt {
-                            task: TaskId::new(),
-                            index: 0,
-                            message: Message::new(
-                                MessageId::new(),
-                                Role::User,
-                                vec![ContentBlock::Text {
-                                    text: prompt.into(),
-                                }],
-                            ),
-                        },
-                    },
-                ];
+                    }
+                });
                 let loaded = [(previous, previous_state, 1), (current, current_state, 0)].map(
                     |(run, state, descriptor_index)| LoadedTranscriptRun {
                         metadata: SeatTranscriptRun {

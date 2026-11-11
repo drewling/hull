@@ -11,7 +11,7 @@ clippy:let_underscore_must_use 222
 clippy:panic 1
 clippy:struct_excessive_bools 19
 clippy:too_many_arguments 156
-clippy:too_many_lines 368
+clippy:too_many_lines 367
 clippy:unwrap_used 269
 command_id_new 207
 const_max 103
