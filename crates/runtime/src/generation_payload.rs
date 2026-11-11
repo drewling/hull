@@ -17,7 +17,6 @@ pub(super) struct GenerateInnerInput {
     pub(super) effort: Option<ProviderEffort>,
     pub(super) retry_interrupted: bool,
     pub(super) decision_retry: Option<hull_store::InterruptedRunDecisionLink>,
-    pub(super) route_plan: Option<Vec<RouteId>>,
     pub(super) wake_admission: Option<WakeGenerateAdmission>,
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) rewrite_pin: Option<UserModelRewriteDispatchPin>,
@@ -47,18 +46,15 @@ pub(super) fn validate(input: &GenerateInnerInput) -> Result<(), RuntimeError> {
     if let Some(pin) = input.decision_retry.as_ref()
         && (!input.retry_interrupted
             || pin.run != input.run
-            || input.route_plan.is_some()
             || input.wake_admission.is_some()
             || input.use_seat_model_selection)
     {
         return Err(RuntimeError::InvalidRouteSet);
     }
-    if input.tool_dispatch == ToolDispatchMode::Disabled
-        && (input.wake_admission.is_some() || input.route_plan.is_some())
-    {
+    if input.tool_dispatch == ToolDispatchMode::Disabled && input.wake_admission.is_some() {
         return Err(RuntimeError::InvalidRouteSet);
     }
-    if input.use_seat_model_selection && (input.retry_interrupted || input.route_plan.is_some()) {
+    if input.use_seat_model_selection && input.retry_interrupted {
         return Err(RuntimeError::InvalidRouteSet);
     }
     Ok(())

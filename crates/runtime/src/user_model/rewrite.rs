@@ -191,7 +191,6 @@ impl Runtime {
             Some(MAX_REWRITE_OUTPUT_TOKENS),
             Some(ProviderEffort::Low),
             None,
-            None,
             crate::ToolDispatchMode::Disabled,
             Some(pin),
             None,
