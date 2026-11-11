@@ -94,6 +94,18 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
         "the real Runtime decision should load into Inbox"
     );
     assert_eq!(initial.1, Some(decision_id));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("row answer draft", window, cx);
+            });
+            view.open_decision(Some(project), decision_id, window, cx);
+            assert_eq!(view.editor_decision, Some(decision_id));
+            assert!(view.inbox_voice_can_toggle(window));
+            assert_eq!(view.editor.read(cx).value(), "row answer draft");
+            assert_eq!(view.state.draft, "row answer draft");
+        });
+    });
 
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
@@ -320,6 +332,17 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
                     .is_some_and(|snapshot| snapshot.request.id == waiting_id)
         }
     );
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("direct answer draft", window, cx);
+            });
+            assert_eq!(view.editor_decision, Some(waiting_id));
+            assert!(view.inbox_voice_can_toggle(window));
+            assert_eq!(view.editor.read(cx).value(), "direct answer draft");
+            assert_eq!(view.state.draft, "direct answer draft");
+        });
+    });
     window.update(|_, cx| {
         let view = view.read(cx);
         let selected = view.state.selected().expect("waiting direct snapshot");
@@ -337,7 +360,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.select_answer_choice(waiting_id, 0, window, cx);
-            view.answer_selected_choice(cx);
+            view.answer_selected_choice(window, cx);
         });
     });
     wait_until!(

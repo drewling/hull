@@ -90,6 +90,7 @@ impl DecisionsView {
         option: DecisionOptionId,
         payload: DecisionResponsePayload,
         confirmed: bool,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
         let Some(selected) = self.state.selected() else {
@@ -118,15 +119,22 @@ impl DecisionsView {
         if requires_answer_confirmation(&input.answer.payload, confirmed) {
             self.confirmation = Some(input);
             self.confirmation_focus = ConfirmationFocusState::InitialCancelPending;
+            cx.on_next_frame(window, |view, window, cx| {
+                view.focus_confirmation_if_pending(window, cx);
+            });
             cx.notify();
             return;
         }
         self.begin_submission(input, cx);
     }
 
-    pub(super) fn answer_manual_draft(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn answer_manual_draft(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.state.draft.trim().is_empty() {
-            self.answer_selected_choice(cx);
+            self.answer_selected_choice(window, cx);
             return;
         }
         let Some(snapshot) = self.state.selected() else {
@@ -139,24 +147,28 @@ impl DecisionsView {
             cx.notify();
             return;
         };
-        self.choose(option, payload, false, cx);
+        self.choose(option, payload, false, window, cx);
     }
 
-    pub(super) fn answer_footer(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn answer_footer(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         if self.selected_answer_choice().is_some() {
-            self.answer_selected_choice(cx);
+            self.answer_selected_choice(window, cx);
         } else {
-            self.answer_manual_draft(cx);
+            self.answer_manual_draft(window, cx);
         }
     }
 
-    pub(super) fn answer_selected_choice(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn answer_selected_choice(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((option, payload)) = self.selected_answer_choice() else {
             self.state.answer_status = Some(CHOOSE_ANSWER_HINT.into());
             cx.notify();
             return;
         };
-        self.choose(option, payload, false, cx);
+        self.choose(option, payload, false, window, cx);
     }
 
     pub(super) fn selected_answer_choice(

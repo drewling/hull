@@ -120,6 +120,10 @@ pub(crate) struct DecisionsView {
     direct_decision_request_id: u64,
     direct_decision_loading: Option<DecisionId>,
     _editor_subscription: Subscription,
+    _undo_focus_in: Option<Subscription>,
+    _undo_focus_out: Option<Subscription>,
+    _window_bounds: Option<Subscription>,
+    window_handle: gpui::AnyWindowHandle,
     load_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
     loop_stop_retry: loop_stop_retry::LoopStopRetryState,
@@ -203,7 +207,7 @@ impl DecisionsView {
         self.scope_reload_after_answer_pending |= self.state.answer_in_flight;
         self.project_scope = project_scope;
         self.focus_first_row_pending = true;
-        self.close_detail();
+        self.close_detail(window, cx);
         self.confirmation = None;
         self.confirmation_focus = ConfirmationFocusState::Idle;
         self.cancel_answer_recording(cx);
@@ -215,6 +219,7 @@ impl DecisionsView {
         self.editor_decision = None;
         self.editor
             .update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
+        self.sync_detail_visibility(window, cx);
         self.history.clear();
         self.history_for = None;
         self.notices.error = None;
@@ -306,6 +311,7 @@ impl DecisionsView {
         });
         let dictation = cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx));
         let clock = Self::start_clock(cx);
+        let window_handle = window.window_handle();
         let mut view = Self {
             focus_handle,
             row_focus_handle,
@@ -338,18 +344,43 @@ impl DecisionsView {
             review_link_notice: None,
             confirmation: None,
             detail_open: false,
-            detail_visible: false,
+            detail_visible: window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT),
             snoozed_toast: None,
             direct_decision_target: None,
             direct_decision_projects: Vec::new(),
             direct_decision_request_id: 0,
             direct_decision_loading: None,
             _editor_subscription: subscription,
+            _undo_focus_in: None,
+            _undo_focus_out: None,
+            _window_bounds: None,
+            window_handle,
             load_task: None,
             answer_task: None,
             loop_stop_retry: loop_stop_retry::LoopStopRetryState::default(),
             _clock: clock,
         };
+        view._undo_focus_in =
+            Some(
+                cx.on_focus_in(&view.snooze_undo_focus_handle, window, |view, _, cx| {
+                    if let Some(toast) = &mut view.notices.toast {
+                        toast.set_focused(true, Instant::now());
+                        cx.notify();
+                    }
+                }),
+            );
+        view._undo_focus_out =
+            Some(
+                cx.on_focus_out(&view.snooze_undo_focus_handle, window, |view, _, _, cx| {
+                    if let Some(toast) = &mut view.notices.toast {
+                        toast.set_focused(false, Instant::now());
+                        cx.notify();
+                    }
+                }),
+            );
+        view._window_bounds = Some(cx.observe_window_bounds(window, |view, window, cx| {
+            view.sync_detail_visibility(window, cx);
+        }));
         view.state.filter = initial_filter;
         view.reload(false, cx);
         cx.on_next_frame(window, Self::focus);
@@ -385,7 +416,7 @@ impl DecisionsView {
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_first_row_pending = true;
         if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
-            self.close_detail();
+            self.close_detail(window, cx);
         }
         if self.state.selected().is_none() {
             if let Some(id) = first_visible_decision_id(&self.state) {
@@ -394,6 +425,7 @@ impl DecisionsView {
                 self.focus_handle.focus(window, cx);
             }
         }
+        self.schedule_pending_row_focus(window, cx);
         cx.notify();
     }
 
@@ -538,7 +570,7 @@ impl DecisionsView {
         }
     }
 
-    fn accept_selected(&mut self, cx: &mut Context<Self>) {
+    fn accept_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(snapshot) = self.state.selected() else {
             return;
         };
@@ -557,7 +589,7 @@ impl DecisionsView {
             cx.notify();
             return;
         };
-        self.choose(option.id, payload, false, cx);
+        self.choose(option.id, payload, false, window, cx);
     }
 
     fn select(&mut self, id: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
@@ -571,6 +603,7 @@ impl DecisionsView {
             self.choice_selection = None;
             self.detail_open = true;
             self.editor_decision = Some(id);
+            self.sync_detail_visibility(window, cx);
             focus_inbox_after_selection(window.bounds().size.width, &self.focus_handle, window, cx);
             self.confirmation = None;
             let draft = self.state.draft.clone();
@@ -603,7 +636,7 @@ impl DecisionsView {
             self.cancel_answer_recording(cx);
             self.state.select(Some(id));
             self.detail_open = true;
-            self.editor_decision = None;
+            self.editor_decision = Some(id);
             let draft = self.state.draft.clone();
             self.editor
                 .update(cx, |editor, cx| editor.set_value(draft, window, cx));
@@ -614,7 +647,8 @@ impl DecisionsView {
             self.direct_decision_projects.clear();
             self.cancel_answer_recording(cx);
             self.detail_open = true;
-            self.editor_decision = None;
+            self.editor_decision = Some(id);
+            self.sync_detail_visibility(window, cx);
             self.editor
                 .update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
             self.confirmation = None;
@@ -634,9 +668,21 @@ impl DecisionsView {
         self.review_link_notice = None;
     }
 
-    fn close_detail(&mut self) {
+    fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.detail_open = false;
         self.invalidate_review_link_activation();
+        self.sync_detail_visibility(window, cx);
+    }
+
+    fn sync_detail_visibility(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let detail_visible = self.inbox_detail_is_visible(window);
+        if self.detail_visible && !detail_visible {
+            self.invalidate_review_link_activation();
+        }
+        if self.detail_visible != detail_visible {
+            self.detail_visible = detail_visible;
+            cx.notify();
+        }
     }
 
     fn review_link_activation_is_current(

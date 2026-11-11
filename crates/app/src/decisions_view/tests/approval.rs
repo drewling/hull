@@ -383,7 +383,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
 
             view.select_answer_choice(decision, 0, window, cx);
             assert_eq!(view.state.draft, edited.0);
-            view.answer_footer(cx);
+            view.answer_footer(window, cx);
             let pending = view
                 .state
                 .pending_answer

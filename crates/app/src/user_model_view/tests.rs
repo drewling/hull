@@ -20,6 +20,38 @@ struct UpdateKeyHarness {
     activations: usize,
 }
 
+struct ListFocusRestoreHarness {
+    list_focus: FocusHandle,
+}
+
+impl Render for ListFocusRestoreHarness {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .track_focus(&self.list_focus)
+            .tab_stop(true)
+            .child("Beliefs")
+    }
+}
+
+#[gpui::test]
+fn deferred_focus_restoration_focuses_the_belief_list_after_a_frame(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    let (view, window) = test_cx.add_window_view(|_, cx| {
+        cx.new(|cx| ListFocusRestoreHarness {
+            list_focus: cx.focus_handle().tab_stop(true),
+        })
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            schedule_list_focus_restore(view.list_focus.clone(), window, cx);
+        });
+        assert!(window.simulate_next_frame(cx) > 0);
+        assert!(view.read(cx).list_focus.is_focused(window));
+    });
+}
+
 impl Render for UpdateKeyHarness {
     fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         div()

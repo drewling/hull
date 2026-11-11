@@ -85,7 +85,7 @@ impl DecisionsView {
                 true
             }
             InboxKeyAction::CloseDetail => {
-                self.close_detail();
+                self.close_detail(window, cx);
                 cx.notify();
                 window.prevent_default();
                 true
@@ -103,13 +103,13 @@ impl DecisionsView {
                 true
             }
             InboxKeyAction::AcceptSelected => {
-                self.accept_selected(cx);
+                self.accept_selected(window, cx);
                 window.prevent_default();
                 true
             }
             InboxKeyAction::AnswerSelected => {
                 if self.detail_open {
-                    self.answer_selected_choice(cx);
+                    self.answer_selected_choice(window, cx);
                 }
                 window.prevent_default();
                 true
