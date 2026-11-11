@@ -1,7 +1,8 @@
 use super::{
-    ContentHash, Path, ProjectRelativePath, RunContext, RuntimeError, ToolBackend, ToolCall,
+    ContentHash, Path, ProjectRelativePath, RuntimeError, ToolBackend, ToolCall,
     validate_project_shell_arguments,
 };
+use hull_core::RunContext;
 
 #[expect(
     clippy::too_many_lines,
