@@ -95,6 +95,14 @@ fn project_free_send_admits_streams_and_queues_before_completion() {
         tokio::time::timeout(Duration::from_secs(5), started.notified())
             .await
             .unwrap();
+        let boundary = first_run.provisional.recv().await.unwrap();
+        assert_eq!(boundary.run, first);
+        assert_eq!(
+            boundary.context_usage,
+            Some(hull_runtime::ContextUsage::default())
+        );
+        let observed_boundary = observed.provisional.recv().await.unwrap();
+        assert_eq!(observed_boundary.context_usage, boundary.context_usage);
         let output = tokio::time::timeout(Duration::from_secs(5), first_run.provisional.recv())
             .await
             .unwrap()

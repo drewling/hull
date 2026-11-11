@@ -427,6 +427,12 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
     let event = admitted.recv().await.unwrap();
     assert_eq!(event.run, first);
     started.notified().await;
+    let boundary = provisional.recv().await.unwrap();
+    assert_eq!(boundary.run, first);
+    assert_eq!(
+        boundary.context_usage,
+        Some(hull_runtime::ContextUsage::default())
+    );
     let partial = provisional.recv().await.unwrap();
     assert_eq!(partial.run, first);
     assert_eq!(partial.text, "first");

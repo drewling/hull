@@ -194,7 +194,7 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::{context_usage, stored_context_usage};
-    use crate::TokenUsage;
+    use crate::{ContextUsage, TokenUsage};
 
     #[test]
     fn context_usage_includes_reported_output_and_optional_cache_categories() {

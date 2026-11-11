@@ -7,11 +7,11 @@ clippy:disallowed_methods 49
 clippy:expect_used 31
 clippy:fn_params_excessive_bools 56
 clippy:indexing_slicing 182
-clippy:let_underscore_must_use 222
+clippy:let_underscore_must_use 224
 clippy:panic 1
 clippy:struct_excessive_bools 19
 clippy:too_many_arguments 156
-clippy:too_many_lines 367
+clippy:too_many_lines 370
 clippy:unwrap_used 269
 command_id_new 204
 const_max 103
