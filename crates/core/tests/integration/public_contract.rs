@@ -144,3 +144,27 @@ fn content_hash_computes_canonical_sha256_for_schema_bytes() {
 fn event_cursor_checks_overflow() {
     assert!(EventCursor::new(u64::MAX).next().is_none());
 }
+
+#[test]
+fn timestamp_storage_order_matches_time_and_rejects_negative_years() {
+    let times = [
+        "0000-01-01T00:00:00Z",
+        "1969-12-31T23:59:59.5Z",
+        "1970-01-01T00:00:00Z",
+        "1970-01-01T00:00:00.1Z",
+    ];
+    let timestamps: Vec<hull_core::Timestamp> = times
+        .iter()
+        .map(|text| serde_json::from_value(json!(text)).unwrap())
+        .collect();
+    for pair in timestamps.windows(2) {
+        assert!(pair[0] < pair[1]);
+        assert!(pair[0].to_string() < pair[1].to_string());
+        assert!(
+            serde_json::to_string(&pair[0]).unwrap() < serde_json::to_string(&pair[1]).unwrap()
+        );
+    }
+    let negative = "-000001-01-01T00:00:00Z";
+    assert!(hull_core::Timestamp::from_utc(negative.parse().unwrap()).is_none());
+    assert!(serde_json::from_value::<hull_core::Timestamp>(json!(negative)).is_err());
+}

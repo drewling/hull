@@ -186,7 +186,7 @@ fn routine_definition(
     outcome: &str,
 ) -> RoutineDefinition {
     let revision = RoutineRevision::FIRST;
-    let at = Timestamp::from_utc("2099-01-01T00:00:00Z".parse().unwrap());
+    let at = Timestamp::from_utc("2099-01-01T00:00:00Z".parse().unwrap()).unwrap();
     let path = ProjectRelativePath::new(format!(".hull/work-inputs/{id}.json")).unwrap();
     RoutineDefinition {
         id,

@@ -552,7 +552,7 @@ fn parse_timestamp(value: &str) -> Result<Timestamp, StoreError> {
     let parsed = value
         .parse::<jiff::Timestamp>()
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    Ok(Timestamp::from_utc(parsed))
+    Timestamp::from_utc(parsed).ok_or(StoreError::MalformedRecord)
 }
 
 fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> {

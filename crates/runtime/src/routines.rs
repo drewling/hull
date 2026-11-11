@@ -179,7 +179,8 @@ fn prepare_scheduled_input(
     let cutoff = now
         .as_utc()
         .checked_sub(jiff::SignedDuration::from_hours(24))
-        .map(Timestamp::from_utc);
+        .ok()
+        .and_then(Timestamp::from_utc);
     let eligible_anchor = missed.iter().rposition(|item| {
         !item.paused
             && matches!(item.resolution, OccurrenceResolution::Resolved { scheduled_for, .. }

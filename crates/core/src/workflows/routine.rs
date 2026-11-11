@@ -305,7 +305,7 @@ mod tests {
         let invalid = PausedRange {
             resumed_at: Some(Timestamp::from_utc(
                 pause.paused_at.as_utc() - jiff::SignedDuration::from_secs(1),
-            )),
+            ).unwrap()),
             ..pause
         };
         assert_eq!(invalid.validate(), Err(RoutineError::InvalidPausedRange));

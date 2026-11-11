@@ -266,7 +266,7 @@ fn pending_messages_keep_chronological_order_across_fractional_precision_and_reo
             work: None,
             from_seat: seat,
             text: text.into(),
-            created_at: hull_core::Timestamp::from_utc(timestamp.parse().unwrap()),
+            created_at: hull_core::Timestamp::from_utc(timestamp.parse().unwrap()).unwrap(),
         };
         store.insert_pending_message(&message, None).unwrap();
     }
