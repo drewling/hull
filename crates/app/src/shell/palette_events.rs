@@ -237,7 +237,7 @@ impl AppShell {
                 }
             }
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
-                self.select_next_seat_needing_you(keyboard_navigation);
+                self.select_next_seat_needing_you(keyboard_navigation, window, cx);
                 self.close_palette(window, cx);
             }
             PaletteResultId::Command(_) => {
@@ -294,6 +294,7 @@ impl AppShell {
         };
         self.rail_index = index;
         self.set_destination(AppDestination::Seats, cx);
+        self.sync_seat_view(window, cx);
         if keyboard_navigation {
             focus_narrow_detail(&mut self.ui.roster);
         } else {

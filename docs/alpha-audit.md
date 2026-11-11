@@ -274,12 +274,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2d. App architecture
 
-**P2-41 render() reads only**, high, fix, M
-- Merges: APP-08.
-- Evidence: Left after the shell part landed: `decisions_view/presentation.rs` render resets its editor and voice state when the selected decision changes. `seat_todo_view.rs` render sets `cue_measure_scheduled`. `user_model_view/render.rs` takes `pending_list_focus_restore`. `shell/seat_selection.rs` still syncs the seat view from a self-observer instead of from each selection site.
-- How: do each reset where the state changes (decision selection, todo expand, list focus), and call `sync_seat_view` from the selection sites so the observer goes. Add a review-checklist rule: no `cx.new` or `set_global` inside render.
-- Depends on: none.
-
 **P2-43 Shell becomes a thin Workspace with one Entity per destination, organised by feature**, high, split, XL
 - Merges: APP-01, APP-23, ARCH-24.
 - Evidence: The command palette (`palette.rs`), the Away view (`away.rs`) and the sidebar (`sidebar.rs`, `sidebar/`) are Entities. AppShell still holds seat selection, the roster keyboard state (`rail_index`, `selected_index`, focus targets) and mirrors it into the sidebar after each change (`shell/sidebar_events.rs`). It also holds project home and workspace state in one struct, and the shell module is still large. Project home spans 4 files (about 3.2K LOC), and so does the Inbox (about 6K). Many files are over 500 lines.
