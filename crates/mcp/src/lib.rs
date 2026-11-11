@@ -382,10 +382,9 @@ impl McpSession {
         F: FnOnce() -> G + Send,
         G: Send,
     {
-        let remaining = call.deadline.as_utc() - Timestamp::now().as_utc();
-        let timeout = remaining
-            .to_std()
-            .map_err(|source| McpError::caused(McpError::DeadlineBeforeDispatch, source))?;
+        let timeout =
+            std::time::Duration::try_from(call.deadline.as_utc() - Timestamp::now().as_utc())
+                .map_err(|source| McpError::caused(McpError::DeadlineBeforeDispatch, source))?;
         let deadline = tokio::time::Instant::now() + timeout;
         if call.context.project() != Some(self.key.project) {
             return Err(McpError::ScopeMismatch);

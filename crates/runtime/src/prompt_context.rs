@@ -512,7 +512,9 @@ fn environment_layer(working_directory: Option<&Path>, revision: u64) -> String 
     );
     format!(
         "Date: {}\nOS: {}\nCWD: {}\nCWD revision: {}\nBranch: unavailable (branch discovery is not configured)",
-        chrono::Local::now().format("%Y-%m-%d"),
+        jiff::Timestamp::now()
+            .to_zoned(jiff::tz::TimeZone::system())
+            .strftime("%Y-%m-%d"),
         std::env::consts::OS,
         cwd,
         revision

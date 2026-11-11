@@ -78,7 +78,7 @@ impl Store {
                 params![
                     wake.to_string(),
                     project.to_string(),
-                    next_attempt_at.as_utc().to_rfc3339(),
+                    next_attempt_at.as_utc().to_string(),
                     wake_failure_text(failure),
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     i64::try_from(expected_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,

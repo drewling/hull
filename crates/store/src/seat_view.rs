@@ -6,7 +6,7 @@ use super::{
 use hull_core::{
     ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatView, SeatViewSnapshot,
     TranscriptCursor, TranscriptPage, TranscriptRecord, UsageBy, UsageSubject, UsageTotals,
-    ViewAvailability,
+    ViewError,
 };
 
 mod queries;
@@ -90,9 +90,7 @@ fn current_event_cursor(
 }
 
 pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
-    timestamp
-        .as_utc()
-        .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+    timestamp.as_utc().to_string()
 }
 
 fn project_seat_view(
@@ -107,7 +105,7 @@ fn project_seat_view(
     Ok(SeatView {
         project,
         seat,
-        pod: ViewAvailability::Unsupported,
+        pod: Err(ViewError::Unsupported),
         display_name,
         execution,
         attention,
@@ -168,7 +166,7 @@ fn seat_view_snapshot_in_transaction(
         project,
         cursor,
         observed_at,
-        availability: ViewAvailability::Available(()),
+        availability: Ok(()),
         seats,
     })
 }
@@ -248,9 +246,9 @@ fn create_native_assistant(
 
 type RunProjection = (
     SeatAttention,
-    ViewAvailability<Option<RunId>>,
-    ViewAvailability<Option<SeatTaskSummary>>,
-    ViewAvailability<Option<String>>,
+    Result<Option<RunId>, ViewError>,
+    Result<Option<SeatTaskSummary>, ViewError>,
+    Result<Option<String>, ViewError>,
     ExecutionState,
     LastActivity,
 );
@@ -293,9 +291,9 @@ fn run_projection(
             SeatAttention::NeedsAttention {
                 reason: hull_core::AttentionReason::Blocked,
             },
-            ViewAvailability::Unknown,
-            ViewAvailability::Unknown,
-            ViewAvailability::Unknown,
+            Err(ViewError::Unknown),
+            Err(ViewError::Unknown),
+            Err(ViewError::Unknown),
             execution,
             run_started_at(&runs[0].0)?,
         ));
@@ -316,11 +314,9 @@ fn run_projection(
         let route_label = Some(format!("{route_id} / {model}"));
         return Ok((
             SeatAttention::None,
-            ViewAvailability::Available(Some(run)),
-            ViewAvailability::Available(Some(SeatTaskSummary { id: task, title })),
-            route_label.map_or(ViewAvailability::Unknown, |label| {
-                ViewAvailability::Available(Some(label))
-            }),
+            Ok(Some(run)),
+            Ok(Some(SeatTaskSummary { id: task, title })),
+            route_label.map_or(Err(ViewError::Unknown), |label| Ok(Some(label))),
             execution,
             run_started_at(run_text)?,
         ));
@@ -366,9 +362,9 @@ fn idle_projection(
     };
     Ok((
         attention,
-        ViewAvailability::Available(None),
-        ViewAvailability::Available(None),
-        ViewAvailability::Available(None),
+        Ok(None),
+        Ok(None),
+        Ok(None),
         ExecutionState::Idle,
         last_activity,
     ))

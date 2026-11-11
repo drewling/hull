@@ -14,9 +14,9 @@ dev-env = []
 
 [dependencies]
 hull-core = { path = "../core" }
+jiff.workspace = true
 hull-runtime = { path = "../runtime" }
 hull-voice = { path = "../voice" }
-chrono.workspace = true
 clap.workspace = true
 dotenvy.workspace = true
 libc.workspace = true

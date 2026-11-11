@@ -3,7 +3,7 @@ use futures_util::stream;
 use gpui::{Modifiers, Render, div};
 use hull_core::{
     ContentHash, ProjectRelativePath, QueueItemId, RunId, RunState, Scope, SourceRevision,
-    ViewAvailability,
+    ViewError,
 };
 use hull_runtime::Store;
 use hull_runtime::{

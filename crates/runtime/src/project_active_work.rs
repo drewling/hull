@@ -2,8 +2,7 @@ use super::{
     PendingWorkObligations, ProjectActiveWorkPage, Runtime, RuntimeError, WorkCancellationRecord,
 };
 use hull_core::{
-    EventCursor, ExecutionState, ProjectId, SeatId, SeatViewSnapshot, TaskId, Timestamp,
-    ViewAvailability,
+    EventCursor, ExecutionState, ProjectId, SeatId, SeatViewSnapshot, TaskId, Timestamp, ViewError,
 };
 use serde::{Deserialize, Serialize};
 
@@ -25,15 +24,15 @@ pub struct ProjectActiveWorkItem {
     pub cancellation: Option<WorkCancellationRecord>,
     /// Seats whose active execution is observed in this Runtime process.
     /// A non-empty list preserves positive observations even when other seats are unknown.
-    pub observed_active_seat_ids: ViewAvailability<Vec<SeatId>>,
+    pub observed_active_seat_ids: Result<Vec<SeatId>, ViewError>,
     /// Whether the observed-active seat list is complete for this task.
-    pub observed_active_seat_ids_coverage: ViewAvailability<()>,
+    pub observed_active_seat_ids_coverage: Result<(), ViewError>,
     /// Durable run rows associated with this task. These do not prove live execution.
-    pub recorded_running_seat_ids: ViewAvailability<Vec<SeatId>>,
+    pub recorded_running_seat_ids: Result<Vec<SeatId>, ViewError>,
     /// Whether the recorded-run seat list is complete for this task.
-    pub recorded_running_seat_ids_coverage: ViewAvailability<()>,
+    pub recorded_running_seat_ids_coverage: Result<(), ViewError>,
     /// Independent persisted Pending fact, unaffected by seat snapshot availability.
-    pub pending_obligations: ViewAvailability<PendingWorkObligations>,
+    pub pending_obligations: Result<PendingWorkObligations, ViewError>,
 }
 
 /// Project Home Active work. Work and seat freshness are separate because their reads are not atomic.
@@ -46,7 +45,7 @@ pub struct ProjectActiveWorkSnapshot {
     /// Durable cursor captured with the task, scope, and pending-obligation reads.
     pub work_cursor: EventCursor,
     /// Freshness of the independent Runtime-backed seat snapshot.
-    pub seat_snapshot: ViewAvailability<ActiveWorkSeatFreshness>,
+    pub seat_snapshot: Result<ActiveWorkSeatFreshness, ViewError>,
 }
 
 impl Runtime {
@@ -70,8 +69,8 @@ impl Runtime {
             .seat_view_snapshot(project, ACTIVE_WORK_SEAT_LIMIT)
             .await
         {
-            Ok(snapshot) => ViewAvailability::Available(snapshot),
-            Err(_) => ViewAvailability::Unavailable,
+            Ok(snapshot) => Ok(snapshot),
+            Err(_) => Err(ViewError::Unavailable),
         };
         Ok(project_active_work_snapshot(work, &seat_snapshot))
     }
@@ -79,13 +78,13 @@ impl Runtime {
 
 fn project_active_work_snapshot(
     work: ProjectActiveWorkPage,
-    seat_snapshot: &ViewAvailability<SeatViewSnapshot>,
+    seat_snapshot: &Result<SeatViewSnapshot, ViewError>,
 ) -> ProjectActiveWorkSnapshot {
     let seat_snapshot = match seat_snapshot {
-        ViewAvailability::Available(snapshot) => SeatSnapshotSource::Available(snapshot),
-        ViewAvailability::Unknown => SeatSnapshotSource::Unknown,
-        ViewAvailability::Unavailable => SeatSnapshotSource::Unavailable,
-        ViewAvailability::Unsupported => SeatSnapshotSource::Unsupported,
+        Ok(snapshot) => SeatSnapshotSource::Available(snapshot),
+        Err(ViewError::Unknown) => SeatSnapshotSource::Unknown,
+        Err(ViewError::Unavailable) => SeatSnapshotSource::Unavailable,
+        Err(ViewError::Unsupported) => SeatSnapshotSource::Unsupported,
     };
     project_active_work_snapshot_from_seat_source(work, seat_snapshot)
 }
@@ -116,19 +115,17 @@ fn project_active_work_snapshot_from_seat_source(
 ) -> ProjectActiveWorkSnapshot {
     let seat_freshness = match seat_snapshot {
         SeatSnapshotSource::Available(snapshot) => match &snapshot.availability {
-            ViewAvailability::Available(()) => {
-                ViewAvailability::Available(ActiveWorkSeatFreshness {
-                    cursor: snapshot.cursor,
-                    observed_at: snapshot.observed_at,
-                })
-            }
-            ViewAvailability::Unknown => ViewAvailability::Unknown,
-            ViewAvailability::Unavailable => ViewAvailability::Unavailable,
-            ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+            Ok(()) => Ok(ActiveWorkSeatFreshness {
+                cursor: snapshot.cursor,
+                observed_at: snapshot.observed_at,
+            }),
+            Err(ViewError::Unknown) => Err(ViewError::Unknown),
+            Err(ViewError::Unavailable) => Err(ViewError::Unavailable),
+            Err(ViewError::Unsupported) => Err(ViewError::Unsupported),
         },
-        SeatSnapshotSource::Unknown => ViewAvailability::Unknown,
-        SeatSnapshotSource::Unavailable => ViewAvailability::Unavailable,
-        SeatSnapshotSource::Unsupported => ViewAvailability::Unsupported,
+        SeatSnapshotSource::Unknown => Err(ViewError::Unknown),
+        SeatSnapshotSource::Unavailable => Err(ViewError::Unavailable),
+        SeatSnapshotSource::Unsupported => Err(ViewError::Unsupported),
     };
     let items = work
         .items
@@ -177,17 +174,17 @@ fn recorded_seats_for_task(
 }
 
 struct TaskSeatIds {
-    seat_ids: ViewAvailability<Vec<SeatId>>,
-    coverage: ViewAvailability<()>,
+    seat_ids: Result<Vec<SeatId>, ViewError>,
+    coverage: Result<(), ViewError>,
 }
 
 impl TaskSeatIds {
-    fn unavailable(availability: ViewAvailability<()>) -> Self {
+    fn unavailable(availability: Result<(), ViewError>) -> Self {
         let seat_ids = match &availability {
-            ViewAvailability::Available(()) => ViewAvailability::Available(Vec::new()),
-            ViewAvailability::Unknown => ViewAvailability::Unknown,
-            ViewAvailability::Unavailable => ViewAvailability::Unavailable,
-            ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+            Ok(()) => Ok(Vec::new()),
+            Err(ViewError::Unknown) => Err(ViewError::Unknown),
+            Err(ViewError::Unavailable) => Err(ViewError::Unavailable),
+            Err(ViewError::Unsupported) => Err(ViewError::Unsupported),
         };
         Self {
             seat_ids,
@@ -205,19 +202,19 @@ fn project_seats_for_task(
     let snapshot = match snapshot {
         SeatSnapshotSource::Available(snapshot) => snapshot,
         SeatSnapshotSource::Unknown => {
-            return TaskSeatIds::unavailable(ViewAvailability::Unknown);
+            return TaskSeatIds::unavailable(Err(ViewError::Unknown));
         }
         SeatSnapshotSource::Unavailable => {
-            return TaskSeatIds::unavailable(ViewAvailability::Unavailable);
+            return TaskSeatIds::unavailable(Err(ViewError::Unavailable));
         }
         SeatSnapshotSource::Unsupported => {
-            return TaskSeatIds::unavailable(ViewAvailability::Unsupported);
+            return TaskSeatIds::unavailable(Err(ViewError::Unsupported));
         }
     };
     if snapshot.project != project {
-        return TaskSeatIds::unavailable(ViewAvailability::Unknown);
+        return TaskSeatIds::unavailable(Err(ViewError::Unknown));
     }
-    if snapshot.availability != ViewAvailability::Available(()) {
+    if snapshot.availability != Ok(()) {
         return TaskSeatIds::unavailable(snapshot.availability.clone());
     }
     let mut active_seats = Vec::new();
@@ -226,51 +223,49 @@ fn project_seats_for_task(
     let mut unsupported = false;
     for seat in &snapshot.seats {
         match &seat.current_task {
-            ViewAvailability::Available(Some(current)) if current.id == task => {
-                if (recorded && matches!(&seat.current_run, ViewAvailability::Available(Some(_))))
+            Ok(Some(current)) if current.id == task => {
+                if (recorded && matches!(&seat.current_run, Ok(Some(_))))
                     || (!recorded && seat.execution == ExecutionState::Running)
                 {
                     active_seats.push(seat.seat);
                 } else if recorded {
                     match &seat.current_run {
-                        ViewAvailability::Unknown => unknown = true,
-                        ViewAvailability::Unavailable => unavailable = true,
-                        ViewAvailability::Unsupported => unsupported = true,
-                        ViewAvailability::Available(None | Some(_)) => {}
+                        Err(ViewError::Unknown) => unknown = true,
+                        Err(ViewError::Unavailable) => unavailable = true,
+                        Err(ViewError::Unsupported) => unsupported = true,
+                        Ok(None | Some(_)) => {}
                     }
-                } else if matches!(&seat.current_run, ViewAvailability::Available(Some(_))) {
+                } else if matches!(&seat.current_run, Ok(Some(_))) {
                     unknown = true;
                 }
             }
-            ViewAvailability::Unknown => unknown = true,
-            ViewAvailability::Unavailable => unavailable = true,
-            ViewAvailability::Unsupported => unsupported = true,
-            ViewAvailability::Available(None)
-                if !recorded && seat.execution == ExecutionState::Running =>
-            {
+            Err(ViewError::Unknown) => unknown = true,
+            Err(ViewError::Unavailable) => unavailable = true,
+            Err(ViewError::Unsupported) => unsupported = true,
+            Ok(None) if !recorded && seat.execution == ExecutionState::Running => {
                 unknown = true;
             }
-            ViewAvailability::Available(None | Some(_)) => {}
+            Ok(None | Some(_)) => {}
         }
     }
     let coverage = if unknown {
-        ViewAvailability::Unknown
+        Err(ViewError::Unknown)
     } else if unavailable {
-        ViewAvailability::Unavailable
+        Err(ViewError::Unavailable)
     } else if unsupported {
-        ViewAvailability::Unsupported
+        Err(ViewError::Unsupported)
     } else {
-        ViewAvailability::Available(())
+        Ok(())
     };
     let seat_ids = if active_seats.is_empty() {
         match &coverage {
-            ViewAvailability::Available(()) => ViewAvailability::Available(active_seats),
-            ViewAvailability::Unknown => ViewAvailability::Unknown,
-            ViewAvailability::Unavailable => ViewAvailability::Unavailable,
-            ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+            Ok(()) => Ok(active_seats),
+            Err(ViewError::Unknown) => Err(ViewError::Unknown),
+            Err(ViewError::Unavailable) => Err(ViewError::Unavailable),
+            Err(ViewError::Unsupported) => Err(ViewError::Unsupported),
         }
     } else {
-        ViewAvailability::Available(active_seats)
+        Ok(active_seats)
     };
     TaskSeatIds { seat_ids, coverage }
 }
@@ -294,7 +289,7 @@ mod tests {
                     title: "Ship feature".to_owned(),
                     scope: None,
                     cancellation: None,
-                    pending_obligations: ViewAvailability::Available(PendingWorkObligations {
+                    pending_obligations: Ok(PendingWorkObligations {
                         count: 1,
                         owner_seat_ids: vec![owner],
                     }),
@@ -302,23 +297,23 @@ mod tests {
                 has_more: false,
                 work_cursor: EventCursor::new(3),
             },
-            &ViewAvailability::Unavailable,
+            &Err(ViewError::Unavailable),
         );
 
         assert_eq!(snapshot.work_cursor, EventCursor::new(3));
         assert_eq!(snapshot.items.len(), 1);
-        assert_eq!(snapshot.seat_snapshot, ViewAvailability::Unavailable);
+        assert_eq!(snapshot.seat_snapshot, Err(ViewError::Unavailable));
         assert_eq!(
             snapshot.items[0].observed_active_seat_ids,
-            ViewAvailability::Unavailable
+            Err(ViewError::Unavailable)
         );
         assert_eq!(
             snapshot.items[0].observed_active_seat_ids_coverage,
-            ViewAvailability::Unavailable
+            Err(ViewError::Unavailable)
         );
         assert_eq!(
             snapshot.items[0].pending_obligations,
-            ViewAvailability::Available(PendingWorkObligations {
+            Ok(PendingWorkObligations {
                 count: 1,
                 owner_seat_ids: vec![owner],
             })
@@ -384,22 +379,16 @@ mod tests {
         assert_eq!(snapshot.items[0].scope, None);
         assert_eq!(
             snapshot.items[0].pending_obligations,
-            ViewAvailability::Available(PendingWorkObligations {
+            Ok(PendingWorkObligations {
                 count: 1,
                 owner_seat_ids: vec![seat],
             })
         );
-        assert_eq!(
-            snapshot.items[0].observed_active_seat_ids,
-            ViewAvailability::Available(Vec::new())
-        );
-        assert_eq!(
-            snapshot.items[0].observed_active_seat_ids_coverage,
-            ViewAvailability::Available(())
-        );
+        assert_eq!(snapshot.items[0].observed_active_seat_ids, Ok(Vec::new()));
+        assert_eq!(snapshot.items[0].observed_active_seat_ids_coverage, Ok(()));
         assert_eq!(
             snapshot.seat_snapshot,
-            ViewAvailability::Available(ActiveWorkSeatFreshness {
+            Ok(ActiveWorkSeatFreshness {
                 cursor: seat_view.cursor,
                 observed_at: seat_view.observed_at,
             })
@@ -456,19 +445,19 @@ mod tests {
         assert_eq!(snapshot.items[0].task, task);
         assert_eq!(
             snapshot.items[0].pending_obligations,
-            ViewAvailability::Available(PendingWorkObligations {
+            Ok(PendingWorkObligations {
                 count: 1,
                 owner_seat_ids: vec![owner],
             })
         );
-        assert_eq!(snapshot.seat_snapshot, ViewAvailability::Unavailable);
+        assert_eq!(snapshot.seat_snapshot, Err(ViewError::Unavailable));
         assert_eq!(
             snapshot.items[0].observed_active_seat_ids,
-            ViewAvailability::Unavailable
+            Err(ViewError::Unavailable)
         );
         assert_eq!(
             snapshot.items[0].observed_active_seat_ids_coverage,
-            ViewAvailability::Unavailable
+            Err(ViewError::Unavailable)
         );
         runtime
             .shutdown(super::super::ShutdownMode::Drain)

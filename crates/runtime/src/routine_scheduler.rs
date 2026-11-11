@@ -174,11 +174,7 @@ pub(crate) fn next_nominal_key(
 }
 
 fn timestamp_to_jiff(value: Timestamp) -> Option<jiff::Timestamp> {
-    jiff::Timestamp::new(
-        value.as_utc().timestamp(),
-        value.as_utc().timestamp_subsec_nanos().cast_signed(),
-    )
-    .ok()
+    Some(value.as_utc())
 }
 
 fn find_recurring_nominal(
@@ -193,11 +189,7 @@ fn find_recurring_nominal(
     if timezone.is_unknown() {
         return None;
     }
-    let instant = jiff::Timestamp::new(
-        scheduled_at.as_utc().timestamp(),
-        scheduled_at.as_utc().timestamp_subsec_nanos().cast_signed(),
-    )
-    .ok()?;
+    let instant = scheduled_at.as_utc();
     let local_now = instant.to_zoned(timezone.clone()).datetime();
     let mut date = local_now.date();
     for day in 0..8 {
@@ -226,14 +218,8 @@ fn find_recurring_nominal(
 
 fn resolved(value: &jiff::Zoned) -> OccurrenceResolution {
     let jiff_timestamp = value.timestamp();
-    let Some(utc) = chrono::DateTime::from_timestamp(
-        jiff_timestamp.as_second(),
-        jiff_timestamp.subsec_nanosecond().cast_unsigned(),
-    ) else {
-        return resolution_error(OccurrenceResolutionError::TimestampOutOfRange);
-    };
     OccurrenceResolution::Resolved {
-        scheduled_for: Timestamp::from_utc(utc),
+        scheduled_for: Timestamp::from_utc(jiff_timestamp),
         offset_seconds: value.offset().seconds(),
     }
 }
@@ -294,16 +280,8 @@ mod tests {
     fn dst_gap_becomes_due_only_after_the_nominal_local_time() {
         let key = recurring_key(jiff::civil::date(2024, 3, 10).at(2, 30, 0, 0));
         let resolution = resolve_nominal(&key);
-        let before_gap = Timestamp::from_utc(
-            chrono::DateTime::parse_from_rfc3339("2024-03-10T06:59:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-        );
-        let after_gap = Timestamp::from_utc(
-            chrono::DateTime::parse_from_rfc3339("2024-03-10T07:31:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-        );
+        let before_gap = Timestamp::from_utc("2024-03-10T06:59:00Z".parse().unwrap());
+        let after_gap = Timestamp::from_utc("2024-03-10T07:31:00Z".parse().unwrap());
 
         assert!(matches!(
             resolution,
@@ -316,11 +294,7 @@ mod tests {
     #[test]
     fn weekly_projection_finds_the_next_selected_civil_day() {
         let zone = ValidatedZone::parse("UTC").unwrap();
-        let scheduled_at = Timestamp::from_utc(
-            chrono::DateTime::parse_from_rfc3339("2026-10-24T09:00:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-        );
+        let scheduled_at = Timestamp::from_utc("2026-10-24T09:00:00Z".parse().unwrap());
         let mut definition = RoutineDefinition {
             id: RoutineId::new(),
             revision: RoutineRevision::FIRST,

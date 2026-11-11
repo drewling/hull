@@ -54,7 +54,7 @@ fn active_work_lists_all_work_for_the_project() {
     );
     assert!(page.items.iter().all(|item| {
         item.pending_obligations
-            == hull_core::ViewAvailability::Available(hull_store::PendingWorkObligations {
+            == Ok(hull_store::PendingWorkObligations {
                 count: 1,
                 owner_seat_ids: vec![seat],
             })

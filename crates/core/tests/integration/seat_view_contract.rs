@@ -1,5 +1,5 @@
 use hull_core::ids::EventCursor;
-use hull_core::seat_view::{SeatViewSnapshot, ViewAvailability};
+use hull_core::seat_view::{SeatViewSnapshot, ViewError};
 use hull_core::{ProjectId, Timestamp};
 
 #[test]
@@ -8,11 +8,11 @@ fn empty_roster_is_distinct_from_unavailable_roster() {
         project: ProjectId::new(),
         cursor: EventCursor::ZERO,
         observed_at: Timestamp::now(),
-        availability: ViewAvailability::Available(()),
+        availability: Ok(()),
         seats: Vec::new(),
     };
     let unavailable = SeatViewSnapshot {
-        availability: ViewAvailability::Unknown,
+        availability: Err(ViewError::Unknown),
         ..available.clone()
     };
 

@@ -47,7 +47,7 @@ pub use seat_model::{
 };
 pub use seat_view::{
     AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatView,
-    SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, ViewAvailability,
+    SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, ViewError,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{

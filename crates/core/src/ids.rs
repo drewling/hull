@@ -225,12 +225,12 @@ impl EventCursor {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Timestamp(chrono::DateTime<chrono::Utc>);
+pub struct Timestamp(jiff::Timestamp);
 
 impl Timestamp {
     #[must_use]
     pub fn now() -> Self {
-        Self(chrono::Utc::now())
+        Self(jiff::Timestamp::now())
     }
 
     /// Creation time embedded in a UUIDv7, or `None` for other versions.
@@ -238,16 +238,18 @@ impl Timestamp {
     pub fn from_uuid_v7(value: Uuid) -> Option<Self> {
         let (seconds, nanos) = value.get_timestamp()?.to_unix();
         let seconds = i64::try_from(seconds).ok()?;
-        chrono::DateTime::from_timestamp(seconds, nanos).map(Self)
+        jiff::Timestamp::new(seconds, nanos.cast_signed())
+            .ok()
+            .map(Self)
     }
 
     #[must_use]
-    pub const fn from_utc(value: chrono::DateTime<chrono::Utc>) -> Self {
+    pub const fn from_utc(value: jiff::Timestamp) -> Self {
         Self(value)
     }
 
     #[must_use]
-    pub const fn as_utc(self) -> chrono::DateTime<chrono::Utc> {
+    pub const fn as_utc(self) -> jiff::Timestamp {
         self.0
     }
 }
