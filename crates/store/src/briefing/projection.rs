@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use hull_core::{
-    BriefingKind, DecisionId, DecisionState, DomainEvent, EventCursor, EventEnvelope,
-    QueueItemCloseReason, RunState, TaskId,
+    BriefingKind, DecisionId, DecisionState, DomainEvent, EventCursor, EventEnvelope, RunState,
+    TaskId,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -17,7 +17,7 @@ use crate::StoreError;
 )]
 pub(super) struct BriefingProjection {
     start: EventCursor,
-    blocked: BTreeMap<(TaskId, hull_core::QueueItemId), Candidate>,
+    blocked: BTreeMap<TaskId, Candidate>,
     decisions: BTreeMap<DecisionId, Candidate>,
     terminal: BTreeMap<EventCursor, Candidate>,
 }
@@ -48,16 +48,10 @@ impl BriefingProjection {
         let event_cursor = envelope.cursor;
         let event = envelope.event.clone();
         match &event {
-            DomainEvent::QueueItemClosed {
-                task,
-                item: queue_item,
-                reason: QueueItemCloseReason::Completed,
-                ..
-            } => {
-                let refs =
-                    load_work_evidence(transaction, project, *task, *queue_item, envelope.cursor)?;
+            DomainEvent::WorkOutcomeDeclared { task, item, .. } => {
+                let refs = load_work_evidence(transaction, project, *task, *item, envelope.cursor)?;
                 let (title, intent, outcome) =
-                    work_briefing_context(transaction, project, *task, *queue_item)?;
+                    work_briefing_context(transaction, project, *task, *item)?;
                 let mut item = candidate(
                     envelope,
                     BriefingKind::WorkCompleted,
@@ -70,13 +64,12 @@ impl BriefingProjection {
                 item.detail = outcome.as_deref().map(briefing_text);
                 item.reason = intent.as_deref().map(briefing_text);
                 self.push_terminal(item);
-                self.blocked.remove(&(*task, *queue_item));
+                self.blocked.remove(task);
             }
-            DomainEvent::QueueItemClosed { task, item, .. }
-            | DomainEvent::ObligationUnblocked { task, item } => {
-                self.blocked.remove(&(*task, *item));
+            DomainEvent::TaskCompleted { task } | DomainEvent::TaskUnblocked { task } => {
+                self.blocked.remove(task);
             }
-            DomainEvent::ObligationBlocked { task, item, reason } => {
+            DomainEvent::TaskBlocked { task, reason } => {
                 let mut blocked = candidate(
                     envelope,
                     BriefingKind::Waiting,
@@ -89,7 +82,7 @@ impl BriefingProjection {
                     .as_deref()
                     .map(briefing_text);
                 blocked.reason = Some(briefing_text(reason));
-                self.blocked.insert((*task, *item), blocked);
+                self.blocked.insert(*task, blocked);
             }
             DomainEvent::DecisionCreated { snapshot }
             | DomainEvent::DecisionRouteAdvanced { snapshot, .. } => {

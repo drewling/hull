@@ -206,19 +206,6 @@ fn append_lead_work_events(
     append_event(
         transaction,
         &work.scope,
-        AggregateId::QueueItem(work.first_obligation),
-        1,
-        work.command_id,
-        actor,
-        DomainEvent::QueueItemCreated {
-            task: work.task,
-            item: work.first_obligation,
-            owner: work.owner,
-        },
-    )?;
-    append_event(
-        transaction,
-        &work.scope,
         AggregateId::Task(work.task),
         2,
         work.command_id,

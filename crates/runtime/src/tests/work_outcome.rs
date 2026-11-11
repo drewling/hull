@@ -310,7 +310,6 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     let completion = snapshot.completion.unwrap();
     assert_eq!(completion.result, "Recorded explicit completion");
     assert_eq!(completion.actor, hull_core::Actor::Seat(seat));
-    assert!(!completion.accepted);
     assert_eq!(completion.evidence, [] as [hull_core::ArtifactRef; 0]);
     assert_landing_requests(&provider);
     assert_eq!(count_calls.load(Ordering::SeqCst), 1);

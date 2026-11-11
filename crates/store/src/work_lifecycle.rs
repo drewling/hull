@@ -1,29 +1,28 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent,
-    MAX_PROJECT_ROSTER_LIMIT, ProjectId, QueueItemCloseReason, QueueItemId, Scope, SeatId, Store,
-    StoreError, TaskId, Timestamp, WorkSnapshot, append_event, increment_work_revision,
-    insert_work_evidence, load_work_artifacts, next_aggregate_version, parse_id, timestamp_text,
+    MAX_PROJECT_ROSTER_LIMIT, ProjectId, QueueItemId, Scope, SeatId, Store, StoreError, TaskId,
+    Timestamp, WorkSnapshot, append_event, increment_work_revision, insert_work_evidence,
+    load_work_artifacts, next_aggregate_version, parse_id, timestamp_text,
     validate_evidence_obligation, validate_work_not_cancelled, validate_work_revision, work_scope,
     work_snapshot,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
-    /// Changes the blocker on one active work obligation with queue-version compare-and-swap.
+    /// Changes the blocker on one active task with task-version compare-and-swap.
     ///
     /// # Errors
     ///
-    /// Returns an error for an invalid owner, obligation, or queue version.
+    /// Returns an error for an invalid owner, task, or task version.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "Blocker updates are submitted as one owned Store command."
     )]
-    pub fn set_obligation_blocked(
+    pub fn set_task_blocked(
         &self,
         command_id: CommandId,
         task: TaskId,
-        item: QueueItemId,
-        expected_queue_version: u64,
+        expected_task_version: u64,
         owner: SeatId,
         reason: Option<String>,
     ) -> Result<CommitReceipt, StoreError> {
@@ -31,8 +30,8 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let row: Option<(String, String, String, String, i64, Option<String>)> = transaction
                 .query_row(
-                    "SELECT project_id,id,owner,state,version,blocked_reason FROM tasks WHERE item_id=?1",
-                    [item.to_string()],
+                    "SELECT project_id,id,owner,state,version,blocked_reason FROM tasks WHERE id=?1",
+                    [task.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
                 )
                 .optional()?;
@@ -40,16 +39,16 @@ impl Store {
                 return Err(StoreError::WorkObligationNotFound);
             };
             if parse_id::<TaskId>(&task_text)? != task {
-                return Err(StoreError::WorkObligationNotFound);
+                return Err(StoreError::TaskNotFound);
             }
             if parse_id::<SeatId>(&owner_text)? != owner {
                 return Err(StoreError::WrongOwner);
             }
             if state != "pending" {
-                return Err(StoreError::QueueItemNotActive);
+                return Err(StoreError::TaskNotFound);
             }
             let current_version = u64::try_from(version).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            if current_version != expected_queue_version {
+            if current_version != expected_task_version {
                 return Err(StoreError::RevisionConflict);
             }
             let project = parse_id::<ProjectId>(&project_text)?;
@@ -60,26 +59,22 @@ impl Store {
             let mut last_cursor = None;
             if old_reason != reason {
                 transaction.execute(
-                    "UPDATE tasks SET blocked_reason=?2,blocked_event_cursor=CASE WHEN ?2 IS NULL THEN NULL ELSE blocked_event_cursor END,version=version+1 WHERE item_id=?1 AND version=?3",
-                    params![item.to_string(), reason, version],
+                    "UPDATE tasks SET blocked_reason=?2,blocked_event_cursor=CASE WHEN ?2 IS NULL THEN NULL ELSE blocked_event_cursor END,version=version+1 WHERE id=?1 AND version=?3",
+                    params![task.to_string(), reason, version],
                 )?;
-                let aggregate_version = next_aggregate_version(
-                    &transaction,
-                    "queue_item",
-                    &item.to_string(),
-                )?;
+                let aggregate_version =
+                    next_aggregate_version(&transaction, "task", &task.to_string())?;
                 let event = match reason {
-                    Some(ref reason) => DomainEvent::ObligationBlocked {
+                    Some(ref reason) => DomainEvent::TaskBlocked {
                         task,
-                        item,
                         reason: reason.clone(),
                     },
-                    None => DomainEvent::ObligationUnblocked { task, item },
+                    None => DomainEvent::TaskUnblocked { task },
                 };
                 let cursor = append_event(
                     &transaction,
                     &scope,
-                    AggregateId::QueueItem(item),
+                    AggregateId::Task(task),
                     aggregate_version,
                     command_id,
                     Actor::Seat(owner),
@@ -87,9 +82,9 @@ impl Store {
                 )?;
                 if reason.is_some() {
                     transaction.execute(
-                        "UPDATE tasks SET blocked_event_cursor=?2 WHERE item_id=?1",
+                        "UPDATE tasks SET blocked_event_cursor=?2 WHERE id=?1",
                         params![
-                            item.to_string(),
+                            task.to_string(),
                             i64::try_from(cursor.get())
                                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                         ],
@@ -99,48 +94,6 @@ impl Store {
             }
             let receipt = CommitReceipt {
                 last_cursor,
-            };
-            transaction.commit()?;
-            Ok(receipt)
-        })
-    }
-
-    /// Attaches a verified immutable artifact reference before its obligation is closed.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if work or obligation ownership, revision, or state is invalid.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "Evidence attachment is submitted as one owned Store command."
-    )]
-    pub fn attach_work_evidence(
-        &self,
-        command_id: CommandId,
-        task: TaskId,
-        item: QueueItemId,
-        expected_work_revision: u64,
-        owner: SeatId,
-        artifact: ArtifactRef,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_work_revision(&transaction, task, expected_work_revision)?;
-            validate_evidence_obligation(&transaction, task, item, owner)?;
-            let scope = work_scope(&transaction, task)?;
-            let cursor = insert_work_evidence(
-                &transaction,
-                &scope,
-                command_id,
-                task,
-                item,
-                &artifact,
-                Actor::Seat(owner),
-            )?;
-            increment_work_revision(&transaction, task, expected_work_revision)?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(cursor),
             };
             transaction.commit()?;
             Ok(receipt)
@@ -193,118 +146,17 @@ impl Store {
             if changed != 1 {
                 return Err(StoreError::QueueItemNotActive);
             }
-            let queue_event_version = next_aggregate_version(
-                &transaction,
-                "queue_item",
-                &item.to_string(),
-            )?;
             let close_cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::QueueItem(item),
-                queue_event_version,
+                AggregateId::Task(task),
+                next_aggregate_version(&transaction, "task", &task.to_string())?,
                 command_id,
                 Actor::Seat(owner),
-                DomainEvent::QueueItemClosed {
-                    task,
-                    item,
-                    reason: QueueItemCloseReason::Completed,
-                },
+                DomainEvent::TaskCompleted { task },
             )?;
             let receipt = CommitReceipt {
                 last_cursor: Some(close_cursor),
-            };
-            transaction.commit()?;
-            Ok(receipt)
-        })
-    }
-
-    /// Records the initiating User's acceptance of completed work at the expected revision.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the actor is not User, evidence differs, work is incomplete, or the
-    /// revision is stale.
-    pub fn accept_work(
-        &self,
-        command_id: CommandId,
-        task: TaskId,
-        actor: Actor,
-        expected_work_revision: u64,
-        evidence: Vec<ArtifactRef>,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if actor != Actor::User {
-                return Err(StoreError::WrongOwner);
-            }
-            if evidence.is_empty() {
-                return Err(StoreError::WorkEvidenceMismatch);
-            }
-            validate_work_revision(&transaction, task, expected_work_revision)?;
-            validate_work_not_cancelled(&transaction, task)?;
-            let scope = work_scope(&transaction, task)?;
-            let last_state: String = transaction
-                .query_row(
-                    "SELECT state FROM tasks WHERE id=?1 AND item_id IS NOT NULL",
-                    [task.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .ok_or(StoreError::WorkObligationNotFound)?;
-            let has_pending_obligation: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND state='pending' AND item_id IS NOT NULL)",
-                [task.to_string()],
-                |row| row.get(0),
-            )?;
-            if last_state != "completed" || has_pending_obligation {
-                return Err(StoreError::WorkIncomplete);
-            }
-            let attached = load_work_artifacts(&transaction, task)?;
-            if attached != evidence {
-                return Err(StoreError::WorkEvidenceMismatch);
-            }
-            let revision = expected_work_revision
-                .checked_add(1)
-                .ok_or(StoreError::MalformedRecord)?;
-            let declared_outcome_revision: Option<i64> = transaction
-                .query_row(
-                    "SELECT outcome_revision FROM tasks WHERE id=?1",
-                    [task.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let outcome_revision = declared_outcome_revision
-                .filter(|value| u64::try_from(*value).ok() == Some(expected_work_revision));
-            let accepted_at = Timestamp::now();
-            transaction.execute(
-                "UPDATE tasks SET acceptance_revision=?2,acceptance_actor_json=?3,accepted_at=?4,acceptance_evidence_json=?5,acceptance_outcome_revision=?6,revision=?2 WHERE id=?1 AND revision=?7 AND acceptance_revision IS NULL",
-                params![
-                    task.to_string(),
-                    i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                    serde_json::to_string(&actor)?,
-                    timestamp_text(accepted_at),
-                    serde_json::to_string(&evidence)?,
-                    outcome_revision,
-                    i64::try_from(expected_work_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
-                ],
-            )?;
-            let aggregate_version = next_aggregate_version(&transaction, "task", &task.to_string())?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                AggregateId::Task(task),
-                aggregate_version,
-                command_id,
-                actor,
-                DomainEvent::WorkAccepted {
-                    task,
-                    revision,
-                    evidence,
-                },
-            )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(cursor),
             };
             transaction.commit()?;
             Ok(receipt)

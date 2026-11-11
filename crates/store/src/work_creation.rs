@@ -51,19 +51,6 @@ pub(super) fn persist_create_work(
             title: input.title.clone(),
         },
     )?;
-    append_event(
-        transaction,
-        &input.scope,
-        AggregateId::QueueItem(input.first_obligation),
-        1,
-        input.command_id,
-        Actor::User,
-        DomainEvent::QueueItemCreated {
-            task: input.task,
-            item: input.first_obligation,
-            owner: input.owner,
-        },
-    )?;
     let last = append_event(
         transaction,
         &input.scope,
@@ -304,7 +291,7 @@ impl Store {
             )?;
             let scope = Scope::new(project, None, None)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            append_event(
+            let created = append_event(
                 &transaction,
                 &scope,
                 AggregateId::Task(task),
@@ -316,21 +303,8 @@ impl Store {
                     title: title.to_owned(),
                 },
             )?;
-            let last = append_event(
-                &transaction,
-                &scope,
-                AggregateId::QueueItem(queue_item),
-                1,
-                command_id,
-                Actor::User,
-                DomainEvent::QueueItemCreated {
-                    task,
-                    item: queue_item,
-                    owner,
-                },
-            )?;
             let receipt = CommitReceipt {
-                last_cursor: Some(last),
+                last_cursor: Some(created),
             };
             transaction.commit()?;
             Ok(receipt)
@@ -386,21 +360,6 @@ impl Store {
                     title: title.clone(),
                 },
             )?;
-            if let Some(queue_item) = queue_item {
-                append_event(
-                    &transaction,
-                    &scope,
-                    AggregateId::QueueItem(queue_item),
-                    1,
-                    command_id,
-                    Actor::User,
-                    DomainEvent::QueueItemCreated {
-                        task,
-                        item: queue_item,
-                        owner,
-                    },
-                )?;
-            }
             let pinned = append_event(
                 &transaction,
                 &scope,

@@ -360,19 +360,19 @@ impl Store {
                 if changed != 1 {
                     return Err(StoreError::DecisionBlockerChanged);
                 }
-                let queue_version = crate::next_aggregate_version(
+                let task_version = crate::next_aggregate_version(
                     &transaction,
-                    "queue_item",
-                    &pin.item.to_string(),
+                    "task",
+                    &pin.task.to_string(),
                 )?;
                 crate::append_event(
                     &transaction,
                     &scope,
-                    AggregateId::QueueItem(pin.item),
-                    queue_version,
+                    AggregateId::Task(pin.task),
+                    task_version,
                     answer.command,
                     answer.actor,
-                    DomainEvent::ObligationUnblocked { task: pin.task, item: pin.item },
+                    DomainEvent::TaskUnblocked { task: pin.task },
                 )?;
             }
             if let Some(wake) = input.continuation_wake {
@@ -518,19 +518,15 @@ fn append_cancelled_block_wake(
     if changed != 1 {
         return Err(StoreError::DecisionBlockerChanged);
     }
-    let queue_version =
-        crate::next_aggregate_version(transaction, "queue_item", &pin.item.to_string())?;
+    let task_version = crate::next_aggregate_version(transaction, "task", &pin.task.to_string())?;
     crate::append_event(
         transaction,
         &snapshot.request.scope,
-        AggregateId::QueueItem(pin.item),
-        queue_version,
+        AggregateId::Task(pin.task),
+        task_version,
         command_id,
         actor,
-        DomainEvent::ObligationUnblocked {
-            task: pin.task,
-            item: pin.item,
-        },
+        DomainEvent::TaskUnblocked { task: pin.task },
     )?;
     transaction.execute(
         "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state,continuation_context) VALUES(?1,?2,?3,?4,'pending',?5)",

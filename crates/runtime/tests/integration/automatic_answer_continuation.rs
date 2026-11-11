@@ -147,10 +147,9 @@ async fn create_routed_block(
     obligation: QueueItemId,
 ) -> (DecisionId, DecisionOptionId) {
     store
-        .set_obligation_blocked(
+        .set_task_blocked(
             CommandId::new(),
             task,
-            obligation,
             1,
             seat,
             Some("Waiting for a routine decision".into()),
