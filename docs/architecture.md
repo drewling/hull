@@ -30,6 +30,7 @@ The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforc
 queue, retry policy or orchestration, and never names `hull_store` types. Selection, scroll and
 focus are presentation state and never wake a seat. View rules: [RUST.md#gpui](RUST.md#gpui).
 Screens and references: [design/ia.md](design/ia.md).
+Keep Hull's branded spinner: its mark is a product choice, with static rendering for reduced motion and increased contrast. Other widgets follow [RUST.md#gpui](RUST.md#gpui).
 
 ## Safety invariants
 
