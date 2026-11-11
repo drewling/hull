@@ -198,13 +198,6 @@ impl Render for DecisionsView {
         if let Some(toast) = &mut self.notices.toast {
             toast.set_focused(undo_focused, Instant::now());
         }
-        if self.editor_decision != self.state.selected {
-            self.cancel_answer_recording(cx);
-            self.editor_decision = self.state.selected;
-            let draft = self.state.draft.clone();
-            self.editor
-                .update(cx, |editor, cx| editor.set_value(draft, window, cx));
-        }
         let theme = cx.hull_theme();
         let detail_visible = self.inbox_detail_is_visible(window);
         if self.detail_visible && !detail_visible {

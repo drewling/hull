@@ -276,7 +276,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.open_decision(Some(project), answered_id, cx);
+            view.open_decision(Some(project), answered_id, window, cx);
         });
         window.draw(cx).clear(cx);
     });
@@ -301,7 +301,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.open_decision(Some(project), waiting_id, cx);
+            view.open_decision(Some(project), waiting_id, window, cx);
         });
         window.draw(cx).clear(cx);
     });

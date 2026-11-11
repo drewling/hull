@@ -84,24 +84,35 @@ impl UserModelView {
         self.activity = UserModelActivity::Mutating;
         cx.spawn(async move |this, cx| {
             let outcome = data.correct_user_model(input).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.selection != selection {
-                    return;
-                }
-                this.activity = UserModelActivity::Idle;
-                if outcome.is_ok() {
-                    this.show_saved_notice(cx);
-                    this.correcting = None;
-                    this.pending_list_focus_restore = Some(this.list_focus.clone());
-                } else {
-                    this.notice_is_error = false;
-                    this.notice = Some(
-                        "Could not save this correction. Your text is still here. Try again."
-                            .into(),
-                    );
-                }
-                this.reload(cx);
-            });
+            let restore_focus = this
+                .update(cx, |this, cx| {
+                    if this.selection != selection {
+                        return false;
+                    }
+                    this.activity = UserModelActivity::Idle;
+                    if outcome.is_ok() {
+                        this.show_saved_notice(cx);
+                        this.correcting = None;
+                        this.reload(cx);
+                        true
+                    } else {
+                        this.notice_is_error = false;
+                        this.notice = Some(
+                            "Could not save this correction. Your text is still here. Try again."
+                                .into(),
+                        );
+                        this.reload(cx);
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if restore_focus {
+                cx.on_next_frame(move |window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.list_focus.focus(window, cx);
+                    });
+                });
+            }
         })
         .detach();
     }
@@ -148,7 +159,6 @@ impl UserModelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pending_list_focus_restore = None;
         self.correcting = Some(CorrectionTarget {
             episode,
             belief_row: belief_row.clone(),

@@ -393,7 +393,7 @@ impl AppShell {
         self.enter_project_inbox(project, window, cx);
         if let Some(inbox) = &self.inbox {
             inbox.update(cx, |inbox, cx| {
-                inbox.open_decision(Some(project), id, cx);
+                inbox.open_decision(Some(project), id, window, cx);
                 inbox.focus(window, cx);
             });
         }
@@ -410,7 +410,7 @@ impl AppShell {
         self.enter_inbox(window, cx);
         if let Some(inbox) = &self.inbox {
             inbox.update(cx, |inbox, cx| {
-                inbox.open_decision(Some(project), id, cx);
+                inbox.open_decision(Some(project), id, window, cx);
                 inbox.focus(window, cx);
             });
         }

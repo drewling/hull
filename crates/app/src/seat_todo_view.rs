@@ -33,7 +33,6 @@ pub(crate) struct SeatTodoView {
     plan_scroll: ScrollHandle,
     load_task: Option<Task<()>>,
     load_generation: u64,
-    cue_measure_scheduled: bool,
     attention: SeatAttention,
 }
 
@@ -54,7 +53,6 @@ impl SeatTodoView {
             plan_scroll: ScrollHandle::new(),
             load_task: None,
             load_generation: 0,
-            cue_measure_scheduled: false,
             attention,
         };
         view.load(cx);
@@ -83,7 +81,6 @@ impl SeatTodoView {
         self.has_completed_initial_load = false;
         self.initial_expansion_override = None;
         self.plan_scroll = ScrollHandle::new();
-        self.cue_measure_scheduled = false;
         self.load(cx);
     }
 
@@ -113,7 +110,6 @@ impl SeatTodoView {
         self.load_generation = self.load_generation.wrapping_add(1);
         let generation = self.load_generation;
         self.state = TodoPlanLoadState::Loading;
-        self.cue_measure_scheduled = false;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_todo_plan(target.seat).await;
             let _ = this.update(cx, |this, cx| {
@@ -195,10 +191,15 @@ impl SeatTodoView {
             } else {
                 "Expand work plan"
             })
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.expanded = !this.expanded;
                 if !this.has_completed_initial_load {
                     this.initial_expansion_override = Some(this.expanded);
+                }
+                if this.expanded {
+                    cx.on_next_frame(window, |_, window, cx| {
+                        cx.on_next_frame(window, |_, _, cx| cx.notify());
+                    });
                 }
                 cx.notify();
             }))
@@ -365,15 +366,6 @@ impl Render for SeatTodoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if matches!(&self.state, TodoPlanLoadState::Ready(plan) if plan.items.is_empty()) {
             return div();
-        }
-        if self.expanded
-            && matches!(&self.state, TodoPlanLoadState::Ready(plan) if !plan.items.is_empty())
-            && !self.cue_measure_scheduled
-        {
-            self.cue_measure_scheduled = true;
-            cx.on_next_frame(window, |_, window, cx| {
-                cx.on_next_frame(window, |_, _, cx| cx.notify());
-            });
         }
         let mut panel = div().w_full().flex().flex_col();
         panel = panel.child(self.render_header(cx));

@@ -386,9 +386,7 @@ impl DecisionsView {
         }
         if self.state.selected().is_none() {
             if let Some(id) = first_visible_decision_id(&self.state) {
-                if self.state.select(Some(id)) {
-                    self.invalidate_review_link_activation();
-                }
+                self.select(id, window, cx);
             } else {
                 self.focus_handle.focus(window, cx);
             }
@@ -588,6 +586,7 @@ impl DecisionsView {
         &mut self,
         project: Option<ProjectId>,
         id: DecisionId,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.state.selected != Some(id) {
@@ -602,6 +601,9 @@ impl DecisionsView {
             self.state.select(Some(id));
             self.detail_open = true;
             self.editor_decision = None;
+            let draft = self.state.draft.clone();
+            self.editor
+                .update(cx, |editor, cx| editor.set_value(draft, window, cx));
             self.confirmation = None;
             self.refresh_history(cx);
         } else if self.state.begin_direct_detail(id) {
@@ -610,6 +612,8 @@ impl DecisionsView {
             self.cancel_answer_recording(cx);
             self.detail_open = true;
             self.editor_decision = None;
+            self.editor
+                .update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
             self.confirmation = None;
             self.history.clear();
             self.history_for = None;
