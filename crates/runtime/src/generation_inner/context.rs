@@ -1,4 +1,4 @@
-use crate::{Message, Role, context_compaction, generation_activation, hook_runtime};
+use crate::{Message, Role, context_compaction, generation_activation};
 use std::collections::HashSet;
 
 pub(super) struct RouteContext {
@@ -19,17 +19,10 @@ pub(super) fn prepare_route_context(
     transcript_history: &[Message],
 ) -> RouteContext {
     let prior_history = context_compaction::covered_summary_projection(prior_chat_history);
-    let prior_hook_call_ids = hook_runtime::hook_audit_call_ids(&prior_history);
     let mut conversation = prompt_messages.to_vec();
-    conversation.extend(
-        prior_history
-            .iter()
-            .filter(|message| !hook_runtime::is_hook_audit_message(message, &prior_hook_call_ids))
-            .cloned(),
-    );
+    conversation.extend(prior_history.iter().cloned());
     conversation.extend(messages.iter().cloned());
 
-    let hook_call_ids = hook_runtime::hook_audit_call_ids(transcript_history);
     let request_message_ids = messages.iter().map(Message::id).collect::<HashSet<_>>();
     let raw_projected_transcript = crate::transcript_artifacts::unique_messages_by_id(
         generation_activation::transcript_without_builtin_prompt(transcript_history)
@@ -38,10 +31,7 @@ pub(super) fn prepare_route_context(
             .collect(),
     );
     let projected_transcript =
-        context_compaction::covered_summary_projection(&raw_projected_transcript)
-            .into_iter()
-            .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
-            .collect::<Vec<_>>();
+        context_compaction::covered_summary_projection(&raw_projected_transcript);
     conversation.extend(projected_transcript.iter().cloned());
 
     RouteContext {
@@ -74,15 +64,11 @@ pub(super) fn prepare_compaction_context(
             .cloned(),
     );
 
-    let raw_hook_call_ids = hook_runtime::hook_audit_call_ids(raw_projected_transcript);
     let mut history = prior_chat_history.to_vec();
     history.extend(
         raw_projected_transcript
             .iter()
-            .filter(|message| {
-                message.role() != Role::System
-                    || hook_runtime::is_hook_audit_message(message, &raw_hook_call_ids)
-            })
+            .filter(|message| message.role() != Role::System || message.covered_up_to().is_some())
             .cloned(),
     );
 

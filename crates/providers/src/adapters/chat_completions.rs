@@ -208,6 +208,7 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
         }
         let role = match message.role() {
             Role::System => "system",
+            Role::HookNote => return Err(ProviderError::InvalidRequest),
             Role::User => "user",
             Role::Assistant => "assistant",
             Role::Tool if text.is_empty() => continue,

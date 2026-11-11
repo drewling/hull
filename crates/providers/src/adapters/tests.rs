@@ -170,6 +170,7 @@ async fn tool_results_reuse_the_native_anthropic_tool_use_id() {
     let input = request(
         "http://127.0.0.1:1".to_owned(),
         vec![
+            text_message(Role::HookNote, "must not be sent to the provider"),
             Message::new(
                 MessageId::new(),
                 Role::Assistant,
@@ -184,6 +185,11 @@ async fn tool_results_reuse_the_native_anthropic_tool_use_id() {
         Vec::new(),
     );
     let body = super::anthropic::request_body(&input).expect("valid tool round trip");
+    assert!(
+        !body
+            .to_string()
+            .contains("must not be sent to the provider")
+    );
     assert_eq!(body["messages"][0]["content"][0]["id"], "toolu_kept");
     assert_eq!(
         body["messages"][1]["content"][0]["tool_use_id"],

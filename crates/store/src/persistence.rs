@@ -308,15 +308,15 @@ mod tests {
     fn reopening_after_reset_keeps_the_preserved_data_notice() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("hull.sqlite3");
-        let backup = directory.path().join("hull.sqlite3.v76.bak");
+        let backup = directory.path().join("hull.sqlite3.v77.bak");
         std::fs::write(&backup, b"preserved database").unwrap();
         std::fs::File::create(&path).unwrap();
 
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.moved_aside_as(), Some("hull.sqlite3.v76.bak"));
+        assert_eq!(store.moved_aside_as(), Some("hull.sqlite3.v77.bak"));
         drop(store);
         let reopened = Store::open(&path).unwrap();
-        assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v76.bak"));
+        assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v77.bak"));
         assert_eq!(std::fs::read(backup).unwrap(), b"preserved database");
     }
 

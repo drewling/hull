@@ -250,10 +250,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `TurnRequest { seat, project, messages, route_plan, tools_enabled }`, `agent_loop.rs` (about 1.2K LOC) and `fallback.rs` (about 150). Keep `turn_loop.rs` and QueuedSeatMessages (GOAL 5). `lib.rs` keeps the facade only (about 150 LOC), with `runs.rs` and `seat_messages.rs` split out. The engine core is about 2.5K LOC.
 - Depends on: P2-17, P2-25, P2-16.
 
-**P2-26 Hook results as a typed transcript entry, not fake tool calls**, medium, simplify, S
-- Merges: RT-17.
-- Evidence: `hook_runtime/audit.rs` writes fake `hull_hook.PreToolUse` calls and filters them back out (`is_hook_audit_message`). `seat_view.rs:44` de-dupes diagnostics. `generation_admission.rs:14` builds stable synthetic IDs.
-- How: add a HookNote entry kind that the prompt builder skips, and build the default system prompt per turn. Delete `audit.rs` and the filters. About -200 LOC.
 - Depends on: none.
 
 **P2-33 Core types and one time library**, low, simplify, L
