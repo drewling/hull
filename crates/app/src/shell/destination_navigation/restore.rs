@@ -14,9 +14,10 @@ pub(super) async fn resolve_destination(
         .await
         .map_err(|error| error.to_string())?;
     let find_project = |id| {
-        projects.projects.iter().find(|project| {
-            project.id == id && project.archived_at.is_none() && project.root.is_dir()
-        })
+        projects
+            .projects
+            .iter()
+            .find(|project| project.id == id && project.archived_at.is_none())
     };
     let project = saved.project.and_then(find_project);
     let project_required = matches!(

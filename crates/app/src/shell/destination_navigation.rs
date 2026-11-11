@@ -84,8 +84,8 @@ impl AppShell {
             Ok(Some(saved)) => saved,
             Ok(None) => return false,
             Err(error) => {
-                tracing::warn!(%error, "could not read saved destination");
-                return false;
+                self.runtime_host_failed(format!("Could not restore destination: {error}"), cx);
+                return true;
             }
         };
         let Some(host) = self.host_runtime_data() else {

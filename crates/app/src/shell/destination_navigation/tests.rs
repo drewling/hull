@@ -249,7 +249,13 @@ fn startup_failure_preserves_saved_destination_and_user_navigation(
             shell.capture_mode = false;
             shell.runtime_data_dir = Some(directory.path().to_path_buf());
             shell.destination = AppDestination::HullConversation;
-            shell.runtime_host_failed("temporary failure".to_owned(), cx);
+            let preserved = directory.path().join("preserved-preferences.json");
+            std::fs::rename(&path, &preserved).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            assert!(shell.restore_destination(cx));
+            assert!(shell.runtime_startup_error.is_some());
+            std::fs::remove_dir(&path).unwrap();
+            std::fs::rename(preserved, &path).unwrap();
             assert_eq!(shell.destination, AppDestination::HullConversation);
             assert_eq!(shell.destination_generation, 0);
             assert_eq!(load_destination(&path).unwrap(), Some(saved));
@@ -319,6 +325,6 @@ fn restored_seat_requires_its_project_and_seat_to_exist() {
         executor
             .block_on(resolve_destination(&host.data(), &saved))
             .unwrap()
-            .is_none()
+            .is_some()
     );
 }
