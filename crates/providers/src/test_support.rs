@@ -134,7 +134,7 @@ impl ScriptedProvider {
         self
     }
 
-    /// Observes when a gated stream's held final event is dropped before release.
+    /// Notifies when the gated final-event future is dropped, including on cancellation.
     #[must_use]
     pub fn with_gate_drop_observation(mut self, dropped: Arc<Notify>) -> Self {
         if let Some(gate) = &mut self.gate {
