@@ -12,14 +12,14 @@ pub(super) fn schedule_composer_on_next_frame(
 }
 
 pub(super) fn selected_seat_position(
-    seats: &[AppSeat],
-    started_seat: &mut Option<String>,
-    previously_selected: Option<&str>,
+    seats: &[SeatView],
+    started_seat: &mut Option<hull_core::SeatId>,
+    previously_selected: Option<hull_core::SeatId>,
 ) -> Option<usize> {
-    if let Some(started_seat_id) = started_seat.as_deref() {
-        return seats.iter().position(|seat| seat.id == started_seat_id);
+    if let Some(started_seat_id) = *started_seat {
+        return seats.iter().position(|seat| seat.seat == started_seat_id);
     }
-    previously_selected.and_then(|id| seats.iter().position(|seat| seat.id == id))
+    previously_selected.and_then(|id| seats.iter().position(|seat| seat.seat == id))
 }
 
 pub(super) fn project_creation_from_root(

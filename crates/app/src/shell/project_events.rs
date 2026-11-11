@@ -245,19 +245,17 @@ impl AppShell {
                         let selected_seat = shell
                             .selected_index
                             .and_then(|index| shell.snapshot.seats.get(index))
-                            .map(|seat| seat.id.clone());
+                            .map(|seat| seat.seat);
                         shell.snapshot = if let Some(snapshot) = seat_snapshot {
-                            shell.runtime_seats.clone_from(&snapshot.seats);
                             if let Some(cursor) = snapshot_cursor {
                                 shell.project_event_progress.try_apply_projection(cursor);
                             }
-                            AppSnapshot::from_runtime(project_name, snapshot)
+                            SeatRoster::from_runtime(project_name, snapshot)
                         } else {
-                            shell.runtime_seats.clear();
-                            AppSnapshot::load_error(project_name)
+                            SeatRoster::load_error(project_name)
                         };
                         shell.selected_index = selected_seat.and_then(|id| {
-                            shell.snapshot.seats.iter().position(|seat| seat.id == id)
+                            shell.snapshot.seats.iter().position(|seat| seat.seat == id)
                         });
                         shell.rail_index = shell
                             .selected_index
@@ -604,17 +602,16 @@ impl AppShell {
         let previously_selected = self
             .selected_index
             .and_then(|index| self.snapshot.seats.get(index))
-            .map(|seat| seat.id.clone());
+            .map(|seat| seat.seat);
         let project_name = self
             .runtime_data
             .as_ref()
             .map_or_else(|| "Hull".to_owned(), |data| data.project_name().to_owned());
-        self.runtime_seats.clone_from(&snapshot.seats);
-        self.snapshot = AppSnapshot::from_runtime(project_name, snapshot.clone());
+        self.snapshot = SeatRoster::from_runtime(project_name, snapshot.clone());
         self.selected_index = selected_seat_position(
             &self.snapshot.seats,
             &mut self.started_seat_to_select,
-            previously_selected.as_deref(),
+            previously_selected,
         );
         self.rail_index = self
             .selected_index

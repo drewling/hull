@@ -1030,8 +1030,8 @@ mod tests {
                     cx,
                     crate::launch::AppLaunch {
                         data_dir: None,
-                        fixture: Some(crate::fixtures::fixture_snapshot(
-                            crate::fixtures::AppScreen::NoSeats,
+                        fixture: Some(crate::view_model::fixture_snapshot(
+                            crate::view_model::CaptureState::NoSeats,
                         )),
                     },
                 )

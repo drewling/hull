@@ -1,7 +1,7 @@
 #[cfg(any(test, feature = "offscreen-capture"))]
-use crate::fixtures::AppSnapshot;
+use crate::view_model::SeatRoster;
 #[cfg(any(test, feature = "offscreen-capture"))]
-use crate::fixtures::{AppScreen, fixture_snapshot};
+use crate::view_model::{CaptureState, fixture_snapshot};
 use std::{
     env,
     ffi::OsString,
@@ -13,7 +13,7 @@ use std::{
 pub struct AppLaunch {
     pub data_dir: Option<PathBuf>,
     #[cfg(any(test, feature = "offscreen-capture"))]
-    pub fixture: Option<AppSnapshot>,
+    pub fixture: Option<SeatRoster>,
 }
 
 impl AppLaunch {
@@ -77,13 +77,13 @@ fn next_value(args: &mut impl Iterator<Item = OsString>, option: &str) -> Result
 }
 
 #[cfg(any(test, feature = "offscreen-capture"))]
-fn parse_screen(value: &str) -> Result<AppScreen, String> {
+fn parse_screen(value: &str) -> Result<CaptureState, String> {
     match value {
-        "populated" => Ok(AppScreen::Populated),
-        "no-project" => Ok(AppScreen::NoProject),
-        "no-seats" => Ok(AppScreen::NoSeats),
-        "loading" => Ok(AppScreen::Loading),
-        "error" => Ok(AppScreen::LoadError),
+        "populated" => Ok(CaptureState::Populated),
+        "no-project" => Ok(CaptureState::NoProject),
+        "no-seats" => Ok(CaptureState::NoSeats),
+        "loading" => Ok(CaptureState::Loading),
+        "error" => Ok(CaptureState::LoadError),
         _ => Err(format!("invalid --capture-fixture state: {value}")),
     }
 }
@@ -162,7 +162,6 @@ pub fn usage() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::AppLaunch;
-    use crate::fixtures::AppScreen;
     use std::{ffi::OsString, fs, path::PathBuf};
     use uuid::Uuid;
 
@@ -182,7 +181,7 @@ mod tests {
         ])
         .expect("valid fixture launch");
         let snapshot = launch.fixture.expect("fixture snapshot");
-        assert_eq!(snapshot.screen, AppScreen::Populated);
+        assert!(!snapshot.seats.is_empty());
         fs::remove_dir_all(scratch).expect("remove test scratch directory");
     }
 

@@ -95,7 +95,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.snapshot.screen != crate::fixtures::AppScreen::Loading {
+        if self.snapshot.availability != hull_core::ViewAvailability::Unknown {
             return false;
         }
 
