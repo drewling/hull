@@ -239,7 +239,7 @@ impl SeatView {
                 data.clone(),
                 target,
                 seat_name.clone(),
-                project_seat.as_ref().map(|(_, seat)| seat.clone()),
+                project_seat.as_ref().map(|(_, seat)| seat),
                 cx,
             )
         });
