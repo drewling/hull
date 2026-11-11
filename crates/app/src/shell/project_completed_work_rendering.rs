@@ -24,7 +24,11 @@ pub(super) fn project_home_completed_work(
     }
     let theme = cx.hull_theme();
     let mut rows = div().w_full().flex().flex_col();
-    for (index, item) in items.iter().enumerate() {
+    for (index, item) in items
+        .iter()
+        .take(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE)
+        .enumerate()
+    {
         let accepted = item.accepted_at.is_some();
         let pending = model.accepting_work == Some(item.task);
         let task = item.task;
@@ -80,9 +84,12 @@ pub(super) fn project_home_completed_work(
                         } else {
                             "Accept completed result"
                         })
-                        .on_click(move |_, _, cx| {
-                            weak.update(cx, |shell, cx| shell.accept_completed_work(task, cx))
-                                .ok();
+                        .on_click(move |_, window, cx| {
+                            weak.update(cx, |shell, cx| {
+                                shell.project_home_title_focus.focus(window, cx);
+                                shell.accept_completed_work(task, cx)
+                            })
+                            .ok();
                         }),
                 ),
         );
@@ -107,9 +114,10 @@ pub(super) fn project_home_completed_work(
                     .small()
                     .ghost()
                     .disabled(offset == 0 || model.accepting_work.is_some())
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         previous_shell
                             .update(cx, |shell, cx| {
+                                shell.project_home_title_focus.focus(window, cx);
                                 shell.load_completed_work_page(
                                     offset.saturating_sub(
                                         hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
@@ -127,12 +135,13 @@ pub(super) fn project_home_completed_work(
                     .small()
                     .ghost()
                     .disabled(
-                        items.len() < hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE
+                        items.len() <= hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE
                             || model.accepting_work.is_some(),
                     )
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         next_shell
                             .update(cx, |shell, cx| {
+                                shell.project_home_title_focus.focus(window, cx);
                                 shell.load_completed_work_page(
                                     offset.saturating_add(
                                         hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
@@ -151,6 +160,9 @@ pub(super) fn project_home_completed_work(
                 .text_color(theme.text_muted)
                 .child(error.clone()),
         );
+    }
+    if let Some(notice) = &model.acceptance_notice {
+        section = section.child(div().text_size(px(META_SIZE)).child(notice.clone()));
     }
     section.into_any_element()
 }

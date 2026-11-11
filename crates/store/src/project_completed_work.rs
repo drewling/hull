@@ -3,7 +3,7 @@ use super::{
 };
 use rusqlite::TransactionBehavior;
 
-/// Maximum completed-result rows returned for a Project Home query.
+/// Number of completed results displayed per Project Home page.
 pub const PROJECT_COMPLETED_WORK_PAGE_SIZE: usize = 5;
 
 impl Store {
@@ -17,7 +17,7 @@ impl Store {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<WorkSnapshot>, StoreError> {
-        if limit == 0 || limit > PROJECT_COMPLETED_WORK_PAGE_SIZE {
+        if limit == 0 || limit > PROJECT_COMPLETED_WORK_PAGE_SIZE + 1 {
             return Err(StoreError::LimitExceeded);
         }
         let offset = i64::try_from(offset).map_err(|_| StoreError::LimitExceeded)?;

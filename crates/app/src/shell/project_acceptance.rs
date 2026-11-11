@@ -17,6 +17,14 @@ impl AppShell {
         }
         home.accepting_work = Some(task);
         home.acceptance_error = None;
+        home.acceptance_notice = None;
+        let title = match &home.completed_work {
+            ProjectHomeSection::Ready(items) => items
+                .iter()
+                .find(|item| item.task == task)
+                .map(|item| item.title.clone()),
+            _ => None,
+        };
         let selection = home.selection;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -32,10 +40,12 @@ impl AppShell {
                 home.accepting_work = None;
                 if result.is_err() {
                     home.acceptance_error = Some("Couldn't accept this result. Try again.".into());
-                    cx.notify();
                 } else {
-                    shell.request_project_home_load(cx);
+                    home.acceptance_notice = title.map(|title| format!("Accepted: {title}"));
+                    let offset = home.completed_work_offset;
+                    shell.load_completed_work_page(offset, cx);
                 }
+                cx.notify();
             })
             .ok();
         })

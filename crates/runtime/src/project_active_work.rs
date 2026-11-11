@@ -59,7 +59,7 @@ impl Runtime {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<super::WorkSnapshot>, RuntimeError> {
-        if limit == 0 || limit > hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE {
+        if limit == 0 || limit > hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE + 1 {
             return Err(RuntimeError::Store(hull_store::StoreError::LimitExceeded));
         }
         let _operation = self.begin_public_operation()?;
