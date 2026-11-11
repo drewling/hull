@@ -19,7 +19,6 @@ impl Runtime {
         project: ProjectId,
         seat_snapshot: &SeatViewSnapshot,
     ) -> Result<ProjectActiveWorkSnapshot, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let work = self
             .store_call(move |store| store.project_active_work(project))
             .await?;

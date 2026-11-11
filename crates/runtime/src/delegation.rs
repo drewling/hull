@@ -24,7 +24,6 @@ impl Runtime {
         owner: hull_core::SeatId,
         title: String,
     ) -> Result<(TaskId, EventCursor), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         if source_user_text.is_empty()
             || source_user_text.len() > MAX_HOST_CONVERSATION_TEXT_BYTES
             || title.trim().is_empty()
@@ -132,7 +131,6 @@ impl Runtime {
         owner: SeatId,
         wake: WakeId,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let project = work.scope.project();
         if messages.is_empty()
             || messages.len() > 128

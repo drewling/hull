@@ -78,7 +78,7 @@ fn tool_capable_runtime(directory: &tempfile::TempDir, provider: Arc<dyn Provide
 }
 
 #[tokio::test]
-async fn host_turn_read_waits_for_previously_tracked_store_workers() {
+async fn host_turn_read_waits_for_previously_tracked_blocking_calls() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = Runtime::new(
         hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
@@ -89,13 +89,13 @@ async fn host_turn_read_waits_for_previously_tracked_store_workers() {
     .unwrap();
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = mpsc::channel();
-    let workers = runtime.inner.store_workers.clone();
+    let worker_runtime = runtime.clone();
     let worker = tokio::spawn(async move {
-        workers
-            .track(move || {
+        worker_runtime
+            .blocking_call(move || {
                 started_tx.send(()).unwrap();
                 release_rx.recv().unwrap();
-                Ok::<(), RuntimeError>(())
+                Ok(())
             })
             .await
     });

@@ -80,7 +80,6 @@ impl Runtime {
         mut input: DeliverSeatMessageInput,
         use_seat_model_selection: bool,
     ) -> Result<SeatMessageDelivery, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         if use_seat_model_selection {
             input.execution.max_output_tokens = None;
         }

@@ -148,7 +148,7 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
                 .unwrap_or_default()
                 < 1
             {
-                tokio::time::sleep(Duration::from_millis(10)).await;
+                tokio::task::yield_now().await;
             }
         } => None,
     };
@@ -164,8 +164,6 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
             first_result
         );
     }
-    let registration_gate = runtime.project_context_registration_gate(project).await;
-
     let second_runtime = runtime.clone();
     let second_data_dir = data_dir.clone();
     let mut second = tokio::spawn(async move {
@@ -173,18 +171,19 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
             .register_host_project_context(&second_data_dir, project)
             .await
     });
-    let second_finished_before_gate = tokio::select! {
+    let second_finished_before_mcp = tokio::select! {
         result = &mut second => Some(result),
-        () = async {
-            while !registration_gate
-                .contention_observed
-                .load(std::sync::atomic::Ordering::Acquire)
+        () = tokio::time::timeout(Duration::from_secs(5), async {
+            while fs::read_to_string(&request_waiting_marker)
+                .map(|contents| contents.lines().count())
+                .unwrap_or_default()
+                < 2
             {
-                tokio::task::yield_now().await;
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-        } => None,
+        }) => None,
     };
-    let second_reached_gate = second_finished_before_gate.is_none();
+    let second_reached_mcp = second_finished_before_mcp.is_none();
     let starts_while_first_request_is_held = fs::read_to_string(&start_marker)
         .unwrap_or_default()
         .lines()
@@ -192,7 +191,7 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
 
     fs::write(&request_release, "continue").unwrap();
     let first_result = first.await.ok().and_then(Result::ok);
-    let second_result = if let Some(result) = second_finished_before_gate {
+    let second_result = if let Some(result) = second_finished_before_mcp {
         result.ok().and_then(Result::ok)
     } else {
         second.await.ok().and_then(Result::ok)
@@ -212,12 +211,12 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
         "first registration should reach an MCP request"
     );
     assert!(
-        second_reached_gate,
-        "second registration should queue on the held project gate"
+        second_reached_mcp,
+        "second registration should reach its independent MCP request"
     );
     assert_eq!(
-        starts_while_first_request_is_held, 1,
-        "only the first MCP child should start while its request is held"
+        starts_while_first_request_is_held, 2,
+        "both independent MCP requests should start without a registration gate"
     );
     assert!(first_result.is_some(), "first registration should succeed");
     assert!(second_result.is_some(), "same-root retry should succeed");
@@ -225,8 +224,8 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
     assert!(child_exited, "Runtime shutdown should close the MCP child");
     assert_eq!(
         starts.lines().count(),
-        1,
-        "concurrent registration should not launch a duplicate MCP child"
+        2,
+        "both concurrent registrations should own a started MCP child"
     );
 }
 

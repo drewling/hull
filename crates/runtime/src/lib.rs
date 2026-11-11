@@ -73,7 +73,7 @@ mod shell;
 mod skill_preparation;
 mod skill_tool;
 pub mod skills;
-mod store_workers;
+mod store_calls;
 mod team_composition;
 mod todo;
 mod todo_nudge;
@@ -202,14 +202,13 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
 };
-use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
+use tokio::sync::{Notify, broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
-const STORE_CONCURRENCY: usize = 4;
 const PROVISIONAL_CAPACITY: usize = 128;
 const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.";
 
@@ -371,14 +370,10 @@ struct RuntimeInner {
     tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
     mcp_failures: RwLock<HashMap<ProjectId, Vec<McpServerFailure>>>,
-    project_context_registration_gates: AsyncMutex<
-        HashMap<ProjectId, std::sync::Weak<host_config::ProjectContextRegistrationGate>>,
-    >,
-    project_write_locks: Mutex<HashMap<ProjectId, Arc<AsyncMutex<()>>>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
-    store_workers: Arc<store_workers::StoreWorkerPool>,
     tasks: tokio_util::task::TaskTracker,
+    blocking_completions: Arc<store_calls::CompletionHandles>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
     queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
@@ -577,7 +572,6 @@ impl Runtime {
     /// Returns a Store, provider, routing, shutdown, or artifact error when the command cannot be
     /// safely accepted or finalized.
     pub async fn submit(&self, command: RuntimeCommand) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         match command {
             command @ (RuntimeCommand::CreateProject { .. }
             | RuntimeCommand::RenameProject { .. }
@@ -708,12 +702,13 @@ impl Runtime {
         T: Send + 'static,
         F: FnOnce(Store) -> Result<T, StoreError> + Send + 'static,
     {
-        self.inner
-            .store_workers
-            .call(self.inner.store.clone(), move |store| {
-                operation(store).map_err(RuntimeError::Store)
-            })
-            .await
+        store_calls::call(
+            self.inner.tasks.clone(),
+            self.inner.blocking_completions.clone(),
+            self.inner.store.clone(),
+            move |store| operation(store).map_err(RuntimeError::Store),
+        )
+        .await
     }
 
     /// Runs blocking non-Store work under the same shutdown accounting as Store workers.
@@ -724,7 +719,12 @@ impl Runtime {
         T: Send + 'static,
         F: FnOnce() -> Result<T, RuntimeError> + Send + 'static,
     {
-        self.inner.store_workers.track(operation).await
+        store_calls::blocking(
+            self.inner.tasks.clone(),
+            self.inner.blocking_completions.clone(),
+            operation,
+        )
+        .await
     }
 }
 

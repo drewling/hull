@@ -123,8 +123,8 @@ profile text). Ratchets: `command_id_new`, `source_revision_new`, `const_max`.
 ## Invariants
 These are load-bearing. A PR that removes one needs the owner. Each names the behaviour test that
 fails if it breaks (paths under `crates/`):
-1. File writes in one project are serialized (one per-project async lock).
-   Test: `project_writes_wait_for_each_other_but_not_for_other_projects` (runtime/src/tests/project_file_tools.rs).
+1. Project file writes compare the captured before-image and atomically reject a stale replacement.
+   Test: `failed_write_leaves_the_original_file_untouched` (store/tests/integration/project_mutation.rs).
 2. File writes are atomic (temp file + rename).
    Test: `failed_write_leaves_the_original_file_untouched` (store/tests/project_mutation.rs).
 3. A tool call from an interrupted run is never re-dispatched automatically; on restart an

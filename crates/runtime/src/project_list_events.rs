@@ -99,7 +99,6 @@ impl Runtime {
         offset: usize,
         limit: usize,
     ) -> Result<ProjectListSnapshot, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.project_list_snapshot(offset, limit))
             .await
     }
@@ -113,7 +112,6 @@ impl Runtime {
         &self,
         cursor: EventCursor,
     ) -> Result<ProjectListChangePage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| {
             store.project_list_changes_after(cursor, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE)
         })
@@ -132,7 +130,6 @@ impl Runtime {
         cursor: EventCursor,
         high_water: EventCursor,
     ) -> Result<ProjectListChangePage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| {
             store.project_list_changes_through(
                 cursor,
@@ -156,7 +153,6 @@ impl Runtime {
         &self,
         after: EventCursor,
     ) -> Result<ProjectListEventSubscription, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         Ok(ProjectListEventSubscription::new(self.clone(), after))
     }
 }

@@ -2,14 +2,14 @@ use super::tools::{close_logged, connect_mcp_servers};
 use super::{
     ContentHash, McpServerRegistration, McpSession, ProviderRegistration, Route, Runtime,
     RuntimeError, RuntimeInner, Store, ToolBackend, ToolRegistration, ask_user, hooks,
-    project_edit, shell, store_workers::StoreWorkerPool, todo,
+    project_edit, shell, todo,
 };
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, RwLock, atomic::AtomicBool},
 };
-use tokio::sync::{Mutex as AsyncMutex, broadcast};
+use tokio::sync::broadcast;
 
 fn ensure_project_tool_names_do_not_collide(
     tool_map: &HashMap<(Option<super::ProjectId>, String), ToolRegistration>,
@@ -186,14 +186,17 @@ impl Runtime {
         let artifact_root = artifact_root.into();
         let mut tools = tools;
         let store = Arc::new(Mutex::new(Some(store)));
-        let store_workers = Arc::new(StoreWorkerPool::new(super::STORE_CONCURRENCY));
+        let tasks = tokio_util::task::TaskTracker::new();
+        let blocking_completions = Arc::new(super::store_calls::CompletionHandles::default());
         tools.push(ask_user::tool_registration(
             store.clone(),
-            store_workers.clone(),
+            tasks.clone(),
+            blocking_completions.clone(),
         )?);
         tools.push(todo::tool_registration(
             store.clone(),
-            store_workers.clone(),
+            tasks.clone(),
+            blocking_completions.clone(),
         )?);
         let mut route_map = HashMap::new();
         for route in routes {
@@ -244,12 +247,10 @@ impl Runtime {
                 tools: tool_map,
                 project_host_contexts: RwLock::new(HashMap::new()),
                 mcp_failures: RwLock::new(HashMap::new()),
-                project_context_registration_gates: AsyncMutex::new(HashMap::new()),
-                project_write_locks: Mutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
-                store_workers,
-                tasks: tokio_util::task::TaskTracker::new(),
+                tasks,
+                blocking_completions,
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
                 user_model_rewrites: Mutex::new(HashSet::new()),

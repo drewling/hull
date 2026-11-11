@@ -59,13 +59,15 @@ struct StrictArtifactRef {
 
 struct AskUserTool {
     store: Arc<Mutex<Option<Store>>>,
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    tasks: tokio_util::task::TaskTracker,
+    completion_handles: Arc<crate::store_calls::CompletionHandles>,
     schema: ToolSchema,
 }
 
 pub(super) fn tool_registration(
     store: Arc<Mutex<Option<Store>>>,
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    tasks: tokio_util::task::TaskTracker,
+    completion_handles: Arc<crate::store_calls::CompletionHandles>,
 ) -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
@@ -142,7 +144,8 @@ pub(super) fn tool_registration(
     );
     Ok(ToolRegistration::new(Arc::new(AskUserTool {
         store,
-        store_workers,
+        tasks,
+        completion_handles,
         schema: ToolSchema {
             name: TOOL_NAME.to_owned(),
             version: 1,
@@ -171,7 +174,8 @@ impl RuntimeTool for AskUserTool {
                 None
             }
         };
-        let store_workers = self.store_workers.clone();
+        let tasks = self.tasks.clone();
+        let completion_handles = self.completion_handles.clone();
         Box::pin(async move {
             let Some(store) = store else {
                 return Ok(tool_error(
@@ -191,7 +195,8 @@ impl RuntimeTool for AskUserTool {
                 ));
             };
             let Some(run_artifacts) = load_referenced_run_artifacts(
-                store_workers.clone(),
+                tasks.clone(),
+                completion_handles.clone(),
                 store.clone(),
                 context.run.run,
                 &arguments.references,
@@ -224,7 +229,9 @@ impl RuntimeTool for AskUserTool {
                 () = cancellation.cancelled() => {
                     return Ok(unknown_outcome());
                 },
-                result = store_workers.call(
+                result = crate::store_calls::call(
+                    tasks,
+                    completion_handles,
                     store,
                     move |store: Store| {
                         let source_obligation = store
@@ -261,7 +268,8 @@ impl RuntimeTool for AskUserTool {
 }
 
 async fn load_referenced_run_artifacts(
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    tasks: tokio_util::task::TaskTracker,
+    completion_handles: Arc<crate::store_calls::CompletionHandles>,
     store: Arc<Mutex<Option<Store>>>,
     run: hull_core::RunId,
     references: &[ReviewReferenceInput],
@@ -272,12 +280,11 @@ async fn load_referenced_run_artifacts(
     {
         return Some(Vec::new());
     }
-    let records = store_workers
-        .call(store, move |store| {
-            store.transcripts_for_run(run).map_err(RuntimeError::Store)
-        })
-        .await
-        .ok()?;
+    let records = crate::store_calls::call(tasks, completion_handles, store, move |store| {
+        store.transcripts_for_run(run).map_err(RuntimeError::Store)
+    })
+    .await
+    .ok()?;
     let messages = records
         .into_iter()
         .map(|record| record.message)

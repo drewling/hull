@@ -109,7 +109,6 @@ impl Runtime {
         &self,
         input: RewriteUserModelInput,
     ) -> Result<RewriteUserModelOutcome, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let project = match &input.scope {
             ModelScope::Project(project) => *project,
             ModelScope::OwnerGlobal => return Err(RuntimeError::InvalidUserModelInput),

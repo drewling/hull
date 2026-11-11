@@ -55,7 +55,6 @@ impl Runtime {
     /// Returns an error if the seat is active or controlled, the provider cannot summarize the
     /// selected history, cancellation is requested, or the transcript cannot be saved.
     pub async fn compact_context(&self, input: CompactContextInput) -> Result<usize, RuntimeError> {
-        let _runtime_operation = self.begin_public_operation()?;
         ensure_not_cancelled(&input.cancellation)?;
 
         let prepared = self.prepare_manual_compaction(&input).await?;

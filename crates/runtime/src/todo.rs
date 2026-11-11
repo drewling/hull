@@ -47,7 +47,6 @@ impl Runtime {
         project: hull_core::ProjectId,
         seat: hull_core::SeatId,
     ) -> Result<hull_core::TodoPlan, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let authorized_projects = context.authorized_projects.clone();
         self.store_call(move |store| {
             store.get_seat_todo_plan(Actor::User, &authorized_projects, project, seat)
@@ -62,7 +61,6 @@ impl Runtime {
         project: hull_core::ProjectId,
         target_seat: hull_core::SeatId,
     ) -> Result<hull_core::TodoPlan, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| {
             store.get_seat_todo_plan_for_project_lead(run, owner, project, target_seat)
         })
@@ -88,13 +86,15 @@ struct TodoPlanView<'a> {
 
 struct TodoTool {
     store: Arc<Mutex<Option<Store>>>,
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    tasks: tokio_util::task::TaskTracker,
+    completion_handles: Arc<crate::store_calls::CompletionHandles>,
     schema: ToolSchema,
 }
 
 pub(super) fn tool_registration(
     store: Arc<Mutex<Option<Store>>>,
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    tasks: tokio_util::task::TaskTracker,
+    completion_handles: Arc<crate::store_calls::CompletionHandles>,
 ) -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
@@ -130,7 +130,8 @@ pub(super) fn tool_registration(
     );
     Ok(ToolRegistration::new(Arc::new(TodoTool {
         store,
-        store_workers,
+        tasks,
+        completion_handles,
         schema: ToolSchema {
             name: TOOL_NAME.to_owned(),
             version: 1,
@@ -170,7 +171,8 @@ impl TodoTool {
                 None
             }
         };
-        let store_workers = self.store_workers.clone();
+        let tasks = self.tasks.clone();
+        let completion_handles = self.completion_handles.clone();
         Box::pin(async move {
             let Some(store) = store else {
                 return Ok(tool_error(
@@ -194,7 +196,16 @@ impl TodoTool {
                     "Todo arguments are invalid.",
                 ));
             };
-            execute_todo_action(store_workers, store, context, call, arguments, cancellation).await
+            execute_todo_action(
+                tasks,
+                completion_handles,
+                store,
+                context,
+                call,
+                arguments,
+                cancellation,
+            )
+            .await
         })
     }
 }
@@ -214,7 +225,8 @@ fn has_invalid_todo_item_id(arguments: &Value) -> bool {
 }
 
 async fn execute_todo_action(
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    tasks: tokio_util::task::TaskTracker,
+    completion_handles: Arc<crate::store_calls::CompletionHandles>,
     store: Arc<Mutex<Option<Store>>>,
     context: ToolExecutionContext,
     call: ToolCall,
@@ -236,11 +248,18 @@ async fn execute_todo_action(
                     "Reading a todo plan accepts only its action.",
                 ));
             }
-            run_todo_store_call(store_workers, store, cancellation, move |store: Store| {
-                store
-                    .get_seat_todo_plan(actor, &[], project, seat)
-                    .map_err(RuntimeError::Store)
-            })
+            run_todo_store_call(
+                tasks.clone(),
+                completion_handles.clone(),
+                store.clone(),
+                cancellation.clone(),
+                false,
+                move |store: Store| {
+                    store
+                        .get_seat_todo_plan(actor, &[], project, seat)
+                        .map_err(RuntimeError::Store)
+                },
+            )
             .await
         }
         "replace" => {
@@ -262,12 +281,19 @@ async fn execute_todo_action(
                 expected_revision,
                 content: TodoPlanContent { items },
             };
-            run_todo_store_call(store_workers, store, cancellation, move |store: Store| {
-                store
-                    .replace_seat_todo_plan(input)
-                    .map(|commit| commit.plan)
-                    .map_err(RuntimeError::Store)
-            })
+            run_todo_store_call(
+                tasks,
+                completion_handles,
+                store,
+                cancellation,
+                true,
+                move |store: Store| {
+                    store
+                        .replace_seat_todo_plan(input)
+                        .map(|commit| commit.plan)
+                        .map_err(RuntimeError::Store)
+                },
+            )
             .await
         }
         _ => {
@@ -279,6 +305,10 @@ async fn execute_todo_action(
     };
     match result {
         TodoStoreCall::Cancelled => Ok(ToolOutcome::Cancelled),
+        TodoStoreCall::Unknown => Ok(tool_error(
+            "outcome_unknown",
+            "The todo write outcome is unknown. Read the todo plan before retrying.",
+        )),
         TodoStoreCall::Completed(Err(RuntimeError::ShuttingDown)) => Ok(tool_error(
             "runtime_unavailable",
             "The todo store is no longer available.",
@@ -301,14 +331,17 @@ async fn execute_todo_action(
 }
 
 enum TodoStoreCall<T> {
+    Unknown,
     Cancelled,
     Completed(Result<T, RuntimeError>),
 }
 
 async fn run_todo_store_call<T, F>(
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    tasks: tokio_util::task::TaskTracker,
+    completion_handles: Arc<crate::store_calls::CompletionHandles>,
     store: Arc<Mutex<Option<Store>>>,
     cancellation: CancellationToken,
+    write: bool,
     operation: F,
 ) -> TodoStoreCall<T>
 where
@@ -316,10 +349,8 @@ where
     F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
 {
     tokio::select! {
-        () = cancellation.cancelled() => TodoStoreCall::Cancelled,
-        result = async {
-            store_workers.call(store, operation).await
-        } => TodoStoreCall::Completed(result),
+        () = cancellation.cancelled() => if write { TodoStoreCall::Unknown } else { TodoStoreCall::Cancelled },
+        result = crate::store_calls::call(tasks, completion_handles, store, operation) => TodoStoreCall::Completed(result),
     }
 }
 

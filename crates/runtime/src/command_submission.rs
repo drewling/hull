@@ -22,7 +22,6 @@ impl Runtime {
         &self,
         input: AnswerDecisionInput,
     ) -> Result<ManualAnswerLearningStatus, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let result = self.submit_answer_decision_inner(input).await;
         if result.is_ok() {
             self.inner.routine_scheduler_changed.notify_one();

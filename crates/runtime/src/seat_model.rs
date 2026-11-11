@@ -72,7 +72,6 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<SeatModelSelectionView, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let selection = self
             .store_call(move |store| store.seat_model_selection(project, seat))
             .await?;
@@ -105,7 +104,6 @@ impl Runtime {
         expected_revision: u64,
         target: SeatModelTarget,
     ) -> Result<SeatModelSelection, RuntimeError> {
-        let _public_operation = self.begin_public_operation()?;
         if matches!(target, SeatModelTarget::Explicit(_)) {
             let registry = self.route_registry_snapshot()?;
             resolve_target_route(&registry, &target)?;

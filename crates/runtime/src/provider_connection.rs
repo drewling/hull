@@ -399,9 +399,6 @@ impl Runtime {
         }
         let settings = loaded.settings();
         registry.host_settings = Some(settings.clone());
-        let _operation = self
-            .begin_public_operation()
-            .map_err(HostProviderConfigError::Runtime)?;
         let mut current = self
             .inner
             .route_registry

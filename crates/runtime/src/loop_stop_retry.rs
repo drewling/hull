@@ -27,7 +27,6 @@ impl Runtime {
         project: ProjectId,
         decision: DecisionId,
     ) -> Result<Option<InterruptedRunDecisionLink>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.interrupted_run_for_decision(project, decision))
             .await
     }
@@ -42,7 +41,6 @@ impl Runtime {
         &self,
         request: RetryStoppedDecision,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let input = self.prepare_decision_retry(request).await?;
         let run = input.run;
         let result = Box::pin(self.generate_inner(input)).await;

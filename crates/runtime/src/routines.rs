@@ -293,7 +293,6 @@ impl Runtime {
         after: Option<RoutineId>,
         limit: usize,
     ) -> Result<RoutineSchedulerPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.scheduler_routines(project, after, limit))
             .await
     }
@@ -312,7 +311,6 @@ impl Runtime {
         routine: RoutineId,
         now: Timestamp,
     ) -> Result<Option<AdmitScheduledOccurrenceInput>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let Some(item) = self
             .store_call(move |store| store.routine(project, routine))
             .await?
@@ -344,7 +342,6 @@ impl Runtime {
         project: ProjectId,
         input: AdmitScheduledOccurrenceInput,
     ) -> Result<AdmitScheduledOccurrenceOutcome, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let (routine_project, item) = self
             .store_call({
                 let routine = input.routine;
@@ -404,7 +401,6 @@ impl Runtime {
         instruction: String,
         message_id: MessageId,
     ) -> Result<AuthoredRoutineInput, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         if instruction.trim().is_empty() {
             return Err(RuntimeError::InvalidWorkExecutionInput);
         }
@@ -425,7 +421,6 @@ impl Runtime {
     /// Returns an error when the payload is outside the project's artifact namespace, its file
     /// cannot be read or hash-verified, Runtime is shutting down, or Store rejects the command.
     pub async fn create_routine(&self, mut input: CreateRoutineInput) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
         self.verify_routine_payload(
@@ -446,7 +441,6 @@ impl Runtime {
         run: RunId,
         owner: hull_core::SeatId,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
         self.verify_routine_payload(
@@ -468,7 +462,6 @@ impl Runtime {
         owner: hull_core::SeatId,
         cancellation: &CancellationToken,
     ) -> Result<Option<()>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
         let receipt = verify_then_submit_if_not_cancelled(
@@ -494,7 +487,6 @@ impl Runtime {
     /// Returns an error when the payload is outside the project's artifact namespace, its file
     /// cannot be read or hash-verified, Runtime is shutting down, or Store rejects the revision.
     pub async fn edit_routine(&self, mut input: EditRoutineInput) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
         self.verify_routine_payload(
@@ -517,7 +509,6 @@ impl Runtime {
         &self,
         input: SetRoutinePausedInput,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.set_routine_paused(input))
             .await?;
         self.inner.routine_scheduler_changed.notify_one();
@@ -529,7 +520,6 @@ impl Runtime {
     /// # Errors
     /// Returns an error when Runtime is shutting down or Store rejects the revision transition.
     pub async fn delete_routine(&self, input: DeleteRoutineInput) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.delete_routine(input))
             .await?;
         self.inner.routine_scheduler_changed.notify_one();
@@ -544,7 +534,6 @@ impl Runtime {
         &self,
         input: DeleteOwnRoutineInput,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.delete_own_routine(input))
             .await?;
         self.inner.routine_scheduler_changed.notify_one();
@@ -560,7 +549,6 @@ impl Runtime {
         project: ProjectId,
         routine: RoutineId,
     ) -> Result<Option<RoutineListItem>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.routine(project, routine))
             .await
     }
@@ -575,7 +563,6 @@ impl Runtime {
         offset: usize,
         limit: usize,
     ) -> Result<RoutineListPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.list_routines(project, offset, limit))
             .await
     }
@@ -592,7 +579,6 @@ impl Runtime {
         &self,
         input: RunRoutineNowInput,
     ) -> Result<RunRoutineNowOutcome, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let (project, item) = self
             .store_call({
                 let routine = input.routine;

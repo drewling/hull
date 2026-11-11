@@ -125,7 +125,6 @@ impl Runtime {
         after: Option<WakeId>,
         limit: usize,
     ) -> Result<DueWakePage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.pending_wakes_due_page(project, now, after, limit))
             .await
     }
@@ -141,7 +140,6 @@ impl Runtime {
         now: Timestamp,
         limit: usize,
     ) -> Result<Vec<WakeIntent>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.pending_wakes_due(project, now, limit))
             .await
     }
@@ -157,7 +155,6 @@ impl Runtime {
         &self,
         input: WakeDispatchInput,
     ) -> Result<WakeDispatchOutcome, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         if self
             .inner
             .active
@@ -419,7 +416,6 @@ impl Runtime {
         project: ProjectId,
         wake: WakeId,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.mark_wake_delivered(project, wake))
             .await
     }
@@ -441,7 +437,6 @@ impl Runtime {
         let retryable = !matches!(failure, WakeFailure::Cancelled);
         let decision =
             wake_backoff::decide_wake_retry(now, wake.attempts.saturating_add(1), retryable);
-        let _operation = self.begin_public_operation()?;
         let persistence = match decision {
             WakeRetryDecision::RetryAt(next_attempt_at) => {
                 self.store_call(move |store| {
@@ -483,7 +478,6 @@ impl Runtime {
         project: ProjectId,
         limit: usize,
     ) -> Result<Vec<WakeIntent>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.wake_history(project, limit))
             .await
     }

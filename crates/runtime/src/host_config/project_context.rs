@@ -2,50 +2,12 @@ use super::OpenHostRuntimeError;
 use crate::project_mcp_config::load_project_mcp_servers;
 use crate::{Runtime, RuntimeError, ToolRegistration};
 use hull_core::{ContentHash, ProjectId};
-#[cfg(test)]
-use std::sync::atomic::Ordering;
 use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tokio::sync::Mutex as AsyncMutex;
-
-pub(crate) struct ProjectContextRegistrationGate {
-    lock: AsyncMutex<()>,
-    #[cfg(test)]
-    pub(super) contention_observed: std::sync::atomic::AtomicBool,
-}
-
-impl ProjectContextRegistrationGate {
-    fn new() -> Self {
-        Self {
-            lock: AsyncMutex::new(()),
-            #[cfg(test)]
-            contention_observed: std::sync::atomic::AtomicBool::new(false),
-        }
-    }
-
-    #[cfg(test)]
-    async fn lock_and_observe_contention(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        let mut lock = Box::pin(self.lock.lock());
-        let mut observed_contention = false;
-        std::future::poll_fn(
-            |context| match std::future::Future::poll(lock.as_mut(), context) {
-                std::task::Poll::Ready(guard) => std::task::Poll::Ready(guard),
-                std::task::Poll::Pending => {
-                    if !observed_contention {
-                        self.contention_observed.store(true, Ordering::Release);
-                        observed_contention = true;
-                    }
-                    std::task::Poll::Pending
-                }
-            },
-        )
-        .await
-    }
-}
 
 impl Runtime {
     pub(super) fn set_host_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
@@ -69,14 +31,6 @@ impl Runtime {
         data_dir: &Path,
         project: ProjectId,
     ) -> Result<(), OpenHostRuntimeError> {
-        let _operation = self
-            .begin_public_operation()
-            .map_err(OpenHostRuntimeError::Runtime)?;
-        let registration_gate = self.project_context_registration_gate(project).await;
-        #[cfg(test)]
-        let _registration = registration_gate.lock_and_observe_contention().await;
-        #[cfg(not(test))]
-        let _registration = registration_gate.lock.lock().await;
         let root = self.canonical_project_root(project).await?;
         let existing_root = self
             .inner
@@ -105,14 +59,27 @@ impl Runtime {
             tools,
             hooks: crate::hooks::HookConfigPaths {
                 user_data_dir: data_dir.to_path_buf(),
-                project_root: root,
+                project_root: root.clone(),
             },
-            mcp_sessions: sessions,
+            mcp_sessions: sessions.clone(),
         };
         let mut contexts =
             self.inner.project_host_contexts.write().map_err(|_| {
                 OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration)
             })?;
+        if let Some(existing) = contexts.get(&project) {
+            let same_root = existing.root == root;
+            drop(contexts);
+            if let Err(error) = crate::close_mcp_sessions(&sessions).await {
+                tracing::warn!(%error, "failed to close duplicate project MCP sessions");
+            }
+            if same_root {
+                return Ok(());
+            }
+            return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
+                "project host context is already bound to another root",
+            )));
+        }
         contexts.insert(project, context);
         drop(contexts);
         self.deliver_pending_messages(Some(project));
@@ -129,20 +96,6 @@ impl Runtime {
             .read()
             .map(|failures| failures.get(&project).cloned().unwrap_or_default())
             .map_err(|_| RuntimeError::StoreWorkerFailed)
-    }
-
-    pub(super) async fn project_context_registration_gate(
-        &self,
-        project: ProjectId,
-    ) -> Arc<ProjectContextRegistrationGate> {
-        let mut gates = self.inner.project_context_registration_gates.lock().await;
-        gates.retain(|_, gate| gate.strong_count() > 0);
-        if let Some(gate) = gates.get(&project).and_then(std::sync::Weak::upgrade) {
-            return gate;
-        }
-        let gate = Arc::new(ProjectContextRegistrationGate::new());
-        gates.insert(project, Arc::downgrade(&gate));
-        gate
     }
 
     async fn canonical_project_root(

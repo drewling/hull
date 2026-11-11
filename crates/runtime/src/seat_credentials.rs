@@ -106,7 +106,6 @@ impl Runtime {
         F: FnOnce(AuthProvider, String) -> Fut,
         Fut: std::future::Future<Output = OAuthProfileCredentialObservation>,
     {
-        let _operation = self.begin_public_operation()?;
         let selection = self
             .store_call(move |store| store.seat_model_selection(project, seat))
             .await?;

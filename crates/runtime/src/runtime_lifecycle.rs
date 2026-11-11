@@ -18,7 +18,7 @@ impl Runtime {
         &self,
         command_id: CommandId,
     ) -> Result<Option<HostConversationTurn>, RuntimeError> {
-        self.wait_for_store_calls().await;
+        self.wait_for_store_calls().await?;
         let history = self.host_conversation_history().await?;
         Ok(history
             .into_iter()
@@ -69,7 +69,7 @@ impl Runtime {
             }
             changed.await;
         }
-        self.wait_for_store_calls().await;
+        self.wait_for_store_calls().await?;
         self.inner.shell_tasks.shutdown().await;
         self.close_host_mcp_sessions().await?;
         let store = self
@@ -113,14 +113,7 @@ impl Runtime {
         Ok(())
     }
 
-    pub(super) fn begin_public_operation(&self) -> Result<(), RuntimeError> {
-        if self.inner.shutting_down.load(Ordering::Acquire) {
-            return Err(RuntimeError::ShuttingDown);
-        }
-        Ok(())
-    }
-
-    async fn wait_for_store_calls(&self) {
-        self.inner.store_workers.wait_for_idle().await;
+    async fn wait_for_store_calls(&self) -> Result<(), RuntimeError> {
+        self.inner.blocking_completions.drain().await
     }
 }

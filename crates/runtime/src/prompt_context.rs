@@ -83,7 +83,6 @@ impl Runtime {
         seat: SeatId,
         options: PromptContextOptions,
     ) -> Result<PromptContextSnapshot, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let roster = self.project_roster(project, 1).await?;
         let seat_record = self
             .store_call(move |store| store.project_seat(project, seat))

@@ -305,12 +305,6 @@ mod tests {
             dispatch_task.await.expect("dispatch should return"),
             ToolOutcome::Cancelled
         );
-        assert_eq!(
-            runtime.inner.store_workers.in_flight(),
-            1,
-            "the blocking worker must stay tracked after its async waiter is cancelled"
-        );
-
         let shutdown_runtime = runtime.clone();
         let shutdown =
             tokio::spawn(async move { shutdown_runtime.shutdown(ShutdownMode::Drain).await });

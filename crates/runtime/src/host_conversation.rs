@@ -65,7 +65,6 @@ impl Runtime {
     /// # Errors
     /// Returns an error during shutdown or if Store access or draft decoding fails.
     pub async fn host_conversation_draft(&self) -> Result<HostConversationDraft, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.host_conversation_draft())
             .await
     }
@@ -79,7 +78,6 @@ impl Runtime {
         revision: u64,
         text: String,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.save_host_conversation_draft(revision, &text))
             .await
     }
@@ -91,7 +89,6 @@ impl Runtime {
     pub async fn host_conversation_history(
         &self,
     ) -> Result<Vec<HostConversationTurn>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.host_conversation_history())
             .await
     }
@@ -102,7 +99,6 @@ impl Runtime {
     /// # Errors
     /// Returns an error during shutdown or if the recovery transaction fails.
     pub async fn recover_host_conversation_after_restart(&self) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.recover_pending_host_conversation_turns())
             .await
     }
@@ -118,7 +114,6 @@ impl Runtime {
         user_text: String,
         failure: String,
     ) -> Result<HostConversationTurn, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| {
             store.record_unadmitted_host_conversation_turn(command_id, &user_text, &failure)
         })
@@ -138,7 +133,6 @@ impl Runtime {
         text: String,
         cancellation: CancellationToken,
     ) -> Result<HostConversationTurn, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let text_for_store = text.clone();
         self.store_call(move |store| {
             store.begin_host_conversation_turn(command_id, &text_for_store)

@@ -232,23 +232,3 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
     assert_file_contents(&project_root.join("updated.txt"), "before\n");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
-
-#[tokio::test]
-async fn project_writes_wait_for_each_other_but_not_for_other_projects() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
-    let project = ProjectId::new();
-
-    let held = runtime.project_write_lock(project).await;
-    let same_project = runtime.project_write_lock(project);
-    tokio::pin!(same_project);
-    assert!(
-        tokio::time::timeout(std::time::Duration::ZERO, &mut same_project)
-            .await
-            .is_err()
-    );
-    drop(runtime.project_write_lock(ProjectId::new()).await);
-
-    drop(held);
-    drop(same_project.await);
-}

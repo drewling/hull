@@ -72,7 +72,6 @@ impl Runtime {
     /// # Errors
     /// Returns an error if Runtime is shutting down or its usage snapshot is poisoned.
     pub fn provider_usage_snapshot(&self) -> Result<Vec<ProviderUsageSnapshot>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let observations = self
             .inner
             .provider_rate_limits

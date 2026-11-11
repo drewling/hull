@@ -224,7 +224,6 @@ impl Runtime {
         &self,
         selected_root: PathBuf,
     ) -> Result<Option<ProjectFolderImport>, ProjectFolderImportError> {
-        let _operation = self.begin_public_operation()?;
         let validated =
             match tokio::task::spawn_blocking(move || discover_project_definition(&selected_root))
                 .await

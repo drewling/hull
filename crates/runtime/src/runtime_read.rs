@@ -36,7 +36,6 @@ impl Runtime {
         project: ProjectId,
         by: hull_core::UsageBy,
     ) -> Result<Vec<hull_core::UsageTotals>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.usage_totals(project, by))
             .await
     }
@@ -49,7 +48,6 @@ impl Runtime {
         project: Option<ProjectId>,
         run: RunId,
     ) -> Result<Option<hull_store::RunRecord>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.run_record(project, run))
             .await
     }
@@ -64,7 +62,6 @@ impl Runtime {
         project: ProjectId,
         tasks: Vec<TaskId>,
     ) -> Result<Vec<hull_store::RunRecord>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.latest_runs_for_tasks(project, &tasks))
             .await
     }
@@ -78,7 +75,6 @@ impl Runtime {
         project: ProjectId,
         task: TaskId,
     ) -> Result<Option<hull_store::RunRecord>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.latest_run_for_task(project, task))
             .await
     }
@@ -96,7 +92,6 @@ impl Runtime {
         project: ProjectId,
         task: TaskId,
     ) -> Result<Option<hull_store::RunRecord>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| {
             store.latest_task_run_for_project_lead(run, owner, project, task)
         })
@@ -116,7 +111,6 @@ impl Runtime {
         project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<Option<RunId>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.latest_run_for_seat(project, seat))
             .await
     }
@@ -132,7 +126,6 @@ impl Runtime {
         project: ProjectId,
         limit: usize,
     ) -> Result<ProjectRoster, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.project_roster(project, limit))
             .await
     }
@@ -148,7 +141,6 @@ impl Runtime {
         after: Option<ProjectSeatCursor>,
         limit: usize,
     ) -> Result<ProjectSeatPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.project_seat_page(project, after.as_ref(), limit))
             .await
     }
@@ -164,7 +156,6 @@ impl Runtime {
         offset: usize,
         limit: usize,
     ) -> Result<ProjectListPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.list_projects(offset, limit))
             .await
     }
@@ -182,7 +173,6 @@ impl Runtime {
         cursor: Option<DecisionInboxCursor>,
         limit: usize,
     ) -> Result<DecisionInboxPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         self.store_call(move |store| {
             store.decision_inbox_page(Actor::User, &projects, filter, cursor, limit)
@@ -205,7 +195,6 @@ impl Runtime {
         project: ProjectId,
         decision: DecisionId,
     ) -> Result<Option<DecisionSnapshot>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         self.store_call(move |store| {
             match store.get_decision(Actor::User, &projects, project, decision) {
@@ -311,7 +300,6 @@ impl Runtime {
         cursor: Option<DecisionHistoryCursor>,
         limit: usize,
     ) -> Result<DecisionHistoryPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         self.store_call(move |store| {
             store.decision_history_page(Actor::User, &projects, project, decision, cursor, limit)
@@ -331,7 +319,6 @@ impl Runtime {
         cursor: Option<DecisionOutboxCursor>,
         limit: usize,
     ) -> Result<DecisionOutboxPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         self.store_call(move |store| {
             store.decision_outbox_page(Actor::User, &projects, cursor, limit)
@@ -348,7 +335,6 @@ impl Runtime {
     ///
     /// Returns a Store or blocking-worker error if the project snapshot cannot be read.
     pub async fn snapshot(&self, project: ProjectId) -> Result<SnapshotWithCursor, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.snapshot(project)).await
     }
 
@@ -362,7 +348,6 @@ impl Runtime {
         &self,
         project: ProjectId,
     ) -> Result<ProjectMissionSnapshot, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.project_mission_snapshot(project))
             .await
     }
@@ -377,7 +362,6 @@ impl Runtime {
         project: ProjectId,
         cursor: EventCursor,
     ) -> Result<EventPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.events_after(project, cursor, 1_000))
             .await
     }
@@ -397,7 +381,6 @@ impl Runtime {
         project: ProjectId,
         after: EventCursor,
     ) -> Result<ProjectEventSubscription, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         Ok(ProjectEventSubscription::new(self.clone(), project, after))
     }
 }
