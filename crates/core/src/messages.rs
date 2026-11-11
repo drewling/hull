@@ -25,7 +25,7 @@ pub struct ToolCall {
     id: ToolCallId,
     name: String,
     arguments: JsonValue,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     provider_call_id: Option<ProviderCallId>,
 }
 
@@ -34,7 +34,6 @@ struct ToolCallRepr {
     id: ToolCallId,
     name: String,
     arguments: JsonValue,
-    #[serde(default)]
     provider_call_id: Option<ProviderCallId>,
 }
 
@@ -147,7 +146,7 @@ pub struct Message {
     id: MessageId,
     role: Role,
     content: Vec<ContentBlock>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     covered_up_to: Option<MessageId>,
 }
 

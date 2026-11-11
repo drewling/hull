@@ -151,7 +151,6 @@ pub struct WorkAcceptanceRecord {
     pub actor: Actor,
     pub accepted_at: Timestamp,
     pub evidence: Vec<ArtifactRef>,
-    #[serde(default)]
     pub outcome_revision: Option<u64>,
 }
 
@@ -193,9 +192,7 @@ pub struct WorkSnapshot {
     pub execution_input: Option<hull_core::WorkExecutionInputPin>,
     pub obligations: Vec<WorkObligationRecord>,
     pub evidence: Vec<WorkEvidenceRecord>,
-    #[serde(default)]
     pub completion: Option<WorkOutcomeRecord>,
-    #[serde(default)]
     pub cancellation: Option<WorkCancellationRecord>,
     pub acceptance: Option<WorkAcceptanceRecord>,
     pub cursor: EventCursor,

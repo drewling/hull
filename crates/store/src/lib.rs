@@ -135,7 +135,7 @@ pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 75;
+pub const CURRENT_SCHEMA_VERSION: i64 = 77;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -144,14 +144,18 @@ const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
+    #[error("Hull moved old data to {backup} before opening failed: {source}")]
+    DataReset {
+        backup: String,
+        #[source]
+        source: Box<StoreError>,
+    },
     #[error("invalid project roster page limit or cursor")]
     InvalidProjectRosterCursor,
     #[error(
         "This Hull data folder is already in use. Close the other Hull window or choose another data folder."
     )]
     CoordinatorAlreadyRunning,
-    #[error("Hull could not safely open this data folder. Its contents were not changed.")]
-    SchemaVersionMismatch,
     #[error("Hull needs a newer local database library. Update Hull, then try again.")]
     SqliteTooOld { found: String },
     #[error(
@@ -435,9 +439,7 @@ pub struct WakeIntent {
     pub revision: u64,
     pub next_attempt_at: Option<Timestamp>,
     pub last_failure: Option<WakeFailure>,
-    #[serde(default)]
     pub stop_reason: Option<WakeStopReason>,
-    #[serde(default)]
     pub continuation_context: Option<String>,
 }
 

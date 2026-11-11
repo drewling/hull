@@ -142,12 +142,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: delete the four Store fns with their tests in the units that own work tasks (P2-08) and decisions (P2-09), and delete the `route_plan` path or give it a producer when seat model selection is decided. Replace the remaining `RuntimeCommand` enum with direct typed methods.
 - Depends on: none.
 
-**P1-03 Remove the remaining legacy shims**, medium, delete, S
-- Merges: ARCH-15, STORE-24, APP-18, APP-M01.
-- Evidence: the legacy bare `Scope` JSON shape and its test (`core events.rs:29,493-498`), and `serde(default)` on persisted-only types (51 uses).
-- How: delete the bare scope JSON path and its test, drop `serde(default)` where no old data can exist, and add a CI ban list for removed identifiers (`legacy_rootless`, `LEGACY_SEAT_SYSTEM_PROMPT`). About -100 LOC.
-- Depends on: none.
-
 **P1-07 Test-only files, seams and ticket names out of production**, medium, fix, M
 - Merges: RT-22, RT-23, TC-16, TC-18, TC-24, APP-20, PRV-11.
 - Evidence: `src/host_config_acceptance.rs` and `src/fallback_shutdown_regression.rs` are mounted with `#[path]` and supply most of the runtime's "53 prod unwraps". `lib.rs:447-448` has a duplicated `#[cfg(test)]` and test hook fields in RuntimeInner. `app_tool_flow.rs` (877 lines), `bootstrap/fixtures.rs` and `cli/pipe_foreground_tests.rs` (566 lines) are test-only but look like production. There are 144 `#[cfg(test)]` in app production files, 18 `*_for_test` fns, and 6 fault hooks in `project_event_subscription.rs:30-73`. RuntimeHostData has 5 cfg(test) fields. `PROJECT_PAGE_SIZE = if cfg!(test){2}` sits at `shell.rs:55`. Env names include `HULL_F5C_*`, `slice05-*`, F5b and Slice04. `tests/user_model_learning.rs` is an `#[ignore]` private-data eval. `openai_siwc.rs:33-35` reads `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN` in production, and `shared.rs:24,205` has a cfg(test) task_local.
@@ -252,7 +246,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: STORE-16, RT-M05.
 - Evidence: store `project_definition.rs` (766) plus tests is 980 LOC, with source_hash and manifest_hash CAS and its own three errors. Runtime `project_definition.rs` (842) has four size caps and change-during-read detection (`:19-22`, `:109`).
 - How: parse the manifest, read the referenced files with the single file cap, and insert in one transaction. Use one optional `definition_files(project_id, path, hash)` if change detection is needed. About 350 runtime and 200 store LOC.
-- Depends on: P1-03.
+- Depends on: none.
 
 **P2-20 StoreError down to about 12 variants**, medium, simplify, M
 - Merges: STORE-20.
@@ -284,7 +278,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-17.
 - Evidence: `hook_runtime/audit.rs` writes fake `hull_hook.PreToolUse` calls and filters them back out (`is_hook_audit_message`). `seat_view.rs:44` de-dupes diagnostics. `generation_admission.rs:14` builds stable synthetic IDs.
 - How: add a HookNote entry kind that the prompt builder skips, and build the default system prompt per turn. Delete `audit.rs` and the filters. About -200 LOC.
-- Depends on: P1-03.
+- Depends on: none.
 
 **P2-30 Provider route resolution lives in hull-providers**, low, simplify, S
 - Evidence: `load_host_provider_routes_with_sources` in runtime `host_config/provider_routes.rs` builds each adapter with a 140-line match over provider kind and auth mode, and `route_config.rs` (316) holds the route file schema and presets. The credential reference map (`provider-auth.json`) is a second file next to `provider-routes.json`.
