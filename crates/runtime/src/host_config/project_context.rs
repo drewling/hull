@@ -105,7 +105,12 @@ impl Runtime {
             tools,
             hooks: crate::hooks::HookConfigPaths {
                 user_data_dir: data_dir.to_path_buf(),
-                project_root: root,
+                user_root: self
+                    .inner
+                    .shell_environment
+                    .as_ref()
+                    .and_then(|env| env.user_root.clone()),
+                scope: crate::hooks::HookScope::Project { root },
             },
             mcp_sessions: sessions,
         };
@@ -179,18 +184,14 @@ impl Runtime {
         data_dir: &Path,
     ) -> Result<HashMap<String, ToolRegistration>, OpenHostRuntimeError> {
         let mut tools = HashMap::new();
-        let host_skill = self.inner.tools.get(&(None, "skill".to_owned()));
-        let registrations = match host_skill.map(|tool| &tool.backend) {
-            Some(crate::ToolBackend::Skill { user_root, .. }) => {
-                crate::tools::host_tool_registrations_with_user_root(
-                    project,
-                    root,
-                    data_dir,
-                    user_root.clone(),
-                )
-            }
-            _ => crate::host_tool_registrations(project, root, data_dir),
-        };
+        let user_root = self
+            .inner
+            .shell_environment
+            .as_ref()
+            .and_then(|env| env.user_root.clone());
+        let registrations = crate::tools::host_tool_registrations_with_user_root(
+            project, root, data_dir, user_root,
+        );
         for registration in registrations {
             if registration
                 .project_scope()
@@ -248,7 +249,8 @@ impl Runtime {
             .await
             .map_err(OpenHostRuntimeError::Runtime)?
             .map_err(OpenHostRuntimeError::McpConfig)?;
-        let (connected, connection_failures) = crate::tools::connect_mcp_servers(servers).await;
+        let (connected, connection_failures) =
+            crate::tools::connect_mcp_servers(servers, self.inner.shell_environment.as_ref()).await;
         failures.extend(connection_failures.into_iter().map(|(_, failure)| failure));
         let mut sessions = Vec::new();
         for entry in connected {

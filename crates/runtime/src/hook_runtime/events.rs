@@ -97,10 +97,7 @@ impl Runtime {
         tool_outcome: &ToolOutcome,
         cancellation: CancellationToken,
     ) -> Result<Vec<Message>, RuntimeError> {
-        let Some(paths) = context
-            .project()
-            .and_then(|project| self.hook_paths_for_project(project))
-        else {
+        let Some(paths) = self.hook_paths_for_run(context.project()) else {
             return Ok(Vec::new());
         };
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;

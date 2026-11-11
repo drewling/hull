@@ -113,6 +113,7 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
             project,
             project_root.clone(),
         )],
+        None,
     )
     .unwrap();
     assert_eq!(provider.request_count(), 2);
@@ -167,6 +168,7 @@ async fn setup_file_acceptance() -> FileAcceptance {
             project,
             project_root.clone(),
         )],
+        None,
     )
     .unwrap();
 

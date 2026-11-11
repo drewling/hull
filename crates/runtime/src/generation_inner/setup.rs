@@ -17,10 +17,7 @@ async fn prepare_session_start(
                 )
             })
     });
-    if let Some(paths) = activation
-        .context
-        .project()
-        .and_then(|project| runtime.hook_paths_for_project(project))
+    if let Some(paths) = runtime.hook_paths_for_run(activation.context.project())
         && !hooks_already_ran
     {
         let event_matcher = if activation.retry_interrupted {
@@ -69,11 +66,7 @@ pub(super) async fn prepare(
 
     let mut prompt_veto = None;
     let mut pre_dispatch_error = None;
-    if let Some(paths) = activation
-        .context
-        .project()
-        .and_then(|project| runtime.hook_paths_for_project(project))
-    {
+    if let Some(paths) = runtime.hook_paths_for_run(activation.context.project()) {
         let prompt = latest_user_prompt(&activation.messages);
         if let Some(prompt) = prompt {
             match runtime
@@ -130,11 +123,24 @@ pub(super) async fn prepare_tool_schemas(
     owner: SeatId,
 ) -> Result<Vec<ToolSchema>, RuntimeError> {
     let Some(project) = project else {
-        return Ok(if has_tools {
+        let mut schemas = if has_tools {
             crate::tools::host::tool_schemas()
         } else {
             Vec::new()
-        });
+        };
+        if has_tools
+            && let Some(tool) = runtime.inner.tools.get(&(None, "skill".to_owned()))
+            && matches!(
+                tool.backend,
+                crate::ToolBackend::Skill {
+                    project_root: None,
+                    ..
+                }
+            )
+        {
+            schemas.push(tool.schema().clone());
+        }
+        return Ok(schemas);
     };
     let has_project_team_tools = has_tools
         && (runtime

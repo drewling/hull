@@ -68,6 +68,7 @@ pub mod seat_model;
 mod seat_view;
 mod seat_working_directory_tool;
 mod shell;
+mod shell_environment;
 mod skill_preparation;
 mod skill_tool;
 pub mod skills;
@@ -138,6 +139,7 @@ pub use seat_view::{
     SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
     transcript_blocks_without_repeated_hook_configuration_diagnostics,
 };
+pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
 pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
 pub use user_model::{
     BehaviorIngestionProgress, ManualAnswerLearningRegistration, ManualAnswerLearningStatus,
@@ -365,6 +367,7 @@ type SeatKey = (Option<ProjectId>, SeatId);
 struct RuntimeInner {
     store: Arc<Mutex<Option<Store>>>,
     artifact_root: PathBuf,
+    shell_environment: Option<ShellEnvironment>,
     hook_config_paths: Option<hooks::HookConfigPaths>,
     host_project: Mutex<Option<ProjectId>>,
     route_registry: RwLock<RouteRegistry>,
@@ -486,6 +489,10 @@ impl Runtime {
         if project_context.is_some() {
             return project_context;
         }
+        let paths = self.inner.hook_config_paths.as_ref()?;
+        if !matches!(paths.scope, hooks::HookScope::Project { .. }) {
+            return None;
+        }
         match self
             .inner
             .host_project
@@ -493,9 +500,23 @@ impl Runtime {
             .ok()
             .and_then(|project| *project)
         {
-            Some(host_project) if host_project == project => self.inner.hook_config_paths.clone(),
-            Some(_) => None,
-            None => self.inner.hook_config_paths.clone(),
+            Some(host_project) if host_project != project => None,
+            _ => Some(paths.clone()),
+        }
+    }
+
+    pub(crate) fn hook_paths_for_run(
+        &self,
+        project: Option<ProjectId>,
+    ) -> Option<hooks::HookConfigPaths> {
+        match project {
+            Some(project) => self.hook_paths_for_project(project),
+            None => self
+                .inner
+                .hook_config_paths
+                .as_ref()
+                .filter(|paths| matches!(paths.scope, hooks::HookScope::Host { .. }))
+                .cloned(),
         }
     }
 
