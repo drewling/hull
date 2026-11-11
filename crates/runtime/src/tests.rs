@@ -4,7 +4,8 @@ use crate::testing::{
 };
 use futures_util::stream;
 use hull_core::{
-    ContentHash, MessageId, ProjectRelativePath, ProviderCallId, Role, ToolOutcome, ToolSchema,
+    ContentHash, MessageId, ProjectRelativePath, ProviderCallId, Role, SourceRevision, ToolOutcome,
+    ToolSchema,
 };
 use hull_providers::{ProviderFuture, ProviderId, RouteId};
 use std::sync::{

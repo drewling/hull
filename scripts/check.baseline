@@ -10,9 +10,9 @@ clippy:indexing_slicing 189
 clippy:let_underscore_must_use 230
 clippy:panic 1
 clippy:struct_excessive_bools 21
-clippy:too_many_arguments 162
-clippy:too_many_lines 376
-clippy:unwrap_used 269
+clippy:too_many_arguments 161
+clippy:too_many_lines 372
+clippy:unwrap_used 265
 command_id_new 216
 const_max 105
 dead_pub_fn 5
@@ -31,8 +31,8 @@ process_code 3
 runtime_reexports_store 1
 schema_tables 36
 schema_tables_without_goal 34
-source_revision_new 27
-store_error_variants 93
+source_revision_new 14
+store_error_variants 92
 store_fs_io 16
 store_json_extract 20
 test_targets 0
