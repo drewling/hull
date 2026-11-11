@@ -17,11 +17,11 @@ pub(super) use message_content::{TranscriptSegment, transcript_segments};
 pub(super) use research::research_result_from_json;
 pub(super) use research::{
     InboxQuestionTranscript, ResearchTranscript, inbox_question_result_for_message,
-    research_result_for_message,
+    inbox_question_result_for_tool_result, research_result_for_message,
 };
 use research::{
-    inbox_question_result_for_tool_result, render_inbox_question_details,
-    render_research_result_details, research_result_from_content, result_details_button,
+    render_inbox_question_details, render_research_result_details, research_result_from_content,
+    result_details_button,
 };
 pub(super) use tool_calls::decode_provider_tool_name;
 use tool_calls::render_tool_call_row;
@@ -291,6 +291,10 @@ impl TranscriptView {
         empty
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Virtualized rows share the same rendering context and visibility lifecycle"
+    )]
     fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
         let rows = self.rows.clone();
         let loaded_runs = self.loaded_runs.clone();
@@ -305,6 +309,8 @@ impl TranscriptView {
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
+        let question_answers = self.question_answers.clone();
+        let visibility_owner = weak.clone();
         let find_results = self.find.as_ref().map(|find| find.results.clone());
         let mut content = div()
             .flex_1()
@@ -314,6 +320,16 @@ impl TranscriptView {
             .flex_col()
             .items_center()
             .justify_center()
+            .on_children_prepainted(move |_, _, cx| {
+                if visibility_owner
+                    .update(cx, |this, cx| {
+                        this.update_question_visibility(cx);
+                    })
+                    .is_err()
+                {
+                    tracing::debug!("Transcript closed before question visibility update");
+                }
+            })
             .child(
                 chat_column().h_full().child(
                     list(self.list.clone(), move |index, window, cx| {
@@ -378,7 +394,14 @@ impl TranscriptView {
                         let muted = render_context.cx.hull_theme().text_muted;
                         div()
                             .w_full()
+                            .flex()
+                            .flex_col()
                             .children(rendered)
+                            .child(super::questions::render_question_answers(
+                                row,
+                                &tool_pairs,
+                                &question_answers,
+                            ))
                             .when_some(outcome, |row, outcome| {
                                 row.child(div().text_sm().text_color(muted).child(outcome))
                             })

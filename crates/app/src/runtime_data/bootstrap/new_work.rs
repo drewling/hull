@@ -706,7 +706,7 @@ impl Render for NewWorkComposer {
         let header = self.pill.update(cx, |pill, cx| pill.title_row(window, cx));
         let pill = div().child(self.pill.clone());
         let pill = pill.capture_key_down(cx.listener(|this, event, window, cx| {
-            this.handle_capture_key_down(event, window, cx);
+            this.handle_captured_key(event, window, cx);
         }));
         let focus_group = self.focus_group.clone();
         let close_focus = self.pill.read(cx).focus_handles().close.clone();

@@ -42,7 +42,7 @@ impl NewWorkComposer {
         }
     }
 
-    pub(super) fn handle_capture_key_down(
+    pub(super) fn handle_captured_key(
         &mut self,
         event: &gpui::KeyDownEvent,
         window: &mut Window,

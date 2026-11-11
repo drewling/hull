@@ -49,7 +49,10 @@ use crate::{
     decisions::{InboxState, InboxStatus},
     hull_row::HullRow,
     notices::Notices,
-    runtime_data::{AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeProjectData},
+    runtime_data::{
+        AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData,
+        RuntimeProjectData,
+    },
     theme::{
         BODY_SIZE, INBOX_ANSWER_INPUT_HEIGHT, INBOX_DECISION_ROW_HEIGHT, INBOX_DETAIL_BREAKPOINT,
         INBOX_LIST_MIN_WIDTH, INBOX_LIST_WIDTH, INBOX_SKELETON_LINE_HEIGHT,
@@ -82,6 +85,7 @@ enum ConfirmationButtonFocus {
 
 #[allow(clippy::struct_excessive_bools)] // Focus and detail visibility are independent UI facts.
 pub(crate) struct DecisionsView {
+    inline: bool,
     focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
     choice_focus_handle: FocusHandle,
@@ -96,9 +100,10 @@ pub(crate) struct DecisionsView {
     choice_focus: Option<(DecisionId, usize)>,
     focus_first_row_pending: bool,
     state: InboxState,
-    data: RuntimeProjectData,
+    data: RuntimeHostData,
     project_scope: Option<ProjectId>,
     scope_reload_after_answer_pending: bool,
+    inline_refresh_pending: bool,
     editor: Entity<TextareaState>,
     editor_decision: Option<DecisionId>,
     dictation: Entity<Dictation>,
@@ -123,7 +128,7 @@ pub(crate) struct DecisionsView {
     load_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
     loop_stop_retry: loop_stop_retry::LoopStopRetryState,
-    _clock: Task<()>,
+    _clock: Option<Task<()>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -238,17 +243,49 @@ impl DecisionsView {
         }
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Inbox constructors consume the selected runtime data"
+    )]
     pub(crate) fn new(
         data: RuntimeProjectData,
         initial_filter: DecisionInboxFilter,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new_scoped(data, initial_filter, None, window, cx)
+        Self::new_scoped(&data, initial_filter, None, window, cx)
     }
 
     pub(crate) fn new_scoped(
-        data: RuntimeProjectData,
+        data: &RuntimeProjectData,
+        initial_filter: DecisionInboxFilter,
+        project_scope: Option<ProjectId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::build(data.host_data(), initial_filter, project_scope, window, cx);
+        view._clock = Some(Self::start_clock(cx));
+        view.reload(false, cx);
+        cx.on_next_frame(window, Self::focus);
+        view
+    }
+
+    pub(crate) fn new_inline(
+        data: RuntimeHostData,
+        project: Option<ProjectId>,
+        decision: DecisionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::build(data, DecisionInboxFilter::WaitingOnYou, project, window, cx);
+        view.inline = true;
+        view.state.status = InboxStatus::Ready;
+        view.open_decision(project, decision, cx);
+        view
+    }
+
+    fn build(
+        data: RuntimeHostData,
         initial_filter: DecisionInboxFilter,
         project_scope: Option<ProjectId>,
         window: &mut Window,
@@ -302,8 +339,8 @@ impl DecisionsView {
             }
         });
         let dictation = cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx));
-        let clock = Self::start_clock(cx);
         let mut view = Self {
+            inline: false,
             focus_handle,
             row_focus_handle,
             choice_focus_handle,
@@ -321,6 +358,7 @@ impl DecisionsView {
             data,
             project_scope,
             scope_reload_after_answer_pending: false,
+            inline_refresh_pending: false,
             editor,
             editor_decision: None,
             dictation,
@@ -345,11 +383,9 @@ impl DecisionsView {
             load_task: None,
             answer_task: None,
             loop_stop_retry: loop_stop_retry::LoopStopRetryState::default(),
-            _clock: clock,
+            _clock: None,
         };
         view.state.filter = initial_filter;
-        view.reload(false, cx);
-        cx.on_next_frame(window, Self::focus);
         view
     }
 
@@ -629,7 +665,17 @@ impl DecisionsView {
 
     fn close_detail(&mut self) {
         self.detail_open = false;
+        self.set_inline_visibility(false);
         self.invalidate_review_link_activation();
+    }
+
+    pub(crate) fn set_inline_visibility(&mut self, visible: bool) {
+        if self.inline {
+            if self.detail_visible && !visible {
+                self.invalidate_review_link_activation();
+            }
+            self.detail_visible = visible;
+        }
     }
 
     fn review_link_activation_is_current(
@@ -709,7 +755,7 @@ fn read_error(error: &ProjectLoadError) -> &'static str {
 }
 
 async fn load_workspace_projects(
-    data: &RuntimeProjectData,
+    data: &RuntimeHostData,
 ) -> Result<(Vec<ProjectId>, HashMap<ProjectId, String>), ProjectLoadError> {
     const PAGE_SIZE: usize = 100;
     let mut offset = 0;
@@ -733,14 +779,19 @@ async fn load_workspace_projects(
 }
 
 async fn load_project_seat_names(
-    data: &RuntimeProjectData,
+    data: &RuntimeHostData,
     projects: impl IntoIterator<Item = ProjectId>,
 ) -> HashMap<(ProjectId, SeatId), String> {
     let projects = projects.into_iter().collect::<HashSet<_>>();
     let mut names = HashMap::new();
     for project in projects {
         let selection = ProjectSelection::new(project, CommandId::new());
-        if let Ok(snapshot) = data.load_project(selection).await.result {
+        if let Ok(snapshot) = data
+            .for_project(project, "")
+            .load_project(selection)
+            .await
+            .result
+        {
             names.extend(
                 snapshot
                     .seats

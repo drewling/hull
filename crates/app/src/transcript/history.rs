@@ -606,6 +606,7 @@ impl TranscriptView {
             loaded.page_load_state = TranscriptPageLoadState::Loaded;
         }
         self.sync_empty_outcome(run);
+        self.prepare_question_answers(cx);
         true
     }
 

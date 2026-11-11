@@ -518,8 +518,11 @@ mod review_link_display_tests {
     use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath, ReviewLink};
 
     #[gpui::test]
-    #[allow(clippy::too_many_lines)] // Keep the mounted wide-to-narrow activation race in one end-to-end proof.
-    fn url_requires_confirmation_and_late_result_after_resize_is_discarded(
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Exercises confirmed URL opening and hidden-detail rejection in Inbox and inline presentations."
+    )]
+    fn url_requires_confirmation_and_late_result_after_detail_hides_is_discarded(
         test_cx: &mut gpui::TestAppContext,
     ) {
         use crate::runtime_data::RuntimeProjectData;
@@ -557,111 +560,121 @@ mod review_link_display_tests {
             project,
             "Wide review-link visibility test",
         );
-        let (view, window) = test_cx.add_window_view(move |window, cx| {
-            DecisionsView::new(
-                data,
-                hull_runtime::DecisionInboxFilter::WaitingOnYou,
-                window,
-                cx,
-            )
-        });
-        window.simulate_resize(size(px(1280.), px(900.)));
-
-        let (decision, link, opened_url, stale_url) = window.update(|_, cx| {
-            view.update(cx, |view, _| {
-                view.load_task = None;
-                let (mut snapshot, _) = crate::decisions::test_support::fixture();
-                snapshot.request.scope = Scope::new(project, None, None).expect("project scope");
-                let link = ReviewLink::Url {
-                    label: "Review issue".into(),
-                    target: "https://example.test/issues/42".into(),
-                };
-                snapshot.request.review_links = vec![link.clone()];
-                let decision = snapshot.request.id;
-                view.state.rows = vec![snapshot];
-                view.state.authorized_projects = vec![project];
-                view.state.status = crate::decisions::InboxStatus::Ready;
-                view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
-                assert!(view.state.select(Some(decision)));
-                // Wide presentation renders the selected detail without opening
-                // the narrow-pane detail state.
-                view.detail_open = false;
-                (
-                    decision,
-                    link,
-                    "https://example.test/issues/42",
-                    "https://example.test/issues/43",
+        for inline in [false, true] {
+            let data = data.clone();
+            let (view, window) = test_cx.add_window_view(move |window, cx| {
+                DecisionsView::new(
+                    data,
+                    hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                    window,
+                    cx,
                 )
-            })
-        });
-
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|_, cx| {
-            view.update(cx, |view, cx| {
-                assert!(!view.detail_open);
-                assert!(view.detail_visible);
-                view.activate_review_link(project, decision, link.clone(), cx);
             });
-        });
-        assert_eq!(window.opened_url(), None);
-        window.update(|_, cx| {
-            let view = view.read(cx);
-            assert_eq!(
-                view.pending_review_url_confirmation
-                    .as_ref()
-                    .map(|pending| (&pending.decision, &pending.link)),
-                Some((&decision, &link))
-            );
-            assert_eq!(view.review_link_activation_pending, None);
-        });
-        let url_result = |target: &str| -> Result<
-            Option<hull_runtime::ReviewLinkActivation>,
-            crate::runtime_data::ProjectLoadError,
-        > {
-            Ok(Some(hull_runtime::ReviewLinkActivation::ExternalUrl(
-                url::Url::parse(target).expect("valid test URL"),
-            )))
-        };
-        window.update(|_, cx| {
-            view.update(cx, |view, cx| {
-                view.confirm_review_url_confirmation(project, decision, link.clone(), cx);
-                let request_id = view.review_link_activation_request_id;
-                assert!(view.review_link_activation_is_current(request_id, decision, &link));
-                view.complete_review_link_activation(
-                    request_id,
-                    decision,
-                    link.clone(),
-                    url_result(opened_url),
-                    cx,
+            window.simulate_resize(size(px(1280.), px(900.)));
+
+            let (decision, link, opened_url, stale_url) = window.update(|_, cx| {
+                view.update(cx, |view, _| {
+                    view.load_task = None;
+                    let (mut snapshot, _) = crate::decisions::test_support::fixture();
+                    snapshot.request.scope =
+                        Scope::new(project, None, None).expect("project scope");
+                    let link = ReviewLink::Url {
+                        label: "Review issue".into(),
+                        target: "https://example.test/issues/42".into(),
+                    };
+                    snapshot.request.review_links = vec![link.clone()];
+                    let decision = snapshot.request.id;
+                    view.state.rows = vec![snapshot];
+                    view.state.authorized_projects = vec![project];
+                    view.state.status = crate::decisions::InboxStatus::Ready;
+                    view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
+                    assert!(view.state.select(Some(decision)));
+                    view.inline = inline;
+                    view.detail_open = inline;
+                    view.set_inline_visibility(inline);
+                    (
+                        decision,
+                        link,
+                        "https://example.test/issues/42",
+                        "https://example.test/issues/43",
+                    )
+                })
+            });
+
+            let previous_url = window.opened_url();
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            window.update(|_, cx| {
+                view.update(cx, |view, cx| {
+                    assert_eq!(view.detail_open, inline);
+                    assert!(view.detail_visible);
+                    view.activate_review_link(project, decision, link.clone(), cx);
+                });
+            });
+            assert_eq!(window.opened_url(), previous_url);
+            window.update(|_, cx| {
+                let view = view.read(cx);
+                assert_eq!(
+                    view.pending_review_url_confirmation
+                        .as_ref()
+                        .map(|pending| (&pending.decision, &pending.link)),
+                    Some((&decision, &link))
                 );
-            });
-        });
-        assert_eq!(window.opened_url().as_deref(), Some(opened_url));
-
-        let stale_request_id = window.update(|_, cx| {
-            view.update(cx, |view, _| {
-                view.review_link_activation_request_id = 2;
-                view.review_link_activation_pending = Some((decision, link.clone()));
-                2
-            })
-        });
-        window.simulate_resize(size(px(760.), px(600.)));
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|_, cx| {
-            view.update(cx, |view, cx| {
-                assert!(!view.detail_visible);
                 assert_eq!(view.review_link_activation_pending, None);
-                view.complete_review_link_activation(
-                    stale_request_id,
-                    decision,
-                    link.clone(),
-                    url_result(stale_url),
-                    cx,
-                );
             });
-        });
-        assert_eq!(window.opened_url().as_deref(), Some(opened_url));
-        assert!(window.update(|_, cx| { view.read(cx).review_link_activation_pending.is_none() }));
+            let url_result = |target: &str| -> Result<
+                Option<hull_runtime::ReviewLinkActivation>,
+                crate::runtime_data::ProjectLoadError,
+            > {
+                Ok(Some(hull_runtime::ReviewLinkActivation::ExternalUrl(
+                    url::Url::parse(target).expect("valid test URL"),
+                )))
+            };
+            window.update(|_, cx| {
+                view.update(cx, |view, cx| {
+                    view.confirm_review_url_confirmation(project, decision, link.clone(), cx);
+                    let request_id = view.review_link_activation_request_id;
+                    assert!(view.review_link_activation_is_current(request_id, decision, &link));
+                    view.complete_review_link_activation(
+                        request_id,
+                        decision,
+                        link.clone(),
+                        url_result(opened_url),
+                        cx,
+                    );
+                });
+            });
+            assert_eq!(window.opened_url().as_deref(), Some(opened_url));
+
+            let stale_request_id = window.update(|_, cx| {
+                view.update(cx, |view, _| {
+                    view.review_link_activation_request_id = 2;
+                    view.review_link_activation_pending = Some((decision, link.clone()));
+                    2
+                })
+            });
+            window.simulate_resize(size(px(760.), px(600.)));
+            if inline {
+                window.update(|_, cx| view.update(cx, |view, _| view.close_detail()));
+            }
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            window.update(|_, cx| {
+                view.update(cx, |view, cx| {
+                    assert!(!view.detail_visible);
+                    assert_eq!(view.review_link_activation_pending, None);
+                    view.complete_review_link_activation(
+                        stale_request_id,
+                        decision,
+                        link.clone(),
+                        url_result(stale_url),
+                        cx,
+                    );
+                });
+            });
+            assert_eq!(window.opened_url().as_deref(), Some(opened_url));
+            assert!(
+                window.update(|_, cx| { view.read(cx).review_link_activation_pending.is_none() })
+            );
+        }
     }
 
     #[test]

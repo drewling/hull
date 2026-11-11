@@ -25,8 +25,8 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
     let clock = test_cx.executor();
     let run = RunId::new();
     let key = TranscriptMessageKey::Block { run, sequence: 1 };
-    let (view, window) = test_cx.add_window_view(move |_, cx| {
-        let mut view = TranscriptView::new(data, target, "Hull".into(), cx);
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        let mut view = TranscriptView::new(data, target, "Hull".into(), window, cx);
         view.request_generation += 1;
         view.load_task = None;
         view.history_task = None;

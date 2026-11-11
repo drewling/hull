@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
-use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewAvailability};
+use hull_core::{
+    CommandId, ProjectId, RunId, RunState, SeatView as RuntimeSeatView, ViewAvailability,
+};
 
 use crate::{
     composer_pill::{Composer, ComposerConfig, ComposerFocusMode, Listener},
@@ -241,6 +243,10 @@ impl SeatView {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Seat initialization keeps entity subscriptions and initial state together"
+    )]
     fn new_with_draft_preferences_path(
         data: RuntimeHostData,
         target: SeatViewTarget,
@@ -262,7 +268,13 @@ impl SeatView {
             });
         let overflow_focus = cx.focus_handle().tab_stop(true);
         let transcript = cx.new(|cx| {
-            crate::transcript::TranscriptView::new(data.clone(), target, seat_name.clone(), cx)
+            crate::transcript::TranscriptView::new(
+                data.clone(),
+                target,
+                seat_name.clone(),
+                window,
+                cx,
+            )
         });
         cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
         let todo_view = project_seat.as_ref().map(|(project, seat)| {
@@ -471,6 +483,16 @@ impl SeatView {
         }
         self.transcript.update(cx, |transcript, cx| {
             transcript.refresh_from_durable_event(cx);
+        });
+    }
+
+    pub(crate) fn refresh_question_projects(
+        &mut self,
+        projects: &[ProjectId],
+        cx: &mut Context<Self>,
+    ) {
+        self.transcript.update(cx, |transcript, cx| {
+            transcript.refresh_question_projects(projects, cx);
         });
     }
 

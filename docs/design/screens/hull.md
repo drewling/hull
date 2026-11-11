@@ -30,7 +30,7 @@ Empty state: "Start a conversation with Hull." centred, composer directly under 
 | Voice | Missing model: "To record, run hull voice install in Terminal."; "Transcribing…", "Canceling…", "Esc to cancel" only where Esc cancels. |
 | Asked a lead | Muted single-line row "Asked {Lead} in {project}" plus live status chip; opens that seat. |
 | Target unavailable | "Can't reach {Lead} in {project}", reason on a second muted line (e.g. "The seat is stopped"), seat link if available. |
-| Waiting on you | "Waiting in Inbox" muted row, opens the question. Results return as a normal Hull reply. |
+| Waiting on you | Question, requester and blocked work appear under the asking tool row. Inbox choices and custom-answer editor submit here with Cmd-Return. Draft and selection survive scrolling; an unknown outcome keeps the exact answer for explicit Retry. Answered or routed-away questions are read-only. Inbox remains the aggregate. |
 | No project named | Reply "Which project?" with project names as quick answers; no work starts. |
 
 ## Keys
