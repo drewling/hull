@@ -308,6 +308,7 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
     let task = hull_core::TaskId::new();
     let provider_started = Arc::new(Notify::new());
     let provider_release = Arc::new(Notify::new());
+    let provider_stream_dropped = Arc::new(Notify::new());
     let store = Store::open(&database).unwrap();
     let runtime = Runtime::new(
         store,
@@ -318,7 +319,8 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
             name: "seat-stop-fixture".into(),
             adapter: Arc::new(
                 ScriptedProvider::new(vec![text_turn("In-flight reply")])
-                    .with_gate(provider_started.clone(), provider_release),
+                    .with_gate(provider_started.clone(), provider_release)
+                    .with_gate_drop_observation(provider_stream_dropped.clone()),
             ),
         }],
     )
@@ -420,6 +422,12 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         .expect("stopping the seat cancels its pending provider stream")
         .unwrap();
     assert!(stopped_generation.is_err());
+    tokio_runtime
+        .block_on(tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            provider_stream_dropped.notified(),
+        ))
+        .expect("Stop drops the exact provider stream held at its gate");
     let stopped = tokio_runtime
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap();
