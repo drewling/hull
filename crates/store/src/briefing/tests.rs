@@ -154,7 +154,7 @@ fn completion_rejects_more_evidence_than_readers_support_without_mutating_task()
 
     let result = store.complete_work_with_evidence(CommandId::new(), task, owner, evidence);
 
-    assert!(matches!(result, Err(StoreError::WorkEvidenceLimitExceeded)));
+    assert!(matches!(result, Err(StoreError::LimitExceeded)));
     let after = store.work_snapshot(project, task, 100).unwrap();
     assert_eq!(after.state, crate::TaskState::Pending);
     assert!(after.evidence.is_empty());
@@ -191,7 +191,7 @@ fn completion_rejects_oversized_evidence_before_mutating_task() {
 
     let result = store.complete_work_with_evidence(CommandId::new(), task, owner, evidence);
 
-    assert!(matches!(result, Err(StoreError::WorkEvidenceLimitExceeded)));
+    assert!(matches!(result, Err(StoreError::LimitExceeded)));
     let after = store.work_snapshot(project, task, 100).unwrap();
     assert_eq!(after.state, crate::TaskState::Pending);
     assert!(after.evidence.is_empty());
@@ -258,6 +258,40 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
         .execute(
             "UPDATE tasks SET evidence_json=?1 WHERE id=?2",
             params![excessive_count, task.to_string()],
+        )
+        .unwrap();
+    assert!(matches!(
+        store.away_briefing(AwayBriefingInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+        }),
+        Err(StoreError::LimitExceeded)
+    ));
+}
+
+#[test]
+fn oversized_interval_blocker_snapshot_is_rejected() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("oversized-blocker-snapshot.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let project = ProjectId::new();
+    store
+        .create_project(CommandId::new(), project, "snapshot", "/project".as_ref())
+        .unwrap();
+    let interval = AwayIntervalId::new();
+    set_interval_presence(
+        &store,
+        interval,
+        AwayPolicyRevision::FIRST,
+        PresenceMode::Away,
+    );
+    let oversized = format!("[\"{}\"]", "x".repeat(AWAY_BLOCKER_SNAPSHOT_BYTE_LIMIT));
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE away_intervals SET blockers_json=?1 WHERE id=?2",
+            params![oversized, interval.to_string()],
         )
         .unwrap();
     assert!(matches!(

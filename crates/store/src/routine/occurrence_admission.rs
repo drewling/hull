@@ -3,10 +3,10 @@ use super::occurrence_input::{
     validate_scheduled_occurrence_input,
 };
 use super::{
-    Actor, AdmitScheduledOccurrenceInput, AggregateId, DomainEvent, RunRoutineNowInput, Store,
-    StoreError, Timestamp, TransactionBehavior, append_event, load_routine,
-    occurrence_disposition_label, routine_project, routine_task_title, timestamp_text,
-    validate_routine_definition, validate_scope_parents, validate_seat_membership,
+    Actor, AdmitScheduledOccurrenceInput, DomainEvent, RunRoutineNowInput, Store, StoreError,
+    Timestamp, TransactionBehavior, append_event, load_routine, occurrence_disposition_label,
+    routine_project, routine_task_title, timestamp_text, validate_routine_definition,
+    validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{CommandId, Occurrence, OccurrenceDisposition, RoutineDefinition};
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -54,7 +54,7 @@ fn append_routine_work_events(
     definition: &RoutineDefinition,
     occurrence: &Occurrence,
     title: &str,
-    command_id: CommandId,
+    _command_id: CommandId,
     actor: Actor,
 ) -> Result<(), StoreError> {
     let task = occurrence.task.ok_or(StoreError::InvalidRoutine)?;
@@ -66,9 +66,6 @@ fn append_routine_work_events(
     append_event(
         transaction,
         scope,
-        AggregateId::Task(task),
-        1,
-        command_id,
         actor,
         DomainEvent::TaskCreated {
             task,
@@ -78,9 +75,6 @@ fn append_routine_work_events(
     append_event(
         transaction,
         scope,
-        AggregateId::Task(task),
-        2,
-        command_id,
         actor,
         DomainEvent::WorkExecutionInputPinned {
             task,
@@ -91,9 +85,6 @@ fn append_routine_work_events(
     append_event(
         transaction,
         scope,
-        AggregateId::Task(task),
-        3,
-        command_id,
         actor,
         DomainEvent::WakeRequested { wake, task },
     )?;

@@ -479,7 +479,6 @@ fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
         .collect::<Vec<_>>();
     assert_eq!(deletion_events.len(), 1);
     assert_eq!(deletion_events[0].actor, hull_core::Actor::Seat(seat));
-    assert_eq!(deletion_events[0].correlation, command_id);
 }
 
 #[test]
@@ -577,30 +576,13 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
         })
         .unwrap();
     assert_eq!(replaced_table_count, 0);
-    let blocker_snapshot_columns: (i64, i64) = fixture
-        .store
-        .with_connection(|connection| {
-            connection
-                .query_row(
-                    "SELECT
-                         SUM(name='task_id'),
-                         SUM(name='event_cursor')
-                     FROM pragma_table_info('away_interval_blockers')",
-                    [],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .map_err(StoreError::from)
-        })
-        .unwrap();
-    assert_eq!(blocker_snapshot_columns, (1, 0));
     let pinned_event_count: i64 = fixture
         .store
         .with_connection(|connection| {
             connection
                 .query_row(
                     "SELECT COUNT(*) FROM events
-                     WHERE json_extract(payload,'$.aggregate.kind')='task'
-                       AND json_extract(payload,'$.aggregate.id')=?1
+                     WHERE json_extract(payload,'$.event.data.task')=?1
                        AND json_extract(payload,'$.event.kind')='work_execution_input_pinned'",
                     [fixture.input.occurrence.task.unwrap().to_string()],
                     |row| row.get(0),
@@ -795,8 +777,7 @@ fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
             connection
                 .query_row(
                     "SELECT COUNT(*) FROM events
-                     WHERE json_extract(payload,'$.aggregate.kind')='task'
-                       AND json_extract(payload,'$.aggregate.id')=?1",
+                     WHERE json_extract(payload,'$.event.data.task')=?1",
                     [fixture.input.occurrence.task.unwrap().to_string()],
                     |row| row.get(0),
                 )

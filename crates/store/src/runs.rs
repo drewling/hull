@@ -1,10 +1,10 @@
 use super::{
     CommitReceipt, InterruptedRunDecisionLink, RunRecord, Store, StoreError,
-    append_event_with_scope, next_aggregate_version, parse_id, routine, timestamp_text,
+    append_event_with_scope, parse_id, routine, timestamp_text,
 };
 use hull_core::{
-    Actor, AggregateId, AttemptId, CommandId, DomainEvent, EventCursor, JournalScope, ProjectId,
-    RunContext, RunId, RunState, RunTarget, Scope, SeatId, TaskId, Timestamp,
+    Actor, AttemptId, CommandId, DomainEvent, EventCursor, JournalScope, ProjectId, RunContext,
+    RunId, RunState, RunTarget, Scope, SeatId, TaskId, Timestamp,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -121,21 +121,13 @@ pub(crate) fn parse_run_state(value: &str) -> Result<RunState, StoreError> {
 pub(crate) fn append_run_event(
     transaction: &Transaction<'_>,
     context: &RunContext,
-    command_id: CommandId,
+    _command_id: CommandId,
     event: DomainEvent,
 ) -> Result<EventCursor, StoreError> {
     let scope = context.project().map_or(JournalScope::Host, |project| {
         JournalScope::Project(Scope::of_project(project))
     });
-    append_event_with_scope(
-        transaction,
-        scope,
-        AggregateId::Run(context.run),
-        next_aggregate_version(transaction, "run", &context.run.to_string())?,
-        command_id,
-        Actor::Seat(context.owner),
-        event,
-    )
+    append_event_with_scope(transaction, scope, Actor::Seat(context.owner), event)
 }
 
 /// Links the run to its routine occurrence, if the task came from one.

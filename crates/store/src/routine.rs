@@ -1,9 +1,9 @@
 mod reads;
 
 use super::{
-    Actor, AggregateId, DomainEvent, ProjectId, Store, StoreError, Timestamp, TransactionBehavior,
-    append_event, next_aggregate_version, parse_id, parse_timestamp, validate_project_exists,
-    validate_scope_parents, validate_seat_membership,
+    Actor, DomainEvent, ProjectId, Store, StoreError, Timestamp, TransactionBehavior, append_event,
+    parse_id, parse_timestamp, validate_project_exists, validate_scope_parents,
+    validate_seat_membership,
 };
 use hull_core::{
     Occurrence, OccurrenceDisposition, OccurrenceFailureReason, OccurrenceId, RoutineDefinition,
@@ -379,9 +379,6 @@ impl Store {
             append_event(
                 &transaction,
                 &input.definition.scope,
-                AggregateId::Routine(input.definition.id),
-                next_aggregate_version(&transaction, "routine", &input.definition.id.to_string())?,
-                input.command_id,
                 actor,
                 DomainEvent::RoutineCreated {
                     definition: input.definition.clone(),
@@ -452,9 +449,6 @@ impl Store {
             append_event(
                 &transaction,
                 &input.definition.scope,
-                AggregateId::Routine(input.routine),
-                next_aggregate_version(&transaction, "routine", &input.routine.to_string())?,
-                input.command_id,
                 Actor::User,
                 DomainEvent::RoutineRevisionCreated {
                     definition: input.definition.clone(),
@@ -542,15 +536,7 @@ impl Store {
                     resumed_at: input.paused_at,
                 }
             };
-            append_event(
-                &transaction,
-                &record.definition.scope,
-                AggregateId::Routine(input.routine),
-                next_aggregate_version(&transaction, "routine", &input.routine.to_string())?,
-                input.command_id,
-                Actor::User,
-                event,
-            )?;
+            append_event(&transaction, &record.definition.scope, Actor::User, event)?;
             transaction.commit()?;
             Ok(())
         })
@@ -591,9 +577,6 @@ impl Store {
             append_event(
                 &transaction,
                 &record.definition.scope,
-                AggregateId::Routine(input.routine),
-                next_aggregate_version(&transaction, "routine", &input.routine.to_string())?,
-                input.command_id,
                 Actor::User,
                 DomainEvent::RoutineDeleted {
                     routine: input.routine,
@@ -648,9 +631,6 @@ impl Store {
             append_event(
                 &transaction,
                 &record.definition.scope,
-                AggregateId::Routine(input.routine),
-                next_aggregate_version(&transaction, "routine", &input.routine.to_string())?,
-                input.command_id,
                 Actor::Seat(input.seat),
                 DomainEvent::RoutineDeleted {
                     routine: input.routine,

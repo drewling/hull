@@ -4,9 +4,8 @@ use super::{
 };
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, AggregateId, AttemptId, CommandId, DecisionBlockerPin, DecisionHopState,
-    DecisionQuestionKind, DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent,
-    ProjectId, RunId, TaskId,
+    Actor, AttemptId, CommandId, DecisionBlockerPin, DecisionHopState, DecisionQuestionKind,
+    DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, ProjectId, RunId, TaskId,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 
@@ -148,9 +147,6 @@ fn persist_decision_create(
     let cursor = crate::append_event(
         &transaction,
         &request.scope,
-        AggregateId::Decision(request.id),
-        request.revision.get(),
-        input.command_id,
         input.actor,
         DomainEvent::DecisionCreated {
             snapshot: snapshot.clone(),
@@ -175,7 +171,7 @@ fn block_source_task(
     transaction: &Transaction<'_>,
     request: &hull_core::DecisionRequest,
     task: TaskId,
-    command_id: CommandId,
+    _command_id: CommandId,
 ) -> Result<DecisionBlockerPin, StoreError> {
     validate_linked_work(transaction, request, task)?;
     let row: Option<(String, String, Option<String>)> = transaction
@@ -202,13 +198,10 @@ fn block_source_task(
     if changed != 1 {
         return Err(StoreError::RevisionConflict);
     }
-    let aggregate_version = crate::next_aggregate_version(transaction, "task", &task.to_string())?;
+
     let _cursor = crate::append_event(
         transaction,
         &request.scope,
-        AggregateId::Task(task),
-        aggregate_version,
-        command_id,
         Actor::Seat(request.origin.requester),
         DomainEvent::TaskBlocked { task, reason },
     )?;

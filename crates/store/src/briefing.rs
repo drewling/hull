@@ -8,7 +8,7 @@ mod projection;
 
 use projection::BriefingProjection;
 
-use crate::away::load_presence;
+use crate::away::{AWAY_BLOCKER_SNAPSHOT_BYTE_LIMIT, load_presence};
 use crate::{
     MAX_PROJECT_LIST_LIMIT, MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError, WorkEvidenceRecord,
     current_cursor, parse_id, work_snapshot::MAX_WORK_EVIDENCE_BYTES,
@@ -27,6 +27,15 @@ struct Candidate {
     detail: Option<String>,
     reason: Option<String>,
     evidence: Vec<ArtifactRef>,
+}
+
+#[derive(serde::Deserialize)]
+struct BlockerSnapshot {
+    project_id: ProjectId,
+    task_id: TaskId,
+    title: String,
+    blocked_reason: String,
+    evidence: serde_json::Value,
 }
 
 const MAX_BRIEFING_TEXT_CHARS: usize = 512;
@@ -167,60 +176,53 @@ fn load_blocked_task_carry_in(
 ) -> Result<Vec<BriefingItem>, StoreError> {
     let limit = i64::try_from(MAX_PROJECT_LIST_LIMIT + 1)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let evidence_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES)
+    let item_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES + 16 * 1024)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let evidence_count_limit = i64::try_from(MAX_BRIEFING_EVIDENCE)
+    let snapshot_byte_limit = i64::try_from(AWAY_BLOCKER_SNAPSHOT_BYTE_LIMIT)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let bounded: bool = transaction.query_row(
+        "SELECT length(CAST(blockers_json AS BLOB))<=?2 AND json_type(blockers_json)='array'
+         FROM away_intervals WHERE id=?1",
+        params![interval.to_string(), snapshot_byte_limit],
+        |row| row.get(0),
+    )?;
+    if !bounded {
+        return Err(StoreError::LimitExceeded);
+    }
     let mut statement = transaction.prepare(
-        "SELECT task_id,title,blocked_reason,
-                CASE WHEN length(CAST(evidence_json AS BLOB))<=?4 THEN
-                    CASE WHEN json_array_length(evidence_json)<=?5 THEN evidence_json END
-                END
-         FROM away_interval_blockers
-         WHERE interval_id=?1 AND project_id=?2
-         ORDER BY task_id ASC LIMIT ?3",
+        "SELECT CASE WHEN length(CAST(value AS BLOB))<=?2 THEN value END
+         FROM away_intervals, json_each(blockers_json)
+         WHERE away_intervals.id=?1 LIMIT ?3",
     )?;
     let rows = statement.query_map(
-        params![
-            interval.to_string(),
-            project.to_string(),
-            limit,
-            evidence_byte_limit,
-            evidence_count_limit
-        ],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?,
-            ))
-        },
+        params![interval.to_string(), item_byte_limit, limit],
+        |row| row.get::<_, Option<String>>(0),
     )?;
     let mut tasks = Vec::new();
     for row in rows {
-        tasks.push(row?);
+        let json = row?.ok_or(StoreError::LimitExceeded)?;
+        tasks.push(serde_json::from_str::<BlockerSnapshot>(&json)?);
     }
     if tasks.len() > MAX_PROJECT_LIST_LIMIT {
         return Err(StoreError::LimitExceeded);
     }
     tasks
         .into_iter()
-        .map(|(task, title, reason, evidence_json)| {
-            let task = parse_task(&task)?;
-            let evidence_json = evidence_json.ok_or(StoreError::LimitExceeded)?;
+        .filter(|task| task.project_id == project)
+        .map(|task| {
+            let evidence_json = serde_json::to_string(&task.evidence)?;
             Ok(BriefingItem {
                 event: None,
                 cursor: start,
                 project,
                 kind: BriefingKind::Waiting,
-                task: Some(task),
+                task: Some(task.task_id),
                 decision: None,
                 run: None,
-                summary: Some(briefing_text(&title)),
+                summary: Some(briefing_text(&task.title)),
                 detail: None,
-                reason: Some(briefing_text(&reason)),
-                evidence: parse_work_evidence(task, &evidence_json)?,
+                reason: Some(briefing_text(&task.blocked_reason)),
+                evidence: parse_work_evidence(task.task_id, &evidence_json)?,
             })
         })
         .collect()

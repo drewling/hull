@@ -14,8 +14,6 @@ CREATE TABLE events(
     event_id TEXT NOT NULL UNIQUE,
     project_id TEXT REFERENCES projects(id),
     payload TEXT NOT NULL,
-    aggregate_kind TEXT GENERATED ALWAYS AS (json_extract(payload,'$.aggregate.kind')) VIRTUAL,
-    aggregate_id TEXT GENERATED ALWAYS AS (json_extract(payload,'$.aggregate.id')) VIRTUAL,
     CHECK(COALESCE(
         (project_id IS NULL AND json_type(payload,'$.scope')='object' AND json(json_extract(payload,'$.scope'))='{"kind":"owner_global"}')
         OR
@@ -111,6 +109,26 @@ CREATE TABLE projects(
     lead_seat_id TEXT REFERENCES seats(id),
     CHECK((lead_state='designated' AND lead_seat_id IS NOT NULL) OR (lead_state IN ('uninitialized','revoked') AND lead_seat_id IS NULL))
 );
+CREATE TABLE settings(
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    away INTEGER NOT NULL CHECK(away IN (0,1)),
+    current_interval TEXT,
+    revision INTEGER NOT NULL CHECK(revision>0),
+    CHECK((away=0 AND current_interval IS NULL) OR (away=1 AND current_interval IS NOT NULL))
+);
+INSERT INTO settings(singleton,away,current_interval,revision) VALUES(1,0,NULL,1);
+CREATE TABLE away_intervals(
+    id TEXT PRIMARY KEY,
+    started_at TEXT NOT NULL,
+    start_cursor INTEGER NOT NULL REFERENCES events(cursor),
+    start_revision INTEGER NOT NULL,
+    blockers_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(blockers_json) AND json_type(blockers_json)='array'),
+    ended_at TEXT,
+    end_cursor INTEGER REFERENCES events(cursor),
+    end_revision INTEGER,
+    CHECK((ended_at IS NULL AND end_cursor IS NULL AND end_revision IS NULL) OR
+          (ended_at IS NOT NULL AND end_cursor IS NOT NULL AND end_revision IS NOT NULL))
+);
 CREATE TABLE routine_occurrences(
     project_id TEXT NOT NULL REFERENCES projects(id),
     occurrence_id TEXT NOT NULL UNIQUE,
@@ -152,19 +170,6 @@ CREATE TABLE runs(
     CHECK((project_id IS NULL)=(task_id IS NULL))
 );
 CREATE UNIQUE INDEX one_running_run_per_seat ON runs(seat_id) WHERE state='running';
-CREATE TABLE seat_todo_plans(
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    seat_id TEXT NOT NULL REFERENCES seats(id),
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    items_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    event_cursor INTEGER NOT NULL REFERENCES events(cursor),
-    PRIMARY KEY(project_id,seat_id)
-);
-CREATE TABLE seat_turn_limits(
-    seat_id TEXT PRIMARY KEY REFERENCES seats(id) ON DELETE CASCADE,
-    max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds > 0)
-);
 CREATE TABLE seats(
     id TEXT PRIMARY KEY,
     project_id TEXT REFERENCES projects(id),
@@ -179,6 +184,9 @@ CREATE TABLE seats(
     working_directory_revision INTEGER NOT NULL DEFAULT 0 CHECK(working_directory_revision >= 0),
     working_directory_path TEXT,
     context_start_id INTEGER NOT NULL DEFAULT 0,
+    max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds >= 0),
+    todo_revision INTEGER NOT NULL DEFAULT 0 CHECK(todo_revision >= 0),
+    todo_items_json TEXT NOT NULL DEFAULT '[]',
     CHECK((id='00000000-0000-4000-8000-000000000001' AND project_id IS NULL) OR (id!='00000000-0000-4000-8000-000000000001' AND project_id IS NOT NULL))
 );
 CREATE TABLE slices(
@@ -227,15 +235,6 @@ CREATE TABLE tasks(
     CHECK((execution_input_revision IS NULL)=(execution_input_json IS NULL)),
     CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL AND outcome_evidence_json IS NULL) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL AND outcome_evidence_json IS NOT NULL)),
     CHECK((cancellation_revision IS NULL AND cancellation_source_task_id IS NULL AND cancellation_source_run_id IS NULL AND cancellation_source_attempt IS NULL AND cancellation_reason IS NULL AND cancellation_actor_json IS NULL AND cancellation_declared_at IS NULL AND cancellation_evidence_json IS NULL) OR (cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL AND cancellation_evidence_json IS NOT NULL))
-);
-CREATE TABLE away_interval_blockers(
-    interval_id TEXT NOT NULL,
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    task_id TEXT NOT NULL REFERENCES tasks(id),
-    title TEXT NOT NULL,
-    blocked_reason TEXT NOT NULL,
-    evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)),
-    PRIMARY KEY(interval_id,task_id)
 );
 CREATE TABLE transcripts(
     id INTEGER PRIMARY KEY,
@@ -331,7 +330,6 @@ CREATE TABLE wake_intents(
 CREATE INDEX decision_snapshots_by_inbox ON decision_snapshots(project_id,state,urgency,created_at,decision_id,cursor);
 CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_id,cursor,decision_id);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
-CREATE INDEX events_by_aggregate ON events(aggregate_kind,aggregate_id,cursor);
 CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
 CREATE INDEX project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);

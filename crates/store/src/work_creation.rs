@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, CreateMissionInput,
-    CreateSliceInput, CreateWorkInput, DomainEvent, ProjectId, RunId, Scope, SeatId, Store,
-    StoreError, TaskId, append_event, parse_id, validate_project_exists, validate_scope_parents,
+    Actor, ArtifactRef, CommandId, CommitReceipt, CreateMissionInput, CreateSliceInput,
+    CreateWorkInput, DomainEvent, ProjectId, RunId, Scope, SeatId, Store, StoreError, TaskId,
+    append_event, parse_id, validate_project_exists, validate_scope_parents,
     validate_seat_membership,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -41,9 +41,6 @@ pub(super) fn persist_create_work(
     let last = append_event(
         transaction,
         &input.scope,
-        AggregateId::Task(input.task),
-        1,
-        input.command_id,
         Actor::User,
         DomainEvent::TaskCreated {
             task: input.task,
@@ -117,9 +114,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Mission(input.mission),
-                1,
-                input.command_id,
                 actor,
                 DomainEvent::MissionCreated {
                     mission: input.mission,
@@ -200,9 +194,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &input.parent,
-                AggregateId::Slice(input.slice),
-                1,
-                input.command_id,
                 actor,
                 DomainEvent::SliceCreated {
                     mission,
@@ -246,7 +237,7 @@ impl Store {
     /// or any database or serialization operation fails.
     pub fn create_task(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         task: TaskId,
         title: &str,
@@ -278,9 +269,6 @@ impl Store {
             let created = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Task(task),
-                1,
-                command_id,
                 Actor::User,
                 DomainEvent::TaskCreated {
                     task,
@@ -308,7 +296,7 @@ impl Store {
         input: CreateTaskWithInput,
     ) -> Result<CommitReceipt, StoreError> {
         let CreateTaskWithInput {
-            command_id,
+            command_id: _,
             project,
             task,
             title,
@@ -333,9 +321,6 @@ impl Store {
             let created = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Task(task),
-                1,
-                command_id,
                 Actor::User,
                 DomainEvent::TaskCreated {
                     task,

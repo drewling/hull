@@ -1,10 +1,10 @@
 mod cancellation;
 
 use super::{
-    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
-    RunId, SeatId, Store, StoreError, TaskId, Timestamp, append_event, increment_work_revision,
-    next_aggregate_version, parse_id, timestamp_text, validate_evidence_obligation,
-    validate_run_attempt_owner, validate_work_not_cancelled, work_scope,
+    Actor, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId, RunId, SeatId,
+    Store, StoreError, TaskId, Timestamp, append_event, increment_work_revision, parse_id,
+    timestamp_text, validate_evidence_obligation, validate_run_attempt_owner,
+    validate_work_not_cancelled, work_scope,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -13,7 +13,6 @@ pub const MAX_WORK_OUTCOME_EVIDENCE_REFS: usize = 32;
 const MAX_WORK_OUTCOME_PAYLOAD_BYTES: usize = 64 * 1024;
 
 struct WorkOutcomeDeclaration {
-    command_id: CommandId,
     task: TaskId,
     run: RunId,
     attempt: AttemptId,
@@ -54,7 +53,7 @@ impl Store {
     #[allow(clippy::too_many_arguments)]
     pub fn declare_work_completed(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         task: TaskId,
         run: RunId,
         attempt: AttemptId,
@@ -64,7 +63,6 @@ impl Store {
     ) -> Result<CommitReceipt, StoreError> {
         validate_result(&result, &evidence)?;
         let declaration = WorkOutcomeDeclaration {
-            command_id,
             task,
             run,
             attempt,
@@ -175,9 +173,6 @@ fn persist_declaration(
     let cursor = append_event(
         transaction,
         scope,
-        AggregateId::Task(declaration.task),
-        next_aggregate_version(transaction, "task", &declaration.task.to_string())?,
-        declaration.command_id,
         Actor::Seat(declaration.owner),
         DomainEvent::WorkOutcomeDeclared {
             task: declaration.task,
