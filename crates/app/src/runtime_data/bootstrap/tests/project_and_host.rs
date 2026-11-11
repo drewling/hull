@@ -135,10 +135,7 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
             .expect("provider received the started run");
         assert!(
             fixture
-                .requested
-                .lock()
-                .unwrap()
-                .as_deref()
+                .requested_text()
                 .is_some_and(|request| request.contains(authored)),
             "the provider request includes the authored instruction alongside system guidance"
         );

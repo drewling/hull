@@ -260,12 +260,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2c. Tests
 
-**P2-36 One scripted fake provider (part b)**, high, rewrite, S
-- Merges: TC-11.
-- Evidence: `hull_runtime::testing::ScriptedProvider` exists and the runtime's simple fakes use it. Runtime keeps nine bespoke fakes that need request-dependent behaviour (token counts, edits built from earlier tool results, a stream that never ends). The app still has its own fakes, such as ParallelSeatProvider, AppToolFlowProvider and BlockingSeatProvider.
-- How: move the app fakes to ScriptedProvider and keep bespoke ones only where it cannot express them. About -1K LOC.
-- Depends on: none.
-
 **P2-37 Deterministic tests instead of wall-clock polling**, medium, rewrite, L
 - Merges: TC-12.
 - Evidence: there are 35 sleeps, 17 deadline loops, about 25 `wait_for_*` helpers and 66 tokio runtimes in app tests. `routines_view/tests.rs:9-46` sleeps on its own runtime. CI uses `--test-threads=2` because of flakes.
