@@ -823,7 +823,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         window.update(|window, cx| {
             let shell = harness.read(cx).shell.read(cx);
             (
-                shell.project_home_title_focus.is_focused(window),
+                shell.project_completed_work_focus.is_focused(window),
                 shell
                     .project_home
                     .as_ref()
@@ -996,8 +996,22 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         });
         window.draw(cx).clear(cx);
     });
-    let next = window.debug_bounds("completed-results-next").unwrap();
-    window.simulate_click(next.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        let focus = harness
+            .read(cx)
+            .shell
+            .read(cx)
+            .project_completed_work_focus
+            .clone();
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
     window.condition(&shell, |shell, _| shell.project_home.as_ref().is_some_and(|home| {
         home.completed_work_offset == 5 && matches!(&home.completed_work, crate::project_home::ProjectHomeSection::Ready(items) if items.len() == 1)
     })).await;
@@ -1006,9 +1020,19 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             .read(cx)
             .shell
             .read(cx)
-            .project_home_title_focus
+            .project_completed_work_focus
             .is_focused(window)
     }));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    window.condition(&shell, |shell, _| shell.project_home.as_ref().is_some_and(|home| {
+        home.completed_work_offset == 0 && matches!(&home.completed_work, crate::project_home::ProjectHomeSection::Ready(items) if items.len() == 6)
+    })).await;
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("Runtime drains after the acceptance action test");

@@ -178,6 +178,7 @@ pub struct AppShell {
     no_project_open_folder_focus: FocusHandle,
     no_project_open_folder_focus_pending: bool,
     project_home_title_focus: FocusHandle,
+    project_completed_work_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
     new_work_return_focus: Option<WeakFocusHandle>,
     rail_index: usize,
@@ -381,6 +382,7 @@ impl AppShell {
         let no_project_open_folder_focus = cx.focus_handle().tab_stop(true);
         let no_project_open_folder_focus_pending = snapshot.screen == AppScreen::NoProject;
         let project_home_title_focus = cx.focus_handle().tab_stop(true);
+        let project_completed_work_focus = cx.focus_handle().tab_stop(true);
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
@@ -469,6 +471,7 @@ impl AppShell {
             no_project_open_folder_focus,
             no_project_open_folder_focus_pending,
             project_home_title_focus,
+            project_completed_work_focus,
             overlay_focus_handle,
             new_work_return_focus: None,
             rail_index: 0,
