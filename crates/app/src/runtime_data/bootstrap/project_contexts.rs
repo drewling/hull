@@ -420,7 +420,7 @@ pub(super) async fn canonical_project_root(root: PathBuf) -> Result<PathBuf, Roo
 mod tests {
     use super::*;
     use hull_core::CommandId;
-    use hull_runtime::Store;
+    use hull_runtime::{Runtime, Store};
 
     #[test]
     fn context_unavailable_uses_plain_project_language() {

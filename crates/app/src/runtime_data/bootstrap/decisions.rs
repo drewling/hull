@@ -256,6 +256,7 @@ pub(super) mod tests {
     use super::super::{MAX_ACTIVE_READS, RuntimeHost};
     use super::*;
     use hull_core::{ModelScope, UserModelId};
+    use hull_runtime::{AnswerDecisionInput, Store};
 
     #[test]
     fn answer_errors_only_release_command_on_definitive_store_rejection() {
@@ -302,7 +303,7 @@ pub(super) mod tests {
 
     pub(crate) fn create_routed_question(
         data: &RuntimeProjectData,
-        store: &hull_runtime::Store,
+        store: &Store,
     ) -> AnswerDecisionInput {
         use hull_core::*;
         use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput};
@@ -421,47 +422,10 @@ pub(super) mod tests {
         assert_eq!(evidence.episodes[0].selection_or_correction(), "Keep");
     }
 
-    fn decision_runtime_fixture() -> (
-        tempfile::TempDir,
-        hull_runtime::Store,
-        hull_runtime::Runtime,
-        tokio::runtime::Runtime,
-        RuntimeProjectData,
-    ) {
-        let root = tempfile::tempdir().unwrap();
-        let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
-        let runtime = hull_runtime::Runtime::new(
-            store.clone(),
-            root.path().join("artifacts"),
-            vec![],
-            vec![],
-        )
-        .unwrap();
-        let executor = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let project = ProjectId::new();
-        executor
-            .block_on(runtime.create_project(
-                CommandId::new(),
-                project,
-                "Test project".into(),
-                root.path().to_path_buf(),
-            ))
-            .unwrap();
-        let data = RuntimeProjectData::for_test(
-            runtime.clone(),
-            executor.handle().clone(),
-            project,
-            "Test project",
-        );
-        (root, store, runtime, executor, data)
-    }
-
     #[test]
     fn routed_question_answer_uses_public_runtime_and_sqlite() {
-        let (_root, store, runtime, executor, data) = decision_runtime_fixture();
+        let (_root, store, runtime, executor, data) =
+            super::super::test_support::decision_runtime_fixture();
         let project = data.project();
         let answer = create_routed_question(&data, &store);
         let model = enable_project_learning(&data, project);
@@ -533,7 +497,8 @@ pub(super) mod tests {
 
     #[test]
     fn snooze_exclusion_only_removes_decisions_still_waiting() {
-        let (_root, store, runtime, executor, data) = decision_runtime_fixture();
+        let (_root, store, runtime, executor, data) =
+            super::super::test_support::decision_runtime_fixture();
         let project = data.project();
         let snoozed = create_routed_question(&data, &store);
         let remaining = create_routed_question(&data, &store);

@@ -93,7 +93,7 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
             interval: Some(interval),
         })
         .unwrap();
-    let input = hull_store::AwayBriefingInput {
+    let input = hull_core::AwayBriefingInput {
         interval,
         actor: Actor::User,
         authorized_projects: vec![project],
@@ -102,7 +102,7 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
     let waiting = briefing
         .items
         .iter()
-        .find(|item| item.kind == hull_core::BriefingKind::Waiting)
+        .find(|item| item.kind == hull_core::BriefingKind::Waiting && item.decision.is_none())
         .unwrap();
     assert_eq!(waiting.task, Some(task));
     assert_eq!(waiting.cursor, source.cursor);

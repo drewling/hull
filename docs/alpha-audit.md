@@ -137,11 +137,6 @@ Do these first. Most are small, and several stop real damage now.
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
-**P1-02 Delete public APIs and enum variants nothing uses (remainder)**, medium, delete, S
-- Evidence: four Store fns lost their only runtime producer and are exercised by tests only: `accept_work`, `attach_work_evidence`, `set_obligation_blocked`, `cancel_decision` (`scripts/dead-pub` lists them). `generate` still takes a `route_plan` and `generation_setup` still validates and walks it, but nothing builds a multi-route plan since `RuntimeCommand::GenerateRoutes` was deleted, so provider route fallback has no caller and no test.
-- How: delete the four Store fns with their tests in the units that own work tasks (P2-08) and decisions (P2-09), and delete the `route_plan` path or give it a producer when seat model selection is decided. Replace the remaining `RuntimeCommand` enum with direct typed methods.
-- Depends on: none.
-
 **P1-07 Test-only files, seams and ticket names out of production**, medium, fix, M
 - Merges: RT-22, RT-23, TC-16, TC-18, TC-24, APP-20, PRV-11.
 - Evidence: `src/host_config/provider_routes/acceptance.rs` and `src/fallback_shutdown_regression.rs` are test-only files that supply most of the runtime's "53 prod unwraps". `lib.rs:447-448` has a duplicated `#[cfg(test)]` and test hook fields in RuntimeInner. `app_tool_flow.rs` (877 lines), `bootstrap/fixtures.rs` and `cli/pipe_foreground_tests.rs` (566 lines) are test-only but look like production. There are 144 `#[cfg(test)]` in app production files, 18 `*_for_test` fns, and 6 fault hooks in `project_event_subscription.rs:30-73`. RuntimeHostData has 5 cfg(test) fields. `PROJECT_PAGE_SIZE = if cfg!(test){2}` sits at `shell.rs:55`. Env names include `HULL_F5C_*`, `slice05-*`, F5b and Slice04. `tests/user_model_learning.rs` is an `#[ignore]` private-data eval. `openai_siwc.rs:33-35` reads `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN` in production, and `shared.rs:24,205` has a cfg(test) task_local.

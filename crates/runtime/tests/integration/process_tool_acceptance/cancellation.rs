@@ -36,7 +36,7 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
     let run = RunId::new();
     let _attempt = AttemptId::FIRST;
     let generation_command = generate_command(&h, run);
-    let generate = tokio::spawn(async move { generation_command.await });
+    let generate = tokio::spawn(generation_command);
 
     wait_for_checkpoint(&marker, &grandchild_pid_path).await;
     let cancel_started = Instant::now();
@@ -112,7 +112,7 @@ async fn public_cancel_before_provider_tool_proposal_prevents_process_launch() {
     .await;
     let run = RunId::new();
     let generation_command = generate_command(&h, run);
-    let generate = tokio::spawn(async move { generation_command.await });
+    let generate = tokio::spawn(generation_command);
 
     tokio::time::timeout(Duration::from_secs(30), gate.started.notified())
         .await
