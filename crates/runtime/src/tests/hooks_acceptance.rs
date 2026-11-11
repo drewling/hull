@@ -67,9 +67,7 @@ async fn session_start_preserves_context_diagnostics_and_matching_handler_count(
     let diagnostic = text
         .find("SessionStart hook output from project hooks.json:")
         .unwrap();
-    let completion = text
-        .find("hull_hook.SessionStartComplete: 2 handler(s)")
-        .unwrap();
+    let completion = text.find("SessionStart: completed (2 handler(s))").unwrap();
     assert!(context < diagnostic && diagnostic < completion, "{text}");
     assert_eq!(provider.request_count(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -199,14 +197,13 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
     assert_eq!(provider.request_count(), 0);
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::ToolResult(result)
-                if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "process_timeout"))
-        })
+        message.role() == Role::HookNote
+            && message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text }
+                    if text.contains("UserPromptSubmit hook") && text.contains("timed out after 1s"))
+            })
     }));
-    assert!(
-        hook_transcript_text(&transcript).contains("hull_hook.UserPromptSubmitComplete: failed")
-    );
+    assert!(hook_transcript_text(&transcript).contains("UserPromptSubmit: failed"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -425,10 +422,11 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
     assert_eq!(fs::read_to_string(marker).unwrap(), "started");
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::ToolResult(result)
-                if matches!(result.outcome(), ToolOutcome::Cancelled))
-        })
+        message.role() == Role::HookNote
+            && message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text }
+                    if text.starts_with("Stop:") && text.contains("cancelled"))
+            })
     }));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

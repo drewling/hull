@@ -8,8 +8,8 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 impl Store {
     /// Appends a message to a run attempt and emits its transcript event atomically.
     /// Ordinary messages require a running attempt. A covered-up-to summary may also be appended
-    /// to a completed attempt for manual compaction. Tool results may arrive after cancellation.
-    /// Store assigns the next sequence and event identity.
+    /// to a completed attempt for manual compaction. Tool results and hook notes may arrive after
+    /// cancellation. Store assigns the next sequence and event identity.
     ///
     /// # Errors
     /// Returns `RunNotFound` for a missing run, `AttemptNotFound` for a missing attempt,
@@ -28,12 +28,14 @@ impl Store {
                 &record,
                 attempt,
                 message.covered_up_to().is_some(),
-                message.role() == Role::Tool
-                    && !message.content().is_empty()
-                    && message
-                        .content()
-                        .iter()
-                        .all(|block| matches!(block, ContentBlock::ToolResult(_))),
+                !message.content().is_empty()
+                    && message.content().iter().all(|block| {
+                        matches!(
+                            (message.role(), block),
+                            (Role::Tool, ContentBlock::ToolResult(_))
+                                | (Role::HookNote, ContentBlock::Text { .. })
+                        )
+                    }),
             )?;
             insert_transcript(&transaction, &record.context, attempt, message)?;
             transaction.commit()?;
@@ -126,7 +128,7 @@ fn validate_transcript_attempt(
     record: &RunRecord,
     attempt: AttemptId,
     is_compaction_summary: bool,
-    is_tool_result: bool,
+    is_cancellation_followup: bool,
 ) -> Result<(), StoreError> {
     if attempt > record.attempt {
         return Err(StoreError::AttemptNotFound);
@@ -134,7 +136,7 @@ fn validate_transcript_attempt(
     let allowed = match record.state {
         RunState::Running => attempt == record.attempt,
         RunState::Completed => is_compaction_summary && attempt == record.attempt,
-        RunState::Cancelled => is_tool_result && attempt == record.attempt,
+        RunState::Cancelled => is_cancellation_followup && attempt == record.attempt,
         _ => false,
     };
     if allowed {

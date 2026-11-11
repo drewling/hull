@@ -3,14 +3,12 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-/// Whether a projected value is known to be present, absent, unsupported, or unresolved.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "availability", content = "value", rename_all = "snake_case")]
-pub enum ViewAvailability<T> {
-    Available(T),
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewError {
+    Unknown,
     Unavailable,
     Unsupported,
-    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -55,13 +53,13 @@ pub enum ExecutionState {
 pub struct SeatView {
     pub project: ProjectId,
     pub seat: SeatId,
-    pub pod: ViewAvailability<Option<PodId>>,
+    pub pod: Result<Option<PodId>, ViewError>,
     pub display_name: String,
     pub execution: ExecutionState,
     pub attention: SeatAttention,
-    pub current_task: ViewAvailability<Option<SeatTaskSummary>>,
-    pub current_run: ViewAvailability<Option<RunId>>,
-    pub route_label: ViewAvailability<Option<String>>,
+    pub current_task: Result<Option<SeatTaskSummary>, ViewError>,
+    pub current_run: Result<Option<RunId>, ViewError>,
+    pub route_label: Result<Option<String>, ViewError>,
     pub last_activity: LastActivity,
     pub usage: UsageTotals,
 }
@@ -72,8 +70,8 @@ pub struct SeatViewSnapshot {
     pub project: ProjectId,
     pub cursor: EventCursor,
     pub observed_at: Timestamp,
-    /// Seats are authoritative only when this is `Available(())`.
-    pub availability: ViewAvailability<()>,
+    /// Seats are authoritative only when this is `Ok(())`.
+    pub availability: Result<(), ViewError>,
     pub seats: Vec<SeatView>,
 }
 

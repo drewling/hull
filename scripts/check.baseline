@@ -4,7 +4,7 @@ app_store_types 111
 clippy:disallowed_methods 51
 clippy:fn_params_excessive_bools 56
 clippy:indexing_slicing 172
-clippy:struct_excessive_bools 21
+clippy:struct_excessive_bools 20
 clippy:too_many_arguments 151
 clippy:too_many_lines 352
 command_id_new 212
@@ -32,4 +32,4 @@ store_json_extract 17
 test_targets 0
 tokio_runtime_builder 7
 ui_colour 4
-ui_px 117
+ui_px 116

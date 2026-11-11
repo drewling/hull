@@ -3540,7 +3540,6 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 name = "hull-app"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "futures-util",
  "gpui-component",
  "gpui-kit",
@@ -3566,7 +3565,6 @@ dependencies = [
 name = "hull-cli"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "clap",
  "dotenvy",
  "futures-util",
@@ -3575,6 +3573,7 @@ dependencies = [
  "hull-runtime",
  "hull-store",
  "hull-voice",
+ "jiff",
  "libc",
  "rusqlite",
  "security-framework",
@@ -3594,7 +3593,6 @@ dependencies = [
 name = "hull-core"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "jiff",
  "serde",
  "serde_json",
@@ -3608,7 +3606,6 @@ dependencies = [
 name = "hull-mcp"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "http",
  "hull-core",
  "rmcp",
@@ -3624,11 +3621,11 @@ version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
  "base64 0.23.1",
- "chrono",
  "futures-util",
  "getrandom 0.4.3",
  "httpdate",
  "hull-core",
+ "jiff",
  "jsonwebtoken",
  "keyring-core",
  "libc",
@@ -3650,7 +3647,6 @@ dependencies = [
 name = "hull-runtime"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "futures-util",
  "globset",
  "grep-regex",
@@ -3687,9 +3683,9 @@ dependencies = [
 name = "hull-store"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "fs4",
  "hull-core",
+ "jiff",
  "rusqlite",
  "serde",
  "serde_json",

@@ -1,5 +1,5 @@
 use super::{CliError, Runtime, TRANSCRIPT_PAGE_BYTES, TRANSCRIPT_PAGE_LIMIT, parse_id};
-use hull_core::{EventCursor, ProjectId, RunId, SeatId, TranscriptCursor, ViewAvailability};
+use hull_core::{EventCursor, ProjectId, RunId, SeatId, TranscriptCursor};
 use serde_json::{Value, json};
 use std::future::Future;
 use tokio_util::sync::CancellationToken;
@@ -20,10 +20,7 @@ pub(super) async fn transcript(
         .iter()
         .find(|seat| seat.seat == seat_id)
         .ok_or_else(|| CliError("seat was not found in this project".into()))?;
-    let active_run = match seat.current_run {
-        ViewAvailability::Available(run) => run,
-        _ => None,
-    };
+    let active_run = seat.current_run.ok().flatten();
     let run = match active_run {
         Some(run) => Some(run),
         None => runtime.latest_run_for_seat(Some(project), seat_id).await?,

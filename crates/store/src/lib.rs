@@ -517,9 +517,10 @@ fn parse_wake_state(value: &str) -> Result<WakeState, StoreError> {
 }
 
 fn parse_timestamp(value: &str) -> Result<Timestamp, StoreError> {
-    let parsed = chrono::DateTime::parse_from_rfc3339(value)
+    let parsed = value
+        .parse::<jiff::Timestamp>()
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    Ok(Timestamp::from_utc(parsed.with_timezone(&chrono::Utc)))
+    Timestamp::from_utc(parsed).ok_or(StoreError::MalformedRecord)
 }
 
 fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> {

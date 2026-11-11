@@ -13,7 +13,6 @@ hull-core = { path = "../core" }
 hull-store = { path = "../store" }
 hull-providers = { path = "../providers" }
 hull-mcp = { path = "../mcp" }
-chrono.workspace = true
 futures-util.workspace = true
 globset.workspace = true
 grep-regex.workspace = true

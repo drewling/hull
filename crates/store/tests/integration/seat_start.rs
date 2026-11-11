@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ProjectId, SeatId, ViewAvailability};
+use hull_core::{CommandId, ProjectId, SeatId};
 use hull_store::{EnsureNativeSeatInput, Store};
 use tempfile::TempDir;
 
@@ -26,7 +26,7 @@ fn empty_project_start_provisions_one_native_seat() {
         .unwrap();
     assert_eq!(seat, candidate);
     let snapshot = store.seat_view_snapshot(project, 500).unwrap();
-    assert_eq!(snapshot.availability, ViewAvailability::Available(()));
+    assert_eq!(snapshot.availability, Ok(()));
     assert_eq!(snapshot.seats.len(), 1);
     assert_eq!(snapshot.seats[0].seat, candidate);
     assert_eq!(snapshot.seats[0].display_name, "Builder");

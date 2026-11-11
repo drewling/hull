@@ -20,7 +20,7 @@ use gpui_component::{
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TaskId, ToolCallId,
-    ToolResult, TranscriptCursor, ViewAvailability,
+    ToolResult, TranscriptCursor, ViewError,
 };
 use hull_runtime::{
     RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
@@ -33,10 +33,7 @@ use std::{
 };
 use tokio::sync::broadcast;
 
-use self::presentation::{
-    hook_diagnostic_summary, hook_event_summary, message_text, transcript_display_message,
-    transcript_truncation_notice,
-};
+use self::presentation::transcript_truncation_notice;
 use crate::{
     runtime_data::{ProjectLoadError, RuntimeProjectData, StartedRun},
     seat_view::SeatViewTarget,
@@ -144,19 +141,6 @@ impl TranscriptRow {
     }
 }
 
-fn transcript_hook_call_ids(rows: &[TranscriptRow]) -> HashSet<ToolCallId> {
-    rows.iter()
-        .map(TranscriptRow::message)
-        .flat_map(Message::content)
-        .filter_map(|block| match block {
-            ContentBlock::ToolCall(call) if call.name().starts_with("hull_hook.") => {
-                Some(call.id())
-            }
-            _ => None,
-        })
-        .collect()
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CompactionDivider {
     Hidden,
@@ -244,11 +228,10 @@ fn transcript_message_without_paired_results(
     if message.role() == Role::Tool
         && let [ContentBlock::ToolResult(result)] = message.content()
         && pairs.paired_results.contains(&(run, result.call_id()))
-        && transcript_display_message(message).is_some_and(|(role, _)| role == "Hook")
+        && presentation::transcript_display_message(message).is_some_and(|(role, _)| role == "Hook")
     {
         return Some(message.clone());
     }
-
     let content = message
         .content()
         .iter()
@@ -271,68 +254,14 @@ fn transcript_message_without_paired_results(
     })
 }
 
-fn transcript_message_for_display<'a>(
-    message: &'a Message,
-    hook_call_ids: &HashSet<ToolCallId>,
-) -> Option<Cow<'a, Message>> {
+fn transcript_message_for_display(message: &Message) -> Option<Cow<'_, Message>> {
     if message.covered_up_to().is_some() {
         return Some(Cow::Borrowed(message));
     }
     if hull_runtime::is_default_seat_system_message(message) {
         return None;
     }
-    let text = message_text(message);
-    let has_visible_hook_diagnostic = hook_diagnostic_summary(&text).is_some();
-    if message.role() == Role::System
-        && is_internal_hook_system_message(message)
-        && !has_visible_hook_diagnostic
-    {
-        return None;
-    }
-    if message
-        .content()
-        .iter()
-        .all(|block| matches!(block, ContentBlock::Text { .. }))
-        && !has_visible_hook_diagnostic
-        && hook_event_summary(message.role(), &text).is_some()
-    {
-        return None;
-    }
-
-    let content: Vec<_> = message
-        .content()
-        .iter()
-        .filter(|block| match (message.role(), block) {
-            // Hide hook execution details; the denied user action remains visible as its own row.
-            (Role::Assistant, ContentBlock::ToolCall(call)) => !hook_call_ids.contains(&call.id()),
-            (Role::Tool, ContentBlock::ToolResult(result)) => {
-                !hook_call_ids.contains(&result.call_id())
-            }
-            _ => true,
-        })
-        .cloned()
-        .collect();
-    if content.len() == message.content().len() {
-        return Some(Cow::Borrowed(message));
-    }
-    if content.is_empty() {
-        return None;
-    }
-    let display_message = Message::new(message.id(), message.role(), content);
-    Some(Cow::Owned(match message.covered_up_to() {
-        Some(covered_up_to) => display_message.with_covered_up_to(covered_up_to),
-        None => display_message,
-    }))
-}
-
-fn is_internal_hook_system_message(message: &Message) -> bool {
-    if message.role() != Role::System {
-        return false;
-    }
-    let text = message_text(message);
-    text.starts_with("hull_hook.")
-        || text.starts_with("Hook diagnostic from ")
-        || text.starts_with("Hook configuration diagnostic from ")
+    Some(Cow::Borrowed(message))
 }
 
 fn merge_run_descriptor(
@@ -839,11 +768,11 @@ impl TranscriptView {
 
 fn current_run(seat: &RuntimeSeatView) -> Option<RunId> {
     match &seat.current_run {
-        ViewAvailability::Available(Some(run)) => Some(*run),
-        ViewAvailability::Available(None)
-        | ViewAvailability::Unavailable
-        | ViewAvailability::Unsupported
-        | ViewAvailability::Unknown => None,
+        Ok(Some(run)) => Some(*run),
+        Ok(None)
+        | Err(ViewError::Unavailable)
+        | Err(ViewError::Unsupported)
+        | Err(ViewError::Unknown) => None,
     }
 }
 

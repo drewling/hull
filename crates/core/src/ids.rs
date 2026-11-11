@@ -221,14 +221,46 @@ impl EventCursor {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Timestamp(chrono::DateTime<chrono::Utc>);
+// The first instant whose fixed-width year preserves chronological text ordering.
+const EARLIEST_TIMESTAMP: jiff::Timestamp = jiff::Timestamp::constant(-62_167_219_200, 0);
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct Timestamp(jiff::Timestamp);
+
+impl std::fmt::Display for Timestamp {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // SQLite orders persisted timestamps and their cursor values as text.
+        write!(formatter, "{:.9}", self.0)
+    }
+}
+
+impl Serialize for Timestamp {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Timestamp {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = jiff::Timestamp::deserialize(deserializer)?;
+        Self::from_utc(value)
+            .ok_or_else(|| serde::de::Error::custom("timestamps before year zero are unsupported"))
+    }
+}
 
 impl Timestamp {
+    /// Wall-clock time, clamped to the supported range.
     #[must_use]
     pub fn now() -> Self {
-        Self(chrono::Utc::now())
+        let now = std::time::SystemTime::now();
+        let timestamp = jiff::Timestamp::try_from(now).unwrap_or_else(|_| {
+            if now < std::time::UNIX_EPOCH {
+                EARLIEST_TIMESTAMP
+            } else {
+                jiff::Timestamp::MAX
+            }
+        });
+        Self(timestamp.max(EARLIEST_TIMESTAMP))
     }
 
     /// Creation time embedded in a UUIDv7, or `None` for other versions.
@@ -236,16 +268,19 @@ impl Timestamp {
     pub fn from_uuid_v7(value: Uuid) -> Option<Self> {
         let (seconds, nanos) = value.get_timestamp()?.to_unix();
         let seconds = i64::try_from(seconds).ok()?;
-        chrono::DateTime::from_timestamp(seconds, nanos).map(Self)
+        jiff::Timestamp::new(seconds, nanos.cast_signed())
+            .ok()
+            .and_then(Self::from_utc)
+    }
+
+    /// Rejects negative years, whose textual order differs from chronological order.
+    #[must_use]
+    pub fn from_utc(value: jiff::Timestamp) -> Option<Self> {
+        (value >= EARLIEST_TIMESTAMP).then_some(Self(value))
     }
 
     #[must_use]
-    pub const fn from_utc(value: chrono::DateTime<chrono::Utc>) -> Self {
-        Self(value)
-    }
-
-    #[must_use]
-    pub const fn as_utc(self) -> chrono::DateTime<chrono::Utc> {
+    pub const fn as_utc(self) -> jiff::Timestamp {
         self.0
     }
 }

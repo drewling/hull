@@ -5,7 +5,6 @@
 //! active work and open questions. Its loading/error capture states are injected only by the
 //! offscreen-capture app and are not Runtime-backed failures.
 
-mod completed_results;
 mod root_preflight;
 
 use hull_core::{
@@ -283,7 +282,6 @@ async fn seed(
             source_revision: Some(source_revision.clone()),
         })?;
         seed_failed_project_run(&store, designer, failed_task, scope)?;
-        completed_results::seed(&store, project, designer)?;
     }
     if matches!(fixture, CaptureFixture::RevokedLead) {
         seed_revoked_lead_fixture(&runtime, project).await?;
@@ -642,7 +640,7 @@ fn seed_question(
     question: &str,
     options: &[&str],
 ) -> Result<DecisionRequest, Box<dyn std::error::Error>> {
-    let created_at = Timestamp::from_utc(chrono::Utc::now());
+    let created_at = Timestamp::now();
     let request = DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,

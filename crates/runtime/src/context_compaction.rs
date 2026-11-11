@@ -427,7 +427,13 @@ fn build_summary_request(
     older: &[Message],
     what_to_keep: Option<&str>,
 ) -> Result<Vec<Message>, RuntimeError> {
-    let history = serde_json::to_string(older).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+    let history = serde_json::to_string(
+        &older
+            .iter()
+            .filter(|message| message.role() != Role::HookNote)
+            .collect::<Vec<_>>(),
+    )
+    .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
     let instruction = Message::new(
         MessageId::new(),
         Role::System,

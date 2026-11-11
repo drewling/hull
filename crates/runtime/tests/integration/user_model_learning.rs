@@ -22,7 +22,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Deserialize;
 
 const HOLDOUT_START_ENV: &str = "HULL_SLICE06_EVAL_HOLDOUT_START";
@@ -34,7 +34,7 @@ struct HoldoutRecord {
     record_id: String,
     group_id: String,
     item_id: String,
-    timestamp: DateTime<Utc>,
+    timestamp: Timestamp,
     source_family: String,
     policy_lineage: String,
     input: String,
@@ -58,15 +58,15 @@ struct Aggregate {
     minimum_labelled_items_met: bool,
 }
 
-fn parse_holdout_start(value: &str) -> Result<DateTime<Utc>, &'static str> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|timestamp| timestamp.with_timezone(&Utc))
+fn parse_holdout_start(value: &str) -> Result<Timestamp, &'static str> {
+    value
+        .parse()
         .map_err(|_| "declared holdout boundary must be an RFC 3339 timestamp")
 }
 
 fn validate_records(
     records: &[HoldoutRecord],
-    holdout_start: &DateTime<Utc>,
+    holdout_start: &Timestamp,
 ) -> Result<Aggregate, &'static str> {
     if records.is_empty() {
         return Err("dataset has no records");
@@ -188,7 +188,7 @@ mod mechanics_tests {
     use super::*;
     use std::io::Write;
 
-    fn synthetic_holdout_start() -> DateTime<Utc> {
+    fn synthetic_holdout_start() -> Timestamp {
         parse_holdout_start("2026-10-20T00:00:00Z").expect("synthetic boundary is valid")
     }
 
@@ -203,9 +203,7 @@ mod mechanics_tests {
             record_id,
             group_id,
             item_id,
-            timestamp: DateTime::parse_from_rfc3339(timestamp)
-                .unwrap()
-                .with_timezone(&Utc),
+            timestamp: timestamp.parse().unwrap(),
             source_family: "synthetic-source".into(),
             policy_lineage: "synthetic-policy".into(),
             input: "synthetic fixture, not owner data".into(),

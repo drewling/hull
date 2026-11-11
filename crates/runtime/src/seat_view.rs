@@ -55,7 +55,7 @@ pub fn transcript_blocks_without_repeated_hook_configuration_diagnostics<'a>(
 }
 
 fn hook_configuration_diagnostic_key(message: &Message) -> Option<String> {
-    if message.role() != Role::System {
+    if !matches!(message.role(), Role::System | Role::HookNote) {
         return None;
     }
     let text = message.content().iter().find_map(|block| match block {
