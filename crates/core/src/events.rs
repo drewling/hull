@@ -1,8 +1,7 @@
 use crate::{
-    ArtifactRef, AttemptId, AwayPolicyEvent, CommandId, DecisionAnswer, DecisionId,
-    DecisionRequest, EventCursor, EventId, Message, ProjectId, ProjectRelativePath, QueueItemId,
-    RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope, SeatId, TaskId, Timestamp,
-    TodoPlan, UserModelChange, UserModelId,
+    ArtifactRef, AttemptId, AwayPolicyEvent, DecisionAnswer, DecisionId, DecisionRequest,
+    EventCursor, EventId, Message, ProjectId, ProjectRelativePath, QueueItemId, RoutineDefinition,
+    RoutineId, RoutineRevision, RunId, Scope, SeatId, TaskId, Timestamp, TodoPlan, UserModelChange,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -11,12 +10,7 @@ use std::path::PathBuf;
 pub struct EventEnvelope {
     pub id: EventId,
     pub cursor: EventCursor,
-    pub schema_version: u32,
     pub scope: JournalScope,
-    pub aggregate: AggregateId,
-    pub aggregate_version: u64,
-    pub correlation: CommandId,
-    pub causation: Option<EventId>,
     pub actor: Actor,
     pub occurred_at: Timestamp,
     pub event: DomainEvent,
@@ -60,24 +54,6 @@ impl From<Scope> for JournalScope {
     fn from(scope: Scope) -> Self {
         Self::Project(scope)
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
-pub enum AggregateId {
-    Project(crate::ProjectId),
-    Mission(crate::MissionId),
-    Slice(crate::SliceId),
-    Seat(crate::SeatId),
-    SeatTodoPlan(SeatId),
-    Pod(crate::PodId),
-    Task(crate::TaskId),
-    QueueItem(crate::QueueItemId),
-    Run(RunId),
-    Decision(DecisionId),
-    Routine(RoutineId),
-    AwayPolicy,
-    UserModel(UserModelId),
 }
 
 /// Immutable work version captured when a decision asks to resolve a blocker.
@@ -318,10 +294,10 @@ pub enum RunStopReason {
 
 #[cfg(test)]
 mod journal_scope_tests {
-    use super::{AggregateId, DomainEvent, JournalScope};
+    use super::{DomainEvent, JournalScope};
     use crate::{
         Actor, CommandId, EvidenceCursor, ModelScope, ModelStateRevision, ProjectId, Scope,
-        Timestamp, UserModelChange, UserModelEvent, UserModelId,
+        Timestamp, UserModelChange, UserModelEvent,
     };
 
     #[test]
@@ -371,7 +347,6 @@ mod journal_scope_tests {
 
     #[test]
     fn user_model_change_is_a_typed_owner_global_journal_event() {
-        let model = UserModelId::new();
         let change = UserModelChange {
             command: CommandId::new(),
             actor: Actor::User,
@@ -391,12 +366,6 @@ mod journal_scope_tests {
         let decoded: DomainEvent = serde_json::from_slice(&encoded).unwrap();
 
         assert_eq!(decoded, event);
-        let aggregate = AggregateId::UserModel(model);
-        assert_eq!(
-            serde_json::from_slice::<AggregateId>(&serde_json::to_vec(&aggregate).unwrap())
-                .unwrap(),
-            aggregate
-        );
         assert_eq!(JournalScope::OwnerGlobal.project(), None);
     }
 }

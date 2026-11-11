@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, CommandId, DomainEvent, ProjectId, Scope, SeatId, SeatModelRoute,
-    SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SourceRevision, Store,
-    StoreError, TransactionBehavior, append_event, next_aggregate_version,
+    Actor, CommandId, DomainEvent, ProjectId, Scope, SeatId, SeatModelRoute, SeatModelSelection,
+    SeatModelSelectionOutcome, SeatModelTarget, SourceRevision, Store, StoreError,
+    TransactionBehavior, append_event,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -341,7 +341,7 @@ fn persist_selection(
     current: SeatModelTarget,
     pending: Option<SeatModelTarget>,
     outcome: SeatModelSelectionOutcome,
-    command_id: CommandId,
+    _command_id: CommandId,
     actor: Actor,
 ) -> Result<(), StoreError> {
     let current_json = Some(serde_json::to_string(&current)?);
@@ -368,13 +368,10 @@ fn persist_selection(
     }
     let scope = Scope::new(project, None, None)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let aggregate_version = next_aggregate_version(transaction, "seat", &seat.to_string())?;
+
     append_event(
         transaction,
         &scope,
-        AggregateId::Seat(seat),
-        aggregate_version,
-        command_id,
         actor,
         DomainEvent::SeatModelSelectionChanged {
             seat,

@@ -1,5 +1,5 @@
 use hull_core::{
-    Actor, AggregateId, AwayInterval, AwayIntervalEnd, AwayIntervalId, AwayPolicy, AwayPolicyEvent,
+    Actor, AwayInterval, AwayIntervalEnd, AwayIntervalId, AwayPolicy, AwayPolicyEvent,
     AwayPolicyRevision, DomainEvent, EventCursor, EventEnvelope, JournalScope, PresenceMode,
     SetPresenceInput,
 };
@@ -64,8 +64,7 @@ impl Store {
                 AwayPolicyEvent::Returned { interval, policy_revision: revision }
             };
             let cursor = append_event_with_scope(
-                &transaction, JournalScope::OwnerGlobal, AggregateId::AwayPolicy,
-                revision.get(), input.command_id, input.actor, DomainEvent::AwayPolicyChanged { change },
+                &transaction, JournalScope::OwnerGlobal, input.actor, DomainEvent::AwayPolicyChanged { change },
             )?;
             let cursor = i64::try_from(cursor.get()).map_err(|_| StoreError::MalformedRecord)?;
             let revision = i64::try_from(revision.get()).map_err(|_| StoreError::MalformedRecord)?;

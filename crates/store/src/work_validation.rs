@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, CommandId, DomainEvent, EventCursor, ProjectId, QueueItemId,
-    QueueItemState, Scope, SeatId, StoreError, TaskId, Timestamp, append_event,
-    next_aggregate_version, parse_id, timestamp_text, validate_project_exists,
+    Actor, ArtifactRef, CommandId, DomainEvent, EventCursor, ProjectId, QueueItemId,
+    QueueItemState, Scope, SeatId, StoreError, TaskId, Timestamp, append_event, parse_id,
+    timestamp_text, validate_project_exists,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -205,7 +205,7 @@ pub(super) fn increment_work_revision(
 pub(super) fn insert_work_evidence(
     transaction: &Transaction<'_>,
     scope: &Scope,
-    command_id: CommandId,
+    _command_id: CommandId,
     task: TaskId,
     item: QueueItemId,
     artifact: &ArtifactRef,
@@ -222,13 +222,10 @@ pub(super) fn insert_work_evidence(
             timestamp_text(attached_at)
         ],
     )?;
-    let aggregate_version = next_aggregate_version(transaction, "task", &task.to_string())?;
+
     let cursor = append_event(
         transaction,
         scope,
-        AggregateId::Task(task),
-        aggregate_version,
-        command_id,
         actor,
         DomainEvent::WorkEvidenceAttached {
             task,
