@@ -32,12 +32,12 @@ async fn project_registration_reports_collision_with_an_existing_project_tool() 
     .await
     .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Project tools".into(),
-            root: root.path().to_path_buf(),
-        })
+            "Project tools".into(),
+            root.path().to_path_buf(),
+        )
         .await
         .unwrap();
     runtime

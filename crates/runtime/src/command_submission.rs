@@ -1,8 +1,8 @@
 use super::{
-    Actor, AnswerDecisionInput, ArtifactRef, CommandId, CommitReceipt, ManualAnswerLearningStatus,
-    ModelScope, ProjectId, Runtime, RuntimeCommand, RuntimeError, StoreError, TaskId, workflows,
+    Actor, AnswerDecisionInput, ArtifactRef, CommandId, ManualAnswerLearningStatus, ModelScope,
+    ProjectId, Runtime, RuntimeError, StoreError, TaskId, workflows,
 };
-use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue};
+use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue, QueueItemId, SeatId};
 use std::{fs, path::PathBuf};
 
 const MANUAL_ANSWER_LEARNING_PAGE_SIZE: usize = 100;
@@ -243,152 +243,74 @@ impl Runtime {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "This exhaustively routes direct Store commands; task-input validation is delegated below."
-    )]
-    pub(super) async fn submit_store_command(
+    /// Creates a project task and its initial obligation.
+    ///
+    /// # Errors
+    /// Returns an error if the task cannot be saved.
+    pub async fn create_task(
         &self,
-        command: RuntimeCommand,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        if let RuntimeCommand::CreateTaskWithInput {
-            command_id,
-            project,
-            task,
-            title,
-            queue_item,
-            owner,
-            input,
-        } = command
-        {
-            return self
-                .create_task_with_input(hull_store::CreateTaskWithInput {
-                    command_id,
-                    project,
-                    task,
-                    title,
-                    queue_item,
-                    owner,
-                    input,
-                })
-                .await;
-        }
-        match command {
-            RuntimeCommand::CreateProject {
-                command_id,
-                project,
-                name,
-                root,
-            } => self.create_project(command_id, project, name, root).await,
-            RuntimeCommand::RenameProject {
-                command_id,
-                project,
-                name,
-            } => {
-                self.store_call(move |store| store.rename_project(command_id, project, &name))
-                    .await
-            }
-            RuntimeCommand::ArchiveProject {
-                command_id,
-                project,
-                archived,
-            } => {
-                self.store_call(move |store| {
-                    store.set_project_archived(command_id, project, archived)
-                })
-                .await
-            }
-            RuntimeCommand::ReorderProject {
-                command_id,
-                project,
-                before,
-            } => {
-                self.store_call(move |store| store.reorder_project(command_id, project, before))
-                    .await
-            }
-            RuntimeCommand::CreateSeat {
-                command_id,
-                project,
-                seat,
-                name,
-                role,
-            } => {
-                self.store_call(move |store| {
-                    store.create_seat(command_id, project, seat, &name, &role)
-                })
-                .await
-            }
-            RuntimeCommand::CreateTask {
-                command_id,
-                project,
-                task,
-                title,
-                queue_item,
-                owner,
-            } => {
-                self.store_call(move |store| {
-                    store.create_task(command_id, project, task, &title, queue_item, owner)
-                })
-                .await
-            }
-            RuntimeCommand::SetWorkExecutionInput {
-                command_id,
-                project,
-                task,
-                actor,
-                expected_revision,
-                input,
-            } => {
-                self.set_work_execution_input(
-                    command_id,
-                    project,
-                    task,
-                    actor,
-                    expected_revision,
-                    input,
-                )
-                .await
-            }
-            _ => Err(RuntimeError::InvalidCommandDispatch),
-        }
+        command_id: CommandId,
+        project: ProjectId,
+        task: TaskId,
+        title: String,
+        queue_item: QueueItemId,
+        owner: SeatId,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| {
+            store.create_task(command_id, project, task, &title, queue_item, owner)
+        })
+        .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
     }
 
-    async fn create_task_with_input(
+    /// Atomically creates a task and pins its validated execution input.
+    ///
+    /// # Errors
+    /// Returns an error if the input or task cannot be saved.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The atomic operation requires these fields"
+    )]
+    pub async fn create_task_with_input(
         &self,
-        creation: hull_store::CreateTaskWithInput,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        let hull_store::CreateTaskWithInput {
-            command_id,
-            project,
-            task,
-            title,
-            queue_item,
-            owner,
-            input,
-        } = creation;
+        command_id: CommandId,
+        project: ProjectId,
+        task: TaskId,
+        title: String,
+        queue_item: Option<QueueItemId>,
+        owner: SeatId,
+        input: ArtifactRef,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         let artifact_root = self.inner.artifact_root.clone();
         let artifact = input.clone();
         self.blocking_call(move || {
             workflows::read_work_execution_input(&artifact_root, project, &artifact)
         })
         .await?;
-        let receipt = self
-            .store_call(move |store| {
-                store.create_task_with_input(hull_store::CreateTaskWithInput {
-                    command_id,
-                    project,
-                    task,
-                    title,
-                    queue_item,
-                    owner,
-                    input,
-                })
+        self.store_call(move |store| {
+            store.create_task_with_input(hull_store::CreateTaskWithInput {
+                command_id,
+                project,
+                task,
+                title,
+                queue_item,
+                owner,
+                input,
             })
-            .await?;
-        Ok(receipt)
+        })
+        .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
     }
 
-    async fn set_work_execution_input(
+    /// Pins a validated execution input to a work item.
+    ///
+    /// # Errors
+    /// Returns an error if the actor, input, or work revision is invalid.
+    pub async fn set_work_execution_input(
         &self,
         command_id: CommandId,
         project: ProjectId,
@@ -396,7 +318,8 @@ impl Runtime {
         actor: Actor,
         expected_revision: u64,
         input: ArtifactRef,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         if actor != Actor::User {
             return Err(RuntimeError::Store(
                 StoreError::WorkExecutionInputNotAuthorized,
@@ -418,16 +341,23 @@ impl Runtime {
                 input,
             )
         })
-        .await
+        .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
     }
 
-    async fn create_project(
+    /// Creates a project rooted at an existing directory.
+    ///
+    /// # Errors
+    /// Returns an error if the root is invalid or the project cannot be saved.
+    pub async fn create_project(
         &self,
         command_id: CommandId,
         project: ProjectId,
         name: String,
         root: PathBuf,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         let root = self
             .blocking_call(move || {
                 let canonical =
@@ -439,6 +369,61 @@ impl Runtime {
             })
             .await?;
         self.store_call(move |store| store.create_project(command_id, project, &name, &root))
-            .await
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
+    }
+
+    /// Renames a project.
+    ///
+    /// # Errors
+    /// Returns an error if the project cannot be updated.
+    pub async fn rename_project(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        name: String,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.rename_project(command_id, project, &name))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
+    }
+
+    /// Changes a project's archived state.
+    ///
+    /// # Errors
+    /// Returns an error if the project cannot be updated.
+    pub async fn archive_project(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        archived: bool,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.set_project_archived(command_id, project, archived))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
+    }
+
+    /// Adds a seat to a project.
+    ///
+    /// # Errors
+    /// Returns an error if the seat cannot be saved.
+    pub async fn create_seat(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        seat: SeatId,
+        name: String,
+        role: String,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.create_seat(command_id, project, seat, &name, &role))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
     }
 }

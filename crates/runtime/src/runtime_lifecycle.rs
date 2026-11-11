@@ -186,11 +186,12 @@ impl Runtime {
             .map_err(|_| RuntimeError::McpShutdown)
     }
 
-    pub(super) async fn cancel(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    /// Cancels an active run and waits for the provider to stop.
+    ///
+    /// # Errors
+    /// Returns an error if the run is not active or cancellation cannot be persisted.
+    pub async fn cancel(&self, command_id: CommandId, run: RunId) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         let initial_active = {
             let active_runs = self
                 .inner
@@ -215,7 +216,7 @@ impl Runtime {
             .cancellation_committed
             .load(Ordering::Acquire)
         {
-            let receipt = initial_active
+            initial_active
                 .cancellation_receipt
                 .lock()
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?
@@ -223,7 +224,8 @@ impl Runtime {
                 .ok_or(RuntimeError::StoreWorkerFailed)?;
             drop(finalization_guard);
             wait_for_provider_stop(&initial_active).await;
-            return Ok(receipt);
+            self.inner.routine_scheduler_changed.notify_one();
+            return Ok(());
         }
         let active = {
             let active_runs = self
@@ -249,9 +251,10 @@ impl Runtime {
             .cancel_persisted_with_id(command_id, run, &active)
             .await;
         drop(finalization_guard);
-        let receipt = result?;
+        result?;
         wait_for_provider_stop(&active).await;
-        Ok(receipt)
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
     }
 
     async fn cancel_persisted(&self, run: RunId, active: &ActiveRun) -> Result<(), RuntimeError> {

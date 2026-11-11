@@ -14,7 +14,6 @@ use std::time::Duration;
 use objc2_app_kit::NSWorkspace;
 
 use hull_core::{CommandId, Message, ProjectId};
-use hull_runtime::RuntimeCommand;
 
 use crate::{
     fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot},

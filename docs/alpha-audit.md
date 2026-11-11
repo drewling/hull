@@ -125,9 +125,9 @@ Do these first. Most are small, and several stop real damage now.
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
-**P1-02 Delete public APIs and enum variants nothing uses (remainder)**, medium, delete, S
-- Evidence: four Store fns lost their only runtime producer and are exercised by tests only: `accept_work`, `attach_work_evidence`, `set_obligation_blocked`, `cancel_decision` (`scripts/dead-pub` lists them). `generate` still takes a `route_plan` and `generation_setup` still validates and walks it, but nothing builds a multi-route plan since `RuntimeCommand::GenerateRoutes` was deleted, so provider route fallback has no caller and no test.
-- How: delete the four Store fns with their tests in the units that own work tasks (P2-08) and decisions (P2-09), and delete the `route_plan` path or give it a producer when seat model selection is decided. Replace the remaining `RuntimeCommand` enum with direct typed methods.
+**P1-02 Delete unused Store work APIs**, medium, delete, S
+- Evidence: `accept_work`, `attach_work_evidence`, and `set_obligation_blocked` have no runtime producer. The blocker API still supports admission coverage.
+- How: remove unused APIs only when their behavior and tests can be replaced safely.
 - Depends on: none.
 
 **P1-07 Test-only files, seams and ticket names out of production**, medium, fix, M

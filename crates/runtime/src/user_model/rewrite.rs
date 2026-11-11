@@ -182,7 +182,7 @@ impl Runtime {
 
         let project_scope =
             Scope::new(project, None, None).map_err(|_| RuntimeError::InvalidUserModelInput)?;
-        self.generate(
+        self.generate_operation(
             input.command_id,
             input.run,
             Some((project_scope, input.task)),
@@ -191,7 +191,6 @@ impl Runtime {
             messages,
             Some(MAX_REWRITE_OUTPUT_TOKENS),
             Some(ProviderEffort::Low),
-            None,
             None,
             crate::ToolDispatchMode::Disabled,
             Some(pin),

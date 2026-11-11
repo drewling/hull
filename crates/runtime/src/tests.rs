@@ -474,13 +474,13 @@ fn test_route_and_provider(adapter: Arc<dyn Provider>) -> (Route, ProviderRegist
 
 async fn create_test_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "fixture seat".into(),
-            role: "worker".into(),
-        })
+            "fixture seat".into(),
+            "worker".into(),
+        )
         .await
         .unwrap();
 }
@@ -492,33 +492,34 @@ async fn create_project_and_task(
     task: TaskId,
 ) {
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "fixture".into(),
-            root: std::env::temp_dir(),
-        })
+            "fixture".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     create_test_seat(runtime, project, seat).await;
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "generate".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
+            "generate".into(),
+            QueueItemId::new(),
+            seat,
+        )
         .await
         .unwrap();
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "The test command needs the run, task, scope, owner, message, and route."
+    reason = "The test generation needs the runtime, run, task, scope, owner, message, and route."
 )]
-fn generate_command(
+async fn generate_command(
+    runtime: &Runtime,
     command_id: CommandId,
     run: RunId,
     task: TaskId,
@@ -527,22 +528,25 @@ fn generate_command(
     message_id: MessageId,
     message: &str,
     max_output_tokens: Option<u32>,
-) -> RuntimeCommand {
-    RuntimeCommand::Generate {
-        command_id,
-        run,
-        task,
-        scope,
-        owner,
-        route: RouteId::from("scripted-route"),
-        messages: vec![Message::new(
-            message_id,
-            Role::User,
-            vec![ContentBlock::Text {
-                text: message.to_owned(),
-            }],
-        )],
-        effort: None,
-        max_output_tokens,
-    }
+) -> Result<(), RuntimeError> {
+    runtime
+        .generate(
+            command_id,
+            owner,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((scope, task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens,
+            },
+            vec![Message::new(
+                message_id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: message.to_owned(),
+                }],
+            )],
+            None,
+        )
+        .await
 }

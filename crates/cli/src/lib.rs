@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{Runtime, ShutdownMode};
 use tokio_util::sync::CancellationToken;
 
 const ROSTER_LIMIT: usize = 500;
