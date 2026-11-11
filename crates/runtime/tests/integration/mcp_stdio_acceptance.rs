@@ -178,7 +178,6 @@ async fn create_project_and_task(runtime: &Runtime, project: ProjectId) -> (Task
             project,
             task,
             title: "exercise MCP through Runtime".into(),
-            queue_item: TaskId::new(),
             owner,
         })
         .await
@@ -205,7 +204,6 @@ async fn create_task_for_project(runtime: &Runtime, project: ProjectId) -> (Task
             project,
             task,
             title: "exercise MCP session reuse".into(),
-            queue_item: TaskId::new(),
             owner,
         })
         .await

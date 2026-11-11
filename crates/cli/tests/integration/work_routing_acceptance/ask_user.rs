@@ -51,7 +51,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         })
         .await
         .unwrap();
-    let obligation = TaskId::new();
     runtime
         .submit(RuntimeCommand::CreateWork {
             input: CreateWorkInput {
@@ -61,7 +60,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
                 title: "Continue after an answer".into(),
                 outcome: "The user answer is applied once".into(),
                 done_condition: "One continuation run completes".into(),
-                first_obligation: obligation,
                 owner,
                 source_revision: None,
             },
@@ -136,20 +134,9 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     let decision = &inbox.decisions[0];
     assert_eq!(decision.source_run, Some(run));
     assert_eq!(decision.request.origin.task, Some(task));
-    let source_obligation = decision
-        .request
-        .origin
-        .obligation
-        .expect("Ask User must retain the work obligation that started Generate");
     let work = store.work_snapshot(project, task, 10).unwrap();
-    let source = work
-        .obligations
-        .iter()
-        .find(|item| item.id == source_obligation)
-        .expect("the decision obligation must belong to the generated task");
     assert!(
-        source
-            .blocked_reason
+        work.blocked_reason
             .as_deref()
             .is_some_and(|reason| { reason.contains(&decision.request.id.to_string()) })
     );
@@ -292,7 +279,6 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
             project,
             task,
             title: "Ask before continuing".into(),
-            queue_item: None,
             owner: seat,
             input,
         })
@@ -330,7 +316,14 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
     assert_eq!(inbox.decisions.len(), 1);
     let decision = &inbox.decisions[0];
     assert_eq!(decision.source_run, Some(run));
-    assert!(decision.blocker_pin.is_none());
+    assert_eq!(
+        decision.blocker_pin.as_ref().map(|pin| pin.task),
+        Some(task)
+    );
+    assert_eq!(
+        decision.blocker_pin.as_ref().map(|pin| pin.owner),
+        Some(seat)
+    );
     let decision_id = decision.request.id;
     let option_id = decision.request.response_options[0].id;
     let answer = parse_args(&[

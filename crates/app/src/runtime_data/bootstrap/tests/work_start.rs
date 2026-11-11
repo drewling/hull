@@ -70,7 +70,6 @@ fn completed_new_work_closes_only_its_project_obligation() {
         let other_project = ProjectId::new();
         let other_owner = SeatId::new();
         let other_task = TaskId::new();
-        let other_item = hull_core::TaskId::new();
         fixture
             .runtime
             .submit(RuntimeCommand::CreateProject {
@@ -102,7 +101,6 @@ fn completed_new_work_closes_only_its_project_obligation() {
                     title: "Unrelated task".into(),
                     outcome: "Remain pending".into(),
                     done_condition: "Not run".into(),
-                    first_obligation: other_item,
                     owner: other_owner,
                     source_revision: None,
                 },
@@ -112,7 +110,6 @@ fn completed_new_work_closes_only_its_project_obligation() {
 
         let plan = fixture.plan("Create todo.txt");
         let task = plan.create.task;
-        let item = plan.create.first_obligation;
         let started = fixture
             .data
             .start_work_with_progress(plan, None)
@@ -129,9 +126,7 @@ fn completed_new_work_closes_only_its_project_obligation() {
             .work_snapshot(fixture.project, task, 10)
             .await
             .unwrap();
-        assert!(completed.obligations.iter().any(|obligation| {
-            obligation.id == item && obligation.state == hull_runtime::QueueItemState::Completed
-        }));
+        assert_eq!(completed.state, hull_runtime::TaskState::Completed);
         assert_active_work_task(&fixture.runtime, fixture.project, task, None).await;
 
         let unchanged = fixture
@@ -139,9 +134,7 @@ fn completed_new_work_closes_only_its_project_obligation() {
             .work_snapshot(other_project, other_task, 10)
             .await
             .unwrap();
-        assert!(unchanged.obligations.iter().any(|obligation| {
-            obligation.id == other_item && obligation.state == hull_runtime::QueueItemState::Pending
-        }));
+        assert_eq!(unchanged.state, hull_runtime::TaskState::Pending);
         assert_active_work_task(&fixture.runtime, other_project, other_task, Some(1)).await;
 
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();

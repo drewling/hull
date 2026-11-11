@@ -68,7 +68,6 @@ async fn seed_project_work(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-    obligation: TaskId,
     prompt: &str,
 ) -> Message {
     runtime
@@ -99,7 +98,6 @@ async fn seed_project_work(
                 title: "Continue a blocked task".into(),
                 outcome: "Resume after a routine choice".into(),
                 done_condition: "The continuation run is recorded".into(),
-                first_obligation: obligation,
                 owner: seat,
                 source_revision: None,
             },
@@ -144,7 +142,6 @@ async fn create_routed_block(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-    obligation: TaskId,
 ) -> (DecisionId, DecisionOptionId) {
     store
         .set_task_blocked(
@@ -161,7 +158,6 @@ async fn create_routed_block(
         project,
         seat,
         task,
-        obligation,
         decision,
         option,
         created_at,
@@ -196,7 +192,6 @@ struct DecisionFixture {
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-    obligation: TaskId,
     decision: DecisionId,
     option: DecisionOptionId,
     created_at: Timestamp,
@@ -206,7 +201,6 @@ fn decision_request(fixture: &DecisionFixture) -> DecisionRequest {
     let project = fixture.project;
     let seat = fixture.seat;
     let task = fixture.task;
-    let obligation = fixture.obligation;
     let decision = fixture.decision;
     let option = fixture.option;
     let created_at = fixture.created_at;
@@ -218,7 +212,6 @@ fn decision_request(fixture: &DecisionFixture) -> DecisionRequest {
         created_at,
         origin: DecisionOrigin {
             task: Some(task),
-            obligation: Some(obligation),
             requester: seat,
         },
         route: vec![
@@ -239,7 +232,6 @@ fn decision_request(fixture: &DecisionFixture) -> DecisionRequest {
         blocked: BlockedWorkContext {
             items: vec![BlockedWorkItem {
                 task: Some(task),
-                obligation: Some(obligation),
                 scope,
                 summary: "One routine work item is blocked".into(),
             }],
@@ -278,7 +270,6 @@ async fn harness() -> Harness {
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
-    let obligation = TaskId::new();
     let route = RouteId::from("automatic-answer-continuation-route");
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn(CONTINUATION_OUTPUT)]));
     let (runtime, store) = build_runtime(root.path(), &route, &provider);
@@ -288,12 +279,10 @@ async fn harness() -> Harness {
         project,
         seat,
         task,
-        obligation,
         "Continue the routine task after its decision is answered",
     )
     .await;
-    let (decision, option) =
-        create_routed_block(&runtime, &store, project, seat, task, obligation).await;
+    let (decision, option) = create_routed_block(&runtime, &store, project, seat, task).await;
     enable_away(&runtime).await;
     Harness {
         _root: root,
@@ -384,7 +373,6 @@ async fn assert_dispatched_continuation(h: &Harness) {
         h.store
             .work_snapshot(h.project, h.task, 8)
             .unwrap()
-            .obligations[0]
             .blocked_reason,
         None
     );

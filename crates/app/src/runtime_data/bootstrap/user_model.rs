@@ -279,7 +279,6 @@ async fn execute_user_model_update(
             project: request.project,
             task,
             title: "Rebuild the user model".to_owned(),
-            queue_item: TaskId::new(),
             owner: seat,
         })
         .await

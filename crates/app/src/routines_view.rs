@@ -208,10 +208,10 @@ fn declared_result_value(
     {
         return DeclaredResultValue::BindingMismatch;
     }
-    let Some((result, source_item)) = completion else {
+    let Some((result, source_task)) = completion else {
         return DeclaredResultValue::NoDeclaration;
     };
-    if source_item != last_run.obligation {
+    if source_task != last_run.task {
         return DeclaredResultValue::DifferentSource;
     }
     let mut chars = result.chars();

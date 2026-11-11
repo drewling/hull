@@ -48,10 +48,9 @@ impl BriefingProjection {
         let event_cursor = envelope.cursor;
         let event = envelope.event.clone();
         match &event {
-            DomainEvent::WorkOutcomeDeclared { task, item, .. } => {
+            DomainEvent::WorkOutcomeDeclared { task, .. } | DomainEvent::TaskCompleted { task } => {
                 let refs = load_work_evidence(transaction, project, *task)?;
-                let (title, intent, outcome) =
-                    work_briefing_context(transaction, project, *task, *item)?;
+                let (title, intent, outcome) = work_briefing_context(transaction, project, *task)?;
                 let mut item = candidate(
                     envelope,
                     BriefingKind::WorkCompleted,
@@ -66,7 +65,7 @@ impl BriefingProjection {
                 self.push_terminal(item);
                 self.blocked.remove(task);
             }
-            DomainEvent::TaskCompleted { task } | DomainEvent::TaskUnblocked { task } => {
+            DomainEvent::TaskUnblocked { task } => {
                 self.blocked.remove(task);
             }
             DomainEvent::TaskBlocked { task, reason } => {
@@ -218,12 +217,11 @@ fn work_briefing_context(
     transaction: &rusqlite::Transaction<'_>,
     project: hull_core::ProjectId,
     task: TaskId,
-    item: hull_core::TaskId,
 ) -> Result<WorkBriefingContext, StoreError> {
     transaction
         .query_row(
-            "SELECT title,outcome,outcome_result FROM tasks WHERE id=?1 AND item_id=?2 AND project_id=?3",
-            params![task.to_string(), item.to_string(), project.to_string()],
+            "SELECT title,outcome,outcome_result FROM tasks WHERE id=?1 AND project_id=?2",
+            params![task.to_string(), project.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()

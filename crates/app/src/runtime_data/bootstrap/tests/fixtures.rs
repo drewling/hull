@@ -205,7 +205,6 @@ impl ComposerStartFixture {
                 title: "Say only: Started reply".into(),
                 outcome: "A different outcome field that is not the prompt".into(),
                 done_condition: "The requested output is returned".into(),
-                first_obligation: TaskId::new(),
                 owner: self.owner,
                 source_revision: None,
             },

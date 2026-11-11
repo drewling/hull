@@ -25,8 +25,8 @@ fn large_event_does_not_truncate_later_briefing_activity() {
     store
         .create_seat(CommandId::new(), project, owner, "Briefing seat", "Worker")
         .unwrap();
-    let (completed_task, completed_item) = create_work(&store, project, owner);
-    let (newer_completed_task, newer_completed_item) = create_work(&store, project, owner);
+    let completed_task = create_work(&store, project, owner);
+    let newer_completed_task = create_work(&store, project, owner);
     let interval = AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {
@@ -37,8 +37,8 @@ fn large_event_does_not_truncate_later_briefing_activity() {
             interval: Some(interval),
         })
         .unwrap();
-    complete_work(&store, completed_task, completed_item, owner);
-    let (large_task, _) = create_work(&store, project, owner);
+    complete_work(&store, completed_task, owner);
+    let large_task = create_work(&store, project, owner);
 
     let connection = rusqlite::Connection::open(&path).unwrap();
     let events = {
@@ -81,7 +81,7 @@ fn large_event_does_not_truncate_later_briefing_activity() {
         .unwrap();
     drop(connection);
 
-    complete_work(&store, newer_completed_task, newer_completed_item, owner);
+    complete_work(&store, newer_completed_task, owner);
 
     let briefing = store
         .away_briefing(AwayBriefingInput {
@@ -97,9 +97,8 @@ fn large_event_does_not_truncate_later_briefing_activity() {
     assert!(briefing.items[0].cursor > briefing.items[1].cursor);
 }
 
-fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, TaskId) {
+fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
     let task = TaskId::new();
-    let item = TaskId::new();
     store
         .create_work(crate::CreateWorkInput {
             command_id: CommandId::new(),
@@ -108,22 +107,21 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, Tas
             title: "briefing task".to_owned(),
             outcome: "completed".to_owned(),
             done_condition: "verified".to_owned(),
-            first_obligation: item,
             owner,
             source_revision: None,
         })
         .unwrap();
-    (task, item)
+    task
 }
 
-fn complete_work(store: &Store, task: TaskId, item: TaskId, owner: SeatId) {
+fn complete_work(store: &Store, task: TaskId, owner: SeatId) {
     let evidence = ArtifactRef {
         path: ProjectRelativePath::new("proof/done.txt").unwrap(),
         content_hash: ContentHash::sha256(b"done"),
         media_type: None,
     };
     store
-        .complete_work_with_evidence(CommandId::new(), task, item, 1, owner, vec![evidence])
+        .complete_work_with_evidence(CommandId::new(), task, owner, vec![evidence])
         .unwrap();
 }
 
@@ -145,7 +143,7 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
     store
         .create_seat(CommandId::new(), project, owner, "Evidence seat", "Worker")
         .unwrap();
-    let (task, item) = create_work(&store, project, owner);
+    let task = create_work(&store, project, owner);
     let interval = AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {
@@ -156,10 +154,10 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
             interval: Some(interval),
         })
         .unwrap();
-    complete_work(&store, task, item, owner);
+    complete_work(&store, task, owner);
 
-    let oversized_evidence = format!("[\"{}\"]", "x".repeat(MAX_BRIEFING_EVIDENCE_BYTES + 1));
-    rusqlite::Connection::open(path)
+    let oversized_evidence = format!("[\"{}\"]", "x".repeat(MAX_WORK_EVIDENCE_BYTES + 1));
+    rusqlite::Connection::open(&path)
         .unwrap()
         .execute(
             "UPDATE tasks SET evidence_json=?1 WHERE id=?2",
@@ -181,7 +179,7 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
     ));
 
     let excessive_count = format!("[{}]", vec!["null"; MAX_BRIEFING_EVIDENCE + 1].join(","));
-    rusqlite::Connection::open(path)
+    rusqlite::Connection::open(&path)
         .unwrap()
         .execute(
             "UPDATE tasks SET evidence_json=?1 WHERE id=?2",
@@ -211,7 +209,6 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
         .create_seat(CommandId::new(), project, owner, "owner", "worker")
         .unwrap();
     let task = TaskId::new();
-    let item = TaskId::new();
     store
         .create_work(crate::CreateWorkInput {
             command_id: CommandId::new(),
@@ -220,7 +217,6 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
             title: "evidence task".to_owned(),
             outcome: "completed".to_owned(),
             done_condition: "verified".to_owned(),
-            first_obligation: item,
             owner,
             source_revision: None,
         })
@@ -241,14 +237,7 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
         })
         .unwrap();
     store
-        .complete_work_with_evidence(
-            CommandId::new(),
-            task,
-            item,
-            1,
-            owner,
-            vec![evidence.clone()],
-        )
+        .complete_work_with_evidence(CommandId::new(), task, owner, vec![evidence.clone()])
         .unwrap();
 
     let briefing = store
@@ -271,7 +260,7 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
 }
 
 #[test]
-fn briefing_includes_pre_interval_waiting_from_its_source_event() {
+fn briefing_carries_in_pre_interval_waiting_from_current_task_state() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("waiting.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -283,7 +272,6 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
         .create_seat(CommandId::new(), project, owner, "owner", "worker")
         .unwrap();
     let task = TaskId::new();
-    let item = TaskId::new();
     store
         .create_work(crate::CreateWorkInput {
             command_id: CommandId::new(),
@@ -292,7 +280,6 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
             title: "blocked task".to_owned(),
             outcome: "complete the task".to_owned(),
             done_condition: "obligation is unblocked".to_owned(),
-            first_obligation: item,
             owner,
             source_revision: None,
         })
@@ -338,12 +325,12 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
     assert_eq!(briefing.items.len(), 1);
     assert_eq!(briefing.items[0].kind, BriefingKind::Waiting);
     assert_eq!(briefing.items[0].task, Some(task));
-    assert_eq!(briefing.items[0].cursor, blocked_cursor);
+    assert_eq!(briefing.items[0].cursor, start_cursor);
+    assert_eq!(briefing.items[0].event, None);
     assert_eq!(briefing.items[0].summary.as_deref(), Some("blocked task"));
     assert_eq!(briefing.items[0].reason.as_deref(), Some("waiting again"));
     assert_eq!(briefing.items[0].detail, None);
-    assert!(unblocked_cursor < briefing.items[0].cursor);
-    assert!(briefing.items[0].cursor < start_cursor);
+    assert!(unblocked_cursor < start_cursor);
 
     store
         .set_task_blocked(CommandId::new(), task, owner, None)

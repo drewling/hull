@@ -74,7 +74,6 @@ fn fixture() -> Fixture {
         created_at: now,
         origin: hull_core::DecisionOrigin {
             task: None,
-            obligation: None,
             requester,
         },
         route: vec![
@@ -542,14 +541,7 @@ fn completed_generation_for_seat(fixture: &Fixture, seat: SeatId) -> (RunId, Att
     let task = hull_core::TaskId::new();
     fixture
         .store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "M1 model generation",
-            hull_core::TaskId::new(),
-            seat,
-        )
+        .create_task(CommandId::new(), project, task, "M1 model generation", seat)
         .unwrap();
     let run = RunId::new();
     fixture

@@ -16,12 +16,11 @@ async fn work_list_continues_beyond_one_run_lookup_batch() {
             let title = format!("Listed task {index}");
             transaction
                 .execute(
-                    "INSERT INTO tasks(id,project_id,title,item_id,owner) VALUES(?1,?2,?3,?4,?5)",
+                    "INSERT INTO tasks(id,project_id,title,owner) VALUES(?1,?2,?3,?4)",
                     rusqlite::params![
                         task.to_string(),
                         project.to_string(),
                         title,
-                        hull_core::TaskId::new().to_string(),
                         hull_core::SeatId::new().to_string()
                     ],
                 )

@@ -1,9 +1,8 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent,
-    MAX_PROJECT_ROSTER_LIMIT, ProjectId, Scope, SeatId, Store, StoreError, TaskId, Timestamp,
-    WorkSnapshot, append_event, increment_work_revision, insert_work_evidence, load_work_artifacts,
-    next_aggregate_version, parse_id, timestamp_text, validate_evidence_obligation,
-    validate_work_not_cancelled, validate_work_revision, work_scope, work_snapshot,
+    MAX_PROJECT_ROSTER_LIMIT, ProjectId, Scope, SeatId, Store, StoreError, TaskId, WorkSnapshot,
+    append_event, increment_work_revision, insert_work_evidence, next_aggregate_version, parse_id,
+    validate_evidence_obligation, validate_work_not_cancelled, work_scope, work_snapshot,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -25,16 +24,25 @@ impl Store {
         reason: Option<String>,
     ) -> Result<CommitReceipt, StoreError> {
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let row: Option<(String, String, String, String, Option<String>)> = transaction
                 .query_row(
                     "SELECT project_id,id,owner,state,blocked_reason FROM tasks WHERE id=?1",
                     [task.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
                 )
                 .optional()?;
             let Some((project_text, task_text, owner_text, state, old_reason)) = row else {
-                return Err(StoreError::WorkObligationNotFound);
+                return Err(StoreError::TaskNotFound);
             };
             if parse_id::<TaskId>(&task_text)? != task {
                 return Err(StoreError::TaskNotFound);
@@ -53,7 +61,7 @@ impl Store {
             let mut last_cursor = None;
             if old_reason != reason {
                 transaction.execute(
-                    "UPDATE tasks SET blocked_reason=?2,blocked_event_cursor=CASE WHEN ?2 IS NULL THEN NULL ELSE blocked_event_cursor END WHERE id=?1 AND state='pending'",
+                    "UPDATE tasks SET blocked_reason=?2 WHERE id=?1 AND state='pending'",
                     params![task.to_string(), reason],
                 )?;
                 let aggregate_version =
@@ -74,31 +82,19 @@ impl Store {
                     Actor::Seat(owner),
                     event,
                 )?;
-                if reason.is_some() {
-                    transaction.execute(
-                        "UPDATE tasks SET blocked_event_cursor=?2 WHERE id=?1",
-                        params![
-                            task.to_string(),
-                            i64::try_from(cursor.get())
-                                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                        ],
-                    )?;
-                }
                 last_cursor = Some(cursor);
             }
-            let receipt = CommitReceipt {
-                last_cursor,
-            };
+            let receipt = CommitReceipt { last_cursor };
             transaction.commit()?;
             Ok(receipt)
         })
     }
 
-    /// Attaches final evidence and completes its active obligation in one transaction.
+    /// Attaches final evidence and completes the task in one transaction.
     ///
     /// # Errors
     ///
-    /// Returns an error if the work revision, owner, obligation, or evidence is invalid.
+    /// Returns an error if the owner, task state, or evidence is invalid.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "Completion evidence is submitted as one owned Store command and committed atomically."
@@ -107,8 +103,6 @@ impl Store {
         &self,
         command_id: CommandId,
         task: TaskId,
-        item: TaskId,
-        expected_work_revision: u64,
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, StoreError> {
@@ -117,9 +111,8 @@ impl Store {
             if evidence.is_empty() {
                 return Err(StoreError::WorkEvidenceMismatch);
             }
-            validate_work_revision(&transaction, task, expected_work_revision)?;
             validate_work_not_cancelled(&transaction, task)?;
-            validate_evidence_obligation(&transaction, task, item, owner)?;
+            validate_evidence_obligation(&transaction, task, owner)?;
             let scope = work_scope(&transaction, task)?;
             for artifact in &evidence {
                 insert_work_evidence(
@@ -129,13 +122,13 @@ impl Store {
                     Actor::Seat(owner),
                 )?;
             }
-            increment_work_revision(&transaction, task, expected_work_revision)?;
+            increment_work_revision(&transaction, task)?;
             let changed = transaction.execute(
-                "UPDATE tasks SET state='completed' WHERE item_id=?1 AND id=?2 AND owner=?3 AND state='pending' AND blocked_reason IS NULL",
-                params![item.to_string(), task.to_string(), owner.to_string()],
+                "UPDATE tasks SET state='completed' WHERE id=?1 AND owner=?2 AND state='pending' AND blocked_reason IS NULL",
+                params![task.to_string(), owner.to_string()],
             )?;
             if changed != 1 {
-                return Err(StoreError::QueueItemNotActive);
+                return Err(StoreError::TaskNotActive);
             }
             let close_cursor = append_event(
                 &transaction,

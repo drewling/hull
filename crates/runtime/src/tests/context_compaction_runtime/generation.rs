@@ -52,7 +52,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             project,
             task,
             title: "inspect the large output and finish".into(),
-            queue_item: None,
             owner: seat,
             input: source_input,
         })
@@ -137,7 +136,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             project,
             task: followup_task,
             title: "continue after summary restart".into(),
-            queue_item: None,
             owner: seat,
             input: followup_input,
         })
@@ -273,7 +271,6 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
             project,
             task: verify_task,
             title: "verify the saved plan after restart".into(),
-            queue_item: TaskId::new(),
             owner: seat,
         })
         .await

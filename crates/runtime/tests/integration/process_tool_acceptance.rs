@@ -243,7 +243,6 @@ async fn harness(
             project,
             task,
             title: "run authorized process tool".into(),
-            queue_item: TaskId::new(),
             owner,
         })
         .await

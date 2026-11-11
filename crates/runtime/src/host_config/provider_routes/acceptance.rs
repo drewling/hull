@@ -241,7 +241,6 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
             project,
             task,
             title: "Use the inert add tool".into(),
-            queue_item: TaskId::new(),
             owner: seat,
         })
         .await

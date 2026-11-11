@@ -7,14 +7,7 @@ struct LeadRunAuthority {
 fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRunAuthority {
     let task = hull_core::TaskId::new();
     store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Manage the team",
-            hull_core::TaskId::new(),
-            lead,
-        )
+        .create_task(CommandId::new(), project, task, "Manage the team", lead)
         .unwrap();
     let run = RunId::new();
     store

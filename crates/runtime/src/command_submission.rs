@@ -256,7 +256,6 @@ impl Runtime {
             project,
             task,
             title,
-            queue_item,
             owner,
             input,
         } = command
@@ -267,7 +266,6 @@ impl Runtime {
                     project,
                     task,
                     title,
-                    queue_item,
                     owner,
                     input,
                 })
@@ -323,11 +321,10 @@ impl Runtime {
                 project,
                 task,
                 title,
-                queue_item,
                 owner,
             } => {
                 self.store_call(move |store| {
-                    store.create_task(command_id, project, task, &title, queue_item, owner)
+                    store.create_task(command_id, project, task, &title, owner)
                 })
                 .await
             }
@@ -362,7 +359,6 @@ impl Runtime {
             project,
             task,
             title,
-            queue_item,
             owner,
             input,
         } = creation;
@@ -379,7 +375,6 @@ impl Runtime {
                     project,
                     task,
                     title,
-                    queue_item,
                     owner,
                     input,
                 })

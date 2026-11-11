@@ -496,7 +496,6 @@ async fn create_project_and_task(
             project,
             task,
             title: "generate".into(),
-            queue_item: TaskId::new(),
             owner: seat,
         })
         .await

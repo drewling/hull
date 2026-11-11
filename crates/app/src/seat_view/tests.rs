@@ -2,8 +2,7 @@ use super::*;
 use futures_util::stream;
 use gpui::{Modifiers, Render, div};
 use hull_core::{
-    ContentHash, ProjectRelativePath, RunId, RunState, Scope, SourceRevision, TaskId,
-    ViewAvailability,
+    ContentHash, ProjectRelativePath, RunId, RunState, Scope, SourceRevision, ViewAvailability,
 };
 use hull_runtime::Store;
 use hull_runtime::{

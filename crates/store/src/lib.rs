@@ -89,14 +89,12 @@ pub use project_mutation::{
 };
 pub use runs::NewRun;
 pub(crate) use runs::{
-    RUN_COLUMNS, append_run_event, is_queue_less_execution_task, load_run, load_run_context,
-    parse_run, raw_run, validate_run_attempt_owner, validate_run_owner,
+    RUN_COLUMNS, append_run_event, load_run, load_run_context, parse_run, raw_run,
+    validate_run_attempt_owner, validate_run_owner,
 };
 pub(crate) use work_validation::{
-    increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
-    validate_evidence_obligation, validate_scope_parents, validate_seat_membership,
-    validate_unblocked_pending_obligation, validate_work_not_cancelled, validate_work_revision,
-    work_scope,
+    increment_work_revision, insert_work_evidence, parse_task_state, validate_evidence_obligation,
+    validate_scope_parents, validate_seat_membership, validate_work_not_cancelled, work_scope,
 };
 // Stable read DTOs for the project mission and slice tree.
 pub use project_tree::{ProjectMission, ProjectMissionSnapshot, ProjectSlice};
@@ -104,8 +102,8 @@ use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor,
-    ProjectSeatPage, QueueItemState, SeatRecord, WorkCancellationRecord, WorkEvidenceRecord,
-    WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
+    ProjectSeatPage, SeatRecord, TaskState, WorkCancellationRecord, WorkEvidenceRecord,
+    WorkOutcomeRecord, WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -135,7 +133,7 @@ pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 79;
+pub const CURRENT_SCHEMA_VERSION: i64 = 80;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -244,8 +242,6 @@ pub enum StoreError {
     WorkAlreadyCancelled,
     #[error("work execution input pin changed before admission")]
     WorkExecutionInputChanged,
-    #[error("work obligation does not belong to the task")]
-    WorkObligationNotFound,
     #[error("work obligation is blocked")]
     WorkBlocked,
     #[error("work evidence does not match an attached artifact")]
@@ -259,9 +255,7 @@ pub enum StoreError {
     #[error("task does not exist")]
     TaskNotFound,
     #[error("queue item does not exist")]
-    QueueItemNotFound,
-    #[error("queue item is not active")]
-    QueueItemNotActive,
+    TaskNotActive,
     #[error("queue item owner does not match the command")]
     WrongOwner,
     #[error("owner fence is stale or expired")]
@@ -399,18 +393,11 @@ pub struct CommitReceipt {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct QueueItemSnapshot {
-    pub id: TaskId,
-    pub task: TaskId,
-    pub owner: SeatId,
-    pub state: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TaskSnapshot {
     pub id: TaskId,
     pub title: String,
-    pub queue_items: Vec<QueueItemSnapshot>,
+    pub owner: Option<SeatId>,
+    pub state: TaskState,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

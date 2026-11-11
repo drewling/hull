@@ -1,7 +1,6 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, CommandId, DomainEvent, EventCursor, ProjectId,
-    QueueItemState, Scope, SeatId, StoreError, TaskId, Timestamp, append_event,
-    next_aggregate_version, parse_id, timestamp_text, validate_project_exists,
+    Actor, ArtifactRef, ProjectId, Scope, SeatId, StoreError, TaskId, TaskState, Timestamp,
+    WorkEvidenceRecord, parse_id, validate_project_exists,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -60,7 +59,7 @@ pub(super) fn validate_scope_parents(
 pub(super) fn work_scope(transaction: &Transaction<'_>, task: TaskId) -> Result<Scope, StoreError> {
     let row: Option<(String, Option<String>, Option<String>)> = transaction
         .query_row(
-            "SELECT project_id,mission_id,slice_id FROM tasks WHERE id=?1 AND outcome IS NOT NULL",
+            "SELECT project_id,mission_id,slice_id FROM tasks WHERE id=?1",
             [task.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
@@ -74,30 +73,6 @@ pub(super) fn work_scope(transaction: &Transaction<'_>, task: TaskId) -> Result<
         slice.map(|value| parse_id(&value)).transpose()?,
     )
     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-}
-
-pub(super) fn validate_work_revision(
-    transaction: &Transaction<'_>,
-    task: TaskId,
-    expected_revision: u64,
-) -> Result<(), StoreError> {
-    let revision: Option<i64> = transaction
-        .query_row(
-            "SELECT revision FROM tasks WHERE id=?1 AND outcome IS NOT NULL",
-            [task.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(revision) = revision else {
-        return Err(StoreError::WorkNotFound);
-    };
-    if u64::try_from(revision)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
-        != expected_revision
-    {
-        return Err(StoreError::RevisionConflict);
-    }
-    Ok(())
 }
 
 pub(super) fn validate_work_not_cancelled(
@@ -119,53 +94,25 @@ pub(super) fn validate_work_not_cancelled(
 pub(super) fn validate_evidence_obligation(
     transaction: &Transaction<'_>,
     task: TaskId,
-    item: TaskId,
     owner: SeatId,
 ) -> Result<(), StoreError> {
-    let row: Option<(String, String, String, Option<String>)> = transaction
+    let row: Option<(String, String, Option<String>)> = transaction
         .query_row(
-            "SELECT id,owner,state,blocked_reason FROM tasks WHERE item_id=?1",
-            [item.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            "SELECT owner,state,blocked_reason FROM tasks WHERE id=?1",
+            [task.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((task_text, owner_text, state, blocked_reason)) = row else {
-        return Err(StoreError::WorkObligationNotFound);
+    let Some((owner_text, state, blocked_reason)) = row else {
+        return Err(StoreError::TaskNotFound);
     };
-    if parse_id::<TaskId>(&task_text)? != task {
-        return Err(StoreError::WorkObligationNotFound);
-    }
     if parse_id::<SeatId>(&owner_text)? != owner {
         return Err(StoreError::WrongOwner);
     }
     if state != "pending" {
-        return Err(StoreError::QueueItemNotActive);
+        return Err(StoreError::TaskNotActive);
     }
     if blocked_reason.is_some() {
-        return Err(StoreError::WorkBlocked);
-    }
-    Ok(())
-}
-
-pub(super) fn validate_unblocked_pending_obligation(
-    transaction: &Transaction<'_>,
-    task: TaskId,
-    owner: SeatId,
-) -> Result<(), StoreError> {
-    let has_pending: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND owner=?2 AND state='pending')",
-        params![task.to_string(), owner.to_string()],
-        |row| row.get(0),
-    )?;
-    if !has_pending {
-        return Err(StoreError::WrongOwner);
-    }
-    let is_blocked: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND state='pending' AND blocked_reason IS NOT NULL)",
-        [task.to_string()],
-        |row| row.get(0),
-    )?;
-    if is_blocked {
         return Err(StoreError::WorkBlocked);
     }
     Ok(())
@@ -174,26 +121,18 @@ pub(super) fn validate_unblocked_pending_obligation(
 pub(super) fn increment_work_revision(
     transaction: &Transaction<'_>,
     task: TaskId,
-    expected_revision: u64,
 ) -> Result<u64, StoreError> {
-    let revision = expected_revision
-        .checked_add(1)
-        .ok_or(StoreError::MalformedRecord)?;
-    let changed = transaction.execute(
-        "UPDATE tasks SET revision=?2 WHERE id=?1 AND revision=?3 AND outcome IS NOT NULL",
-        params![
-            task.to_string(),
-            i64::try_from(revision)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            i64::try_from(expected_revision)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
-        ],
+    transaction.execute(
+        "UPDATE tasks SET revision=revision+1 WHERE id=?1",
+        [task.to_string()],
     )?;
-    if changed == 1 {
-        Ok(revision)
-    } else {
-        Err(StoreError::RevisionConflict)
-    }
+    let revision: i64 = transaction.query_row(
+        "SELECT revision FROM tasks WHERE id=?1",
+        [task.to_string()],
+        |row| row.get(0),
+    )?;
+    u64::try_from(revision)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 pub(super) fn insert_work_evidence(
@@ -228,24 +167,11 @@ pub(super) fn insert_work_evidence(
     Ok(())
 }
 
-pub(super) fn load_work_artifacts(
-    transaction: &Transaction<'_>,
-    task: TaskId,
-) -> Result<Vec<ArtifactRef>, StoreError> {
-    let evidence_json: String = transaction.query_row(
-        "SELECT evidence_json FROM tasks WHERE id=?1",
-        [task.to_string()],
-        |row| row.get(0),
-    )?;
-    let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
-    Ok(evidence.into_iter().map(|record| record.artifact).collect())
-}
-
-pub(super) fn parse_queue_item_state(value: &str) -> Result<QueueItemState, StoreError> {
+pub(super) fn parse_task_state(value: &str) -> Result<TaskState, StoreError> {
     match value {
-        "pending" => Ok(QueueItemState::Pending),
-        "completed" => Ok(QueueItemState::Completed),
-        "cancelled" => Ok(QueueItemState::Cancelled),
+        "pending" => Ok(TaskState::Pending),
+        "completed" => Ok(TaskState::Completed),
+        "cancelled" => Ok(TaskState::Cancelled),
         _ => Err(StoreError::MalformedRecord),
     }
 }

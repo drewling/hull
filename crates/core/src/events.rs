@@ -83,7 +83,6 @@ pub enum AggregateId {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DecisionBlockerPin {
     pub task: TaskId,
-    pub item: TaskId,
     pub owner: SeatId,
 }
 
@@ -182,12 +181,6 @@ pub enum DomainEvent {
         slice: crate::SliceId,
         name: String,
     },
-    WorkIntentRecorded {
-        task: crate::TaskId,
-        outcome: String,
-        done_condition: String,
-        source_revision: Option<crate::SourceRevision>,
-    },
     WorkExecutionInputPinned {
         task: crate::TaskId,
         revision: u64,
@@ -202,14 +195,12 @@ pub enum DomainEvent {
     },
     WorkOutcomeDeclared {
         task: TaskId,
-        item: TaskId,
         revision: u64,
         result: String,
         evidence: Vec<ArtifactRef>,
     },
     WorkCancellationDeclared {
         task: TaskId,
-        item: TaskId,
         run: RunId,
         attempt: AttemptId,
         revision: u64,

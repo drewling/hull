@@ -209,7 +209,6 @@ async fn create_file_project_and_task(
             project,
             task,
             title: "exercise public project file write".into(),
-            queue_item: TaskId::new(),
             owner,
         })
         .await

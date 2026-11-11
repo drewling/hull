@@ -344,10 +344,6 @@ async fn create_first_instruction_work(
         &call_uuid,
         b"seat-first-message-command",
     ));
-    let obligation = TaskId::from_uuid(uuid::Uuid::new_v5(
-        &call_uuid,
-        b"seat-first-message-obligation",
-    ));
     let message = Message::new(
         MessageId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message")),
         Role::User,
@@ -366,7 +362,6 @@ async fn create_first_instruction_work(
                 outcome: "Understand the Lead's instructions before taking project work".into(),
                 done_condition:
                     "Read the instructions and be ready for the next delegated assignment.".into(),
-                first_obligation: obligation,
                 owner: seat,
                 source_revision: None,
             },

@@ -9,10 +9,12 @@ mod projection;
 use projection::BriefingProjection;
 
 use crate::away::load_presence;
-use crate::{Store, StoreError, current_cursor, parse_id};
+use crate::{
+    MAX_PROJECT_LIST_LIMIT, MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError, current_cursor,
+    parse_id, work_snapshot::MAX_WORK_EVIDENCE_BYTES,
+};
 
-const MAX_BRIEFING_EVIDENCE: usize = 32;
-const MAX_BRIEFING_EVIDENCE_BYTES: usize = 1024 * 1024;
+const MAX_BRIEFING_EVIDENCE: usize = MAX_WORK_OUTCOME_EVIDENCE_REFS;
 
 #[derive(Clone)]
 struct Candidate {
@@ -73,25 +75,26 @@ impl Store {
             let start = interval.start_cursor;
             let high_water = interval.ended.as_ref().map_or(committed, |end| end.end_cursor);
             let mut projection = BriefingProjection::new(start);
+            let mut carry_in_items = Vec::new();
             for project in &projects {
+                carry_in_items.extend(load_blocked_task_carry_in(
+                    &transaction,
+                    *project,
+                    start,
+                )?);
                 let mut carry_in = transaction.prepare(
                     "SELECT e.cursor,e.payload
                      FROM events e JOIN (
-                         SELECT t.blocked_event_cursor AS cursor
-                         FROM tasks t
-                         WHERE t.project_id=?2 AND t.state='pending'
-                           AND t.blocked_reason IS NOT NULL AND t.blocked_event_cursor<=?3
-                         UNION
                          SELECT d.cursor
                          FROM decision_snapshots d
-                         WHERE d.project_id=?2 AND d.cursor<=?3 AND d.state='open'
+                         WHERE d.project_id=?1 AND d.cursor<=?2 AND d.state='open'
                            AND d.cursor=(
                                SELECT MAX(latest.cursor) FROM decision_snapshots latest
                                WHERE latest.project_id=d.project_id
-                                 AND latest.decision_id=d.decision_id AND latest.cursor<=?3
+                                 AND latest.decision_id=d.decision_id AND latest.cursor<=?2
                            )
                      ) state ON state.cursor=e.cursor
-                     WHERE e.project_id=?2 ORDER BY e.cursor ASC",
+                     WHERE e.project_id=?1 ORDER BY e.cursor ASC",
                 )?;
                 let carry_rows = carry_in.query_map(
                     params![project.to_string(), to_i64(start)?],
@@ -126,10 +129,17 @@ impl Store {
                 }
             }
             let candidates = projection.finish();
-            let items = candidates.into_iter().map(|candidate| {
+            let projected_blocked_tasks = candidates
+                .iter()
+                .filter(|candidate| {
+                    candidate.kind == BriefingKind::Waiting && candidate.decision.is_none()
+                })
+                .filter_map(|candidate| candidate.task)
+                .collect::<Vec<_>>();
+            let mut items = candidates.into_iter().map(|candidate| {
                 let project = candidate.envelope.scope.project().ok_or(StoreError::MalformedRecord)?;
                 Ok(BriefingItem {
-                    event: candidate.envelope.id,
+                    event: Some(candidate.envelope.id),
                     cursor: candidate.envelope.cursor,
                     project,
                     kind: candidate.kind,
@@ -142,6 +152,12 @@ impl Store {
                     evidence: candidate.evidence,
                 })
             }).collect::<Result<Vec<_>, StoreError>>()?;
+            carry_in_items.retain(|item| {
+                item.task
+                    .is_none_or(|task| !projected_blocked_tasks.contains(&task))
+            });
+            items.extend(carry_in_items);
+            items.sort_by_key(|item| std::cmp::Reverse(item.cursor));
             transaction.commit()?;
             Ok(AwayBriefing {
                 interval: input.interval,
@@ -152,12 +168,60 @@ impl Store {
     }
 }
 
+fn load_blocked_task_carry_in(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    start: EventCursor,
+) -> Result<Vec<BriefingItem>, StoreError> {
+    let limit = i64::try_from(MAX_PROJECT_LIST_LIMIT + 1)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let mut statement = transaction.prepare(
+        "SELECT t.id,t.title,t.blocked_reason
+         FROM tasks t
+         WHERE t.project_id=?1 AND t.state='pending' AND t.blocked_reason IS NOT NULL
+         ORDER BY t.id ASC LIMIT ?2",
+    )?;
+    let rows = statement.query_map(params![project.to_string(), limit], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut tasks = Vec::new();
+    for row in rows {
+        tasks.push(row?);
+    }
+    if tasks.len() > MAX_PROJECT_LIST_LIMIT {
+        return Err(StoreError::LimitExceeded);
+    }
+    tasks
+        .into_iter()
+        .map(|(task, title, reason)| {
+            let task = parse_task(&task)?;
+            Ok(BriefingItem {
+                event: None,
+                cursor: start,
+                project,
+                kind: BriefingKind::Waiting,
+                task: Some(task),
+                decision: None,
+                run: None,
+                summary: Some(briefing_text(&title)),
+                detail: None,
+                reason: Some(briefing_text(&reason)),
+                evidence: load_work_evidence(transaction, project, task)?,
+            })
+        })
+        .collect()
+}
+
 fn load_work_evidence(
     transaction: &rusqlite::Transaction<'_>,
     project: hull_core::ProjectId,
     task: TaskId,
 ) -> Result<Vec<ArtifactRef>, StoreError> {
-    let evidence_byte_limit = i64::try_from(MAX_BRIEFING_EVIDENCE_BYTES)
+    let evidence_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let (stored_project, evidence_json): (String, Option<String>) = transaction.query_row(
         "SELECT project_id,
@@ -184,7 +248,7 @@ fn load_work_evidence(
             continue;
         }
         let encoded = serde_json::to_string(&record.artifact)?;
-        if encoded.len() > MAX_BRIEFING_EVIDENCE_BYTES || evidence.len() == MAX_BRIEFING_EVIDENCE {
+        if encoded.len() > MAX_WORK_EVIDENCE_BYTES || evidence.len() == MAX_BRIEFING_EVIDENCE {
             return Err(StoreError::LimitExceeded);
         }
         evidence.push((encoded, record.artifact));
@@ -210,7 +274,7 @@ fn decision_evidence(
                 project.to_string(),
                 decision.to_string(),
                 i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                i64::try_from(MAX_BRIEFING_EVIDENCE_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                i64::try_from(MAX_WORK_EVIDENCE_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
             ],
             |row| row.get::<_, Option<String>>(0),
         )

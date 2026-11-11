@@ -73,7 +73,6 @@ mod tests {
                 project,
                 task,
                 "Finish the saved plan",
-                hull_core::TaskId::new(),
                 seat,
             )
             .unwrap();

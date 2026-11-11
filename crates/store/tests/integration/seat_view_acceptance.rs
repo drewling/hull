@@ -25,14 +25,7 @@ fn create_roster(store: &Store, project: ProjectId, seats: &[SeatId]) {
 fn start_usage_attempt(store: &Store, project: ProjectId, seat: SeatId) -> (RunId, AttemptId) {
     let task = TaskId::new();
     store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Usage projection",
-            TaskId::new(),
-            seat,
-        )
+        .create_task(CommandId::new(), project, task, "Usage projection", seat)
         .unwrap();
     let run = RunId::new();
     store
@@ -97,14 +90,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
 
 fn begin_seat_run(store: &Store, project: ProjectId, seat: SeatId) -> Result<RunId, StoreError> {
     let task = TaskId::new();
-    store.create_task(
-        CommandId::new(),
-        project,
-        task,
-        "Execution state",
-        TaskId::new(),
-        seat,
-    )?;
+    store.create_task(CommandId::new(), project, task, "Execution state", seat)?;
     let run = RunId::new();
     store.begin_run(&hull_store::NewRun {
         id: run,

@@ -1,7 +1,6 @@
 use super::{
     ArtifactRef, ProjectId, RUN_COLUMNS, RunId, RunRecord, SeatId, Store, StoreError,
-    TranscriptRecord, is_queue_less_execution_task, parse_id, parse_run, raw_run,
-    validate_project_seat,
+    TranscriptRecord, parse_id, parse_run, raw_run, validate_project_seat,
 };
 use hull_core::TaskId;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -60,14 +59,12 @@ impl Store {
             if let Some(task) = current_task {
                 let task_project: Option<String> = transaction
                     .query_row(
-                        "SELECT project_id FROM tasks WHERE id=?1",
+                        "SELECT project_id FROM tasks WHERE id=?1 AND outcome IS NULL",
                         [task.to_string()],
                         |row| row.get(0),
                     )
                     .optional()?;
-                if task_project.as_deref() != Some(&project.to_string())
-                    || !is_queue_less_execution_task(&transaction, task)?
-                {
+                if task_project.as_deref() != Some(&project.to_string()) {
                     return Ok(Vec::new());
                 }
             }
@@ -185,7 +182,7 @@ fn load_chat_history(
                 EXISTS(SELECT 1 FROM transcripts x WHERE x.run_id=r.id AND x.id<?3)
            FROM runs r
            JOIN tasks t ON t.id=r.task_id
-          WHERE t.execution_input_json IS NOT NULL AND t.project_id=r.project_id
+          WHERE t.execution_input_json IS NOT NULL AND t.outcome IS NULL AND t.project_id=r.project_id
             AND r.project_id=?1 AND r.seat_id=?2 AND r.state='completed'
           ORDER BY r.rowid",
     )?;
@@ -205,9 +202,6 @@ fn load_chat_history(
     for row in rows {
         let (run_id, task_id, artifact_json, before_start) = row?;
         let task = parse_id::<TaskId>(&task_id)?;
-        if !is_queue_less_execution_task(transaction, task)? {
-            continue;
-        }
         let transcripts =
             crate::transcript::load_transcripts(transaction, parse_id(&run_id)?, start)?;
         if let Some(index) = task_entries.get(&task).copied() {

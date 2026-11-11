@@ -1,6 +1,6 @@
 use crate::{ActiveRun, Runtime, RuntimeError};
 use hull_core::{ArtifactRef, AttemptId, CommandId, ProjectId, RunId, RunState, SeatId, TaskId};
-use hull_store::QueueItemState;
+use hull_store::TaskState;
 
 pub(super) struct TerminalStateInput {
     pub(super) run: RunId,
@@ -76,36 +76,27 @@ pub(super) async fn source_work_to_complete(
     if snapshot.task != task
         || snapshot.scope.project() != project
         || snapshot.cancellation.is_some()
-        || snapshot.obligations.len() != 1
+        || snapshot.owner != owner
+        || snapshot.state != TaskState::Pending
+        || snapshot.blocked_reason.is_some()
     {
         return Ok(None);
     }
-    let Some(obligation) = snapshot.obligations.first() else {
-        return Ok(None);
-    };
-    if obligation.state != QueueItemState::Pending
-        || obligation.owner != owner
-        || obligation.blocked_reason.is_some()
-    {
-        return Ok(None);
-    }
-
-    let source_item = match runtime
-        .store_call(move |store| store.run_source_obligation(run, attempt, owner))
+    let source_task = match runtime
+        .store_call(move |store| store.run_source_task(run, attempt, owner))
         .await
     {
         Ok(item) => item,
         Err(RuntimeError::Store(hull_store::StoreError::WrongOwner)) => return Ok(None),
         Err(error) => return Err(error),
     };
-    Ok(source_item.filter(|item| *item == obligation.id))
+    Ok(source_task.filter(|source_task| *source_task == task))
 }
 
 pub(super) async fn complete_source_work(
     runtime: &Runtime,
     project: ProjectId,
     task: TaskId,
-    item: hull_core::TaskId,
     owner: SeatId,
     evidence: ArtifactRef,
 ) -> Result<(), RuntimeError> {
@@ -117,33 +108,18 @@ pub(super) async fn complete_source_work(
     if snapshot.task != task
         || snapshot.scope.project() != project
         || snapshot.cancellation.is_some()
-        || snapshot.obligations.len() != 1
+        || snapshot.owner != owner
+        || snapshot.state != TaskState::Pending
+        || snapshot.blocked_reason.is_some()
     {
         return Ok(());
     }
-    let Some(obligation) = snapshot.obligations.iter().find(|entry| entry.id == item) else {
-        return Ok(());
-    };
-    if obligation.state == QueueItemState::Completed {
-        return Ok(());
-    }
-    if obligation.state != QueueItemState::Pending
-        || obligation.owner != owner
-        || obligation.blocked_reason.is_some()
-    {
+    if snapshot.state == TaskState::Completed {
         return Ok(());
     }
 
     runtime
-        .complete_work_with_evidence(
-            CommandId::new(),
-            project,
-            task,
-            item,
-            snapshot.revision,
-            owner,
-            vec![evidence],
-        )
+        .complete_work_with_evidence(CommandId::new(), project, task, owner, vec![evidence])
         .await?;
     Ok(())
 }

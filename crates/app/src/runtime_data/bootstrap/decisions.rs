@@ -309,7 +309,6 @@ pub(super) mod tests {
         let project = data.project();
         let seat = SeatId::new();
         let task = TaskId::new();
-        let item = TaskId::new();
         let (mut snapshot, mut answer) = crate::decisions::test_support::fixture();
         let setup = data.executor.spawn(async move {
             runtime
@@ -331,7 +330,6 @@ pub(super) mod tests {
                         title: "Choose a route".into(),
                         outcome: "Continue work".into(),
                         done_condition: "Answer received".into(),
-                        first_obligation: item,
                         owner: seat,
                         source_revision: None,
                     },
@@ -342,7 +340,6 @@ pub(super) mod tests {
             snapshot.request.scope = Scope::new(project, None, None).unwrap();
             snapshot.request.origin = DecisionOrigin {
                 task: Some(task),
-                obligation: Some(item),
                 requester: seat,
             };
             snapshot.request.route = vec![

@@ -12,7 +12,7 @@ use std::{
 pub(super) const WORK_SNAPSHOT_LIMIT: usize = 500;
 
 impl Runtime {
-    /// Reads the durable work intent, obligation chain, evidence, and acceptance from one Store snapshot.
+    /// Reads task intent, evidence, and outcome from one Store snapshot.
     ///
     /// # Errors
     ///
@@ -119,22 +119,13 @@ impl Runtime {
         command_id: CommandId,
         project_hint: ProjectId,
         task: TaskId,
-        item: TaskId,
-        expected_work_revision: u64,
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, RuntimeError> {
         self.verify_work_artifacts(project_hint, task, evidence.clone())
             .await?;
         self.store_call(move |store| {
-            store.complete_work_with_evidence(
-                command_id,
-                task,
-                item,
-                expected_work_revision,
-                owner,
-                evidence,
-            )
+            store.complete_work_with_evidence(command_id, task, owner, evidence)
         })
         .await
     }

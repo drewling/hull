@@ -26,7 +26,6 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
             project,
             task,
             "Transcript page facade",
-            TaskId::new(),
             seat,
         )
         .unwrap();

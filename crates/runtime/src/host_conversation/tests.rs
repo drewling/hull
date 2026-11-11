@@ -208,7 +208,6 @@ async fn leave_missing_lead_history_input(
                 title: "Unrelated historical work".into(),
                 outcome: "A separate result".into(),
                 done_condition: "This work has run".into(),
-                first_obligation: hull_core::TaskId::new(),
                 owner: lead,
                 source_revision: None,
             },
@@ -394,7 +393,7 @@ async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
         .await
         .unwrap();
     assert_eq!(snapshot.title, "Review release readiness");
-    assert_eq!(snapshot.obligations[0].owner, lead);
+    assert_eq!(snapshot.owner, lead);
     assert_eq!(wakes.len(), 1);
     assert_eq!(wakes[0].target, lead);
 
