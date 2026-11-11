@@ -23,7 +23,6 @@ pub struct ProjectActiveWorkCandidate {
     /// Absent when the task has no persisted `WorkSnapshot` intent. Do not infer project-only scope.
     pub scope: ViewAvailability<Scope>,
     /// Persisted cancellation declaration read with the rest of this page.
-    #[serde(default)]
     pub cancellation: Option<WorkCancellationRecord>,
     pub pending_obligations: ViewAvailability<PendingWorkObligations>,
 }

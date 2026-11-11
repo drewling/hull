@@ -143,7 +143,13 @@ pub struct OpenHostRuntime {
 /// Safe failure categories for opening the app-compatible Store and provider Runtime.
 #[derive(Debug, Error)]
 pub enum OpenHostRuntimeError {
-    #[error("could not open the Hull Store")]
+    #[error("Hull moved old data to {backup} before startup failed: {source}")]
+    DataReset {
+        backup: String,
+        #[source]
+        source: Box<OpenHostRuntimeError>,
+    },
+    #[error("could not open the Hull Store: {0}")]
     Store(#[source] hull_store::StoreError),
     #[error("provider route configuration could not be loaded")]
     ProviderConfig(#[source] HostProviderConfigError),
@@ -153,6 +159,18 @@ pub enum OpenHostRuntimeError {
     ProjectRoot(#[source] std::io::Error),
     #[error("could not start the Hull Runtime")]
     Runtime(#[source] RuntimeError),
+}
+
+impl From<hull_store::StoreError> for OpenHostRuntimeError {
+    fn from(error: hull_store::StoreError) -> Self {
+        match error {
+            hull_store::StoreError::DataReset { backup, source } => Self::DataReset {
+                backup,
+                source: Box::new(Self::Store(*source)),
+            },
+            error => Self::Store(error),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

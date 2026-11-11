@@ -21,7 +21,7 @@ CREATE TABLE events(
         OR
         (project_id IS NULL AND json_type(payload,'$.scope')='object' AND json(json_extract(payload,'$.scope'))='{"kind":"host"}' AND json_extract(payload,'$.actor.kind')='seat' AND json_extract(payload,'$.actor.id')='00000000-0000-4000-8000-000000000001')
         OR
-        (project_id IS NOT NULL AND json_type(payload,'$.scope')='object' AND json_type(payload,'$.scope.kind') IS NULL AND json_type(payload,'$.scope.project')='text' AND json_extract(payload,'$.scope.project')=project_id),
+        (project_id IS NOT NULL AND json_type(payload,'$.scope')='object' AND json_extract(payload,'$.scope.kind')='project' AND json_type(payload,'$.scope.id')='object' AND json_type(payload,'$.scope.id.project')='text' AND json_extract(payload,'$.scope.id.project')=project_id),
         0
     ))
 );

@@ -16,14 +16,14 @@ clippy:unwrap_used 269
 command_id_new 207
 const_max 103
 dead_pub_fn 4
-docs_md_lines 1960
+docs_md_lines 1954
 docs_unlisted_md 0
 fake_provider 17
 files_over_600 42
 for_test_fn 11
 foreign_identity 1
 generation_counter 12
-legacy 9
+legacy 5
 mod_rs 0
 model_literals 0
 path_attr 23
