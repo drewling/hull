@@ -965,7 +965,8 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     assert_eq!(first_page.len(), 6);
     let exactly_five = first_page[..5].to_vec();
     window.update(|window, cx| {
-        harness.read(cx).shell.update(cx, |shell, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
             let home = shell.project_home.as_mut().unwrap();
             home.completed_work = crate::project_home::ProjectHomeSection::Ready(exactly_five);
             cx.notify();
@@ -986,7 +987,8 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         0
     );
     window.update(|window, cx| {
-        harness.read(cx).shell.update(cx, |shell, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
             let home = shell.project_home.as_mut().unwrap();
             home.accepting_work = None;
             home.completed_work = crate::project_home::ProjectHomeSection::Ready(first_page);
