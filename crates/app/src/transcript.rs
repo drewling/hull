@@ -354,6 +354,7 @@ fn run_metadata_with_authored_message(
 ) -> SeatTranscriptRun {
     SeatTranscriptRun {
         run,
+        state: None,
         task,
         user_messages: authored_message
             .filter(|_| task.is_some())

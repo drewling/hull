@@ -20,6 +20,7 @@ mod start;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatTranscriptRunSource {
     pub run: RunId,
+    pub state: super::RunState,
     pub task: Option<TaskId>,
     pub input: Option<ArtifactRef>,
 }

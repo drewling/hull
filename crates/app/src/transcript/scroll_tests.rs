@@ -2,6 +2,7 @@ use super::presentation::{
     CompactionSummaryPart, INTERNAL_REFERENCE_PREAMBLE, compaction_summary_display_text,
     compaction_summary_parts, compaction_summary_scroll_handoff, compaction_summary_view,
     message_text, next_compaction_summary_scroll_offset, should_show_summary_continuation,
+    transcript_run_outcome,
 };
 use super::{
     CompactionDivider, LoadedTranscriptRun, OlderRunLoadState, TranscriptHistoryLoadState,
@@ -9,7 +10,7 @@ use super::{
 };
 use crate::{runtime_data::RuntimeHost, seat_view::SeatViewTarget};
 use gpui::px;
-use hull_core::{ContentBlock, Message, MessageId, Role, RunId, SeatId, TaskId};
+use hull_core::{ContentBlock, Message, MessageId, Role, RunId, RunState, SeatId, TaskId};
 use hull_runtime::{SeatTranscriptRun, TranscriptMessageBlock};
 
 fn seed_loaded_transcript(
@@ -24,11 +25,13 @@ fn seed_loaded_transcript(
     view.run_descriptors = vec![
         SeatTranscriptRun {
             run: current_run,
+            state: None,
             task: Some(TaskId::new()),
             user_messages: vec![],
         },
         SeatTranscriptRun {
             run: older_run,
+            state: None,
             task: Some(task),
             user_messages: vec![Message::new(
                 MessageId::new(),
@@ -79,6 +82,51 @@ fn compaction_summary_row(run: RunId, sequence: u64, text: &str) -> TranscriptRo
             committed_at: None,
         }),
     }
+}
+
+#[test]
+fn outcome_follows_only_the_final_loaded_row_of_its_run() {
+    let first = RunId::new();
+    let second = RunId::new();
+    let rows = vec![
+        compaction_summary_row(first, 0, "same prompt"),
+        compaction_summary_row(first, 1, "partial reply"),
+        compaction_summary_row(second, 0, "same prompt"),
+    ];
+    let mut loaded = vec![LoadedTranscriptRun {
+        metadata: SeatTranscriptRun {
+            run: first,
+            state: Some(RunState::Failed),
+            task: None,
+            user_messages: vec![],
+        },
+        descriptor_index: 1,
+        next_cursor: None,
+        page_load_state: TranscriptPageLoadState::Loaded,
+    }];
+    assert_eq!(transcript_run_outcome(&rows, &loaded, 0), None);
+    assert_eq!(
+        transcript_run_outcome(&rows, &loaded, 1),
+        Some("Run failed")
+    );
+    assert_eq!(transcript_run_outcome(&rows, &loaded, 2), None);
+    loaded[0].metadata.state = Some(RunState::Cancelled);
+    assert_eq!(
+        transcript_run_outcome(&rows, &loaded, 1),
+        Some("Run stopped")
+    );
+    for state in [
+        None,
+        Some(RunState::Running),
+        Some(RunState::Interrupted),
+        Some(RunState::Completed),
+    ] {
+        loaded[0].metadata.state = state;
+        assert_eq!(transcript_run_outcome(&rows, &loaded, 1), None);
+    }
+    loaded[0].metadata.state = Some(RunState::Failed);
+    loaded[0].page_load_state = TranscriptPageLoadState::NotLoaded;
+    assert_eq!(transcript_run_outcome(&rows, &loaded, 1), None);
 }
 
 #[test]

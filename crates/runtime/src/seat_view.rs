@@ -1,5 +1,5 @@
 use hull_core::{
-    CommandId, ContentBlock, EventCursor, Message, ProjectId, Role, RunId, SeatId,
+    CommandId, ContentBlock, EventCursor, Message, ProjectId, Role, RunId, RunState, SeatId,
     SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor, TranscriptPage,
 };
 use hull_store::EnsureNativeSeatInput as StoreEnsureNativeSeatInput;
@@ -92,6 +92,7 @@ pub struct TranscriptContentPage {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SeatTranscriptRun {
     pub run: RunId,
+    pub state: Option<RunState>,
     /// Host runs have no task; their user input is already in the transcript.
     pub task: Option<TaskId>,
     pub user_messages: Vec<Message>,
@@ -164,6 +165,7 @@ impl Runtime {
                 };
                 runs.push(SeatTranscriptRun {
                     run: source.run,
+                    state: Some(source.state),
                     task: source.task,
                     user_messages,
                 });

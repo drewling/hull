@@ -16,6 +16,7 @@ fn started_new_work_prompt_survives_an_empty_history_refresh() {
 
     let refreshed = SeatTranscriptRun {
         run,
+        state: None,
         task: Some(task),
         user_messages: Vec::new(),
     };

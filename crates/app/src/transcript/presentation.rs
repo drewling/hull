@@ -293,6 +293,7 @@ impl TranscriptView {
 
     fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
         let rows = self.rows.clone();
+        let loaded_runs = self.loaded_runs.clone();
         let hook_call_ids = transcript_hook_call_ids(&rows);
         let provisional_text = self.provisional_text.clone();
         let weak = weak.clone();
@@ -330,16 +331,13 @@ impl TranscriptView {
                         rows.get(index).map_or_else(
                             || div().into_any(),
                             |row| {
-                                let Some(display_message) =
-                                    transcript_message_for_display(row.message(), &hook_call_ids)
-                                else {
-                                    return div().w_full().h(px(0.)).min_h_0().into_any();
-                                };
-                                let display_message = display_message.as_ref();
-                                match &row.kind {
+                                let outcome = transcript_run_outcome(&rows, &loaded_runs, index);
+                                let message =
+                                    transcript_message_for_display(row.message(), &hook_call_ids);
+                                let rendered = message.map(|display_message| match &row.kind {
                                     TranscriptRowKind::Prompt { task, index, .. } => {
                                         render_message_row(
-                                            display_message,
+                                            display_message.as_ref(),
                                             TranscriptMessageKey::Prompt {
                                                 run: row.run,
                                                 task: *task,
@@ -353,7 +351,7 @@ impl TranscriptView {
                                         .into_any()
                                     }
                                     TranscriptRowKind::Block(block) => render_message_row(
-                                        display_message,
+                                        display_message.as_ref(),
                                         TranscriptMessageKey::Block {
                                             run: row.run,
                                             sequence: block.sequence,
@@ -364,7 +362,21 @@ impl TranscriptView {
                                         &render_context,
                                     )
                                     .into_any(),
-                                }
+                                });
+                                div()
+                                    .w_full()
+                                    .children(rendered)
+                                    .when_some(outcome, |row, outcome| {
+                                        row.child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(
+                                                    render_context.cx.hull_theme().text_muted,
+                                                )
+                                                .child(outcome),
+                                        )
+                                    })
+                                    .into_any()
                             },
                         )
                     })
@@ -451,6 +463,28 @@ impl Render for TranscriptView {
             .child(self.render_find(cx))
             .child(self.render_toolbar(cx))
             .child(self.render_content(cx, &weak))
+    }
+}
+
+pub(super) fn transcript_run_outcome(
+    rows: &[TranscriptRow],
+    loaded_runs: &[LoadedTranscriptRun],
+    index: usize,
+) -> Option<&'static str> {
+    let row = rows.get(index)?;
+    if rows.get(index + 1).is_some_and(|next| next.run == row.run) {
+        return None;
+    }
+    let loaded = loaded_runs
+        .iter()
+        .find(|loaded| loaded.metadata.run == row.run)?;
+    if loaded.page_load_state != TranscriptPageLoadState::Loaded || loaded.next_cursor.is_some() {
+        return None;
+    }
+    match loaded.metadata.state {
+        Some(hull_core::RunState::Failed) => Some("Run failed"),
+        Some(hull_core::RunState::Cancelled) => Some("Run stopped"),
+        _ => None,
     }
 }
 
