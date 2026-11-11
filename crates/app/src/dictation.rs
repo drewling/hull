@@ -22,7 +22,6 @@ use crate::{
     runtime_data::RuntimeProjectData,
     voice_controls::{
         DictateKeyPhase, HOLD_TO_TALK_THRESHOLD, MODEL_MISSING_MESSAGE, VoiceControlState,
-        capture_fixture_state,
     },
 };
 
@@ -63,6 +62,8 @@ struct Draft {
 }
 
 pub(crate) struct Dictation {
+    #[cfg(feature = "offscreen-capture")]
+    preview: Option<crate::offscreen_capture::voice::VoicePreview>,
     speech: Entity<SpeechState>,
     editor: Entity<TextareaState>,
     /// Selection and text when recording began; the transcript replaces that selection.
@@ -84,6 +85,20 @@ impl Dictation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(feature = "offscreen-capture")]
+        if let Some(scenario) = cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .copied()
+            && let Some(state) = scenario.voice
+        {
+            let speech = cx.new(|cx| SpeechState::new(cx).system_fallback(false));
+            let mut dictation = Self::with_speech(editor, speech, window, cx);
+            dictation.preview = Some(crate::offscreen_capture::voice::VoicePreview::new(
+                state,
+                scenario.voice_elapsed_seconds,
+            ));
+            return dictation;
+        }
         let root = data.data_dir().map(|dir| dir.join("artifacts"));
         let executor = data.executor();
         let model_missing = root
@@ -112,6 +127,8 @@ impl Dictation {
             }
         });
         Self {
+            #[cfg(feature = "offscreen-capture")]
+            preview: None,
             speech,
             editor,
             pinned: None,
@@ -180,6 +197,10 @@ impl Dictation {
     }
 
     pub(crate) fn control_state(&self, cx: &App) -> VoiceControlState {
+        #[cfg(feature = "offscreen-capture")]
+        if let Some(preview) = &self.preview {
+            return preview.state;
+        }
         let speech = self.speech.read(cx);
         if !speech.has_recognizer() {
             return VoiceControlState::Hidden;
@@ -199,6 +220,10 @@ impl Dictation {
     }
 
     pub(crate) fn status_line(&self, cx: &App) -> Option<String> {
+        #[cfg(feature = "offscreen-capture")]
+        if let Some(preview) = &self.preview {
+            return preview.status.clone();
+        }
         match self.control_state(cx) {
             VoiceControlState::Starting => Some("Preparing microphone…".to_owned()),
             VoiceControlState::Recording => {
@@ -226,9 +251,11 @@ impl Dictation {
     }
 
     pub(crate) fn begin(&mut self, cx: &mut Context<Self>) {
-        // A screenshot fixture shows a simulated state; it must never open the microphone.
-        if capture_fixture_state(cx).is_some() || self.control_state(cx) != VoiceControlState::Ready
-        {
+        #[cfg(feature = "offscreen-capture")]
+        if self.preview.is_some() {
+            return;
+        }
+        if self.control_state(cx) != VoiceControlState::Ready {
             return;
         }
         if self.model_missing {

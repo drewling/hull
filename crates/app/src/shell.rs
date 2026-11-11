@@ -290,16 +290,16 @@ impl AppShell {
         if cx.try_global::<KeymapState>().is_none() {
             cx.set_global(KeymapState::load());
         }
-        #[cfg(any(test, feature = "offscreen-capture"))]
+        #[cfg(test)]
         let snapshot = launch
             .fixture
             .clone()
             .unwrap_or_else(|| AppSnapshot::loading("Hull".to_owned()));
-        #[cfg(not(any(test, feature = "offscreen-capture")))]
+        #[cfg(not(test))]
         let snapshot = AppSnapshot::loading("Hull".to_owned());
-        #[cfg(any(test, feature = "offscreen-capture"))]
+        #[cfg(test)]
         let capture_mode = launch.fixture.is_some();
-        #[cfg(not(any(test, feature = "offscreen-capture")))]
+        #[cfg(not(test))]
         let capture_mode = false;
         let project_items = Vec::new();
         let destination = initial_destination(&launch);
@@ -434,16 +434,12 @@ impl AppShell {
             });
         }
         #[cfg(feature = "offscreen-capture")]
-        if shell.capture_mode {
-            let scenario = cx
-                .try_global::<crate::offscreen_capture::CaptureScenario>()
-                .and_then(|scenario| scenario.away);
-            if let Some(scenario) = scenario
-                && shell.away.update(cx, |away, _| away.seed_capture(scenario))
-            {
-                shell.destination = AppDestination::AwayBriefing;
-                shell.away_return_destination = Some(AppDestination::ProjectHome);
-            }
+        if cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .is_some_and(|scenario| scenario.away.is_some())
+        {
+            shell.destination = AppDestination::AwayBriefing;
+            shell.away_return_destination = Some(AppDestination::ProjectHome);
         }
         if !shell.capture_mode {
             shell.start_runtime_host(cx);

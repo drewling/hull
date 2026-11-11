@@ -86,12 +86,11 @@ impl UserModelView {
         let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
             return false;
         };
-        if !self.capture_update_error
-            && self
-                .data
-                .default_route_presentation()
-                .disabled_reason
-                .is_some()
+        if self
+            .data
+            .default_route_presentation()
+            .disabled_reason
+            .is_some()
         {
             return false;
         }
@@ -104,12 +103,11 @@ impl UserModelView {
         {
             return Some(reason);
         }
-        let has_route = self.capture_update_error
-            || self
-                .data
-                .default_route_presentation()
-                .disabled_reason
-                .is_none();
+        let has_route = self
+            .data
+            .default_route_presentation()
+            .disabled_reason
+            .is_none();
         let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
             return update_disabled_reason(
                 self.activity,
@@ -167,16 +165,6 @@ impl UserModelView {
         self.notice = None;
         self.notice_is_error = false;
         cx.notify();
-        if self.capture_update_error {
-            self.activity = UserModelActivity::Idle;
-            self.notice_is_error = true;
-            self.notice = Some(
-                "The rebuild task could not finish. Check the project, then try Update now again."
-                    .to_owned(),
-            );
-            cx.notify();
-            return;
-        }
         cx.spawn(async move |this, cx| {
             let outcome = data.update_user_model(model, scope, expected_state).await;
             let _ = this.update(cx, |this, cx| {

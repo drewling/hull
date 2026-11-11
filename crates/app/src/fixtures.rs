@@ -5,7 +5,7 @@ use hull_core::{
 };
 use std::collections::HashMap;
 
-#[cfg(any(test, feature = "offscreen-capture"))]
+#[cfg(test)]
 pub(crate) fn fixture_snapshot(screen: AppScreen) -> AppSnapshot {
     use AppSeatStatus::{Failed, Idle, Running, Stale, Waiting};
     let seats = if screen == AppScreen::Populated {

@@ -64,12 +64,6 @@ pub(crate) struct AwayView {
     open_on_return: Option<(AwayIntervalId, EventCursor)>,
     pub(crate) focus_done_pending: bool,
     task: Option<Task<()>>,
-    #[cfg(feature = "offscreen-capture")]
-    pub(crate) capture: Option<(
-        crate::offscreen_capture::away::Scenario,
-        ProjectId,
-        AwayInterval,
-    )>,
 }
 
 impl EventEmitter<AwayEvent> for AwayView {}

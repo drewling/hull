@@ -148,12 +148,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: move test-only files to `tests.rs`, `tests/*.rs` or `test_support.rs`. Replace hooks with public-API tests using ScriptedProvider (P2-36). Rename ticket codes to behaviour names. Move the eval to `evals/` as `user_model_predicts_held_out_answers`. Replace the Keychain-disable env var with one `--profile` or `HULL_KEYCHAIN_SERVICE_SUFFIX` that namespaces every Keychain service. Rename `user_model/mod.rs`.
 - Depends on: P2-36 for the hook rewrites.
 
-**P1-08 Capture and fixture machinery out of production render paths**, high, delete, M
-- Merges: APP-07, TC-17, APP-26.
-- Evidence: there are 74 `offscreen-capture` cfg sites in 13 files. Env reads sit in render paths: `HULL_CAPTURE_PROJECT_HOME_STATE` (`project_home_rendering.rs:805-826`), `HULL_AWAY_CAPTURE`, `HULL_USER_MODEL_CAPTURE_ERROR` (under `debug_assertions`) and `HULL_VOICE_CAPTURE`. `voice_controls/fixture.rs` sniffs argv. There is a `theme.rs:355-375` CAPTURE_MODE static. The CLI's dotenv loader (`crates/cli/src/startup_env.rs`) falls back to `CARGO_MANIFEST_DIR` in release builds. Capture is load-bearing for UI review (commit `79b64a354`).
-- How: step 1 adds `hull seed --data-dir <scratch> --scenario <name>` (or uses the `capture_seed` example) and switches the capture scripts to it, proving parity. Step 2 deletes `capture_fixtures.rs`, `away/capture.rs`, `bootstrap/fixtures.rs`, `voice_controls/fixture.rs`, CAPTURE_MODE and the branches. All scenario reads move into `offscreen_capture.rs`, which produces one CaptureScenario passed in at construction. Gate the CLI dotenv loader with `cfg(any(debug_assertions, feature="dev-env"))` and drop the manifest-dir fallback. About -900 LOC.
-- Depends on: none.
-
 ### Phase 2: rewrite and collapse
 
 #### 2a. Store hot paths and store replacement
@@ -353,7 +347,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: APP-06, UX-19.
 - Evidence: `fixtures.rs:48-63` defines AppSeat `{id: String, age: String}`. AppSnapshot is used 42 times alongside `runtime_seats` (`shell.rs:195,223`), joined by string compares (`render.rs:119,685`, `sidebar_rendering.rs:515,538`). The Human variant carries `#[allow(dead_code)]` and is used by capture and palette tests. There is also `SidebarEntry::Seat{fixture_index}` and a second screen enum, AppScreen.
 - How: delete AppSnapshot and AppSeat and key by SeatId with `hull_core::SeatView`, formatting age in render. Rename the remainder to `view_model.rs` or `seat_status.rs`, rename `fixture_index` to `row_index`, and gate Human with `cfg(any(test, feature="offscreen-capture"))`. Fold AppScreen into AppDestination. About -300 LOC.
-- Depends on: P1-08.
+- Depends on: none.
 
 **P2-49 Child views emit events instead of calling AppShell**, low, fix, S
 - Merges: APP-15.
@@ -503,7 +497,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **Build, signing, notarisation**
 - [ ] Signed with Developer ID, `--options runtime`, a secure timestamp and minimal entitlements (audio input only).
 - [ ] `notarytool submit --wait` succeeds and the ticket is stapled. `spctl -a -vv Hull.app` reports "accepted" on a machine that has never seen Hull.
-- [ ] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths (P1-08).
+- [x] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths.
 
 **Install and first run**
 - [ ] A downloaded zip opens without a Gatekeeper override.
