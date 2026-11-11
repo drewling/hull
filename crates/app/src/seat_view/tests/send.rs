@@ -343,7 +343,7 @@ async fn hull_chat_discovers_user_commands_without_sending_on_selection(
     );
     drop(view);
     drop(data);
-    host.shutdown_and_join();
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
 #[gpui::test]

@@ -1,4 +1,4 @@
-use super::{CommandId, ProjectSelection, RuntimeHost, block_on_without_tokio};
+use super::{CommandId, ProjectSelection, block_on_without_tokio};
 use hull_core::SeatModelTarget;
 
 #[test]
