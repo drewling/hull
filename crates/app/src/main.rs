@@ -59,11 +59,12 @@ fn init_diagnostics() {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_LOG_FILTER));
     // A host that already installed a subscriber keeps it, so the result is ignored.
-    let _ = tracing_subscriber::fmt()
+    tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE)
-        .try_init();
+        .try_init()
+        .ok();
 }
 
 fn main() {
@@ -116,9 +117,21 @@ fn main() {
                 shell::current_increase_contrast(),
                 cx,
             );
-            #[cfg_attr(not(feature = "offscreen-capture"), allow(unused_mut))]
+            #[cfg_attr(
+                not(feature = "offscreen-capture"),
+                expect(
+                    unused_mut,
+                    reason = "The offscreen-capture feature updates the initial window size."
+                )
+            )]
             let mut window_size = size(px(1280.), px(800.));
-            #[cfg_attr(not(feature = "offscreen-capture"), allow(unused_mut))]
+            #[cfg_attr(
+                not(feature = "offscreen-capture"),
+                expect(
+                    unused_mut,
+                    reason = "The offscreen-capture feature hides the initial window."
+                )
+            )]
             let mut show = true;
             #[cfg(feature = "offscreen-capture")]
             if let Some(offscreen) = &offscreen {

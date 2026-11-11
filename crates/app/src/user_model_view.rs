@@ -202,7 +202,8 @@ impl UserModelView {
         self.failed = false;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let outcome = data.load_user_model(selection, scope).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if outcome.selection != this.selection {
                     return;
                 }
@@ -212,7 +213,8 @@ impl UserModelView {
                     this.bundle = Some(bundle);
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         }));
         cx.notify();
     }
@@ -238,7 +240,8 @@ impl UserModelView {
             let result = data
                 .load_user_model_evidence_page(model, scope.clone(), cursor.clone())
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.selection != selection || this.scope != scope {
                     return;
                 }
@@ -259,7 +262,8 @@ impl UserModelView {
                         EvidencePageState::Failed
                     };
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
     }

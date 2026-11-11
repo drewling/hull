@@ -87,8 +87,8 @@ impl UserModelView {
         self.activity = UserModelActivity::Mutating;
         cx.spawn(async move |this, cx| {
             let outcome = data.correct_user_model(input).await;
-            let _ = cx.update_window(window_handle, |_, window, app| {
-                let _ = this.update(app, |this, cx| {
+            cx.update_window(window_handle, |_, window, app| {
+                this.update(app, |this, cx| {
                     if this.selection != selection {
                         return;
                     }
@@ -110,8 +110,10 @@ impl UserModelView {
                         );
                     }
                     this.reload(cx);
-                });
-            });
+                })
+                .ok();
+            })
+            .ok();
         })
         .detach();
     }
@@ -124,7 +126,8 @@ impl UserModelView {
         let notice_revision = self.notice_revision;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(3)).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.notice_revision != notice_revision
                     || this.notice.as_deref()
                         != Some("Saved. Hull will use it from the next update.")
@@ -133,11 +136,13 @@ impl UserModelView {
                 }
                 this.notice_fading_revision = Some(notice_revision);
                 cx.notify();
-            });
+            })
+            .ok();
             cx.background_executor()
                 .timer(Duration::from_millis(240))
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.notice_revision == notice_revision
                     && this.notice_fading_revision == Some(notice_revision)
                 {
@@ -146,7 +151,8 @@ impl UserModelView {
                     this.notice_fading_revision = None;
                     cx.notify();
                 }
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -237,7 +243,8 @@ impl UserModelView {
             let outcome = data
                 .forget_user_model_source(model, scope, state, source)
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.selection != selection {
                     return;
                 }
@@ -247,7 +254,8 @@ impl UserModelView {
                     this.notice = Some("Changed elsewhere. Showing the latest.".into());
                 }
                 this.reload(cx);
-            });
+            })
+            .ok();
         })
         .detach();
     }

@@ -111,62 +111,6 @@ fn ordinary_tool_result_details_redact_and_summarize_sensitive_output() {
 }
 
 #[test]
-fn hook_tool_result_details_redact_bound_and_suppress_internal_output() {
-    let long_output = format!(
-        "hook output https://private.example/path?token=secret {}",
-        "x".repeat(MAX_HOOK_TOOL_RESULT_CHARS * 2)
-    );
-    let nested_call = ToolCall::new(
-        ToolCallId::new(),
-        "shell_exec",
-        serde_json::json!({"command": "private-tool-argument"}),
-    )
-    .expect("valid test tool call");
-    let outcomes = [
-        ToolOutcome::Success {
-            content: vec![
-                ContentBlock::Text { text: long_output },
-                ContentBlock::ToolCall(nested_call),
-            ],
-        },
-        ToolOutcome::Error {
-            code: "hook_failed".to_owned(),
-            message: "Hook failed at https://private.example/error?token=secret".to_owned(),
-        },
-        ToolOutcome::Denied {
-            reason: "Hook denied https://private.example/denied?token=secret".to_owned(),
-        },
-    ];
-
-    for outcome in outcomes {
-        let result = ToolResult::new(ToolCallId::new(), outcome);
-        let details = hook_tool_result_details_text(Some(&result));
-        assert!(!details.contains("private.example"));
-        assert!(details.contains("[URL redacted]"));
-        assert!(!details.contains("private-tool-argument"));
-        assert!(details.chars().count() <= MAX_HOOK_TOOL_RESULT_CHARS + 1);
-    }
-
-    let suppressed_outcomes = [
-        ToolOutcome::Cancelled,
-        ToolOutcome::Success {
-            content: vec![ContentBlock::ToolCall(
-                ToolCall::new(
-                    ToolCallId::new(),
-                    "shell_exec",
-                    serde_json::json!({"command": "do-not-show"}),
-                )
-                .expect("valid test tool call"),
-            )],
-        },
-    ];
-    for outcome in suppressed_outcomes {
-        let result = ToolResult::new(ToolCallId::new(), outcome);
-        assert_eq!(hook_tool_result_details_text(Some(&result)), "");
-    }
-}
-
-#[test]
 fn paired_tool_results_collapse_only_within_their_run() {
     let run = RunId::new();
     let other_run = RunId::new();

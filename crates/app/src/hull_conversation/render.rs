@@ -644,9 +644,11 @@ fn render_response(
                         {
                             let weak = weak.clone();
                             move |_, cx| {
-                                let _ = weak.update(cx, |this, cx| {
+                                // The view or window may already be closed.
+                                weak.update(cx, |this, cx| {
                                     this.show_copied(command, cx);
-                                });
+                                })
+                                .ok();
                             }
                         },
                         cx,
@@ -656,7 +658,11 @@ fn render_response(
         )
 }
 
-#[allow(clippy::too_many_lines, clippy::fn_params_excessive_bools)]
+#[expect(
+    clippy::too_many_lines,
+    clippy::fn_params_excessive_bools,
+    reason = "The turn-status renderer keeps its related visual states and boolean state inputs together."
+)]
 fn render_turn_status(
     turn: &HostConversationTurn,
     weak: &gpui::WeakEntity<HullConversationView>,
@@ -735,9 +741,10 @@ fn render_turn_status(
                                 .on_click({
                                     let weak = weak.clone();
                                     move |_, _, cx| {
-                                        let _ = weak.update(cx, |view, cx| {
+                                        // The view or window may already be closed.
+                                        weak.update(cx, |view, cx| {
                                             view.retry_stream_status(cx);
-                                        });
+                                        }).ok();
                                     }
                                 }),
                         ),
@@ -816,9 +823,10 @@ fn render_turn_status(
                             .on_click({
                                 let weak = weak.clone();
                                 move |_, window, cx| {
-                                    let _ = weak.update(cx, |view, cx| {
+                                    // The view or window may already be closed.
+                                    weak.update(cx, |view, cx| {
                                         view.edit_unadmitted_turn(command, window, cx);
-                                    });
+                                    }).ok();
                                 }
                             }),
                     )

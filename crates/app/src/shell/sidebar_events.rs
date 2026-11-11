@@ -8,7 +8,6 @@ use crate::sidebar::{
 };
 use gpui::{Context, Entity, Window};
 use hull_core::{CommandId, EventCursor, ProjectId};
-use hull_runtime::RuntimeCommand;
 
 impl AppShell {
     pub(super) fn on_sidebar_event(
@@ -22,15 +21,18 @@ impl AppShell {
             SidebarEvent::OpenProject { id, name } => self.switch_project(*id, name.clone(), cx),
             SidebarEvent::AddProject => self.create_project_from_picker(cx),
             SidebarEvent::RenameProject(id) => self.rename_project(*id, window, cx),
-            SidebarEvent::ArchiveProject { id, archived } => self.submit_project_command(
-                RuntimeCommand::ArchiveProject {
-                    command_id: CommandId::new(),
-                    project: *id,
-                    archived: *archived,
-                },
-                None,
-                cx,
-            ),
+            SidebarEvent::ArchiveProject { id, archived } => {
+                let (project, archived) = (*id, *archived);
+                self.submit_project_command(
+                    move |runtime| async move {
+                        runtime
+                            .archive_project(CommandId::new(), project, archived)
+                            .await
+                    },
+                    None,
+                    cx,
+                );
+            }
             SidebarEvent::OpenRoutines(id) => {
                 let current = self.runtime_data.as_ref().map(|data| data.project());
                 if current != Some(*id) {
@@ -117,7 +119,8 @@ impl AppShell {
                 ),
                 Err(_) => None,
             };
-            let _ = this.update(cx, |shell, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |shell, cx| {
                 if shell.inbox_count_epoch != epoch {
                     return;
                 }
@@ -127,7 +130,8 @@ impl AppShell {
                     Some(Err(_)) | None => InboxCountState::Failed,
                 };
                 cx.notify();
-            });
+            })
+            .ok();
         }));
         cx.notify();
     }

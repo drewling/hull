@@ -1,7 +1,7 @@
 //! Shared text formatting for values shown on more than one screen.
 
-use chrono::TimeZone;
 use hull_core::Timestamp;
+use jiff::tz::TimeZone;
 
 /// Compact age for a list column: `now`, `5m`, `3h`, `2d`, `4mo`, `1y`.
 ///
@@ -72,17 +72,18 @@ pub(crate) fn seat_name_has_id_suffix(name: &str) -> bool {
 /// Relative age recalculated when the owning view renders.
 pub(crate) fn relative_age_since(at: hull_core::Timestamp) -> String {
     relative_age(
-        chrono::Utc::now()
-            .timestamp()
-            .saturating_sub(at.as_utc().timestamp()),
+        Timestamp::now()
+            .as_utc()
+            .as_second()
+            .saturating_sub(at.as_utc().as_second()),
     )
 }
 
 /// Local month, day and time for a last-updated label: `Oct 26, 3:04 PM`.
 pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
     at.as_utc()
-        .with_timezone(&chrono::Local)
-        .format("%b %-d, %-I:%M %p")
+        .to_zoned(TimeZone::system())
+        .strftime("%b %-d, %-I:%M %p")
         .to_string()
 }
 
@@ -90,25 +91,22 @@ pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
 ///
 /// Today uses a time; older dates use a month and day. The compact label omits
 /// the timezone abbreviation (first value) while the full label (second) keeps it for an unambiguous tooltip.
-pub(crate) fn format_local_timestamp<Tz: TimeZone>(
+pub(crate) fn format_local_timestamp(
     timestamp: Timestamp,
     now: Timestamp,
-    timezone: &Tz,
-) -> (String, String)
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let local = timestamp.as_utc().with_timezone(timezone);
-    let local_now = now.as_utc().with_timezone(timezone);
-    let compact = if local.date_naive() == local_now.date_naive() {
-        local.format("%-I:%M %p").to_string()
+    timezone: &TimeZone,
+) -> (String, String) {
+    let local = timestamp.as_utc().to_zoned(timezone.clone());
+    let local_now = now.as_utc().to_zoned(timezone.clone());
+    let compact = if local.date() == local_now.date() {
+        local.strftime("%-I:%M %p").to_string()
     } else {
-        local.format("%b %-d").to_string()
+        local.strftime("%b %-d").to_string()
     };
 
     (
         compact,
-        local.format("%B %-d, %Y at %-I:%M:%S %p %Z").to_string(),
+        local.strftime("%B %-d, %Y at %-I:%M:%S %p %Z").to_string(),
     )
 }
 
@@ -144,8 +142,8 @@ pub(crate) fn usage_label(usage: &hull_core::UsageTotals) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{cost_label, ellipsize, format_local_timestamp, relative_age};
-    use chrono::{DateTime, FixedOffset};
     use hull_core::Timestamp;
+    use jiff::{Timestamp as JiffTimestamp, tz};
 
     #[test]
     fn cost_label_never_reads_an_unknown_price_as_zero() {
@@ -193,21 +191,22 @@ mod tests {
 
     fn timestamp(value: &str) -> Timestamp {
         Timestamp::from_utc(
-            DateTime::parse_from_rfc3339(value)
-                .expect("test timestamp parses")
-                .to_utc(),
+            value
+                .parse::<JiffTimestamp>()
+                .expect("test timestamp parses"),
         )
+        .unwrap()
     }
 
     #[test]
     fn local_timestamp_uses_clock_day_and_timezone_for_compact_and_full_labels() {
-        let timezone = FixedOffset::east_opt(2 * 60 * 60).expect("valid offset");
+        let timezone = tz::TimeZone::fixed(tz::offset(2));
         let now = timestamp("2026-10-25T00:30:00Z");
 
         let (today_compact, today_full) =
             format_local_timestamp(timestamp("2026-10-24T23:15:00Z"), now, &timezone);
         assert_eq!(today_compact, "1:15 AM");
-        assert_eq!(today_full, "October 25, 2026 at 1:15:00 AM +02:00");
+        assert_eq!(today_full, "October 25, 2026 at 1:15:00 AM +02");
 
         let (older_compact, _) =
             format_local_timestamp(timestamp("2026-10-23T23:15:00Z"), now, &timezone);

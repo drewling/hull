@@ -227,7 +227,8 @@ impl DecisionsView {
         let data = self.data.clone();
         self.answer_task = Some(cx.spawn(async move |this, cx| {
             let result = data.answer_decision(input).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 match result {
                     Ok(learning) => {
                         this.finish_successful_answer(command, learning, cx);
@@ -254,7 +255,8 @@ impl DecisionsView {
                     }
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         }));
         cx.notify();
     }

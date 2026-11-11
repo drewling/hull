@@ -35,19 +35,12 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
     let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
     let run = RunId::new();
     let _attempt = AttemptId::FIRST;
-    let runtime = h.runtime.clone();
     let generation_command = generate_command(&h, run);
-    let generate = tokio::spawn(async move { runtime.submit(generation_command).await });
+    let generate = tokio::spawn(generation_command);
 
     wait_for_checkpoint(&marker, &grandchild_pid_path).await;
     let cancel_started = Instant::now();
-    h.runtime
-        .submit(RuntimeCommand::Cancel {
-            command_id: CommandId::new(),
-            run,
-        })
-        .await
-        .unwrap();
+    h.runtime.cancel(CommandId::new(), run).await.unwrap();
     assert!(cancel_started.elapsed() < Duration::from_secs(30));
     let _generate_result = tokio::time::timeout(Duration::from_secs(30), generate)
         .await
@@ -119,19 +112,12 @@ async fn public_cancel_before_provider_tool_proposal_prevents_process_launch() {
     .await;
     let run = RunId::new();
     let generation_command = generate_command(&h, run);
-    let runtime = h.runtime.clone();
-    let generate = tokio::spawn(async move { runtime.submit(generation_command).await });
+    let generate = tokio::spawn(generation_command);
 
     tokio::time::timeout(Duration::from_secs(30), gate.started.notified())
         .await
         .expect("provider must reach the gated proposal boundary");
-    h.runtime
-        .submit(RuntimeCommand::Cancel {
-            command_id: CommandId::new(),
-            run,
-        })
-        .await
-        .unwrap();
+    h.runtime.cancel(CommandId::new(), run).await.unwrap();
     let generate_result = tokio::time::timeout(Duration::from_secs(30), generate)
         .await
         .expect("generation should finish after cancellation")

@@ -69,29 +69,17 @@ impl Runtime {
             return Err(StoreError::InvalidTransition.into());
         };
         let context = record.context;
-        // A retry runs on the route settings in force now, not the ones the run started with.
-        let route_source = match self
-            .route_registry_snapshot()?
-            .host_settings
-            .and_then(|settings| settings.route_source)
-        {
-            Some(source) => source,
-            None => crate::generation_commands::seat_selection_placeholder_route()?.1,
-        };
         Ok(generation_payload::GenerateInnerInput {
             command_id: request.command_id,
             run,
             work: Some((Scope::of_project(request.project), task)),
             owner: context.owner,
             route_id,
-            route_source,
             messages: request.messages,
-            portable_instruction_source: None,
             max_output_tokens: request.max_output_tokens,
             effort: request.effort,
             retry_interrupted: true,
             decision_retry: Some(request.pin),
-            route_plan: None,
             wake_admission: None,
             tool_dispatch: ToolDispatchMode::Enabled,
             rewrite_pin: None,

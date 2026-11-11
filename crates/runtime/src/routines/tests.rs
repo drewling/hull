@@ -13,7 +13,7 @@ async fn stop_during_routine_payload_verification_prevents_store_submission() {
     let (verification_started_tx, verification_started_rx) = oneshot::channel();
     let (resume_verification_tx, resume_verification_rx) = oneshot::channel();
     let verification = async move {
-        let _ = verification_started_tx.send(());
+        let _test_result = verification_started_tx.send(());
         resume_verification_rx.await.unwrap();
         Ok(())
     };
@@ -45,7 +45,8 @@ fn missed_ticks_coalesce_exact_ranges_and_keep_paused_ticks_explicit() {
     let revision = RoutineRevision::FIRST;
     let now = Timestamp::now();
     let due = |hours_ago| {
-        let at = Timestamp::from_utc(now.as_utc() - chrono::Duration::hours(hours_ago));
+        let at = Timestamp::from_utc(now.as_utc() - jiff::SignedDuration::from_hours(hours_ago))
+            .unwrap();
         DueNominal {
             due: NextDue {
                 nominal: NominalScheduledOccurrenceKey::OneOff {
@@ -69,9 +70,7 @@ fn missed_ticks_coalesce_exact_ranges_and_keep_paused_ticks_explicit() {
     append_catch_up_history(
         &missed,
         anchor,
-        Some(Timestamp::from_utc(
-            now.as_utc() - chrono::Duration::hours(24),
-        )),
+        Timestamp::from_utc(now.as_utc() - jiff::SignedDuration::from_hours(24)),
         now,
         &mut history,
     );
@@ -120,19 +119,12 @@ fn authored_instruction_is_readable_from_its_project_scoped_hash_pin() {
 
     assert!(
         authored
-            .payload
             .path
             .as_str()
             .starts_with(&format!("{project}/routines/"))
     );
-    assert_eq!(
-        authored.payload.content_hash,
-        authored.source_revision.content_hash
-    );
-    assert_eq!(authored.payload.path, authored.source_revision.path);
     let loaded =
-        crate::workflows::read_work_execution_input(root.path(), project, &authored.payload)
-            .unwrap();
+        crate::workflows::read_work_execution_input(root.path(), project, &authored).unwrap();
     assert_eq!(loaded.version, 1);
     assert_eq!(
         loaded.messages[0].content(),

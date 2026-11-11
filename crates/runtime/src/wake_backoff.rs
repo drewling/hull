@@ -1,12 +1,12 @@
 //! Deterministic retry timing for failed wake deliveries.
 
-use chrono::Duration;
 use hull_core::Timestamp;
+use jiff::SignedDuration;
 
 /// Transient failures retry after 5, 10, 20, 40, 80, 160, then 300 seconds. The eighth failure
 /// stops automatic retries and leaves the wake and its failure history for the host or lead.
-const BASE_DELAY: Duration = Duration::seconds(5);
-const MAX_DELAY: Duration = Duration::minutes(5);
+const BASE_DELAY: SignedDuration = SignedDuration::from_secs(5);
+const MAX_DELAY: SignedDuration = SignedDuration::from_secs(300);
 const MAX_ATTEMPTS: u32 = 8;
 
 /// Result of classifying a failed wake delivery.
@@ -34,22 +34,21 @@ pub(crate) fn decide_wake_retry(
         delay = delay.checked_mul(2).unwrap_or(MAX_DELAY).min(MAX_DELAY);
     }
     now.as_utc()
-        .checked_add_signed(delay)
-        .map(Timestamp::from_utc)
+        .checked_add(delay)
+        .ok()
+        .and_then(Timestamp::from_utc)
         .map_or(WakeRetryDecision::Stop, WakeRetryDecision::RetryAt)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{TimeZone, Utc};
-
     fn now() -> Timestamp {
-        Timestamp::from_utc(Utc.timestamp_opt(1_800_000_000, 0).single().unwrap())
+        Timestamp::from_utc(jiff::Timestamp::new(1_800_000_000, 0).unwrap()).unwrap()
     }
 
-    fn shift(timestamp: Timestamp, by: Duration) -> Timestamp {
-        Timestamp::from_utc(timestamp.as_utc().checked_add_signed(by).unwrap())
+    fn shift(timestamp: Timestamp, by: SignedDuration) -> Timestamp {
+        Timestamp::from_utc(timestamp.as_utc().checked_add(by).unwrap()).unwrap()
     }
 
     #[test]
@@ -59,7 +58,7 @@ mod tests {
         for (attempt, seconds) in (1_u32..=7).zip(expected_seconds) {
             assert_eq!(
                 decide_wake_retry(now, attempt, true),
-                WakeRetryDecision::RetryAt(shift(now, Duration::seconds(seconds)))
+                WakeRetryDecision::RetryAt(shift(now, SignedDuration::from_secs(seconds)))
             );
         }
         assert_eq!(decide_wake_retry(now, 8, true), WakeRetryDecision::Stop);

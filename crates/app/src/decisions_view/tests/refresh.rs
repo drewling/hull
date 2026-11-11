@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises retained Inbox content through a real Runtime outage and mounted refresh."
 )]
@@ -10,7 +10,7 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
 ) {
     use crate::runtime_data::{RuntimeProjectData, test_support};
     use hull_core::{CommandId, ProjectId};
-    use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
+    use hull_runtime::{Runtime, ShutdownMode, Store};
 
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
@@ -18,24 +18,20 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
 
     let root = tempfile::tempdir().expect("test data directory");
     let project = ProjectId::new();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("inbox-stale-refresh.sqlite")).expect("test store"),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("test runtime");
+    let store = Store::open(root.path().join("inbox-stale-refresh.sqlite")).expect("test store");
+    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
+        .expect("test runtime");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("test executor");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Inbox stale refresh test".into(),
-            root: root.path().to_owned(),
-        }))
+            "Inbox stale refresh test".into(),
+            root.path().to_owned(),
+        ))
         .expect("test project");
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
@@ -43,7 +39,7 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
         project,
         "Inbox stale refresh test",
     );
-    let question = test_support::create_routed_question(&data);
+    let question = test_support::create_routed_question(&data, &store);
     let decision_id = question.answer.decision;
     let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let view_for_window = view_slot.clone();
@@ -215,7 +211,7 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Covers scoped direct navigation, answer submission, and refreshed read-only state."
 )]
@@ -224,7 +220,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
 ) {
     use crate::runtime_data::{RuntimeProjectData, test_support};
     use hull_core::{CommandId, DecisionState, ProjectId};
-    use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
+    use hull_runtime::{DecisionInboxFilter, Runtime, Store};
     use std::time::{Duration, Instant};
 
     test_cx.executor().allow_parking();
@@ -233,24 +229,20 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
 
     let root = tempfile::tempdir().expect("test data directory");
     let project = ProjectId::new();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("direct-decision-answer.sqlite")).expect("test store"),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("test runtime");
+    let store = Store::open(root.path().join("direct-decision-answer.sqlite")).expect("test store");
+    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
+        .expect("test runtime");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("test executor");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Direct decision answer test".into(),
-            root: root.path().to_owned(),
-        }))
+            "Direct decision answer test".into(),
+            root.path().to_owned(),
+        ))
         .expect("test project");
     let data = RuntimeProjectData::for_test(
         runtime,
@@ -258,9 +250,9 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         project,
         "Direct decision answer test",
     );
-    let waiting_answer = test_support::create_routed_question(&data);
+    let waiting_answer = test_support::create_routed_question(&data, &store);
     let waiting_id = waiting_answer.answer.decision;
-    let answered_input = test_support::create_routed_question(&data);
+    let answered_input = test_support::create_routed_question(&data, &store);
     let answered_id = answered_input.answer.decision;
     executor
         .block_on(data.answer_decision(answered_input))

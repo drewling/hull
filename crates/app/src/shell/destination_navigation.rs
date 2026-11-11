@@ -207,7 +207,10 @@ impl AppShell {
 
         let shell = cx.entity().downgrade();
         window.defer(cx, move |window, cx| {
-            let _ = shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+            // The view or window may already be closed.
+            shell
+                .update(cx, |shell, cx| shell.open_settings(window, cx))
+                .ok();
             composer.update(cx, |composer, cx| composer.close(window, cx));
         });
     }

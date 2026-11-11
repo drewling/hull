@@ -357,6 +357,7 @@ impl Dictation {
         let generation = self.hold_generation;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(HOLD_TO_TALK_THRESHOLD).await;
+            // The view may have closed before the hold timer elapsed.
             this.update(cx, |this, cx| {
                 if this.hold == DictateKeyPhase::Pending && this.hold_generation == generation {
                     this.hold = DictateKeyPhase::Holding;

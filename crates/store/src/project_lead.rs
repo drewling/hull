@@ -1,6 +1,6 @@
 use super::{
-    Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, ProjectId, Scope, SeatId, Store,
-    StoreError, Timestamp, append_event, next_aggregate_version, project_receipt, timestamp_text,
+    Actor, CommandId, CommitReceipt, DomainEvent, ProjectId, Scope, SeatId, Store, StoreError,
+    Timestamp, append_event, project_receipt, timestamp_text,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -80,7 +80,7 @@ impl Store {
     /// Returns an error if the expected lead is stale or the target is not a project member.
     pub fn transfer_project_lead(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         expected_current: SeatId,
         next_lead: SeatId,
@@ -111,9 +111,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Project(project),
-                next_aggregate_version(&transaction, "project", &project.to_string())?,
-                command_id,
                 Actor::User,
                 DomainEvent::ProjectLeadTransferred {
                     from: current_lead,
@@ -134,7 +131,7 @@ impl Store {
     /// Returns an error if the expected lead is stale or the project is not designated.
     pub fn revoke_project_lead(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         expected_current: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
@@ -158,9 +155,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Project(project),
-                next_aggregate_version(&transaction, "project", &project.to_string())?,
-                command_id,
                 Actor::User,
                 DomainEvent::ProjectLeadRevoked { seat: current_lead },
             )?;
@@ -173,7 +167,7 @@ impl Store {
 
 fn provision_lead(
     store: &Store,
-    command_id: CommandId,
+    _command_id: CommandId,
     project: ProjectId,
     new_seat: SeatId,
     restore: bool,
@@ -219,9 +213,6 @@ fn provision_lead(
         append_event(
             &transaction,
             &scope,
-            AggregateId::Seat(new_seat),
-            1,
-            command_id,
             Actor::System,
             DomainEvent::SeatCreated {
                 seat: new_seat,
@@ -236,9 +227,6 @@ fn provision_lead(
         let project_cursor = append_event(
             &transaction,
             &scope,
-            AggregateId::Project(project),
-            next_aggregate_version(&transaction, "project", &project.to_string())?,
-            command_id,
             Actor::System,
             DomainEvent::ProjectLeadDesignated { seat: new_seat },
         )?;

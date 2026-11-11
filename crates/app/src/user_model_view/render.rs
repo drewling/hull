@@ -1,7 +1,6 @@
 //! The page frame: header, control bar, notices, the forget confirmation and
 //! the loading, failed and empty states around the belief and evidence lists.
 
-use crate::theme::ActiveHullTheme as _;
 use std::time::Duration;
 
 use gpui::{
@@ -9,9 +8,8 @@ use gpui::{
     StatefulInteractiveElement, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::scroll::ScrollableElement;
-use gpui_component::switch::Switch;
 use gpui_component::{Disableable, InteractiveElementExt as _, Selectable, Sizable, h_flex};
+use gpui_component::{scroll::ScrollableElement, switch::Switch};
 use hull_core::ModelScope;
 
 use super::UserModelView;
@@ -21,7 +19,8 @@ use super::interaction::{
 };
 use crate::components::{empty_state_without_icon, error_state, loading_state, page_title};
 use crate::theme::{
-    BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, spacing,
+    ActiveHullTheme as _, BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_RADIUS, META_SIZE,
+    SURFACE_RADIUS, spacing,
 };
 
 pub(super) fn setting_row(
@@ -237,7 +236,8 @@ impl UserModelView {
                         .disabled(scope_disabled)
                         .tab_stop(false)
                         .on_click(move |_, _, cx| {
-                            let _ = project_weak.update(cx, |view, cx| {
+                            // The view or window may already be closed.
+                            let _released_view = project_weak.update(cx, |view, cx| {
                                 if !matches!(view.scope, ModelScope::Project(_)) {
                                     view.toggle_scope(cx);
                                 }
@@ -252,7 +252,8 @@ impl UserModelView {
                         .disabled(scope_disabled)
                         .tab_stop(false)
                         .on_click(move |_, _, cx| {
-                            let _ = everywhere_weak.update(cx, |view, cx| {
+                            // The view or window may already be closed.
+                            let _released_view = everywhere_weak.update(cx, |view, cx| {
                                 if matches!(view.scope, ModelScope::Project(_)) {
                                     view.toggle_scope(cx);
                                 }
@@ -297,9 +298,9 @@ impl UserModelView {
                             .tab_stop(false)
                             .accessibility_label(label)
                             .on_change(move |_, _, cx| {
-                                let _ = weak.update(cx, |view, cx| {
-                                    view.toggle_control(learning, cx);
-                                });
+                                // The view or window may already be closed.
+                                let _released_view =
+                                    weak.update(cx, |view, cx| view.toggle_control(learning, cx));
                             }),
                     )
                 })
@@ -386,9 +387,8 @@ impl UserModelView {
             }))
             .tooltip(update_reason.unwrap_or("Rebuild the project model from active sources."))
             .on_click(move |_, _, cx| {
-                let _ = weak.update(cx, |view, cx| {
-                    view.update_user_model(cx);
-                });
+                // The view or window may already be closed.
+                let _released_view = weak.update(cx, |view, cx| view.update_user_model(cx));
             });
         let update_button = div()
             .border_1()
@@ -525,7 +525,8 @@ impl UserModelView {
                                 .ghost()
                                 .disabled(self.activity.is_busy())
                                 .on_click(move |_, _, cx| {
-                                    let _ = cancel_weak.update(cx, |view, cx| {
+                                    // The view or window may already be closed.
+                                    let _released_view = cancel_weak.update(cx, |view, cx| {
                                         view.forgetting = None;
                                         cx.notify();
                                     });
@@ -537,9 +538,9 @@ impl UserModelView {
                                 .small()
                                 .disabled(self.activity.is_busy())
                                 .on_click(move |_, _, cx| {
-                                    let _ = confirm_weak.update(cx, |view, cx| {
-                                        view.confirm_forget(source, cx);
-                                    });
+                                    // The view or window may already be closed.
+                                    let _released_view = confirm_weak
+                                        .update(cx, |view, cx| view.confirm_forget(source, cx));
                                 }),
                         ),
                 )
@@ -588,10 +589,9 @@ impl UserModelView {
 }
 
 fn render_stale_bundle_notice(cx: &gpui::App) -> AnyElement {
-    let theme = cx.hull_theme();
     div()
         .text_size(px(META_SIZE))
-        .text_color(theme.text_muted)
+        .text_color(cx.hull_theme().text_muted)
         .child("Showing last loaded data.")
         .into_any_element()
 }

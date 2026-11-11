@@ -90,7 +90,7 @@ async fn saving_a_correction_preserves_navigation_and_reopened_editor_focus(
 ) {
     use crate::runtime_data::{RuntimeProjectData, test_support};
     use hull_core::{CommandId, LearningControls, ProjectId};
-    use hull_runtime::{Runtime, RuntimeCommand, Store};
+    use hull_runtime::{Runtime, Store};
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -108,12 +108,12 @@ async fn saving_a_correction_preserves_navigation_and_reopened_editor_focus(
         .expect("correction executor");
     let project = ProjectId::new();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Correction focus".into(),
-            root: root.path().to_owned(),
-        }))
+            "Correction focus",
+            root.path(),
+        ))
         .expect("correction project");
     let scope = ModelScope::Project(project);
     let snapshot = executor

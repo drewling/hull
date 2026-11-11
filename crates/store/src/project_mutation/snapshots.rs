@@ -155,13 +155,13 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the owner/run is invalid, the root or path is unsafe, or persistence fails.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "The capture boundary receives distinct project, run, actor, path, and fence values needed for authorization and snapshot identity."
-    )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Filesystem observation and the atomic round-retention transaction together decide whether this exact before-image is safely undoable."
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Capture binds one project file to its root, run, seat, and tool round before mutation."
     )]
     pub fn capture_project_mutation_before(
         &self,
@@ -312,9 +312,9 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the owner/run is invalid, any snapshot is missing, or persistence fails.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
-        reason = "The batch completion boundary validates each snapshot against its command and owner-fence identity."
+        reason = "Completion validates the project, run, seat, round, and installed after-images atomically."
     )]
     pub fn complete_project_mutation_snapshots(
         &self,
@@ -360,7 +360,6 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the run is no longer owned, the mutation round is invalid, or persistence fails.
-    #[allow(clippy::too_many_arguments)]
     pub fn mark_project_mutation_undo_unavailable(
         &self,
         project: ProjectId,
@@ -397,9 +396,9 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the owner/run is invalid or persistence fails.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
-        reason = "Discard validates distinct mutation, command, project, and owner-fence identities before changing state."
+        reason = "Discard validates and removes one capture by its project, run, seat, round, and path identity."
     )]
     pub fn discard_project_mutation_capture(
         &self,

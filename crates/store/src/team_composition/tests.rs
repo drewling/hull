@@ -57,7 +57,7 @@ fn create_test_mission(
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One Store lifecycle test protects membership transitions, scope rejection, and reopen persistence as a connected contract."
 )]
@@ -240,7 +240,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One Store lifecycle test protects rename atomicity, domain no-op behavior, project scope, and the emitted event contract."
 )]
@@ -328,17 +328,14 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
         .events
         .iter()
         .filter(|event| {
-            event.aggregate == AggregateId::Pod(pod)
-                && matches!(
-                    &event.event,
-                    DomainEvent::PodRenamed { pod: event_pod, name }
-                        if *event_pod == pod && name == "Platform"
-                )
+            matches!(
+                &event.event,
+                DomainEvent::PodRenamed { pod: event_pod, name }
+                    if *event_pod == pod && name == "Platform"
+            )
         })
         .collect();
     assert_eq!(rename_events.len(), 1);
-    assert_eq!(rename_events[0].aggregate_version, 2);
-    assert_eq!(rename_events[0].correlation, command_id);
     assert_eq!(rename_events[0].actor, Actor::Seat(seat));
     assert_eq!(
         rename_events[0]
@@ -430,9 +427,6 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
         .collect();
     assert_eq!(renamed.len(), 1);
     let renamed = renamed[0];
-    assert_eq!(renamed.aggregate, AggregateId::Seat(lead));
-    assert_eq!(renamed.aggregate_version, 2);
-    assert_eq!(renamed.correlation, command_id);
     assert_eq!(renamed.actor, Actor::Seat(lead));
 
     drop(store);

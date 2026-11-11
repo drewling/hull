@@ -1,6 +1,6 @@
 use hull_core::{
     Actor, ArtifactRef, CommandId, ContentHash, EventCursor, MissionId, ProjectId,
-    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId,
+    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, SliceId, TaskId,
 };
 use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -179,9 +179,9 @@ fn foreign_scope_and_owner_rejections_leave_no_work_events() {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
-    reason = "One workflow test covers blocker changes and run admission against the same durable state."
+    reason = "The workflow proves a blocked obligation prevents run admission through the public Store API."
 )]
 fn blocker_gates_run_admission() {
     let directory = TempDir::new().unwrap();
@@ -221,10 +221,6 @@ fn blocker_gates_run_admission() {
     let generated = store.admit_generate(
         CommandId::new(),
         &new_run,
-        &[SourceRevision::new(
-            ProjectRelativePath::new("instructions.md").unwrap(),
-            ContentHash::sha256(b"source"),
-        )],
         hull_store::GenerateAdmissionOptions::default(),
     );
     assert!(matches!(generated, Err(StoreError::WorkBlocked)));

@@ -310,7 +310,8 @@ impl ProviderProfiles {
             let result = data
                 .observe_provider_profile_credentials(option.clone())
                 .await;
-            let _ = this.update(cx, |view, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |view, cx| {
                 view.provider_profiles.apply_observation(
                     generation,
                     revision,
@@ -318,7 +319,8 @@ impl ProviderProfiles {
                     result,
                     cx,
                 );
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -426,13 +428,18 @@ impl ProviderProfiles {
                     &restore_focus
                 };
                 if return_to_context {
-                    let _ = this.update(cx, |_, cx| cx.emit(super::SettingsEvent::ReturnToContext));
+                    // The view or window may already be closed.
+                    this.update(cx, |_, cx| cx.emit(super::SettingsEvent::ReturnToContext))
+                        .ok();
                 } else {
-                    let _ = window_handle.update(cx, |_, window, cx| {
-                        if parent_focus.contains_focused(window, cx) {
-                            window.focus(focus, cx);
-                        }
-                    });
+                    // The view or window may already be closed.
+                    window_handle
+                        .update(cx, |_, window, cx| {
+                            if parent_focus.contains_focused(window, cx) {
+                                window.focus(focus, cx);
+                            }
+                        })
+                        .ok();
                 }
             }
         })
