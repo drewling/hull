@@ -211,11 +211,8 @@ impl Runtime {
         let sources = self
             .store_call(move |store| store.portable_project_definition_sources(project))
             .await?;
-        Ok(sources.and_then(|sources| {
-            sources.references.into_iter().find_map(|reference| {
-                (reference.entity == PortableDefinitionEntity::Seat(seat))
-                    .then_some(reference.source)
-            })
+        Ok(sources.into_iter().find_map(|reference| {
+            (reference.entity == PortableDefinitionEntity::Seat(seat)).then_some(reference.source)
         }))
     }
 

@@ -80,10 +80,9 @@ fn portable_import_metadata_survives_store_reopen() {
     );
     let sources = reopened
         .portable_project_definition_sources(input.project)
-        .unwrap()
         .unwrap();
-    assert_eq!(sources.references.len(), 4);
-    assert!(sources.references.iter().any(|reference| {
+    assert_eq!(sources.len(), 4);
+    assert!(sources.iter().any(|reference| {
         reference.entity == PortableDefinitionEntity::Seat(input.project_lead_seat_id)
             && reference.source.path.as_str() == "roles/lead.md"
     }));
@@ -135,8 +134,6 @@ fn changed_pinned_source_or_local_root_conflicts_without_overwriting() {
         store
             .portable_project_definition_sources(input.project)
             .expect("read original refs")
-            .expect("original definition remains")
-            .references
             .iter()
             .any(
                 |reference| reference.entity == PortableDefinitionEntity::Seat(input.seats[0].id)
@@ -167,11 +164,11 @@ fn failed_source_write_rolls_back_the_entire_imported_graph() {
         store.project_roster(input.project, 10),
         Err(StoreError::ProjectNotFound)
     ));
-    assert_eq!(
+    assert!(
         store
             .portable_project_definition_sources(input.project)
-            .expect("query rolled-back metadata"),
-        None
+            .expect("query rolled-back metadata")
+            .is_empty()
     );
 }
 

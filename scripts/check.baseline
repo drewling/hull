@@ -16,10 +16,10 @@ clippy:unwrap_used 269
 command_id_new 216
 const_max 105
 dead_pub_fn 5
-docs_md_lines 1954
+docs_md_lines 1948
 docs_unlisted_md 0
 fake_provider 17
-files_over_600 42
+files_over_600 41
 for_test_fn 11
 foreign_identity 1
 generation_counter 17
@@ -29,8 +29,8 @@ model_literals 0
 path_attr 0
 process_code 3
 runtime_reexports_store 1
-schema_tables 36
-schema_tables_without_goal 34
+schema_tables 35
+schema_tables_without_goal 33
 source_revision_new 27
 store_error_variants 93
 store_fs_io 16

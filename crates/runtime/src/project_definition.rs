@@ -5,7 +5,7 @@ use hull_core::{
 use hull_store::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
     ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, PortableDefinitionEntity,
-    PortableProjectDefinitionSources, ProjectDefinitionImportOutcome,
+    ProjectDefinitionImportOutcome,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
@@ -223,13 +223,12 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<Option<(SourceRevision, String)>, RuntimeError> {
-        let sources: Option<PortableProjectDefinitionSources> = self
+        let source_references = self
             .store_call(move |store| store.portable_project_definition_sources(project))
             .await?;
-        let Some(sources) = sources else {
+        if source_references.is_empty() {
             return Ok(None);
-        };
-        let source_references = sources.references;
+        }
         let Some(source) = source_references
             .iter()
             .find(|reference| reference.entity == PortableDefinitionEntity::Seat(seat))

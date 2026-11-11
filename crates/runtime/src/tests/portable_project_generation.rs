@@ -1,8 +1,7 @@
-use super::{create_test_seat, durable_answer, test_runtime_with};
-use crate::{Runtime, RuntimeCommand, testing::ScriptedProvider};
+use super::{create_test_seat, durable_answer, generate_command, test_runtime_with};
+use crate::{Runtime, RuntimeCommand, RuntimeError, testing::ScriptedProvider};
 use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, MissionId, ProjectId, QueueItemId, Role, RunId,
-    Scope, SeatId, TaskId,
+    CommandId, MessageId, MissionId, ProjectId, QueueItemId, RunId, Scope, SeatId, TaskId,
 };
 use std::path::Path;
 use std::sync::Arc;
@@ -27,10 +26,14 @@ async fn dynamically_added_seat_generates_when_unrelated_definition_source_is_mi
     std::fs::remove_file(project_root.path().join("missions/spec.md")).unwrap();
     let added_seat = SeatId::new();
     create_test_seat(&runtime, project, added_seat).await;
-    assert!(generate_for_seat(&runtime, project, added_seat).await);
+    let result = generate_for_seat(&runtime, project, added_seat).await;
+    assert!(result.is_ok(), "{result:?}");
 
     std::fs::remove_file(project_root.path().join("roles/lead.md")).unwrap();
-    assert!(!generate_for_seat(&runtime, project, lead).await);
+    assert!(matches!(
+        generate_for_seat(&runtime, project, lead).await,
+        Err(RuntimeError::ContextSourceUnavailable)
+    ));
 }
 
 fn write_project_definition(root: &Path, project: ProjectId, lead: SeatId) {
@@ -46,7 +49,11 @@ fn write_project_definition(root: &Path, project: ProjectId, lead: SeatId) {
     std::fs::write(root.join(".hull/project.json"), manifest).unwrap();
 }
 
-async fn generate_for_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) -> bool {
+async fn generate_for_seat(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<(), RuntimeError> {
     let task = TaskId::new();
     runtime
         .submit(RuntimeCommand::CreateTask {
@@ -60,21 +67,16 @@ async fn generate_for_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) 
         .await
         .unwrap();
     runtime
-        .generate_with_seat_model_selection(
+        .submit(generate_command(
+            CommandId::new(),
             RunId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Start work".into(),
-                }],
-            )],
+            MessageId::new(),
+            "Start work",
             Some(32),
-            None,
-        )
+        ))
         .await
-        .is_ok()
+        .map(|_| ())
 }

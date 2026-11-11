@@ -242,12 +242,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: move file writes into the runtime tools and keep atomic temp-plus-rename (invariant 2). Then either drop undo and the CLI subcommand (git is the undo, Q6), or keep one `undo_files(seat_id, path, before, turn_id)` overwritten every turn, with no pending state, pruning or gate. Remove `tempfile` from hull-store.
 - Depends on: owner (Q6).
 
-**P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
-- Merges: STORE-16, RT-M05.
-- Evidence: store `project_definition.rs` (766) plus tests is 980 LOC, with source_hash and manifest_hash CAS and its own three errors. Runtime `project_definition.rs` (842) has four size caps and change-during-read detection (`:19-22`, `:109`).
-- How: parse the manifest, read the referenced files with the single file cap, and insert in one transaction. Use one optional `definition_files(project_id, path, hash)` if change detection is needed. About 350 runtime and 200 store LOC.
-- Depends on: none.
-
 **P2-20 StoreError down to about 12 variants**, medium, simplify, M
 - Merges: STORE-20.
 - Evidence: `lib.rs:163-410` has 106 variants with slice jargon ("W2a work intent", "owner fence is stale"). The runtime matches individual variants (`ask_user.rs:414`, `team_composition/reads.rs:185,304`).

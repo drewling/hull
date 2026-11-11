@@ -71,11 +71,6 @@ pub enum PortableDefinitionEntity {
     Slice(SliceId),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PortableProjectDefinitionSources {
-    pub references: Vec<PortableSourceReference>,
-}
-
 impl Store {
     /// Materializes a complete portable project definition in one local Store transaction.
     ///
@@ -139,7 +134,7 @@ impl Store {
     pub fn portable_project_definition_sources(
         &self,
         project: ProjectId,
-    ) -> Result<Option<PortableProjectDefinitionSources>, StoreError> {
+    ) -> Result<Vec<PortableSourceReference>, StoreError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
                 "SELECT entity_kind,entity_id,path,content_hash FROM portable_definition_sources WHERE project_id=?1 ORDER BY entity_kind,entity_id",
@@ -165,7 +160,7 @@ impl Store {
                     })
                 })
                 .collect::<Result<Vec<_>, StoreError>>()?;
-    Ok((!references.is_empty()).then_some(PortableProjectDefinitionSources { references }))
+    Ok(references)
         })
     }
 }
