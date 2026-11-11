@@ -213,73 +213,75 @@ impl AppShell {
         self.refresh_selected_mission_usage(cx);
         let project_name = data.project_name().to_owned();
         let event_generation = self.project_event_generation;
-        let task = cx.spawn(async move |this, cx| {
+        let window_handle = self.window_handle;
+        self.project_home_task = Some(cx.spawn(async move |this, cx| {
             if ensure_project_context && data.ensure_project_context().await.is_err() {
                 tracing::warn!("Could not open project context before loading its home");
             }
             let outcome = data.load_project_home(selection).await;
-            // The view or window may already be closed.
-            this.update(cx, |shell, cx| {
-                let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
-                let snapshot_cursor = seat_snapshot
-                    .as_ref()
-                    .filter(|snapshot| snapshot.project == selection.project())
-                    .map(|snapshot| snapshot.cursor);
-                let selection_is_current = shell.project_event_generation == event_generation
-                    && shell
-                        .runtime_data
+            cx.update_window(window_handle, |_, window, app| {
+                this.update(app, |shell, cx| {
+                    let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
+                    let snapshot_cursor = seat_snapshot
                         .as_ref()
-                        .is_some_and(|data| data.project() == selection.project())
-                    && shell
-                        .project_home
-                        .as_ref()
-                        .is_some_and(|model| model.selection == selection);
-                let apply_home_projection = crate::project_home::home_seat_snapshot_is_current(
-                    snapshot_cursor,
-                    shell.project_event_progress.applied_cursor(),
-                );
-                if selection_is_current
-                    && let Some(model) = shell.project_home.as_mut()
-                    && model.apply_sections(outcome, apply_home_projection)
-                {
-                    if apply_home_projection {
-                        let selected_seat = shell
-                            .selected_index
-                            .and_then(|index| shell.snapshot.seats.get(index))
-                            .map(|seat| seat.id.clone());
-                        shell.snapshot = if let Some(snapshot) = seat_snapshot {
-                            shell.runtime_seats.clone_from(&snapshot.seats);
-                            if let Some(cursor) = snapshot_cursor {
-                                shell.project_event_progress.try_apply_projection(cursor);
-                            }
-                            AppSnapshot::from_runtime(project_name, snapshot)
-                        } else {
-                            shell.runtime_seats.clear();
-                            AppSnapshot::load_error(project_name)
-                        };
-                        shell.selected_index = selected_seat.and_then(|id| {
-                            shell.snapshot.seats.iter().position(|seat| seat.id == id)
-                        });
-                        shell.rail_index = shell
-                            .selected_index
-                            .unwrap_or(0)
-                            .min(shell.snapshot.seats.len().saturating_sub(1));
+                        .filter(|snapshot| snapshot.project == selection.project())
+                        .map(|snapshot| snapshot.cursor);
+                    let selection_is_current = shell.project_event_generation == event_generation
+                        && shell.runtime_data.as_ref().map(RuntimeProjectData::project)
+                            == Some(selection.project())
+                        && shell
+                            .project_home
+                            .as_ref()
+                            .is_some_and(|model| model.selection == selection);
+                    let apply_home_projection = crate::project_home::home_seat_snapshot_is_current(
+                        snapshot_cursor,
+                        shell.project_event_progress.applied_cursor(),
+                    );
+                    if selection_is_current
+                        && let Some(model) = shell.project_home.as_mut()
+                        && model.apply_sections(outcome, apply_home_projection)
+                    {
+                        if apply_home_projection {
+                            let selected_seat = shell
+                                .selected_index
+                                .and_then(|index| shell.snapshot.seats.get(index))
+                                .map(|seat| seat.id.clone());
+                            shell.snapshot = if let Some(snapshot) = seat_snapshot {
+                                shell.runtime_seats.clone_from(&snapshot.seats);
+                                if let Some(cursor) = snapshot_cursor {
+                                    shell.project_event_progress.try_apply_projection(cursor);
+                                }
+                                AppSnapshot::from_runtime(project_name, snapshot)
+                            } else {
+                                shell.runtime_seats.clear();
+                                AppSnapshot::load_error(project_name)
+                            };
+                            shell.selected_index = selected_seat.and_then(|id| {
+                                shell.snapshot.seats.iter().position(|seat| seat.id == id)
+                            });
+                            shell.rail_index = shell
+                                .selected_index
+                                .unwrap_or(0)
+                                .min(shell.snapshot.seats.len().saturating_sub(1));
+                        }
+                        drop(shell.project_home_task.take());
+                        cx.notify();
                     }
-                    drop(shell.project_home_task.take());
-                    cx.notify();
-                }
-                if let (Some(cursor), Some(data)) = (snapshot_cursor, shell.runtime_data.clone())
-                    && data.project() == selection.project()
-                    && shell.project_event_generation == event_generation
-                    && shell.project_event_task.is_none()
-                {
-                    let cursor = shell.project_event_progress.resume_cursor(cursor);
-                    shell.start_project_event_consumer(data, cursor, event_generation, cx);
-                }
+                    if let (Some(cursor), Some(data)) =
+                        (snapshot_cursor, shell.runtime_data.clone())
+                        && data.project() == selection.project()
+                        && shell.project_event_generation == event_generation
+                        && shell.project_event_task.is_none()
+                    {
+                        let cursor = shell.project_event_progress.resume_cursor(cursor);
+                        shell.start_project_event_consumer(data, cursor, event_generation, cx);
+                    }
+                    shell.sync_seat_view(window, cx);
+                })
+                .ok();
             })
             .ok();
-        });
-        self.project_home_task = Some(task);
+        }));
         cx.notify();
     }
 
@@ -585,7 +587,7 @@ impl AppShell {
                     }
                 });
                 if let Some(plan) = replaced {
-                    view.apply_todo_plan(target, Ok(plan), cx);
+                    view.apply_todo_plan(target, Ok(plan), window, cx);
                 }
             });
         }

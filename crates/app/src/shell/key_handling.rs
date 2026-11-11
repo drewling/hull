@@ -599,6 +599,7 @@ impl AppShell {
                 self.selected_index = Some(self.rail_index);
                 self.started_seat_to_select = None;
                 self.set_destination(AppDestination::Seats, cx);
+                self.sync_seat_view(window, cx);
                 if !wide_mode {
                     focus_narrow_detail(&mut self.ui.roster);
                 }

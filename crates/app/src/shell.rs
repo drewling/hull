@@ -495,7 +495,6 @@ impl AppShell {
                 window.set_window_title(if settings_title { "Settings" } else { "Hull" });
                 shell.window_title_is_settings = settings_title;
             }
-            shell.sync_seat_view(window, cx);
             shell.sync_sidebar(cx);
             let away = shell.away.read(cx).is_away();
             if let Some(chat) = &shell.hull_conversation {
@@ -593,7 +592,12 @@ impl AppShell {
         }
     }
 
-    fn select_next_seat_needing_you(&mut self, keyboard_navigation: bool) {
+    fn select_next_seat_needing_you(
+        &mut self,
+        keyboard_navigation: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let count = self.snapshot.seats.len();
         if let Some(offset) = (1..=count).find(|offset| {
             let index = (self.rail_index + *offset) % count;
@@ -606,6 +610,7 @@ impl AppShell {
             self.rail_index = index;
             self.selected_index = Some(index);
             self.started_seat_to_select = None;
+            self.sync_seat_view(window, cx);
             if keyboard_navigation {
                 focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, index);
             }
@@ -660,91 +665,94 @@ impl AppShell {
         };
         let shell = cx.entity().downgrade();
         let composer = cx.new(|cx| NewWorkComposer::new(data, shell, window, cx));
-        self.new_work_subscription = Some(cx.observe(&composer, |shell, composer, cx| {
-            let started = composer.update(cx, |composer, _| composer.take_started_work());
-            let queued_routine = composer.update(cx, |composer, _| composer.take_queued_routine());
-            let routine_notice = composer.update(cx, |composer, _| composer.take_routine_notice());
-            if let Some(notice) = routine_notice {
-                shell.new_work_notice = Some(notice.clone());
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_secs(6)).await;
-                    // The view or window may already be closed.
-                    this.update(cx, |shell, cx| {
-                        if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
-                            shell.new_work_notice = None;
-                            cx.notify();
+        self.new_work_subscription =
+            Some(
+                cx.observe_in(&composer, window, |shell, composer, window, cx| {
+                    let started = composer.update(cx, |composer, _| composer.take_started_work());
+                    let queued_routine =
+                        composer.update(cx, |composer, _| composer.take_queued_routine());
+                    let routine_notice =
+                        composer.update(cx, |composer, _| composer.take_routine_notice());
+                    if let Some(notice) = routine_notice {
+                        shell.new_work_notice = Some(notice.clone());
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(Duration::from_secs(6)).await;
+                            this.update(cx, |shell, cx| {
+                                if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
+                                    shell.new_work_notice = None;
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        })
+                        .detach();
+                        cx.notify();
+                    } else if let Some(started) = started {
+                        let project = started.run.project;
+                        let owner = started.run.owner;
+                        let notice = format!("Run started in {}", started.project_name);
+                        shell.new_work_notice = Some(notice.clone());
+                        if shell
+                            .runtime_data
+                            .as_ref()
+                            .is_none_or(|data| data.project() != project)
+                        {
+                            shell.reset_project_event_consumer();
+                            if let Some(host) = shell.runtime_host.as_ref() {
+                                shell.runtime_data = Some(
+                                    host.data()
+                                        .for_project(project, started.project_name.clone()),
+                                );
+                                shell.request_project_entry_load(cx);
+                            }
                         }
-                    })
-                    .ok();
-                })
-                .detach();
-                cx.notify();
-            } else if let Some(started) = started {
-                let project = started.run.project;
-                let owner = started.run.owner;
-                let notice = format!("Run started in {}", started.project_name);
-                shell.new_work_notice = Some(notice.clone());
-                if shell
-                    .runtime_data
-                    .as_ref()
-                    .is_none_or(|data| data.project() != project)
-                {
-                    shell.reset_project_event_consumer();
-                    if let Some(host) = shell.runtime_host.as_ref() {
-                        shell.runtime_data = Some(
-                            host.data()
-                                .for_project(project, started.project_name.clone()),
-                        );
-                        shell.request_project_entry_load(cx);
+                        shell.set_destination(AppDestination::Seats, cx);
+                        shell.pending_run_stream = Some(PendingRunStream {
+                            run: started.run,
+                            authored_message: started.authored_message,
+                        });
+                        shell.started_seat_to_select = Some(owner.to_string());
+                        shell.selected_index = shell
+                            .snapshot
+                            .seats
+                            .iter()
+                            .position(|seat| seat.id == owner.to_string());
+                        shell.sync_seat_view(window, cx);
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(Duration::from_secs(4)).await;
+                            this.update(cx, |shell, cx| {
+                                if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
+                                    shell.new_work_notice = None;
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        })
+                        .detach();
+                        cx.notify();
+                    } else if let Some(queued) = queued_routine {
+                        shell.new_work_notice = Some(format!(
+                            "Routine request queued for the lead in {}",
+                            queued.project_name
+                        ));
+                        shell.navigate_to_queued_seat(queued, window, cx);
                     }
-                }
-                shell.set_destination(AppDestination::Seats, cx);
-                shell.pending_run_stream = Some(PendingRunStream {
-                    run: started.run,
-                    authored_message: started.authored_message,
-                });
-                shell.started_seat_to_select = Some(owner.to_string());
-                shell.selected_index = shell
-                    .snapshot
-                    .seats
-                    .iter()
-                    .position(|seat| seat.id == owner.to_string());
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_secs(4)).await;
-                    // The view or window may already be closed.
-                    this.update(cx, |shell, cx| {
-                        if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
-                            shell.new_work_notice = None;
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                })
-                .detach();
-                cx.notify();
-            } else if let Some(queued) = queued_routine {
-                shell.new_work_notice = Some(format!(
-                    "Routine request queued for the lead in {}",
-                    queued.project_name
-                ));
-                shell.navigate_to_queued_seat(
-                    queued.project,
-                    queued.project_name,
-                    queued.owner,
-                    cx,
-                );
-            }
-        }));
+                }),
+            );
         self.new_work = Some(composer);
     }
 
     fn navigate_to_queued_seat(
         &mut self,
-        project: hull_core::ProjectId,
-        project_name: String,
-        owner: hull_core::SeatId,
+        queued: crate::runtime_data::new_work::QueuedRoutineIntent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let crate::runtime_data::new_work::QueuedRoutineIntent {
+            project,
+            project_name,
+            owner,
+        } = queued;
         if self
             .runtime_data
             .as_ref()
@@ -764,6 +772,7 @@ impl AppShell {
             .seats
             .iter()
             .position(|seat| seat.id == owner.to_string());
+        self.sync_seat_view(window, cx);
         cx.notify();
     }
 
