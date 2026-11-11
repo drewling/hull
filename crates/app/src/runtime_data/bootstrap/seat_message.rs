@@ -60,7 +60,11 @@ impl RuntimeProjectData {
         let guard = self.tracker.begin_operation().ok_or_else(|| {
             "Hull is shutting down. Reopen the project to send a message.".to_owned()
         })?;
-        let tool_activity = self.runtime.prepare_tool_activity(run).ok();
+        let tool_activity = self
+            .runtime
+            .prepare_tool_activity(run)
+            .inspect_err(|_| tracing::warn!("Could not prepare seat tool activity"))
+            .ok();
         let provisional = self.runtime.subscribe_provisional();
         let runtime = self.runtime.clone();
         let input = DeliverSeatMessageInput {
@@ -92,7 +96,8 @@ impl RuntimeProjectData {
         let (run, attempt, completion) = match delivery {
             SeatMessageDelivery::Submitted { run, .. } => {
                 let (completion_tx, completion) = oneshot::channel();
-                let _ = completion_tx.send(Ok(()));
+                // The receiver is returned with the started run below.
+                drop(completion_tx.send(Ok(())));
                 (run, AttemptId::FIRST, completion)
             }
             SeatMessageDelivery::Queued {
@@ -103,7 +108,8 @@ impl RuntimeProjectData {
                 let (completion_tx, completion) = oneshot::channel();
                 tokio::spawn(async move {
                     if let Ok(result) = queued_completion.await {
-                        let _ = completion_tx.send(result);
+                        // A closed view no longer needs the completion receipt.
+                        drop(completion_tx.send(result));
                     }
                 });
                 let admitted = started

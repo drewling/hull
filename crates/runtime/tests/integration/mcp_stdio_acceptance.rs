@@ -379,7 +379,7 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
     );
     exercise_successful_transport(http_project, registration, &http_log).await;
     http_child.kill().await.unwrap();
-    let _ = http_child.wait().await;
+    let _test_result = http_child.wait().await;
 }
 
 #[tokio::test]

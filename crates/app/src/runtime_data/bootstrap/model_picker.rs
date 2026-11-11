@@ -231,7 +231,8 @@ impl ModelPicker {
                     cx.background_executor().timer(Duration::from_secs(10)),
                 )
                 .await;
-                let _ = this.update(cx, |this, cx| {
+                // The view or window may already be closed.
+                this.update(cx, |this, cx| {
                     if this.generation != generation {
                         return;
                     }
@@ -243,7 +244,8 @@ impl ModelPicker {
                     });
                     this.sync_open_menu(cx);
                     cx.notify();
-                });
+                })
+                .ok();
             }
         })
         .detach();
@@ -274,7 +276,8 @@ impl ModelPicker {
                     .map_err(|error| format!("Selection saved, but could not reload it: {error}")),
                 Err(error) => Err(format!("Model change failed: {error}")),
             };
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
                 }
@@ -299,7 +302,8 @@ impl ModelPicker {
                     }
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
     }

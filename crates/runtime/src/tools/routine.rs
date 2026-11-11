@@ -616,7 +616,7 @@ mod tests {
         let (pin_started_tx, pin_started_rx) = oneshot::channel();
         let (resume_pin_tx, resume_pin_rx) = oneshot::channel();
         let pin = async move {
-            let _ = pin_started_tx.send(());
+            let _test_result = pin_started_tx.send(());
             resume_pin_rx.await.unwrap();
             Ok(authored)
         };

@@ -19,7 +19,8 @@ pub(super) fn project_lead_recovery(
                 .small()
                 .ghost()
                 .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, AppShell::request_project_home_load);
+                    // The view or window may already be closed.
+                    weak.update(cx, AppShell::request_project_home_load).ok();
                 })
                 .into_any_element();
             return Some(recovery_card(
@@ -59,7 +60,8 @@ pub(super) fn project_lead_recovery(
         .primary()
         .disabled(restoring)
         .on_click(move |_, _, cx| {
-            let _ = weak.update(cx, AppShell::restore_default_project_lead);
+            // The view or window may already be closed.
+            weak.update(cx, AppShell::restore_default_project_lead).ok();
         })
         .into_any_element();
 
@@ -131,7 +133,8 @@ impl AppShell {
         cx.notify();
         let task = cx.spawn(async move |this, cx| {
             let result = data.restore_default_project_lead().await;
-            let _ = this.update(cx, |shell, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |shell, cx| {
                 let still_selected = shell.project_home.as_ref().is_some_and(|home| {
                     home.selection == selection && home.project == data.project()
                 });
@@ -153,7 +156,8 @@ impl AppShell {
                     }
                     cx.notify();
                 }
-            });
+            })
+            .ok();
         });
         self.project_home_task = Some(task);
     }

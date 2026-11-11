@@ -168,7 +168,7 @@ fn model_chip_loading_and_unavailable_states_preserve_sign_in_accessibility(
     window.simulate_click(unavailable_chip.center(), gpui::Modifiers::default());
     window.run_until_parked();
     window.update(|_, cx| assert!(!view.read(cx).props.model_menu_open));
-    let _ = window
+    let _test_result = window
         .debug_bounds("model-sign-in-button")
         .expect("explicit unavailable route keeps its sign-in recovery action");
     window.update(|window, cx| {
