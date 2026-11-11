@@ -60,7 +60,7 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
             data.host_data(),
             target,
             seat.display_name.clone(),
-            Some(seat),
+            Some(&seat),
             cx,
         )
     });

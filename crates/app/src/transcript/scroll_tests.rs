@@ -359,7 +359,7 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
             data.host_data(),
             target,
             seat.display_name.clone(),
-            Some(seat),
+            Some(&seat),
             cx,
         );
         seed_loaded_transcript(&mut view, current_run, older_run, task);

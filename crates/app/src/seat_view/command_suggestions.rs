@@ -2,7 +2,7 @@ use gpui::{
     Context, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
-use hull_runtime::commands::{CommandKind, CommandScope};
+use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
 
 use crate::theme::{
     ActiveHullTheme as _, CHAT_COLUMN_MAX_WIDTH, LIST_ROW_HEIGHT, META_SIZE, spacing,
@@ -76,29 +76,7 @@ impl SeatView {
                     .enumerate()
                 {
                     found = true;
-                    let source = match (entry.kind, entry.scope) {
-                        (CommandKind::BuiltIn, _) => "Hull",
-                        (CommandKind::Custom, Some(CommandScope::Project)) => "Project command",
-                        (CommandKind::Custom, Some(CommandScope::User)) => "User command",
-                        (CommandKind::Skill, Some(CommandScope::Project)) => "Project skill",
-                        (CommandKind::Skill, Some(CommandScope::User)) => "User skill",
-                        _ => "Command",
-                    };
-                    let value = format!("/{} ", entry.name);
-                    let label = format!("/{} · {} · {}", entry.name, source, entry.description);
-                    let source_path = entry.source.as_ref().map_or_else(
-                        || "Hull built-in".to_owned(),
-                        |path| path.display().to_string(),
-                    );
-                    panel = panel.child(
-                        Button::new(("seat-command-suggestion", index))
-                            .ghost()
-                            .label(label)
-                            .tooltip(source_path)
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.select_command_suggestion(&value, window, cx)
-                            })),
-                    );
+                    panel = panel.child(Self::render_command_entry(index, entry, cx));
                 }
                 if !found {
                     panel = panel.child(
@@ -123,6 +101,30 @@ impl SeatView {
             }
         }
         Some(panel)
+    }
+
+    fn render_command_entry(index: usize, entry: &CommandEntry, cx: &mut Context<Self>) -> Button {
+        let source = match (entry.kind, entry.scope) {
+            (CommandKind::BuiltIn, _) => "Hull",
+            (CommandKind::Custom, Some(CommandScope::Project)) => "Project command",
+            (CommandKind::Custom, Some(CommandScope::User)) => "User command",
+            (CommandKind::Skill, Some(CommandScope::Project)) => "Project skill",
+            (CommandKind::Skill, Some(CommandScope::User)) => "User skill",
+            _ => "Command",
+        };
+        let value = format!("/{} ", entry.name);
+        let label = format!("/{} · {} · {}", entry.name, source, entry.description);
+        let source_path = entry.source.as_ref().map_or_else(
+            || "Hull built-in".to_owned(),
+            |path| path.display().to_string(),
+        );
+        Button::new(("seat-command-suggestion", index))
+            .ghost()
+            .label(label)
+            .tooltip(source_path)
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.select_command_suggestion(&value, window, cx)
+            }))
     }
 
     fn select_command_suggestion(

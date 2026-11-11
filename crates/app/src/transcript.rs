@@ -376,14 +376,11 @@ impl TranscriptView {
         data: RuntimeHostData,
         target: SeatViewTarget,
         seat_name: String,
-        seat: Option<RuntimeSeatView>,
+        seat: Option<&RuntimeSeatView>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let selection_matches = selection_matches(target, seat.as_ref());
-        let run = seat
-            .as_ref()
-            .filter(|_| selection_matches)
-            .and_then(current_run);
+        let selection_matches = selection_matches(target, seat);
+        let run = seat.filter(|_| selection_matches).and_then(current_run);
         let mut view = Self {
             data,
             target,

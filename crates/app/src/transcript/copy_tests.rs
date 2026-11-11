@@ -63,7 +63,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
             data.host_data(),
             target,
             seat.display_name.clone(),
-            Some(seat),
+            Some(&seat),
             cx,
         );
         view.error = None;
