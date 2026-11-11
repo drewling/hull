@@ -185,22 +185,22 @@ async fn create_file_project_and_task(
     owner: SeatId,
 ) {
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "F5a2 acceptance project".into(),
-            root: std::env::temp_dir(),
-        })
+            "F5a2 acceptance project".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
-            seat: owner,
-            name: "File tool owner".into(),
-            role: "implementer".into(),
-        })
+            owner,
+            "File tool owner".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime

@@ -145,12 +145,12 @@ async fn completion_fixture(
         test_runtime_with_tools(root.path(), provider, tools)
     };
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Completion tool".into(),
-            root: root.path().to_path_buf(),
-        })
+            "Completion tool".into(),
+            root.path().to_path_buf(),
+        )
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
@@ -200,12 +200,12 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
         vec![ToolRegistration::project_cancel_work(project)],
     );
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Cancellation tool".into(),
-            root: root.path().to_path_buf(),
-        })
+            "Cancellation tool".into(),
+            root.path().to_path_buf(),
+        )
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;

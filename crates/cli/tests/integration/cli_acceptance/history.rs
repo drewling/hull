@@ -19,22 +19,22 @@ async fn successive_queue_less_cli_sends_include_prior_chat_turns() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "History test".into(),
-            root: std::env::temp_dir(),
-        })
+            "History test".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Builder".into(),
-            role: "worker".into(),
-        })
+            "Builder".into(),
+            "worker".into(),
+        )
         .await
         .unwrap();
     let seat_arg = seat.to_string();

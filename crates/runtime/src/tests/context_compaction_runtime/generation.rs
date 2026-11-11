@@ -17,22 +17,22 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "automatic-compaction-history".into(),
-            root: root.path().to_path_buf(),
-        })
+            "automatic-compaction-history".into(),
+            root.path().to_path_buf(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "compaction-worker".into(),
-            role: "worker".into(),
-        })
+            "compaction-worker".into(),
+            "worker".into(),
+        )
         .await
         .unwrap();
     let source_message = Message::new(

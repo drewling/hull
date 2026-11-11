@@ -5,7 +5,6 @@ use hull_core::{
 };
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
-    RuntimeCommand,
 };
 use hull_runtime::{CreateWorkInput, Store};
 use hull_runtime::{
@@ -146,12 +145,12 @@ impl ComposerStartFixture {
             .build()
             .unwrap();
         executor
-            .block_on(runtime.submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
+            .block_on(runtime.create_project(
+                CommandId::new(),
                 project,
-                name: "Start proof".into(),
-                root: root.clone(),
-            }))
+                "Start proof".into(),
+                root.clone(),
+            ))
             .unwrap();
         let route_settings = HostProviderRouteSettings {
             default_route: Some(route_id.clone()),

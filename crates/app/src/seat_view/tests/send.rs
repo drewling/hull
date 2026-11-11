@@ -19,21 +19,21 @@ fn send_test_fixture(
     let project = hull_core::ProjectId::new();
     let seat_id = hull_core::SeatId::new();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Seat view test project".into(),
-            root: root.to_owned(),
-        }))
+            "Seat view test project".into(),
+            root.to_owned(),
+        ))
         .unwrap();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
-            seat: seat_id,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        }))
+            seat_id,
+            "Builder".into(),
+            "implementer".into(),
+        ))
         .unwrap();
     let seat = executor
         .block_on(runtime.seat_view_snapshot(project, 10))
@@ -364,21 +364,21 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         .unwrap();
 
     tokio_runtime
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Seat stop test".into(),
-            root: directory.path().to_owned(),
-        }))
+            "Seat stop test".into(),
+            directory.path().to_owned(),
+        ))
         .unwrap();
     tokio_runtime
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
-            seat: seat_id,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        }))
+            seat_id,
+            "Builder".into(),
+            "implementer".into(),
+        ))
         .unwrap();
     tokio_runtime
         .block_on(runtime.submit(RuntimeCommand::CreateTask {

@@ -1,6 +1,6 @@
 //! Local slash-help dispatch. Discovery never expands or executes a command.
 
-use super::{CliError, CommandId, Path, ProjectId, Runtime, RuntimeCommand, SeatId};
+use super::{CliError, CommandId, Path, ProjectId, Runtime, SeatId};
 use hull_runtime::commands::{CommandKind, CommandRegistry, CommandScope};
 use serde_json::{Value, json};
 use std::{env, fs};
@@ -42,12 +42,7 @@ pub async fn open_help_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), 
         Ok(_) => {}
         Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => {
             runtime
-                .submit(RuntimeCommand::CreateProject {
-                    command_id: CommandId::new(),
-                    project,
-                    name: "My workspace".into(),
-                    root,
-                })
+                .create_project(CommandId::new(), project, "My workspace".into(), root)
                 .await?;
         }
         Err(error) => return Err(error.into()),

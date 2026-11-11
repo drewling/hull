@@ -6,7 +6,7 @@ use hull_core::{
 };
 use hull_runtime::{
     HostProviderRouteSettings, HostProviderRoutes, Provider, ProviderId, ProviderRegistration,
-    Route, RouteId, Runtime, RuntimeCommand, ShutdownMode, Store,
+    Route, RouteId, Runtime, ShutdownMode, Store,
     testing::{ScriptedProvider, text_turn},
 };
 use tokio::time::Duration;
@@ -70,22 +70,22 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
         route_summaries: Vec::new(),
     };
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Foreground routine wake test".into(),
-            root: directory.to_path_buf(),
-        })
+            "Foreground routine wake test".into(),
+            directory.to_path_buf(),
+        )
         .await
         .expect("create project");
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Worker".into(),
-            role: "worker".into(),
-        })
+            "Worker".into(),
+            "worker".into(),
+        )
         .await
         .expect("create seat");
 

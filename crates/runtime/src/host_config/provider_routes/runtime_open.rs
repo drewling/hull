@@ -321,12 +321,12 @@ mod tests {
         let opened = open_project_free_host_runtime(&data_dir).await.unwrap();
         opened
             .runtime
-            .submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
+            .create_project(
+                CommandId::new(),
                 project,
-                name: "Broken project".into(),
-                root: project_root.clone(),
-            })
+                "Broken project".into(),
+                project_root.clone(),
+            )
             .await
             .unwrap();
         opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();

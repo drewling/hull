@@ -387,22 +387,22 @@ impl Provider for TodoToolProvider {
 
 async fn create_todo_work(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId) {
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Todo test".into(),
-            root: std::env::temp_dir(),
-        })
+            "Todo test".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Todo seat".into(),
-            role: "builder".into(),
-        })
+            "Todo seat".into(),
+            "builder".into(),
+        )
         .await
         .unwrap();
     runtime

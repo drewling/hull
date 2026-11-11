@@ -215,14 +215,18 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     assert!(!root.join("project-id").exists());
 
     let project = ProjectId::new();
-    let command = RuntimeCommand::CreateProject {
-        command_id: CommandId::new(),
-        project,
-        name: "Selected workspace".into(),
-        root: workspace.clone(),
-    };
-    block_on_without_tokio(data.submit_project_command(command))
-        .expect("project creation succeeds");
+    let project_root = workspace.clone();
+    block_on_without_tokio(data.submit_project_command(move |runtime| async move {
+        runtime
+            .create_project(
+                CommandId::new(),
+                project,
+                "Selected workspace".into(),
+                project_root,
+            )
+            .await
+    }))
+    .expect("project creation succeeds");
     let projects = block_on_without_tokio(data.load_projects(0, 10))
         .unwrap()
         .projects;

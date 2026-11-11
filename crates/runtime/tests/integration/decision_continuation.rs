@@ -33,22 +33,22 @@ async fn create_project_and_seat_at_root(
     root: std::path::PathBuf,
 ) {
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "W3b decision acceptance".into(),
+            "W3b decision acceptance".into(),
             root,
-        })
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Requester".into(),
-            role: "worker".into(),
-        })
+            "Requester".into(),
+            "worker".into(),
+        )
         .await
         .unwrap();
 }

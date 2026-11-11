@@ -2,7 +2,7 @@ use super::{
     Actor, AnswerDecisionInput, ArtifactRef, CommandId, CommitReceipt, ManualAnswerLearningStatus,
     ModelScope, ProjectId, Runtime, RuntimeCommand, RuntimeError, StoreError, TaskId, workflows,
 };
-use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue};
+use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue, SeatId};
 use std::{fs, path::PathBuf};
 
 const MANUAL_ANSWER_LEARNING_PAGE_SIZE: usize = 100;
@@ -274,42 +274,6 @@ impl Runtime {
                 .await;
         }
         match command {
-            RuntimeCommand::CreateProject {
-                command_id,
-                project,
-                name,
-                root,
-            } => self.create_project(command_id, project, name, root).await,
-            RuntimeCommand::RenameProject {
-                command_id,
-                project,
-                name,
-            } => {
-                self.store_call(move |store| store.rename_project(command_id, project, &name))
-                    .await
-            }
-            RuntimeCommand::ArchiveProject {
-                command_id,
-                project,
-                archived,
-            } => {
-                self.store_call(move |store| {
-                    store.set_project_archived(command_id, project, archived)
-                })
-                .await
-            }
-            RuntimeCommand::CreateSeat {
-                command_id,
-                project,
-                seat,
-                name,
-                role,
-            } => {
-                self.store_call(move |store| {
-                    store.create_seat(command_id, project, seat, &name, &role)
-                })
-                .await
-            }
             RuntimeCommand::CreateTask {
                 command_id,
                 project,
@@ -413,13 +377,18 @@ impl Runtime {
         .await
     }
 
-    async fn create_project(
+    /// Creates a project rooted at an existing directory.
+    ///
+    /// # Errors
+    /// Returns an error if the root is invalid or the project cannot be saved.
+    pub async fn create_project(
         &self,
         command_id: CommandId,
         project: ProjectId,
         name: String,
         root: PathBuf,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         let root = self
             .blocking_call(move || {
                 let canonical =
@@ -431,6 +400,61 @@ impl Runtime {
             })
             .await?;
         self.store_call(move |store| store.create_project(command_id, project, &name, &root))
-            .await
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
+    }
+
+    /// Renames a project.
+    ///
+    /// # Errors
+    /// Returns an error if the project cannot be updated.
+    pub async fn rename_project(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        name: String,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.rename_project(command_id, project, &name))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
+    }
+
+    /// Changes a project's archived state.
+    ///
+    /// # Errors
+    /// Returns an error if the project cannot be updated.
+    pub async fn archive_project(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        archived: bool,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.set_project_archived(command_id, project, archived))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
+    }
+
+    /// Adds a seat to a project.
+    ///
+    /// # Errors
+    /// Returns an error if the seat cannot be saved.
+    pub async fn create_seat(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        seat: SeatId,
+        name: String,
+        role: String,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.create_seat(command_id, project, seat, &name, &role))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
     }
 }

@@ -2,7 +2,7 @@
 
 use hull_cli as cli;
 use hull_core::{CommandId, ProjectId, SeatId};
-use hull_runtime::{RuntimeCommand, ShutdownMode};
+use hull_runtime::ShutdownMode;
 use serde_json::Value;
 use std::{
     fs,
@@ -268,25 +268,25 @@ async fn slash_help_seat_requires_project_ownership_without_model_configuration(
         .unwrap();
     let foreign_project = ProjectId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project: foreign_project,
-            name: "Other".into(),
-            root: std::env::temp_dir(),
-        })
+        .create_project(
+            CommandId::new(),
+            foreign_project,
+            "Other".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     let seat = SeatId::new();
     let foreign_seat = SeatId::new();
     for (project, seat) in [(project, seat), (foreign_project, foreign_seat)] {
         runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
+            .create_seat(
+                CommandId::new(),
                 project,
                 seat,
-                name: "Worker seat".into(),
-                role: "worker".into(),
-            })
+                "Worker seat".into(),
+                "worker".into(),
+            )
             .await
             .unwrap();
     }

@@ -313,13 +313,13 @@ pub(super) mod tests {
         let (mut snapshot, mut answer) = crate::decisions::test_support::fixture();
         let setup = data.executor.spawn(async move {
             runtime
-                .submit(RuntimeCommand::CreateSeat {
-                    command_id: CommandId::new(),
+                .create_seat(
+                    CommandId::new(),
                     project,
                     seat,
-                    name: "Requester".into(),
-                    role: "worker".into(),
-                })
+                    "Requester".into(),
+                    "worker".into(),
+                )
                 .await
                 .unwrap();
             runtime

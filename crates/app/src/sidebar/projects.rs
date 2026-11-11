@@ -357,19 +357,19 @@ mod tests {
             })
         });
         executor
-            .block_on(runtime.submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
-                project: ProjectId::new(),
-                name: "Created elsewhere".to_owned(),
-                root: std::env::temp_dir(),
-            }))
+            .block_on(runtime.create_project(
+                CommandId::new(),
+                ProjectId::new(),
+                "Created elsewhere".to_owned(),
+                std::env::temp_dir(),
+            ))
             .expect("project is created outside the sidebar");
         executor
-            .block_on(runtime.submit(RuntimeCommand::RenameProject {
-                command_id: CommandId::new(),
-                project: selected,
-                name: "Renamed elsewhere".to_owned(),
-            }))
+            .block_on(runtime.rename_project(
+                CommandId::new(),
+                selected,
+                "Renamed elsewhere".to_owned(),
+            ))
             .expect("project is renamed outside the sidebar");
         wait_until(&executor, test_cx, |cx| {
             sidebar.read_with(cx, |sidebar, _| {

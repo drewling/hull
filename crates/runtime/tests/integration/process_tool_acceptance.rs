@@ -219,22 +219,22 @@ async fn harness(
     let owner = SeatId::new();
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "process acceptance project".into(),
-            root: std::env::temp_dir(),
-        })
+            "process acceptance project".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
-            seat: owner,
-            name: "Process owner".into(),
-            role: "implementer".into(),
-        })
+            owner,
+            "Process owner".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime

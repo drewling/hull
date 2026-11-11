@@ -73,22 +73,22 @@ async fn seed_project_work(
     prompt: &str,
 ) -> Message {
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Automatic continuation".into(),
-            root: std::env::temp_dir(),
-        })
+            "Automatic continuation".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Worker".into(),
-            role: "worker".into(),
-        })
+            "Worker".into(),
+            "worker".into(),
+        )
         .await
         .unwrap();
     runtime

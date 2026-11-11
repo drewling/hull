@@ -47,13 +47,13 @@ async fn work_commands_report_queued_creation_and_status_from_binary() {
     let (runtime, project) = cli::open_runtime(directory.path()).await.unwrap();
     let seat = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "CLI acceptance seat".into(),
-            role: "implementer".into(),
-        })
+            "CLI acceptance seat".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

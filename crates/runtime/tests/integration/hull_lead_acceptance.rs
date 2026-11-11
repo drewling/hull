@@ -4,8 +4,7 @@ use hull_core::{
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    HostProviderRouteSettings, ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode,
-    ToolRegistration,
+    HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use hull_store::Store;
@@ -106,12 +105,7 @@ async fn garden(root: &std::path::Path) -> Garden {
         })
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "Garden".into(),
-            root: project_root,
-        })
+        .create_project(CommandId::new(), project, "Garden".into(), project_root)
         .await
         .unwrap();
     runtime.ensure_default_project_lead(project).await.unwrap();

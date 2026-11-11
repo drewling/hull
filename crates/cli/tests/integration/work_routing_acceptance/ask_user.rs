@@ -33,22 +33,22 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     let project_root = directory.path().join("project");
     std::fs::create_dir(&project_root).unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Ask User Generate proof".into(),
-            root: project_root,
-        })
+            "Ask User Generate proof".into(),
+            project_root,
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
-            seat: owner,
-            name: "Proof worker".into(),
-            role: "implementer".into(),
-        })
+            owner,
+            "Proof worker".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     let obligation = QueueItemId::new();
@@ -250,22 +250,22 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
     )
     .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Queue-less ask_user continuation".into(),
-            root: std::env::temp_dir(),
-        })
+            "Queue-less ask_user continuation".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Queue-less worker".into(),
-            role: "implementer".into(),
-        })
+            "Queue-less worker".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
 

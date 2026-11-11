@@ -46,22 +46,22 @@ async fn create_rewrite_task(
     let project = ProjectId::new();
     let owner = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "User model rewrite acceptance".into(),
-            root: root.to_path_buf(),
-        })
+            "User model rewrite acceptance".into(),
+            root.to_path_buf(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
-            seat: owner,
-            name: "Owner".into(),
-            role: "worker".into(),
-        })
+            owner,
+            "Owner".into(),
+            "worker".into(),
+        )
         .await
         .unwrap();
     let task = TaskId::new();

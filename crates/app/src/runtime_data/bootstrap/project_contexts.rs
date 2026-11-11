@@ -455,12 +455,12 @@ mod tests {
         )
         .unwrap();
         runtime
-            .submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
+            .create_project(
+                CommandId::new(),
                 project,
-                name: "Moved project".to_owned(),
-                root: project_root.clone(),
-            })
+                "Moved project".to_owned(),
+                project_root.clone(),
+            )
             .await
             .unwrap();
         std::fs::remove_dir(&project_root).unwrap();
@@ -511,12 +511,12 @@ mod tests {
                 ProjectId::new()
             };
             runtime
-                .submit(RuntimeCommand::CreateProject {
-                    command_id: CommandId::new(),
+                .create_project(
+                    CommandId::new(),
                     project,
-                    name: format!("Project {index}"),
-                    root: root.clone(),
-                })
+                    format!("Project {index}"),
+                    root.clone(),
+                )
                 .await
                 .unwrap();
         }

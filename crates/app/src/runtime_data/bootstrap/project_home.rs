@@ -356,12 +356,12 @@ mod tests {
             .expect("baseline project context opens");
         let secondary_project = hull_core::ProjectId::new();
         data.runtime
-            .submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
-                project: secondary_project,
-                name: "Secondary".to_owned(),
-                root: secondary_root.clone(),
-            })
+            .create_project(
+                CommandId::new(),
+                secondary_project,
+                "Secondary".to_owned(),
+                secondary_root.clone(),
+            )
             .await
             .expect("secondary project is created");
         fs::remove_dir_all(&secondary_root).expect("secondary root is removed");
@@ -463,21 +463,17 @@ mod tests {
         let data = host.data();
         let secondary_project = hull_core::ProjectId::new();
         data.runtime
-            .submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
-                project: secondary_project,
-                name: "Secondary".to_owned(),
-                root: secondary_root.clone(),
-            })
+            .create_project(
+                CommandId::new(),
+                secondary_project,
+                "Secondary".to_owned(),
+                secondary_root.clone(),
+            )
             .await
             .expect("secondary project is created");
         fs::remove_dir_all(&secondary_root).expect("secondary root is removed");
         data.runtime
-            .submit(RuntimeCommand::ArchiveProject {
-                command_id: CommandId::new(),
-                project: secondary_project,
-                archived: true,
-            })
+            .archive_project(CommandId::new(), secondary_project, true)
             .await
             .expect("secondary project is archived");
 
