@@ -115,11 +115,6 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for invalid context/cursors, unauthorized projects, or excessive limits.
-    // Cursor values are owned page tokens at this Store boundary; the read transaction only borrows them.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "The Store query API accepts a one-shot owned pagination token."
-    )]
     pub fn decision_inbox_page(
         &self,
         actor: Actor,
@@ -186,7 +181,21 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_read_context(&transaction, &projects)?;
-            load_decision_record(&transaction, project, decision)?;
+            let exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM decisions WHERE project_id=?1 AND decision_id=?2)",
+                params![project.to_string(), decision.to_string()],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                if before_id.is_some() {
+                    return Err(StoreError::InvalidDecisionCursor);
+                }
+                transaction.commit()?;
+                return Ok(DecisionHistoryPage {
+                    events: Vec::new(),
+                    next_before_id: None,
+                });
+            }
             if let Some(before_id) = before_id {
                 let exists: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM events WHERE event_id=?1 AND project_id=?2 AND aggregate_kind='decision' AND aggregate_id=?3)",

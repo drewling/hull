@@ -26,23 +26,25 @@ fn create_project(store: &Store, name: &str) -> ProjectId {
     project
 }
 
-fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, QueueItemId) {
+fn create_work(
+    store: &Store,
+    project: ProjectId,
+    owner: SeatId,
+) -> Result<(TaskId, QueueItemId), Box<dyn std::error::Error>> {
     let task = TaskId::new();
     let item = QueueItemId::new();
-    store
-        .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Work during owner absence".to_owned(),
-            outcome: "Durable event appears in briefing".to_owned(),
-            done_condition: "Completion and evidence are committed".to_owned(),
-            first_obligation: item,
-            owner,
-            source_revision: None,
-        })
-        .unwrap();
-    (task, item)
+    store.create_work(CreateWorkInput {
+        command_id: CommandId::new(),
+        task,
+        scope: Scope::new(project, None, None)?,
+        title: "Work during owner absence".to_owned(),
+        outcome: "Durable event appears in briefing".to_owned(),
+        done_condition: "Completion and evidence are committed".to_owned(),
+        first_obligation: item,
+        owner,
+        source_revision: None,
+    })?;
+    Ok((task, item))
 }
 
 fn create_decision(
@@ -51,7 +53,7 @@ fn create_decision(
     owner: SeatId,
     task: TaskId,
     item: QueueItemId,
-) -> (DecisionId, DecisionOptionId) {
+) -> Result<(DecisionId, DecisionOptionId), Box<dyn std::error::Error>> {
     let now = Timestamp::from_utc(chrono::Utc::now());
     let option = DecisionOption {
         id: DecisionOptionId::new(),
@@ -92,7 +94,7 @@ fn create_decision(
         question: "Proceed with this work?".to_owned(),
         response_options: vec![option.clone()],
         evidence: vec![ArtifactRef {
-            path: ProjectRelativePath::new("evidence/decision.txt").unwrap(),
+            path: ProjectRelativePath::new("evidence/decision.txt")?,
             content_hash: ContentHash::sha256(b"decision evidence"),
             media_type: Some("text/plain".to_owned()),
         }],
@@ -100,39 +102,41 @@ fn create_decision(
         review_links: Vec::new(),
     };
     let decision = request.id;
-    store
-        .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
-            actor: Actor::Seat(owner),
-            owner,
-            request,
-        })
-        .unwrap();
-    (decision, option.id)
+    store.create_decision(CreateDecisionInput {
+        command_id: CommandId::new(),
+        actor: Actor::Seat(owner),
+        owner,
+        request,
+    })?;
+    Ok((decision, option.id))
 }
 
-fn start_presence_interval(store: &Store, interval: AwayIntervalId) {
-    store
-        .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::FIRST,
-            mode: PresenceMode::Away,
-            interval: Some(interval),
-        })
-        .unwrap();
+fn start_presence_interval(
+    store: &Store,
+    interval: AwayIntervalId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    store.set_presence(SetPresenceInput {
+        command_id: CommandId::new(),
+        actor: Actor::User,
+        expected_revision: AwayPolicyRevision::FIRST,
+        mode: PresenceMode::Away,
+        interval: Some(interval),
+    })?;
+    Ok(())
 }
 
-fn return_from_presence_interval(store: &Store, interval: AwayIntervalId) {
-    store
-        .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::new(2).unwrap(),
-            mode: PresenceMode::Present,
-            interval: Some(interval),
-        })
-        .unwrap();
+fn return_from_presence_interval(
+    store: &Store,
+    interval: AwayIntervalId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    store.set_presence(SetPresenceInput {
+        command_id: CommandId::new(),
+        actor: Actor::User,
+        expected_revision: AwayPolicyRevision::new(2)?,
+        mode: PresenceMode::Present,
+        interval: Some(interval),
+    })?;
+    Ok(())
 }
 
 fn answer_decision(
@@ -140,87 +144,85 @@ fn answer_decision(
     decision: DecisionId,
     option: DecisionOptionId,
     revision: DecisionRevision,
-) {
-    store
-        .answer_decision(AnswerDecisionInput {
-            answer: DecisionAnswer {
-                decision,
-                expected_revision: revision,
-                command: CommandId::new(),
-                actor: Actor::User,
-                origin: hull_core::AnswerOrigin::Manual,
-                selected_option: option,
-                payload: DecisionResponsePayload::Choose {
-                    value: DecisionValue::Text("Proceed".to_owned()),
-                },
-                proposal: None,
-                note: None,
+) -> Result<(), Box<dyn std::error::Error>> {
+    store.answer_decision(AnswerDecisionInput {
+        answer: DecisionAnswer {
+            decision,
+            expected_revision: revision,
+            command: CommandId::new(),
+            actor: Actor::User,
+            origin: hull_core::AnswerOrigin::Manual,
+            selected_option: option,
+            payload: DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("Proceed".to_owned()),
             },
-            owner: None,
-            continuation_wake: None,
-        })
-        .unwrap();
+            proposal: None,
+            note: None,
+        },
+        owner: None,
+        continuation_wake: None,
+    })?;
+    Ok(())
 }
 
 #[test]
-fn away_briefing_keeps_open_decision_that_is_routed_and_answered_during_interval() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("away-decision-events.sqlite3")).unwrap();
+fn away_briefing_keeps_open_decision_that_is_routed_and_answered_during_interval()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = TempDir::new()?;
+    let store = Store::open(directory.path().join("away-decision-events.sqlite3"))?;
     let project = create_project(&store, "Decision project");
     let owner = SeatId::new();
     create_seat(&store, project, owner);
-    let (task, item) = create_work(&store, project, owner);
-    let (decision, option) = create_decision(&store, project, owner, task, item);
+    let (task, item) = create_work(&store, project, owner)?;
+    let (decision, option) = create_decision(&store, project, owner, task, item)?;
     let interval = AwayIntervalId::new();
-    start_presence_interval(&store, interval);
+    start_presence_interval(&store, interval)?;
 
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            command_id: CommandId::new(),
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(owner),
-            owner: Some(owner),
-            user_override_reason: None,
-        })
-        .unwrap();
-    answer_decision(&store, decision, option, DecisionRevision::new(2).unwrap());
-    return_from_presence_interval(&store, interval);
+    store.advance_decision_route(AdvanceDecisionRouteInput {
+        command_id: CommandId::new(),
+        decision,
+        expected_revision: DecisionRevision::FIRST,
+        actor: Actor::Seat(owner),
+        owner: Some(owner),
+        user_override_reason: None,
+    })?;
+    answer_decision(&store, decision, option, DecisionRevision::new(2)?)?;
+    return_from_presence_interval(&store, interval)?;
 
-    let briefing = store
-        .away_briefing(AwayBriefingInput {
-            interval,
-            actor: Actor::User,
-            authorized_projects: vec![project],
-        })
-        .unwrap();
+    let briefing = store.away_briefing(AwayBriefingInput {
+        interval,
+        actor: Actor::User,
+        authorized_projects: vec![project],
+    })?;
     assert!(briefing.items.iter().any(|item| {
         item.decision == Some(decision) && item.kind == hull_core::BriefingKind::DecisionAnswered
     }));
     assert!(!briefing.items.iter().any(|item| {
         item.decision == Some(decision) && item.kind == hull_core::BriefingKind::Waiting
     }));
+    Ok(())
 }
 
 #[test]
-fn historical_away_briefing_keeps_decision_open_after_later_answer() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("away-decision-history.sqlite3")).unwrap();
+fn historical_away_briefing_keeps_decision_open_after_later_answer()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = TempDir::new()?;
+    let store = Store::open(directory.path().join("away-decision-history.sqlite3"))?;
     let project = create_project(&store, "Historical decision project");
     let owner = SeatId::new();
     create_seat(&store, project, owner);
-    let (task, item) = create_work(&store, project, owner);
-    let (decision, option) = create_decision(&store, project, owner, task, item);
+    let (task, item) = create_work(&store, project, owner)?;
+    let (decision, option) = create_decision(&store, project, owner, task, item)?;
     let interval = AwayIntervalId::new();
-    start_presence_interval(&store, interval);
-    return_from_presence_interval(&store, interval);
+    start_presence_interval(&store, interval)?;
+    return_from_presence_interval(&store, interval)?;
 
     let input = AwayBriefingInput {
         interval,
         actor: Actor::User,
         authorized_projects: vec![project],
     };
-    let before_answer = store.away_briefing(input.clone()).unwrap();
+    let before_answer = store.away_briefing(input.clone())?;
     let waiting = before_answer
         .items
         .iter()
@@ -229,19 +231,18 @@ fn historical_away_briefing_keeps_decision_open_after_later_answer() {
         })
         .expect("open decision is carried into the historical briefing");
     assert_eq!(waiting.evidence.len(), 1);
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            command_id: CommandId::new(),
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(owner),
-            owner: Some(owner),
-            user_override_reason: None,
-        })
-        .unwrap();
-    answer_decision(&store, decision, option, DecisionRevision::new(2).unwrap());
-    let after_answer = store.away_briefing(input).unwrap();
+    store.advance_decision_route(AdvanceDecisionRouteInput {
+        command_id: CommandId::new(),
+        decision,
+        expected_revision: DecisionRevision::FIRST,
+        actor: Actor::Seat(owner),
+        owner: Some(owner),
+        user_override_reason: None,
+    })?;
+    answer_decision(&store, decision, option, DecisionRevision::new(2)?)?;
+    let after_answer = store.away_briefing(input)?;
     assert_eq!(after_answer.items, before_answer.items);
+    Ok(())
 }
 
 fn create_seat(store: &Store, project: ProjectId, seat: SeatId) {
@@ -262,7 +263,7 @@ fn start_run(
     owner: SeatId,
 ) -> (TaskId, QueueItemId, RunId, AttemptId, SeatId) {
     create_seat(store, project, owner);
-    let (task, source_item) = create_work(store, project, owner);
+    let (task, source_item) = create_work(store, project, owner).unwrap();
     let run = RunId::new();
     store
         .begin_run(&hull_store::NewRun {
@@ -282,7 +283,7 @@ fn start_run(
     clippy::too_many_lines,
     reason = "One public Store scenario checks presence revisioning, interval continuity, and durability across reopen."
 )]
-fn public_store_presence_is_revisioned_and_durable() {
+fn public_store_presence_is_revisioned_and_durable() -> Result<(), Box<dyn std::error::Error>> {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("away.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -373,6 +374,7 @@ fn public_store_presence_is_revisioned_and_durable() {
     let saved = reopened.latest_returned_away_interval().unwrap().unwrap();
     assert_eq!(saved.start_cursor, start_cursor);
     assert_eq!(saved.ended.unwrap().end_cursor, end_cursor);
+    Ok(())
 }
 
 #[test]
@@ -380,7 +382,8 @@ fn public_store_presence_is_revisioned_and_durable() {
     clippy::too_many_lines,
     reason = "One durable workflow test protects the atomic outcome, terminalization, and acceptance linkage across reopen."
 )]
-fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen() {
+fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen()
+-> Result<(), Box<dyn std::error::Error>> {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("work-outcome.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -443,6 +446,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     );
     assert!(outcome.current);
     assert!(outcome.accepted);
+    Ok(())
 }
 
 mod work_outcome_cancellation;

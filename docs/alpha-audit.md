@@ -182,12 +182,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: one tasks table (section 2): a task is what a seat tracks for itself, with no delegation or handoff transaction. Edit GOAL.md item 19 ("task rows" instead of queues) in the same PR if it names the mechanism. Target about 1.5-2K LOC.
 - Depends on: none.
 
-**P2-09 Decisions: one mutable row per question**, high, rewrite, L
-- Merges: STORE-08, ARCH-19.
-- Evidence: `decision_snapshots` is keyed by `(decision_id, cursor)` with an FK to events (`current_schema.sql:9-19`). The inbox query uses an as-of `MAX(cursor)` correlated subquery (`decision/queries.rs:43-52`). DecisionBlockerPin and expected_revision appear on every command. The store family is about 2.1K LOC.
-- How: `decisions(...)` with `routed_to_seat`. Escalation is an in-place update (GOAL.md:38 escalation is kept). Answering sets the answer and the asker task's `wake_at`. History comes from activity rows and `before_id` paging. Delete the snapshots and the inbox, history and outbox cursors. Store target about 500-800 LOC.
-- Depends on: P2-04.
-
 **P2-10 Seat state as columns**, medium, simplify, M
 - Merges: STORE-11.
 - Evidence: `seat_lifecycle`, `seat_turn_limits`, `seat_todo_plans` and the `model_route_current/pending/revision/outcome` columns (5 outcomes) total about 1.7K LOC.

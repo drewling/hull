@@ -45,7 +45,6 @@ impl BriefingProjection {
             .scope
             .project()
             .ok_or(StoreError::MalformedRecord)?;
-        let event_cursor = envelope.cursor;
         let event = envelope.event.clone();
         match &event {
             DomainEvent::QueueItemClosed {

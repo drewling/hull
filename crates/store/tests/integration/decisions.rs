@@ -700,18 +700,7 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
             .all(|row| row.request.urgency == DecisionUrgency::Normal)
     );
 
-    let mut changed_membership = projects.clone();
-    changed_membership.pop();
-    assert!(matches!(
-        store.decision_inbox_page(
-            Actor::User,
-            &changed_membership,
-            DecisionInboxFilter::InProgressElsewhere,
-            after_id,
-            100,
-        ),
-        Err(StoreError::InvalidDecisionCursor)
-    ));
+    inbox_page_respects_changed_authorized_membership(&store, &projects, after_id);
 
     let mut unauthorized = projects;
     unauthorized.push(ProjectId::new());
@@ -725,6 +714,29 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
         ),
         Err(StoreError::ProjectNotFound)
     ));
+}
+
+fn inbox_page_respects_changed_authorized_membership(
+    store: &Store,
+    projects: &[ProjectId],
+    after_id: Option<DecisionId>,
+) {
+    let mut changed_membership = projects.to_vec();
+    changed_membership.pop();
+    let page = store
+        .decision_inbox_page(
+            Actor::User,
+            &changed_membership,
+            DecisionInboxFilter::InProgressElsewhere,
+            after_id,
+            100,
+        )
+        .unwrap();
+    assert!(
+        page.decisions
+            .iter()
+            .all(|decision| { changed_membership.contains(&decision.request.scope.project()) })
+    );
 }
 
 fn create_inbox_project_scope(

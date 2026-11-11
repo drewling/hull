@@ -2,7 +2,7 @@ use hull_core::{
     Actor, ArtifactRef, AwayBriefing, AwayBriefingInput, BriefingItem, BriefingKind, DecisionId,
     DecisionState, DomainEvent, EventCursor, EventEnvelope, RunId, TaskId,
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{TransactionBehavior, params};
 
 mod projection;
 
