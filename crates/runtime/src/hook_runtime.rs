@@ -148,7 +148,7 @@ impl Runtime {
                 "tool_name": call.name(),
                 "tool_input": call.arguments(),
             });
-            let handler_result = self
+            let (_, outcome) = self
                 .execute_hook_handler(
                     HookExecutionSpec {
                         paths,
@@ -159,12 +159,7 @@ impl Runtime {
                     },
                     cancellation.clone(),
                 )
-                .await;
-            let (messages, outcome) = match handler_result {
-                Ok(result) => result,
-                Err(error) => return Err(error),
-            };
-            let _ = messages;
+                .await?;
             if cancellation.is_cancelled() {
                 return Ok(Err(ToolOutcome::Cancelled));
             }
