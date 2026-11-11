@@ -3,11 +3,10 @@ use crate::shell::ProjectSelection;
 use crate::sidebar::PROJECT_PAGE_SIZE;
 use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
 use hull_core::{
-    Actor, AggregateId, BlockedWorkContext, CommandId, DecisionId, DecisionOption,
-    DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
-    DecisionRevision, DecisionRouteHop, DecisionSnapshot, DecisionState, DecisionUrgency,
-    DomainEvent, EventCursor, EventEnvelope, EventId, JournalScope, ProjectId, Scope, SeatId,
-    Timestamp,
+    Actor, BlockedWorkContext, CommandId, DecisionId, DecisionOption, DecisionOptionId,
+    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
+    DecisionRouteHop, DecisionSnapshot, DecisionState, DecisionUrgency, DomainEvent, EventCursor,
+    EventEnvelope, EventId, JournalScope, ProjectId, Scope, SeatId, Timestamp,
 };
 use hull_runtime::{Runtime, ShutdownMode, Store};
 use std::{
@@ -347,12 +346,7 @@ fn inbox_decision_event(project: ProjectId) -> EventEnvelope {
     EventEnvelope {
         id: EventId::new(),
         cursor: EventCursor::new(1),
-        schema_version: 1,
         scope: JournalScope::Project(scope),
-        aggregate: AggregateId::Project(project),
-        aggregate_version: 1,
-        correlation: CommandId::new(),
-        causation: None,
         actor: Actor::User,
         occurred_at: now,
         event: DomainEvent::DecisionCreated {
