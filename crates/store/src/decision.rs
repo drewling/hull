@@ -60,17 +60,6 @@ pub struct AnswerDecisionInput {
     pub continuation_wake: Option<WakeId>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CancelDecisionInput {
-    pub command_id: hull_core::CommandId,
-    pub decision: DecisionId,
-    pub expected_revision: DecisionRevision,
-    pub actor: Actor,
-    pub owner: Option<SeatId>,
-    pub reason: String,
-    pub continuation_wake: Option<hull_core::WakeId>,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DecisionRecord {
     pub snapshot: DecisionSnapshot,
@@ -316,36 +305,6 @@ fn validate_pinned_blocker(
         return Err(StoreError::DecisionBlockerChanged);
     }
     Ok(())
-}
-
-fn authorize_cancel(
-    transaction: &Transaction<'_>,
-    snapshot: &DecisionSnapshot,
-    actor: Actor,
-    owner: Option<SeatId>,
-) -> Result<(), StoreError> {
-    match actor {
-        Actor::User => {
-            if owner.is_none() {
-                Ok(())
-            } else {
-                Err(StoreError::DecisionNotAuthorized)
-            }
-        }
-        Actor::System => Err(StoreError::DecisionNotAuthorized),
-        Actor::Seat(seat) => {
-            let supplied = owner.ok_or(StoreError::DecisionNotAuthorized)?;
-            if supplied != seat {
-                return Err(StoreError::DecisionNotAuthorized);
-            }
-            let is_requester = seat == snapshot.request.origin.requester;
-            let is_holder = snapshot.request.current_holder() == Some(actor);
-            if !is_requester && !is_holder {
-                return Err(StoreError::DecisionNotAuthorized);
-            }
-            crate::validate_seat_membership(transaction, snapshot.request.scope.project(), seat)
-        }
-    }
 }
 
 fn validate_page_limit(limit: usize) -> Result<(), StoreError> {

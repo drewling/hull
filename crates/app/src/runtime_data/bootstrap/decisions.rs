@@ -4,8 +4,6 @@ use super::RuntimeProjectData;
 use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use crate::decisions::AnswerRejection;
 use hull_core::{CommandId, DecisionId, DecisionSnapshot, EventId, ProjectId};
-#[cfg(test)]
-use hull_runtime::RuntimeCommand;
 use hull_runtime::{
     AnswerDecisionInput, DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage,
 };
@@ -256,6 +254,7 @@ pub(super) mod tests {
     use super::super::{MAX_ACTIVE_READS, RuntimeHost};
     use super::*;
     use hull_core::{ModelScope, UserModelId};
+    use hull_runtime::{AnswerDecisionInput, Store};
 
     #[test]
     fn answer_errors_only_release_command_on_definitive_store_rejection() {
@@ -300,10 +299,14 @@ pub(super) mod tests {
         }
     }
 
-    pub(crate) fn create_routed_question(data: &RuntimeProjectData) -> AnswerDecisionInput {
+    pub(crate) fn create_routed_question(
+        data: &RuntimeProjectData,
+        store: &Store,
+    ) -> AnswerDecisionInput {
         use hull_core::*;
         use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput};
         let runtime = data.runtime.clone();
+        let store = store.clone();
         let project = data.project();
         let seat = SeatId::new();
         let task = TaskId::new();
@@ -311,28 +314,26 @@ pub(super) mod tests {
         let (mut snapshot, mut answer) = crate::decisions::test_support::fixture();
         let setup = data.executor.spawn(async move {
             runtime
-                .submit(RuntimeCommand::CreateSeat {
-                    command_id: CommandId::new(),
+                .create_seat(
+                    CommandId::new(),
                     project,
                     seat,
-                    name: "Requester".into(),
-                    role: "worker".into(),
-                })
+                    "Requester".into(),
+                    "worker".into(),
+                )
                 .await
                 .unwrap();
             runtime
-                .submit(RuntimeCommand::CreateWork {
-                    input: CreateWorkInput {
-                        command_id: CommandId::new(),
-                        task,
-                        scope: Scope::new(project, None, None).unwrap(),
-                        title: "Choose a route".into(),
-                        outcome: "Continue work".into(),
-                        done_condition: "Answer received".into(),
-                        first_obligation: item,
-                        owner: seat,
-                        source_revision: None,
-                    },
+                .create_work(CreateWorkInput {
+                    command_id: CommandId::new(),
+                    task,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    title: "Choose a route".into(),
+                    outcome: "Continue work".into(),
+                    done_condition: "Answer received".into(),
+                    first_obligation: item,
+                    owner: seat,
+                    source_revision: None,
                 })
                 .await
                 .unwrap();
@@ -356,27 +357,23 @@ pub(super) mod tests {
                 },
             ];
             let id = snapshot.request.id;
-            runtime
-                .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
+            store
+                .create_decision(CreateDecisionInput {
                     command_id: CommandId::new(),
                     actor: Actor::Seat(seat),
                     owner: seat,
                     request: snapshot.request,
-                }))
-                .await
+                })
                 .unwrap();
-            runtime
-                .submit(RuntimeCommand::AdvanceDecisionRoute(
-                    AdvanceDecisionRouteInput {
-                        command_id: CommandId::new(),
-                        decision: id,
-                        expected_revision: DecisionRevision::FIRST,
-                        actor: Actor::Seat(seat),
-                        owner: Some(seat),
-                        user_override_reason: None,
-                    },
-                ))
-                .await
+            store
+                .advance_decision_route(AdvanceDecisionRouteInput {
+                    command_id: CommandId::new(),
+                    decision: id,
+                    expected_revision: DecisionRevision::FIRST,
+                    actor: Actor::Seat(seat),
+                    owner: Some(seat),
+                    user_override_reason: None,
+                })
                 .unwrap();
             answer.answer.expected_revision = DecisionRevision::new(2).unwrap();
             answer
@@ -425,11 +422,10 @@ pub(super) mod tests {
 
     #[test]
     fn routed_question_answer_uses_public_runtime_and_sqlite() {
-        let root = std::env::temp_dir().join(format!("hull-answer-{}", uuid::Uuid::now_v7()));
-        let mut host = RuntimeHost::start_at(root.clone()).unwrap();
-        let data = super::super::test_support::create_host_project(&host);
+        let (_root, store, runtime, executor, data) =
+            super::super::test_support::decision_runtime_fixture();
         let project = data.project();
-        let answer = create_routed_question(&data);
+        let answer = create_routed_question(&data, &store);
         let model = enable_project_learning(&data, project);
         let inbox = block_on_without_tokio(data.load_inbox(
             CommandId::new(),
@@ -492,19 +488,18 @@ pub(super) mod tests {
             0
         );
         drop(data);
-        host.shutdown_and_join();
-        drop(host);
-        std::fs::remove_dir_all(root).unwrap();
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
     }
 
     #[test]
     fn snooze_exclusion_only_removes_decisions_still_waiting() {
-        let root = std::env::temp_dir().join(format!("hull-snooze-count-{}", uuid::Uuid::now_v7()));
-        let mut host = RuntimeHost::start_at(root.clone()).unwrap();
-        let data = super::super::test_support::create_host_project(&host);
+        let (_root, store, runtime, executor, data) =
+            super::super::test_support::decision_runtime_fixture();
         let project = data.project();
-        let snoozed = create_routed_question(&data);
-        let remaining = create_routed_question(&data);
+        let snoozed = create_routed_question(&data, &store);
+        let remaining = create_routed_question(&data, &store);
         let excluded = HashSet::from([snoozed.answer.decision]);
 
         assert_eq!(
@@ -530,9 +525,9 @@ pub(super) mod tests {
         );
 
         drop(data);
-        host.shutdown_and_join();
-        drop(host);
-        std::fs::remove_dir_all(root).unwrap();
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
     }
 
     #[test]

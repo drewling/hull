@@ -1,10 +1,9 @@
 use hull_core::{
-    Actor, ArtifactRef, BlockedWorkContext, BlockedWorkItem, CommandId, ContentHash,
-    DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
-    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, EventCursor,
-    ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Scope, SeatId, TaskId, Timestamp,
-    WakeId,
+    Actor, ArtifactRef, CommandId, ContentHash, DecisionAnswer, DecisionHopState, DecisionId,
+    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+    DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
+    DecisionState, DecisionUrgency, DecisionValue, EventCursor, ProjectId, ProjectRelativePath,
+    QueueItemId, ReviewLink, Scope, SeatId, TaskId, Timestamp,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
@@ -150,11 +149,20 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
         .decision_history_page(Actor::User, &[project], project, second_id, None, 10)
         .unwrap();
     assert_eq!(second_history.events.len(), 1);
-    let cursor = first_page.next.unwrap();
-    let mut forged = cursor.clone();
-    forged.after = Some(second_history.events[0].cursor);
     assert!(matches!(
-        store.decision_history_page(Actor::User, &[project], project, first_id, Some(forged), 1),
+        first_page.events[0].event,
+        hull_core::DomainEvent::DecisionRouteAdvanced { .. }
+    ));
+    let cursor = first_page.next_before_id.unwrap();
+    assert!(matches!(
+        store.decision_history_page(
+            Actor::User,
+            &[project],
+            project,
+            first_id,
+            Some(second_history.events[0].id),
+            1
+        ),
         Err(StoreError::InvalidDecisionCursor)
     ));
     let next = store
@@ -163,9 +171,9 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
     assert_eq!(next.events.len(), 1);
     assert!(matches!(
         next.events[0].event,
-        hull_core::DomainEvent::DecisionRouteAdvanced { .. }
+        hull_core::DomainEvent::DecisionCreated { .. }
     ));
-    assert!(next.next.is_none());
+    assert!(next.next_before_id.is_none());
 }
 
 #[test]
@@ -514,10 +522,8 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
     assert_eq!(after.events.len(), before.events.len());
 }
 
-mod resolve_block;
-
 #[test]
-fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
+fn route_override_reason_is_preserved_in_event_history() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     let request = request(project, requester, task, item);
     let decision = request.id;

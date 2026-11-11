@@ -1,7 +1,7 @@
 use super::*;
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
 use hull_core::{CommandId, ProjectId, RunTarget, SeatId};
-use hull_runtime::{NewRun, Runtime, RuntimeCommand, Store};
+use hull_runtime::{NewRun, Runtime, Store};
 
 #[gpui::test]
 fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppContext) {
@@ -38,23 +38,23 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
         .unwrap();
     let project = ProjectId::new();
     let seat_id = SeatId::new();
-    for command in [
-        RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+    executor
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Test".into(),
-            root: root.path().to_owned(),
-        },
-        RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+            "Test".into(),
+            root.path().to_owned(),
+        ))
+        .unwrap();
+    executor
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
-            seat: seat_id,
-            name: "Test".into(),
-            role: "lead".into(),
-        },
-    ] {
-        executor.block_on(runtime.submit(command)).unwrap();
-    }
+            seat_id,
+            "Test".into(),
+            "lead".into(),
+        ))
+        .unwrap();
     let mut seat = executor
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap()

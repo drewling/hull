@@ -1,5 +1,5 @@
 use hull_core::{CommandId, ProjectId, SeatId};
-use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
 
@@ -20,22 +20,22 @@ async fn public_runtime_creates_and_reads_project_roster_across_reopen() {
     )
     .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: create_project,
+        .create_project(
+            create_project,
             project,
-            name: "Runtime project".into(),
-            root: std::env::temp_dir(),
-        })
+            "Runtime project".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: create_seat,
+        .create_seat(
+            create_seat,
             project,
             seat,
-            name: "Runtime seat".into(),
-            role: "implementer".into(),
-        })
+            "Runtime seat".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     let before_restart = runtime.project_roster(project, 10).await.unwrap();
@@ -77,12 +77,12 @@ async fn public_runtime_rejects_invalid_project_roots_without_committing() {
     for root in [directory.path().join("missing"), file_root] {
         assert!(matches!(
             runtime
-                .submit(RuntimeCommand::CreateProject {
-                    command_id: CommandId::new(),
-                    project: ProjectId::new(),
-                    name: "Invalid root".into(),
-                    root,
-                })
+                .create_project(
+                    CommandId::new(),
+                    ProjectId::new(),
+                    "Invalid root".into(),
+                    root
+                )
                 .await,
             Err(hull_runtime::RuntimeError::InvalidProjectRoot)
         ));

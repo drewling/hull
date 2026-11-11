@@ -4,7 +4,7 @@ use hull_core::{
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration,
+    ProviderRegistration, Runtime, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn, with_usage},
 };
 use hull_store::Store;
@@ -36,8 +36,31 @@ fn file_tool_provider() -> Arc<ScriptedProvider> {
 #[tokio::test]
 async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it() {
     let acceptance = setup_file_acceptance().await;
-    let command = file_generate_command(&acceptance);
-    acceptance.runtime.submit(command).await.unwrap();
+    acceptance
+        .runtime
+        .generate(
+            acceptance.command_id,
+            acceptance.owner,
+            hull_runtime::SeatMessageExecution {
+                run: acceptance.run,
+                work: Some((
+                    Scope::new(acceptance.project, None, None).unwrap(),
+                    acceptance.task,
+                )),
+                route: acceptance.route_id.clone(),
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                acceptance.message_id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "write the requested file".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
 
     assert_eq!(
         fs::read_to_string(acceptance.project_root.join(FILE_PATH)).unwrap(),
@@ -185,84 +208,33 @@ async fn create_file_project_and_task(
     owner: SeatId,
 ) {
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "F5a2 acceptance project".into(),
-            root: std::env::temp_dir(),
-        })
+            "F5a2 acceptance project".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
-            seat: owner,
-            name: "File tool owner".into(),
-            role: "implementer".into(),
-        })
+            owner,
+            "File tool owner".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "exercise public project file write".into(),
-            queue_item: QueueItemId::new(),
+            "exercise public project file write".into(),
+            QueueItemId::new(),
             owner,
-        })
+        )
         .await
         .unwrap();
-}
-
-fn file_generate_command(acceptance: &FileAcceptance) -> RuntimeCommand {
-    file_generate_command_parts(FileCommandIdentity {
-        project: acceptance.project,
-        task: acceptance.task,
-        owner: acceptance.owner,
-        route: acceptance.route_id.clone(),
-        command_id: acceptance.command_id,
-        run: acceptance.run,
-        message_id: acceptance.message_id,
-    })
-}
-
-struct FileCommandIdentity {
-    project: ProjectId,
-    task: TaskId,
-    owner: SeatId,
-    route: RouteId,
-    command_id: CommandId,
-    run: RunId,
-    message_id: MessageId,
-}
-
-fn file_generate_command_parts(identity: FileCommandIdentity) -> RuntimeCommand {
-    let FileCommandIdentity {
-        project,
-        task,
-        owner,
-        route,
-        command_id,
-        run,
-        message_id,
-    } = identity;
-    RuntimeCommand::Generate {
-        command_id,
-        run,
-        task,
-        scope: Scope::new(project, None, None).unwrap(),
-        owner,
-        route,
-        messages: vec![Message::new(
-            message_id,
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "write the requested file".into(),
-            }],
-        )],
-        effort: None,
-        max_output_tokens: Some(64),
-    }
 }
