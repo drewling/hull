@@ -21,6 +21,7 @@ pub(super) async fn update(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
+    let _admission = runtime.project_write_lock(project).await;
     let run = &mutation.run;
     let seat = run.owner;
     let validated =

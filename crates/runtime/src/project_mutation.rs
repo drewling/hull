@@ -7,6 +7,26 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+impl Runtime {
+    pub(crate) async fn project_write_lock(
+        &self,
+        project: ProjectId,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let gate = {
+            let mut gates = self
+                .inner
+                .project_write_locks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            gates
+                .entry(project)
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        };
+        gate.lock_owned().await
+    }
+}
+
 /// Dispatch-authored identity for one tool round that may mutate project files.
 ///
 /// This stays internal so tool implementations cannot forge a run or round from input.
@@ -90,6 +110,7 @@ impl Runtime {
     where
         R: Read + Seek + Send + 'static,
     {
+        let _admission = self.project_write_lock(project).await;
         if cancellation.is_cancelled() {
             return Err(ProjectMutationWriteError::Runtime(RuntimeError::Provider(
                 hull_providers::ProviderError::Cancelled,

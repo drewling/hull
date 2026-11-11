@@ -37,22 +37,29 @@ impl Runtime {
     /// Returns a Store or blocking-worker error if cancellation persistence or active-run
     /// bookkeeping fails, or an MCP shutdown error if a session cannot close.
     pub async fn shutdown(&self, mode: ShutdownMode) -> Result<(), RuntimeError> {
-        self.inner.shutting_down.store(true, Ordering::Release);
-        self.stop_routine_scheduler().await?;
-        if mode == ShutdownMode::CancelActive {
-            let tokens = self
+        let tokens = {
+            let active = self
                 .inner
                 .active
                 .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .values()
-                .map(|active| active.cancellation.clone())
-                .collect::<Vec<_>>();
-            for token in tokens {
-                token.cancel();
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            self.inner.shutting_down.store(true, Ordering::Release);
+            if mode == ShutdownMode::CancelActive {
+                active
+                    .values()
+                    .map(|active| active.cancellation.clone())
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
             }
+        };
+        self.stop_routine_scheduler().await?;
+        for token in tokens {
+            token.cancel();
         }
         self.inner.tasks.close();
+        self.inner.tasks.wait().await;
+        self.inner.blocking_completions.close_admission()?;
         self.inner.tasks.wait().await;
         loop {
             let changed = self.inner.changed.notified();

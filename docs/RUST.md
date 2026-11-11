@@ -50,8 +50,9 @@ Each rule names its check. "ratchet" means a `scripts/check` count that may only
 - Never hold a std `Mutex`/`RefCell` guard across `.await` (deny `await_holding_lock`,
   `await_holding_refcell_ref`). Never hold any shared lock across a network or child-process await.
 - Cancellation: a `CancellationToken` per run, a `TaskTracker` for shutdown drain, or dropping the
-  owning gpui `Task`. No generation/epoch counters (ratchet `generation_counter`), no admission
-  semaphores in front of one connection, no operation counters.
+  owning gpui `Task`. No generation/epoch counters (ratchet `generation_counter`) or admission
+  semaphores in front of one connection. `store_calls::CompletionHandles` is the sole operation
+  completion count; its shared admission closure and drain survive a dropped waiter.
 - No UI-thread blocking: no `block_on`, no sync Store calls, no file IO in `render`.
 - Events: one `RuntimeEvent` broadcast for coarse invalidation; on `RecvError::Lagged` re-read the
   snapshot. Per-run streams come from the method that starts the run. No cursor-paged polling of
@@ -123,8 +124,8 @@ profile text). Ratchets: `command_id_new`, `source_revision_new`, `const_max`.
 ## Invariants
 These are load-bearing. A PR that removes one needs the owner. Each names the behaviour test that
 fails if it breaks (paths under `crates/`):
-1. Project file writes compare the captured before-image and atomically reject a stale replacement.
-   Test: `failed_write_leaves_the_original_file_untouched` (store/tests/integration/project_mutation.rs).
+1. File writes in one project are serialized (one per-project async lock).
+   Test: `project_writes_wait_for_each_other_but_not_for_other_projects` (runtime/src/tests/project_file_tools.rs).
 2. File writes are atomic (temp file + rename).
    Test: `failed_write_leaves_the_original_file_untouched` (store/tests/project_mutation.rs).
 3. A tool call from an interrupted run is never re-dispatched automatically; on restart an

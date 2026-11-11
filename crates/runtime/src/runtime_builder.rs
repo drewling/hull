@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex, RwLock, atomic::AtomicBool},
 };
-use tokio::sync::broadcast;
+use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 fn ensure_project_tool_names_do_not_collide(
     tool_map: &HashMap<(Option<super::ProjectId>, String), ToolRegistration>,
@@ -247,6 +247,7 @@ impl Runtime {
                 tools: tool_map,
                 project_host_contexts: RwLock::new(HashMap::new()),
                 mcp_failures: RwLock::new(HashMap::new()),
+                project_write_locks: Mutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
                 tasks,

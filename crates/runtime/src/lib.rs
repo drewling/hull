@@ -1,8 +1,8 @@
 //! Headless Runtime facade for durable provider generation and brokered tools.
 //!
-//! The Store is synchronous. Every call is run on Tokio's blocking pool behind a bounded
-//! semaphore so `SQLite` never blocks an async executor thread. Provider output is provisional
-//! until its artifact and transcript reference are committed.
+//! The Store is synchronous. Every call runs on Tokio's blocking pool so `SQLite` never blocks an
+//! async executor thread. Provider output is provisional until its artifact and transcript
+//! reference are committed.
 
 mod ask_user;
 pub mod auth;
@@ -205,7 +205,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use tokio::sync::{Notify, broadcast, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
@@ -370,6 +370,7 @@ struct RuntimeInner {
     tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
     mcp_failures: RwLock<HashMap<ProjectId, Vec<McpServerFailure>>>,
+    project_write_locks: Mutex<HashMap<ProjectId, Arc<AsyncMutex<()>>>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
     tasks: tokio_util::task::TaskTracker,

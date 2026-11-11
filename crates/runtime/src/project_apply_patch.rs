@@ -172,6 +172,7 @@ impl Runtime {
             return patch_error("cancelled", "patch was cancelled before any files changed");
         }
 
+        let _admission = self.project_write_lock(project).await;
         let captures = match self
             .capture_patch_snapshots(project, &root, context, &planned)
             .await

@@ -66,6 +66,18 @@ impl crate::Runtime {
         &self,
         clock: Arc<dyn SchedulerClock>,
     ) -> Result<(), crate::RuntimeError> {
+        let admission = self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
+        if self
+            .inner
+            .shutting_down
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(crate::RuntimeError::ShuttingDown);
+        }
         let mut task = self
             .inner
             .routine_scheduler_task
@@ -86,6 +98,7 @@ impl crate::Runtime {
         *task = Some(self.inner.tasks.spawn(async move {
             scheduler_loop(weak, changed, clock).await;
         }));
+        drop(admission);
         Ok(())
     }
 

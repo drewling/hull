@@ -112,11 +112,24 @@ impl Runtime {
         };
         let runtime = self.clone();
         let (completed, result) = tokio::sync::oneshot::channel();
+        let active = self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        if self
+            .inner
+            .shutting_down
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(RuntimeError::ShuttingDown);
+        }
         self.inner.tasks.spawn(async move {
             let result = runtime.generate_inner(input).await;
             runtime.inner.shell_tasks.finish_run(run).await;
             let _ = completed.send(result);
         });
+        drop(active);
         result.await.map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 

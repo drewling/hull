@@ -29,6 +29,101 @@ mod routine_cancellation;
 mod tool_effects;
 mod work_outcome;
 
+#[tokio::test]
+async fn cancel_waits_for_partial_transcript_and_terminal_state() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![vec![
+            Ok(ProviderEvent::TextDelta("partial answer".into())),
+            Ok(ProviderEvent::Completed),
+        ]])
+        .with_gate(started.clone(), release),
+    );
+    let runtime = test_runtime_with(root.path(), provider);
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    let mut provisional = runtime.subscribe_provisional();
+    let generation = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move {
+            runtime
+                .submit(generate_command(
+                    CommandId::new(),
+                    run,
+                    task,
+                    Scope::new(project, None, None).unwrap(),
+                    seat,
+                    MessageId::new(),
+                    "answer before cancellation",
+                    Some(32),
+                ))
+                .await
+        })
+    };
+
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("provider stream should start");
+    let output = tokio::time::timeout(std::time::Duration::from_secs(5), provisional.recv())
+        .await
+        .expect("partial output should be published")
+        .unwrap();
+    assert_eq!(output.text, "partial answer");
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        runtime.submit(RuntimeCommand::Cancel {
+            command_id: CommandId::new(),
+            run,
+        }),
+    )
+    .await
+    .expect("cancel should wait only until run finalization")
+    .unwrap();
+    assert!(generation.await.unwrap().is_err());
+    assert_eq!(
+        runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        hull_core::RunState::Cancelled
+    );
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|message| {
+        message
+            .content()
+            .iter()
+            .any(|block| matches!(block, ContentBlock::Text { text } if text == "partial answer"))
+    }));
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(
+        events
+            .events
+            .iter()
+            .filter(|event| matches!(
+                event.event,
+                hull_core::DomainEvent::RunTransitioned {
+                    run: event_run,
+                    state: hull_core::RunState::Cancelled,
+                    ..
+                } if event_run == run
+            ))
+            .count(),
+        1
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn failed_pending_route_keeps_the_current_route_available_for_next_generation() {

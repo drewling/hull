@@ -101,6 +101,13 @@ impl Runtime {
                 .active
                 .lock()
                 .map_err(|_| hull_store::StoreError::Poisoned)?;
+            if self
+                .inner
+                .shutting_down
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                return Err(crate::RuntimeError::ShuttingDown);
+            }
             let mut queues = self
                 .inner
                 .queued_seat_messages
@@ -128,13 +135,13 @@ impl Runtime {
                 let start_worker = !queue.worker_running;
                 queue.worker_running = true;
                 drop(queues);
-                drop(active);
                 if start_worker {
                     let runtime = self.clone();
                     self.inner.tasks.spawn(async move {
                         runtime.drain_queued_seat_messages(key).await;
                     });
                 }
+                drop(active);
                 return Ok(SeatMessageDelivery::Queued {
                     run,
                     task,

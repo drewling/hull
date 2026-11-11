@@ -107,6 +107,19 @@ pub(super) async fn activate_prepared(
     };
     runtime.inner.tool_activity.set_attempt(run, attempt);
     let tool_activity = runtime.inner.tool_activity.finish_guard(run);
+    let active = match register_active_run(runtime, run, owner, scope.as_ref().map(Scope::project))
+    {
+        Ok(active) => active,
+        Err(RuntimeError::ShuttingDown) => {
+            if let Some(project) = scope.as_ref().map(Scope::project) {
+                runtime
+                    .cleanup_failed_attempt_admission(project, run, owner)
+                    .await?;
+            }
+            return Err(RuntimeError::ShuttingDown);
+        }
+        Err(error) => return Err(error),
+    };
     let _ = runtime.inner.admitted.send(RunAdmitted {
         project: scope.as_ref().map(Scope::project),
         task,
@@ -114,8 +127,6 @@ pub(super) async fn activate_prepared(
         attempt,
         owner,
     });
-
-    let active = register_active_run(runtime, run, owner, scope.as_ref().map(Scope::project))?;
 
     Ok(Box::new(GenerationActivation {
         _tool_activity: tool_activity,
@@ -215,6 +226,13 @@ fn register_active_run(
         if active.contains_key(&run) {
             return Err(RuntimeError::RunNotActive);
         }
+        if runtime
+            .inner
+            .shutting_down
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(RuntimeError::ShuttingDown);
+        }
         active.insert(run, active_run);
     }
     runtime.inner.changed.notify_waiters();
@@ -234,10 +252,11 @@ fn register_active_run(
 #[cfg(test)]
 mod tests {
     use super::{
-        default_system_message, is_default_seat_system_message, transcript_without_builtin_prompt,
+        default_system_message, is_default_seat_system_message, register_active_run,
+        transcript_without_builtin_prompt,
     };
-    use crate::DEFAULT_SEAT_SYSTEM_PROMPT;
-    use hull_core::{ContentBlock, Message, MessageId, Role};
+    use crate::{DEFAULT_SEAT_SYSTEM_PROMPT, Runtime, RuntimeError, ShutdownMode};
+    use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId};
 
     #[test]
     fn builtin_prompt_filter_preserves_mixed_system_and_user_messages() {
@@ -280,5 +299,30 @@ mod tests {
         assert_eq!(projected[1].id(), mixed_user.id());
         assert!(!is_default_seat_system_message(&mixed_system));
         assert!(!is_default_seat_system_message(&mixed_user));
+    }
+
+    #[tokio::test]
+    async fn shutdown_rejects_late_active_run_registration() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+        let runtime = Runtime::new(
+            store,
+            directory.path().join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+        assert!(matches!(
+            register_active_run(
+                &runtime,
+                RunId::new(),
+                SeatId::new(),
+                Some(ProjectId::new())
+            ),
+            Err(RuntimeError::ShuttingDown)
+        ));
     }
 }
