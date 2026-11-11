@@ -5,7 +5,7 @@ use hull_core::{
 use hull_store::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
     ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, PortableDefinitionEntity,
-    PortableProjectDefinitionSources, ProjectDefinitionImportOutcome,
+    ProjectDefinitionImportOutcome,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
@@ -20,16 +20,8 @@ const MANIFEST_PATH: &str = ".hull/project.json";
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ValidatedProjectDefinition {
     pub root: PathBuf,
-    pub source_hash: ContentHash,
-    pub manifest_hash: ContentHash,
     pub manifest: ProjectDefinitionManifest,
-    pub references: BTreeMap<ProjectRelativePath, HashedReference>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct HashedReference {
-    pub hash: ContentHash,
-    pub bytes: Vec<u8>,
+    pub references: BTreeMap<ProjectRelativePath, ContentHash>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
@@ -100,8 +92,6 @@ pub enum ProjectDefinitionError {
     Invalid,
     #[error("a referenced instruction or spec file is missing, unsafe, or too large")]
     InvalidReference,
-    #[error("project definition references too much source content")]
-    SourceTooLarge,
     #[error("a referenced instruction or spec changed after import")]
     SourceChanged,
     #[error("the selected folder path is unsupported by the local project store")]
@@ -147,16 +137,9 @@ pub(crate) fn discover_project_definition(
     if root.to_str().is_none() {
         return Err(ProjectDefinitionError::InvalidRoot);
     }
-    let manifest_path = ProjectRelativePath::new(MANIFEST_PATH.to_owned())
-        .map_err(|_| ProjectDefinitionError::Invalid)?;
-    let manifest_bytes =
-        safe_read_relative(&root_handle, &manifest_path, crate::MAX_PROJECT_FILE_BYTES)?;
-    let manifest: ProjectDefinitionManifest =
-        serde_json::from_slice(&manifest_bytes).map_err(|_| ProjectDefinitionError::Invalid)?;
-    validate_manifest(&manifest)?;
+    let manifest = read_project_manifest(&root_handle)?;
 
     let mut references = BTreeMap::new();
-    let mut source_bytes = manifest_bytes.len();
     for relative in manifest_references(&manifest)? {
         if relative.as_str() == MANIFEST_PATH {
             return Err(ProjectDefinitionError::InvalidReference);
@@ -165,48 +148,29 @@ pub(crate) fn discover_project_definition(
             continue;
         }
         let bytes = safe_read_relative(&root_handle, &relative, crate::MAX_PROJECT_FILE_BYTES)?;
-        source_bytes = source_bytes
-            .checked_add(bytes.len())
-            .ok_or(ProjectDefinitionError::SourceTooLarge)?;
         std::str::from_utf8(&bytes).map_err(|_| ProjectDefinitionError::InvalidReference)?;
         let hash = ContentHash::sha256(&bytes);
-        references.insert(relative, HashedReference { hash, bytes });
-    }
-
-    let total = source_bytes;
-
-    let mut canonical_source = Vec::with_capacity(total.saturating_add(32));
-    canonical_source.extend_from_slice(b"hull-project-definition-v1\0");
-    append_sized(
-        &mut canonical_source,
-        MANIFEST_PATH.as_bytes(),
-        &manifest_bytes,
-    )?;
-    for (path, file) in &references {
-        append_sized(&mut canonical_source, path.as_str().as_bytes(), &file.bytes)?;
+        references.insert(relative, hash);
     }
 
     Ok(ValidatedProjectDefinition {
         root,
-        source_hash: ContentHash::sha256(&canonical_source),
-        manifest_hash: ContentHash::sha256(&manifest_bytes),
         manifest,
         references,
     })
 }
 
-fn discover_project_manifest(
-    selected_root: &Path,
-) -> Result<(ContentHash, ProjectDefinitionManifest), ProjectDefinitionError> {
-    let (_, root_handle) = open_project_root(selected_root)?;
+fn read_project_manifest(
+    root_handle: &std::fs::File,
+) -> Result<ProjectDefinitionManifest, ProjectDefinitionError> {
     let manifest_path = ProjectRelativePath::new(MANIFEST_PATH.to_owned())
         .map_err(|_| ProjectDefinitionError::Invalid)?;
     let manifest_bytes =
-        safe_read_relative(&root_handle, &manifest_path, crate::MAX_PROJECT_FILE_BYTES)?;
+        safe_read_relative(root_handle, &manifest_path, crate::MAX_PROJECT_FILE_BYTES)?;
     let manifest: ProjectDefinitionManifest =
         serde_json::from_slice(&manifest_bytes).map_err(|_| ProjectDefinitionError::Invalid)?;
     validate_manifest(&manifest)?;
-    Ok((ContentHash::sha256(&manifest_bytes), manifest))
+    Ok(manifest)
 }
 
 impl Runtime {
@@ -252,42 +216,15 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<Option<(SourceRevision, String)>, RuntimeError> {
-        let sources: Option<PortableProjectDefinitionSources> = self
+        let source_references = self
             .store_call(move |store| store.portable_project_definition_sources(project))
             .await?;
-        let Some(sources) = sources else {
-            return Ok(None);
-        };
-        let source_references = sources.references;
         let Some(source) = source_references
-            .iter()
+            .into_iter()
             .find(|reference| reference.entity == PortableDefinitionEntity::Seat(seat))
-            .map(|reference| reference.source.clone())
+            .map(|reference| reference.source)
         else {
-            let expected_manifest_hash = sources.manifest_hash;
-            let roster = self.project_roster(project, 500).await?;
-            if roster.has_more {
-                return Err(RuntimeError::ContextSourceUnavailable);
-            }
-            let root = roster.project.root;
-            let (manifest_hash, manifest) = tokio::task::spawn_blocking(move || {
-                let (manifest_hash, manifest) = discover_project_manifest(&root)
-                    .map_err(|_| RuntimeError::ContextSourceUnavailable)?;
-                Ok::<_, RuntimeError>((manifest_hash, manifest))
-            })
-            .await
-            .map_err(RuntimeError::StoreWorkerFailedCause)??;
-            if manifest.project.id != project {
-                return Err(RuntimeError::ContextSourceUnavailable);
-            }
-            if manifest_hash != expected_manifest_hash {
-                return Err(RuntimeError::ContextSourceUnavailable);
-            }
-            return if manifest.seats.iter().any(|entry| entry.id == seat) {
-                Err(RuntimeError::ContextSourceUnavailable)
-            } else {
-                Ok(None)
-            };
+            return Ok(None);
         };
         let roster = self.project_roster(project, 1).await?;
         let read_root = roster.project.root;
@@ -308,8 +245,6 @@ fn store_import_input(
 ) -> Result<ImportProjectDefinition, ProjectDefinitionError> {
     let ValidatedProjectDefinition {
         root,
-        source_hash,
-        manifest_hash,
         manifest,
         references,
     } = validated;
@@ -370,8 +305,6 @@ fn store_import_input(
         project: manifest.project.id,
         name: manifest.project.name,
         root,
-        source_hash,
-        manifest_hash,
         project_lead_seat_id: manifest.project_lead_seat_id,
         seats,
         pods,
@@ -380,14 +313,14 @@ fn store_import_input(
 }
 
 fn source_revision(
-    references: &BTreeMap<ProjectRelativePath, HashedReference>,
+    references: &BTreeMap<ProjectRelativePath, ContentHash>,
     raw_path: &str,
 ) -> Result<SourceRevision, ProjectDefinitionError> {
     let path = checked_reference(raw_path)?;
     let source = references
         .get(&path)
         .ok_or(ProjectDefinitionError::InvalidReference)?;
-    Ok(SourceRevision::new(path, source.hash.clone()))
+    Ok(SourceRevision::new(path, source.clone()))
 }
 
 /// Reads one persisted source reference without following symlinks and verifies its pinned bytes.
@@ -498,21 +431,6 @@ fn manifest_references(
         }
     }
     Ok(references)
-}
-
-fn append_sized(
-    destination: &mut Vec<u8>,
-    path: &[u8],
-    content: &[u8],
-) -> Result<(), ProjectDefinitionError> {
-    let path_len = u64::try_from(path.len()).map_err(|_| ProjectDefinitionError::SourceTooLarge)?;
-    let content_len =
-        u64::try_from(content.len()).map_err(|_| ProjectDefinitionError::SourceTooLarge)?;
-    destination.extend_from_slice(&path_len.to_be_bytes());
-    destination.extend_from_slice(path);
-    destination.extend_from_slice(&content_len.to_be_bytes());
-    destination.extend_from_slice(content);
-    Ok(())
 }
 
 #[cfg(unix)]
@@ -649,17 +567,16 @@ mod tests {
     }
 
     #[test]
-    fn project_definition_hashes_exact_manifest_and_reference_bytes() {
+    fn project_definition_pins_exact_reference_bytes() {
         let temp = tempfile::tempdir().unwrap();
         let lead = SeatId::new();
         write_definition(temp.path(), lead, "Build carefully\n");
         let first = discover_project_definition(temp.path()).unwrap();
         std::fs::write(temp.path().join("roles/builder.md"), "Build carefully\r\n").unwrap();
         let second = discover_project_definition(temp.path()).unwrap();
-        assert_ne!(first.source_hash, second.source_hash);
         assert_ne!(
-            first.references.values().next().unwrap().hash,
-            second.references.values().next().unwrap().hash
+            first.references.values().next().unwrap(),
+            second.references.values().next().unwrap()
         );
     }
 
@@ -734,7 +651,7 @@ mod tests {
         std::fs::write(temp.path().join(path.as_str()), "Changed instructions").unwrap();
 
         assert!(matches!(
-            read_pinned_source(&validated.root, path, &source.hash),
+            read_pinned_source(&validated.root, path, source),
             Err(ProjectDefinitionError::SourceChanged)
         ));
     }
