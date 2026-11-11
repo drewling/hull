@@ -33,36 +33,34 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     let project_root = directory.path().join("project");
     std::fs::create_dir(&project_root).unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Ask User Generate proof".into(),
-            root: project_root,
-        })
+            "Ask User Generate proof".into(),
+            project_root,
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
-            seat: owner,
-            name: "Proof worker".into(),
-            role: "implementer".into(),
-        })
+            owner,
+            "Proof worker".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Continue after an answer".into(),
-                outcome: "The user answer is applied once".into(),
-                done_condition: "One continuation run completes".into(),
-                owner,
-                source_revision: None,
-            },
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Continue after an answer".into(),
+            outcome: "The user answer is applied once".into(),
+            done_condition: "One continuation run completes".into(),
+            owner,
+            source_revision: None,
         })
         .await
         .unwrap();
@@ -82,38 +80,34 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     work_input.media_type = Some("application/json".into());
     persist_artifact(&artifacts, &work_input, &input_bytes);
     runtime
-        .submit(RuntimeCommand::SetWorkExecutionInput {
-            command_id: CommandId::new(),
-            project,
-            task,
-            actor: Actor::User,
-            expected_revision: 0,
-            input: work_input,
-        })
+        .set_work_execution_input(CommandId::new(), project, task, Actor::User, 0, work_input)
         .await
         .unwrap();
 
     let command_id = CommandId::new();
     let run = RunId::new();
     let message_id = MessageId::new();
-    let generate = || RuntimeCommand::Generate {
-        command_id,
-        run,
-        task,
-        scope: Scope::new(project, None, None).unwrap(),
-        owner,
-        route: route_id.clone(),
-        messages: vec![Message::new(
-            message_id,
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Ask the user, then continue.".into(),
-            }],
-        )],
-        effort: None,
-        max_output_tokens: Some(64),
+    let generate = || {
+        runtime.generate(
+            command_id,
+            owner,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: route_id.clone(),
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                message_id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Ask the user, then continue.".into(),
+                }],
+            )],
+            None,
+        )
     };
-    runtime.submit(generate()).await.unwrap();
+    generate().await.unwrap();
     assert_eq!(provider.request_count(), 1);
 
     let inbox = store
@@ -138,7 +132,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
 
     let decision = &inbox.decisions[0].request;
     runtime
-        .submit(RuntimeCommand::AnswerDecision(AnswerDecisionInput {
+        .answer_decision_with_learning(AnswerDecisionInput {
             answer: hull_core::DecisionAnswer {
                 decision: decision.id,
                 expected_revision: decision.revision,
@@ -154,7 +148,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
             },
             owner: None,
             continuation_wake: Some(WakeId::new()),
-        }))
+        })
         .await
         .unwrap();
     let answered_inbox = store
@@ -233,22 +227,22 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
     )
     .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Queue-less ask_user continuation".into(),
-            root: std::env::temp_dir(),
-        })
+            "Queue-less ask_user continuation".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Queue-less worker".into(),
-            role: "implementer".into(),
-        })
+            "Queue-less worker".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
 
@@ -268,28 +262,29 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
     input.media_type = Some("application/json".into());
     persist_artifact(&artifacts, &input, &input_bytes);
     runtime
-        .submit(RuntimeCommand::CreateTaskWithInput {
-            command_id: CommandId::new(),
+        .create_task_with_input(
+            CommandId::new(),
             project,
             task,
-            title: "Ask before continuing".into(),
-            owner: seat,
+            "Ask before continuing".into(),
+            seat,
             input,
-        })
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run,
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: route_id.clone(),
-            messages: vec![message],
-            effort: None,
-            max_output_tokens: Some(64),
-        })
+        .generate(
+            CommandId::new(),
+            seat,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: route_id.clone(),
+                max_output_tokens: Some(64),
+            },
+            vec![message],
+            None,
+        )
         .await
         .unwrap();
 

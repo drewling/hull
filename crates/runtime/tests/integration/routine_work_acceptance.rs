@@ -3,7 +3,7 @@ use hull_core::{
     OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
     RoutineRevision, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
-use hull_runtime::{PendingWorkObligations, Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{PendingWorkObligations, Runtime, ShutdownMode};
 use hull_store::{CreateRoutineInput, RunRoutineNowInput, Store};
 use tempfile::TempDir;
 
@@ -39,21 +39,21 @@ async fn create_project_and_seat(
     seat: SeatId,
 ) -> Result<(), Box<dyn std::error::Error>> {
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Routine task project".into(),
-            root: directory.path().to_path_buf(),
-        })
+            "Routine task project".into(),
+            directory.path().to_path_buf(),
+        )
         .await?;
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Routine owner".into(),
-            role: "implementer".into(),
-        })
+            "Routine owner".into(),
+            "implementer".into(),
+        )
         .await?;
     Ok(())
 }

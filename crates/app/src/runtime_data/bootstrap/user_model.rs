@@ -11,7 +11,7 @@ use hull_runtime::{
 };
 use hull_runtime::{
     EnsureNativeSeatForStart, EvidenceEpisodePage, RewriteUserModelInput, RewriteUserModelOutcome,
-    RuntimeCommand, RuntimeError,
+    RuntimeError,
 };
 
 const USER_MODEL_EVIDENCE_PAGE_LIMIT: usize = 100;
@@ -274,13 +274,13 @@ async fn execute_user_model_update(
     };
     let task = TaskId::new();
     if runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
-            project: request.project,
+        .create_task(
+            CommandId::new(),
+            request.project,
             task,
-            title: "Rebuild the user model".to_owned(),
-            owner: seat,
-        })
+            "Rebuild the user model".to_owned(),
+            seat,
+        )
         .await
         .is_err()
     {

@@ -56,19 +56,19 @@ async fn post_tool_use_failure_keeps_the_written_file_and_recorded_result() {
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
 
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "Write the file",
-            Some(64),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "Write the file",
+        Some(64),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(provider.request_count(), 2);
     assert!(provider.requests(|requests| has_tool_result(&requests[1])));
@@ -113,18 +113,18 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
 
-    let result = runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "Do not dispatch after hook timeout",
-            Some(32),
-        ))
-        .await;
+    let result = generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "Do not dispatch after hook timeout",
+        Some(32),
+    )
+    .await;
 
     let Err(RuntimeError::HookFailed(detail)) = result else {
         panic!("expected timed-out UserPromptSubmit hook failure");
@@ -200,18 +200,18 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
     let generation = {
         let runtime = runtime.clone();
         tokio::spawn(async move {
-            runtime
-                .submit(generate_command(
-                    CommandId::new(),
-                    run,
-                    task,
-                    Scope::new(project, None, None).unwrap(),
-                    seat,
-                    MessageId::new(),
-                    "Cancel while PreToolUse is running",
-                    Some(64),
-                ))
-                .await
+            generate_command(
+                &runtime,
+                CommandId::new(),
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "Cancel while PreToolUse is running",
+                Some(64),
+            )
+            .await
         })
     };
     timeout(Duration::from_secs(5), async {
@@ -221,13 +221,7 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
     })
     .await
     .expect("PreToolUse hook should start before cancellation");
-    runtime
-        .submit(RuntimeCommand::Cancel {
-            command_id: CommandId::new(),
-            run,
-        })
-        .await
-        .unwrap();
+    runtime.cancel(CommandId::new(), run).await.unwrap();
     assert!(generation.await.unwrap().is_err());
 
     assert_eq!(provider.request_count(), 1);
@@ -290,19 +284,19 @@ async fn stop_continuation_respects_the_terminal_unattended_turn_limit() {
         .await
         .unwrap();
 
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "Stop at the configured turn limit",
-            Some(32),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "Stop at the configured turn limit",
+        Some(32),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(provider.request_count(), 1);
     let transcript = runtime.load_transcript_history(run).await.unwrap();
@@ -341,18 +335,18 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
     let generation = {
         let runtime = runtime.clone();
         tokio::spawn(async move {
-            runtime
-                .submit(generate_command(
-                    CommandId::new(),
-                    run,
-                    task,
-                    Scope::new(project, None, None).unwrap(),
-                    seat,
-                    MessageId::new(),
-                    "Cancel the pending Stop continuation",
-                    Some(64),
-                ))
-                .await
+            generate_command(
+                &runtime,
+                CommandId::new(),
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "Cancel the pending Stop continuation",
+                Some(64),
+            )
+            .await
         })
     };
     timeout(Duration::from_secs(5), async {
@@ -362,13 +356,7 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
     })
     .await
     .expect("Stop hook should start before cancellation");
-    runtime
-        .submit(RuntimeCommand::Cancel {
-            command_id: CommandId::new(),
-            run,
-        })
-        .await
-        .unwrap();
+    runtime.cancel(CommandId::new(), run).await.unwrap();
     let result = generation.await.unwrap();
 
     assert!(result.is_err());

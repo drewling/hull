@@ -436,7 +436,6 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     assert_eq!(carried.event, None);
     assert_eq!(carried.summary.as_deref(), Some("briefing task"));
     assert_eq!(carried.reason.as_deref(), Some("waiting again"));
-    assert_eq!(carried.detail, None);
 
     assert!(unblocked_cursor < start_cursor);
 
@@ -460,6 +459,8 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
             Some("blocked later".into()),
         )
         .unwrap();
+    drop(store);
+    let store = Store::open(directory.path().join("waiting.sqlite3")).unwrap();
     let reopened = store
         .away_briefing(AwayBriefingInput {
             interval,

@@ -8,8 +8,7 @@ use hull_core::{
 use hull_mcp::StdioServer;
 use hull_providers::{ProviderError, ProviderId, Route, RouteId};
 use hull_runtime::{
-    McpServerRegistration, ProviderRegistration, Runtime, RuntimeCommand, RuntimeError,
-    ShutdownMode,
+    McpServerRegistration, ProviderRegistration, Runtime, RuntimeError, ShutdownMode,
     testing::{RecordedRequest, ScriptedProvider, text_turn, tool_turn, with_usage},
 };
 use hull_store::Store;
@@ -154,32 +153,32 @@ async fn create_project_and_task(runtime: &Runtime, project: ProjectId) -> (Task
     let task = TaskId::new();
     let owner = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "F5a3 public acceptance".into(),
-            root: std::env::temp_dir(),
-        })
+            "F5a3 public acceptance".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
-            seat: owner,
-            name: "MCP owner".into(),
-            role: "implementer".into(),
-        })
+            owner,
+            "MCP owner".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "exercise MCP through Runtime".into(),
+            "exercise MCP through Runtime".into(),
             owner,
-        })
+        )
         .await
         .unwrap();
     (task, owner)
@@ -189,46 +188,54 @@ async fn create_task_for_project(runtime: &Runtime, project: ProjectId) -> (Task
     let task = TaskId::new();
     let owner = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
-            seat: owner,
-            name: "MCP owner".into(),
-            role: "implementer".into(),
-        })
+            owner,
+            "MCP owner".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "exercise MCP session reuse".into(),
+            "exercise MCP session reuse".into(),
             owner,
-        })
+        )
         .await
         .unwrap();
     (task, owner)
 }
 
-fn generate_command(project: ProjectId, task: TaskId, owner: SeatId) -> RuntimeCommand {
-    RuntimeCommand::Generate {
-        command_id: CommandId::new(),
-        run: RunId::new(),
-        task,
-        scope: Scope::new(project, None, None).unwrap(),
-        owner,
-        route: RouteId::from(ROUTE),
-        messages: vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "call the discovered echo tool".into(),
-            }],
-        )],
-        effort: None,
-        max_output_tokens: Some(64),
-    }
+async fn generate_command(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    owner: SeatId,
+) -> Result<(), RuntimeError> {
+    runtime
+        .generate(
+            CommandId::new(),
+            owner,
+            hull_runtime::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from(ROUTE),
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "call the discovered echo tool".into(),
+                }],
+            )],
+            None,
+        )
+        .await
 }
 
 fn stdio_registration(
@@ -308,8 +315,7 @@ async fn exercise_successful_transport(
     .await
     .unwrap();
     let (task, owner) = create_project_and_task(&runtime, project).await;
-    runtime
-        .submit(generate_command(project, task, owner))
+    generate_command(&runtime, project, task, owner)
         .await
         .unwrap();
     assert_eq!(
@@ -421,12 +427,12 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
     )
     .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Project MCP count proof".into(),
-            root: project_root.clone(),
-        })
+            "Project MCP count proof".into(),
+            project_root.clone(),
+        )
         .await
         .unwrap();
     runtime
@@ -510,8 +516,7 @@ async fn public_runtime_keeps_healthy_mcp_tools_when_another_server_cannot_start
     assert!(failures[1].reason.contains("invalid tool schema"));
     assert!(root.path().join("invalid-exit").exists());
     let (task, owner) = create_project_and_task(&runtime, project).await;
-    runtime
-        .submit(generate_command(project, task, owner))
+    generate_command(&runtime, project, task, owner)
         .await
         .unwrap();
     assert!(observe_second_request(&provider).saw_correlated_success);
@@ -547,9 +552,7 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
     .await
     .unwrap();
     let (task, owner) = create_project_and_task(&runtime, run_project).await;
-    let result = runtime
-        .submit(generate_command(run_project, task, owner))
-        .await;
+    let result = generate_command(&runtime, run_project, task, owner).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     tokio::time::timeout(Duration::from_secs(60), async {
         while !root.path().join("exit").exists() {
@@ -613,8 +616,7 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     let (task_a, owner_a) = create_project_and_task(&runtime, project_a).await;
     let (task_b, owner_b) = create_project_and_task(&runtime, project_b).await;
 
-    runtime
-        .submit(generate_command(project_a, task_a, owner_a))
+    generate_command(&runtime, project_a, task_a, owner_a)
         .await
         .unwrap();
     assert_eq!(
@@ -628,8 +630,7 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
         "project A call must not reach B's server"
     );
 
-    runtime
-        .submit(generate_command(project_b, task_b, owner_b))
+    generate_command(&runtime, project_b, task_b, owner_b)
         .await
         .unwrap();
     assert_eq!(
@@ -644,8 +645,7 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     );
 
     let (task_a_again, owner_a_again) = create_task_for_project(&runtime, project_a).await;
-    runtime
-        .submit(generate_command(project_a, task_a_again, owner_a_again))
+    generate_command(&runtime, project_a, task_a_again, owner_a_again)
         .await
         .unwrap();
     assert_eq!(call_log_lines(&log_a), 2, "project A reuses its session");
@@ -655,12 +655,7 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
         "repeated project A work must not reach B's server"
     );
     let (retry_task_for_b, retry_owner_for_b) = create_task_for_project(&runtime, project_b).await;
-    runtime
-        .submit(generate_command(
-            project_b,
-            retry_task_for_b,
-            retry_owner_for_b,
-        ))
+    generate_command(&runtime, project_b, retry_task_for_b, retry_owner_for_b)
         .await
         .unwrap();
     assert_eq!(

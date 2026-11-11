@@ -8,7 +8,7 @@ use hull_core::{
     DecisionRouteHop, DecisionSnapshot, DecisionState, DecisionUrgency, DomainEvent, EventCursor,
     EventEnvelope, EventId, JournalScope, ProjectId, Scope, SeatId, Timestamp,
 };
-use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
+use hull_runtime::{Runtime, ShutdownMode, Store};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -43,12 +43,12 @@ fn open_test_project(
 ) -> (ProjectId, EventCursor) {
     let project = ProjectId::new();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: name.to_owned(),
-            root: root.to_path_buf(),
-        }))
+            name.to_owned(),
+            root.to_path_buf(),
+        ))
         .expect("project is created in the Runtime");
     let cursor = executor
         .block_on(runtime.events_after(project, EventCursor::ZERO))
@@ -60,33 +60,32 @@ fn open_test_project(
 fn create_routed_decision(
     executor: &tokio::runtime::Runtime,
     runtime: &Runtime,
+    store: &Store,
     project: ProjectId,
     name: &str,
 ) -> DecisionId {
     let requester = SeatId::new();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
-            seat: requester,
-            name: format!("{name} requester"),
-            role: "worker".to_owned(),
-        }))
+            requester,
+            format!("{name} requester"),
+            "worker".to_owned(),
+        ))
         .expect("decision requester is created");
 
     let task = hull_core::TaskId::new();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateWork {
-            input: hull_runtime::CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).expect("project scope is valid"),
-                title: name.to_owned(),
-                outcome: "The question is answered".to_owned(),
-                done_condition: "The selected option is recorded".to_owned(),
-                owner: requester,
-                source_revision: None,
-            },
+        .block_on(runtime.create_work(hull_runtime::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).expect("project scope is valid"),
+            title: name.to_owned(),
+            outcome: "The question is answered".to_owned(),
+            done_condition: "The selected option is recorded".to_owned(),
+            owner: requester,
+            source_revision: None,
         }))
         .expect("decision work is created");
 
@@ -114,27 +113,23 @@ fn create_routed_decision(
     ];
     request.current_hop = Some(0);
     let decision = request.id;
-    executor
-        .block_on(runtime.submit(RuntimeCommand::CreateDecision(
-            hull_runtime::CreateDecisionInput {
-                command_id: CommandId::new(),
-                actor: Actor::Seat(requester),
-                owner: requester,
-                request,
-            },
-        )))
+    store
+        .create_decision(hull_runtime::CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner: requester,
+            request,
+        })
         .expect("decision is created in Runtime");
-    executor
-        .block_on(runtime.submit(RuntimeCommand::AdvanceDecisionRoute(
-            hull_runtime::AdvanceDecisionRouteInput {
-                command_id: CommandId::new(),
-                decision,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(requester),
-                owner: Some(requester),
-                user_override_reason: None,
-            },
-        )))
+    store
+        .advance_decision_route(hull_runtime::AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(requester),
+            owner: Some(requester),
+            user_override_reason: None,
+        })
         .expect("decision is routed to the user");
     decision
 }
@@ -146,21 +141,20 @@ fn create_inbox_count_fixture_owner(
 ) -> SeatId {
     let requester = SeatId::new();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
-            seat: requester,
-            name: "Inbox count requester".to_owned(),
-            role: "worker".to_owned(),
-        }))
+            requester,
+            "Inbox count requester".to_owned(),
+            "worker".to_owned(),
+        ))
         .expect("inbox count requester is created");
 
     requester
 }
 
 fn create_inbox_count_fixture_decision(
-    executor: &tokio::runtime::Runtime,
-    runtime: &Runtime,
+    store: &Store,
     project: ProjectId,
     requester: SeatId,
     name: &str,
@@ -190,27 +184,23 @@ fn create_inbox_count_fixture_decision(
     ];
     request.current_hop = Some(0);
     let decision = request.id;
-    executor
-        .block_on(runtime.submit(RuntimeCommand::CreateDecision(
-            hull_runtime::CreateDecisionInput {
-                command_id: CommandId::new(),
-                actor: Actor::Seat(requester),
-                owner: requester,
-                request,
-            },
-        )))
+    store
+        .create_decision(hull_runtime::CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner: requester,
+            request,
+        })
         .expect("inbox count fixture decision is created");
-    executor
-        .block_on(runtime.submit(RuntimeCommand::AdvanceDecisionRoute(
-            hull_runtime::AdvanceDecisionRouteInput {
-                command_id: CommandId::new(),
-                decision,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(requester),
-                owner: Some(requester),
-                user_override_reason: None,
-            },
-        )))
+    store
+        .advance_decision_route(hull_runtime::AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(requester),
+            owner: Some(requester),
+            user_override_reason: None,
+        })
         .expect("inbox count fixture decision is routed to the user");
 }
 
@@ -321,19 +311,15 @@ fn mounted_inbox_contains(
     })
 }
 
-fn runtime_and_executor(root: &std::path::Path) -> (tokio::runtime::Runtime, Runtime) {
+fn runtime_and_executor(root: &std::path::Path) -> (tokio::runtime::Runtime, Runtime, Store) {
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("Runtime executor starts");
-    let runtime = Runtime::new(
-        Store::open(root.join("hull.sqlite")).expect("test Store opens"),
-        root.join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("Runtime starts");
-    (executor, runtime)
+    let store = Store::open(root.join("hull.sqlite")).expect("test Store opens");
+    let runtime = Runtime::new(store.clone(), root.join("artifacts"), vec![], vec![])
+        .expect("Runtime starts");
+    (executor, runtime, store)
 }
 
 fn runtime_data(
@@ -424,9 +410,10 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
     test_cx: &mut gpui::TestAppContext,
 ) {
     let root = tempfile::tempdir().expect("test data directory");
-    let (executor, runtime) = runtime_and_executor(root.path());
+    let (executor, runtime, store) = runtime_and_executor(root.path());
     let (project, _) = open_test_project(&executor, &runtime, root.path(), "Inbox events");
-    let first_decision = create_routed_decision(&executor, &runtime, project, "First question");
+    let first_decision =
+        create_routed_decision(&executor, &runtime, &store, project, "First question");
     let last_ack = executor
         .block_on(runtime.events_after(project, EventCursor::ZERO))
         .expect("initial Inbox event cursor loads")
@@ -467,7 +454,8 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
         });
     });
 
-    let second_decision = create_routed_decision(&executor, &runtime, project, "Second question");
+    let second_decision =
+        create_routed_decision(&executor, &runtime, &store, project, "Second question");
     let expected_cursor = executor
         .block_on(runtime.events_after(project, last_ack))
         .expect("new decision event page loads")
@@ -534,11 +522,11 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
             )
             .expect("filler project is persisted");
     }
-    let runtime =
-        Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).expect("Runtime starts");
+    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
+        .expect("Runtime starts");
     let (project, _) = open_test_project(&executor, &runtime, root.path(), "Global Inbox");
     let requester = create_inbox_count_fixture_owner(&executor, &runtime, project);
-    create_inbox_count_fixture_decision(&executor, &runtime, project, requester, "First question");
+    create_inbox_count_fixture_decision(&store, project, requester, "First question");
     let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
@@ -575,8 +563,7 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
 
     for index in 1..105 {
         create_inbox_count_fixture_decision(
-            &executor,
-            &runtime,
+            &store,
             project,
             requester,
             &format!("Question {index}"),
@@ -637,7 +624,7 @@ fn stale_event_projection_is_skipped_without_blocking_page_ack() {
 #[gpui::test]
 fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui::TestAppContext) {
     let root = tempfile::tempdir().expect("test data directory");
-    let (executor, runtime) = runtime_and_executor(root.path());
+    let (executor, runtime, _store) = runtime_and_executor(root.path());
     let (project, last_ack) = open_test_project(&executor, &runtime, root.path(), "Replay");
     let data = runtime_data(runtime.clone(), &executor, project, "Replay");
     let (subscribed_tx, subscribed_rx) = mpsc::channel();
@@ -676,11 +663,11 @@ fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui:
         "page-read failure retries from the last acknowledged cursor"
     );
     executor
-        .block_on(runtime.submit(RuntimeCommand::RenameProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.rename_project(
+            CommandId::new(),
             project,
-            name: "Changed after consumer start".into(),
-        }))
+            "Changed after consumer start".into(),
+        ))
         .expect("project event is committed");
     let expected_page_cursor = executor
         .block_on(runtime.events_after(project, last_ack))

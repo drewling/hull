@@ -75,8 +75,10 @@ struct CompletionFixture {
 fn landing_script(
     propose_tool_on_landing: bool,
     propose_second_tool_on_completion: bool,
+    evidence: &ArtifactRef,
 ) -> Arc<ScriptedProvider> {
-    let arguments = serde_json::json!({"result": "Recorded explicit completion", "evidence": []});
+    let arguments =
+        serde_json::json!({"result": "Recorded explicit completion", "evidence": [evidence]});
     let first_turn = if propose_second_tool_on_completion {
         tool_calls_turn(&[
             ("completion-call", "project.complete_work", arguments),
@@ -115,7 +117,19 @@ async fn completion_fixture(
     let task = TaskId::new();
     let run = RunId::new();
     let count_calls = Arc::new(AtomicUsize::new(0));
-    let scripted = landing_script(propose_tool_on_landing, propose_second_tool_on_completion);
+    let evidence = ArtifactRef {
+        path: ProjectRelativePath::new(format!("{project}/completion.txt")).unwrap(),
+        content_hash: ContentHash::sha256(b"completed output"),
+        media_type: Some("text/plain".into()),
+    };
+    let evidence_path = root.path().join("artifacts").join(evidence.path.as_str());
+    std::fs::create_dir_all(evidence_path.parent().unwrap()).unwrap();
+    std::fs::write(evidence_path, b"completed output").unwrap();
+    let scripted = landing_script(
+        propose_tool_on_landing,
+        propose_second_tool_on_completion,
+        &evidence,
+    );
     let provider = Arc::new(LandingTokenCounter {
         inner: scripted.clone(),
         count_calls: count_calls.clone(),
@@ -145,27 +159,25 @@ async fn completion_fixture(
         test_runtime_with_tools(root.path(), provider, tools)
     };
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Completion tool".into(),
-            root: root.path().to_path_buf(),
-        })
+            "Completion tool".into(),
+            root.path().to_path_buf(),
+        )
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: hull_store::CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Explicit task completion".into(),
-                outcome: "An attributed recorded result".into(),
-                done_condition: "Declare the result".into(),
-                owner: seat,
-                source_revision: None,
-            },
+        .create_work(hull_store::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Explicit task completion".into(),
+            outcome: "An attributed recorded result".into(),
+            done_condition: "Declare the result".into(),
+            owner: seat,
+            source_revision: None,
         })
         .await
         .unwrap();
@@ -190,9 +202,17 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
+    let evidence = ArtifactRef {
+        path: ProjectRelativePath::new(format!("{project}/cancellation.txt")).unwrap(),
+        content_hash: ContentHash::sha256(b"source unavailable"),
+        media_type: Some("text/plain".into()),
+    };
+    let evidence_path = root.path().join("artifacts").join(evidence.path.as_str());
+    std::fs::create_dir_all(evidence_path.parent().unwrap()).unwrap();
+    std::fs::write(evidence_path, b"source unavailable").unwrap();
     let arguments = serde_json::json!({
         "reason": "The source material is no longer available",
-        "evidence": []
+        "evidence": [evidence]
     });
     let provider = tool_then_done("project.cancel_work", arguments);
     let runtime = test_runtime_with_tools(
@@ -201,44 +221,42 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
         vec![ToolRegistration::project_cancel_work(project)],
     );
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Cancellation tool".into(),
-            root: root.path().to_path_buf(),
-        })
+            "Cancellation tool".into(),
+            root.path().to_path_buf(),
+        )
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: hull_store::CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Canceled task".into(),
-                outcome: "A durable cancellation reason".into(),
-                done_condition: "Declare the cancellation".into(),
-                owner: seat,
-                source_revision: None,
-            },
+        .create_work(hull_store::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Canceled task".into(),
+            outcome: "A durable cancellation reason".into(),
+            done_condition: "Declare the cancellation".into(),
+            owner: seat,
+            source_revision: None,
         })
         .await
         .unwrap();
 
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "Cancel this work",
-            Some(64),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "Cancel this work",
+        Some(64),
+    )
+    .await
+    .unwrap();
 
     let snapshot = runtime.work_snapshot(project, task, 16).await.unwrap();
     let cancellation = snapshot.cancellation.clone().unwrap();
@@ -246,6 +264,8 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
         cancellation.reason,
         "The source material is no longer available"
     );
+    assert_eq!(cancellation.evidence, vec![evidence.clone()]);
+    assert_eq!(snapshot.evidence[0].artifact, evidence);
     assert!(snapshot.completion.is_none());
     assert_eq!(snapshot.state, hull_store::TaskState::Pending);
     assert_eq!(
@@ -292,18 +312,18 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         runtime.accept_task(task, Actor::User).await,
         Err(RuntimeError::Store(StoreError::WorkIncomplete))
     ));
-    let generation_result = runtime
-        .submit(generate_command(
-            generation_command_id,
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            user_message_id,
-            "Complete the work explicitly",
-            Some(64),
-        ))
-        .await;
+    let generation_result = generate_command(
+        &runtime,
+        generation_command_id,
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        user_message_id,
+        "Complete the work explicitly",
+        Some(64),
+    )
+    .await;
     if let Err(error) = generation_result {
         let run_record = runtime.run_record(Some(project), run).await;
         let work = runtime.work_snapshot(project, task, 16).await;
@@ -313,7 +333,8 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     let completion = snapshot.completion.unwrap();
     assert_eq!(completion.result, "Recorded explicit completion");
     assert_eq!(completion.actor, hull_core::Actor::Seat(seat));
-    assert_eq!(completion.evidence, [] as [hull_core::ArtifactRef; 0]);
+    assert_eq!(completion.evidence.len(), 1);
+    assert_eq!(completion.evidence[0], snapshot.evidence[0].artifact);
     assert_landing_requests(&provider);
     assert_eq!(count_calls.load(Ordering::SeqCst), 1);
     assert_landing_wrote_final_turn(&runtime, project, run).await;
@@ -434,19 +455,18 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
 #[tokio::test]
 async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
     let fixture = completion_fixture(true, false, false).await;
-    let result = fixture
-        .runtime
-        .submit(generate_command(
-            fixture.command_id,
-            fixture.run,
-            fixture.task,
-            Scope::new(fixture.project, None, None).unwrap(),
-            fixture.seat,
-            fixture.message_id,
-            "Complete the work explicitly",
-            Some(64),
-        ))
-        .await;
+    let result = generate_command(
+        &fixture.runtime,
+        fixture.command_id,
+        fixture.run,
+        fixture.task,
+        Scope::new(fixture.project, None, None).unwrap(),
+        fixture.seat,
+        fixture.message_id,
+        "Complete the work explicitly",
+        Some(64),
+    )
+    .await;
     assert!(matches!(result, Err(RuntimeError::TextOnlyToolCall)));
 
     let snapshot = fixture
@@ -483,20 +503,19 @@ async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
 #[tokio::test]
 async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
     let fixture = completion_fixture(false, true, true).await;
-    fixture
-        .runtime
-        .submit(generate_command(
-            fixture.command_id,
-            fixture.run,
-            fixture.task,
-            Scope::new(fixture.project, None, None).unwrap(),
-            fixture.seat,
-            fixture.message_id,
-            "Complete the work explicitly",
-            Some(64),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &fixture.runtime,
+        fixture.command_id,
+        fixture.run,
+        fixture.task,
+        Scope::new(fixture.project, None, None).unwrap(),
+        fixture.seat,
+        fixture.message_id,
+        "Complete the work explicitly",
+        Some(64),
+    )
+    .await
+    .unwrap();
 
     let snapshot = fixture
         .runtime

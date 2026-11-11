@@ -119,7 +119,7 @@ pub(super) async fn complete_source_work(
     }
 
     runtime
-        .complete_work_with_evidence(CommandId::new(), project, task, owner, vec![evidence])
+        .complete_work_with_evidence_inner(CommandId::new(), project, task, owner, vec![evidence])
         .await?;
     Ok(())
 }

@@ -322,7 +322,6 @@ fn candidate(
     kind: BriefingKind,
     task: Option<TaskId>,
     decision: Option<DecisionId>,
-    run: Option<RunId>,
     evidence: Vec<ArtifactRef>,
 ) -> Candidate {
     Candidate {
@@ -330,7 +329,7 @@ fn candidate(
         kind,
         task,
         decision,
-        run,
+        run: None,
         summary: None,
         detail: None,
         reason: None,

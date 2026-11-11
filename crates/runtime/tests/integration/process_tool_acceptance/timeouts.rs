@@ -29,7 +29,7 @@ async fn public_runtime_process_timeout_is_unknown_and_returns_promptly() {
     ))
     .await;
     let started = Instant::now();
-    let result = h.runtime.submit(generate_command(&h, RunId::new())).await;
+    let result = generate_command(&h, RunId::new()).await;
     assert!(
         started.elapsed() < Duration::from_secs(30),
         "timeout must terminate promptly"
@@ -79,11 +79,7 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error
     .await;
     let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
     let started = Instant::now();
-    let generation = tokio::spawn({
-        let runtime = h.runtime.clone();
-        let command = generate_command(&h, RunId::new());
-        async move { runtime.submit(command).await }
-    });
+    let generation = tokio::spawn(generate_command(&h, RunId::new()));
     wait_for_checkpoint(&marker, &grandchild_pid_path).await;
     let result = tokio::time::timeout(Duration::from_secs(30), generation)
         .await
@@ -169,11 +165,7 @@ async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an
     let cleanup = DetachedChildCleanup(child_pid_path.clone());
     let run = RunId::new();
     let started = Instant::now();
-    let generation = tokio::spawn({
-        let runtime = h.runtime.clone();
-        let command = generate_command(&h, run);
-        async move { runtime.submit(command).await }
-    });
+    let generation = tokio::spawn(generate_command(&h, run));
     tokio::time::timeout(Duration::from_secs(20), async {
         while !child_pid_path.exists() {
             tokio::time::sleep(Duration::from_millis(5)).await;

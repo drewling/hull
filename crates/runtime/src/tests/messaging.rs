@@ -102,40 +102,38 @@ async fn two_seat_project(
     let project = ProjectId::new();
     let runtime = messaging_runtime(root, provider, project);
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Messaging".into(),
-            root: root.to_path_buf(),
-        })
+            "Messaging".into(),
+            root.to_path_buf(),
+        )
         .await
         .unwrap();
     let alpha = SeatId::new();
     for (seat, name) in [(alpha, "Alpha"), (SeatId::new(), "Bravo")] {
         runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
+            .create_seat(
+                CommandId::new(),
                 project,
                 seat,
-                name: name.into(),
-                role: "worker".into(),
-            })
+                name.into(),
+                "worker".into(),
+            )
             .await
             .unwrap();
     }
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: hull_store::CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Coordinate".into(),
-                outcome: "Bravo answers Alpha".into(),
-                done_condition: "Alpha has the answer".into(),
-                owner: alpha,
-                source_revision: None,
-            },
+        .create_work(hull_store::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Coordinate".into(),
+            outcome: "Bravo answers Alpha".into(),
+            done_condition: "Alpha has the answer".into(),
+            owner: alpha,
+            source_revision: None,
         })
         .await
         .unwrap();
@@ -152,19 +150,19 @@ async fn seat_message_wakes_idle_seat_and_its_reply_reaches_the_sender() {
         reply_seen,
     });
     let (runtime, project, alpha, task) = two_seat_project(root.path(), provider.clone()).await;
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            RunId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            alpha,
-            MessageId::new(),
-            "start",
-            Some(64),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        alpha,
+        MessageId::new(),
+        "start",
+        Some(64),
+    )
+    .await
+    .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), replies.recv())
         .await
         .expect("Alpha should receive Bravo's reply")

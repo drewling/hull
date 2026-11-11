@@ -26,8 +26,7 @@ use hull_core::{
 use hull_runtime::{CreateWorkInput, StoreError};
 use hull_runtime::{
     HostProviderRouteSettings, ProjectListChangePage, ProjectListEventSubscription,
-    ProjectListPage, ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError,
-    open_project_free_host_runtime,
+    ProjectListPage, ProvisionalOutput, Runtime, RuntimeError, open_project_free_host_runtime,
 };
 pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
@@ -605,24 +604,17 @@ impl RuntimeHostData {
         .await
     }
 
-    pub async fn submit_project_command(
+    pub async fn submit_project_command<F, Fut>(
         &self,
-        command: RuntimeCommand,
-    ) -> Result<(), ProjectCommandError> {
-        if !matches!(
-            command,
-            RuntimeCommand::CreateProject { .. }
-                | RuntimeCommand::RenameProject { .. }
-                | RuntimeCommand::ArchiveProject { .. }
-                | RuntimeCommand::ReorderProject { .. }
-        ) {
-            return Err(ProjectCommandError::Runtime(
-                RuntimeError::InvalidProjectCommand,
-            ));
-        }
+        operation: F,
+    ) -> Result<(), ProjectCommandError>
+    where
+        F: FnOnce(Runtime) -> Fut,
+        Fut: std::future::Future<Output = Result<(), RuntimeError>> + Send + 'static,
+    {
         let runtime = self.runtime.clone();
         self.executor
-            .spawn(async move { runtime.submit(command).await })
+            .spawn(operation(runtime))
             .await
             .map_err(|_| ProjectCommandError::ExecutorStopped)?
             .map_err(ProjectCommandError::Runtime)
@@ -698,11 +690,7 @@ impl RuntimeProjectData {
             &self.executor,
             "The work could not be saved. Retry to check the same request.",
             "Hull stopped before saving this work.",
-            async move {
-                runtime_for_create
-                    .submit(RuntimeCommand::CreateWork { input: create })
-                    .await
-            },
+            async move { runtime_for_create.create_work(create).await },
         )
         .await?;
 
@@ -737,14 +725,14 @@ impl RuntimeProjectData {
                 "The authored request could not be attached to this work.",
                 async move {
                     runtime_for_pin
-                        .submit(RuntimeCommand::SetWorkExecutionInput {
-                            command_id: pin_command,
+                        .set_work_execution_input(
+                            pin_command,
                             project,
                             task,
-                            actor: Actor::User,
-                            expected_revision: 0,
-                            input: artifact,
-                        })
+                            Actor::User,
+                            0,
+                            artifact,
+                        )
                         .await
                 },
             )

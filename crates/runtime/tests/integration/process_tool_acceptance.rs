@@ -11,9 +11,7 @@ use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
     ProviderStream, Route, RouteId,
 };
-use hull_runtime::{
-    ProcessLimits, ProviderRegistration, Runtime, RuntimeCommand, ToolRegistration,
-};
+use hull_runtime::{ProcessLimits, ProviderRegistration, Runtime, ToolRegistration};
 use hull_store::Store;
 use std::{
     fs,
@@ -218,32 +216,32 @@ async fn harness(
     let owner = SeatId::new();
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "process acceptance project".into(),
-            root: std::env::temp_dir(),
-        })
+            "process acceptance project".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
-            seat: owner,
-            name: "Process owner".into(),
-            role: "implementer".into(),
-        })
+            owner,
+            "Process owner".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "run authorized process tool".into(),
+            "run authorized process tool".into(),
             owner,
-        })
+        )
         .await
         .unwrap();
     Harness {
@@ -257,23 +255,36 @@ async fn harness(
     }
 }
 
-fn generate_command(h: &Harness, run: RunId) -> RuntimeCommand {
-    RuntimeCommand::Generate {
-        command_id: CommandId::new(),
-        run,
-        task: h.task,
-        scope: Scope::new(h.project, None, None).unwrap(),
-        owner: h.owner,
-        route: h.route.clone(),
-        messages: vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![hull_core::ContentBlock::Text {
-                text: "run the registered process tool".into(),
-            }],
-        )],
-        effort: None,
-        max_output_tokens: Some(64),
+fn generate_command(
+    h: &Harness,
+    run: RunId,
+) -> impl std::future::Future<Output = Result<(), hull_runtime::RuntimeError>> + Send + 'static {
+    let runtime = h.runtime.clone();
+    let task = h.task;
+    let project = h.project;
+    let owner = h.owner;
+    let route = h.route.clone();
+    async move {
+        runtime
+            .generate(
+                CommandId::new(),
+                owner,
+                hull_runtime::SeatMessageExecution {
+                    run,
+                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    route,
+                    max_output_tokens: Some(64),
+                },
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![hull_core::ContentBlock::Text {
+                        text: "run the registered process tool".into(),
+                    }],
+                )],
+                None,
+            )
+            .await
     }
 }
 
