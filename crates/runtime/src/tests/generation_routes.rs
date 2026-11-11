@@ -48,6 +48,13 @@ async fn provider_failure_is_persisted_without_a_transcript() {
         result,
         Err(RuntimeError::Provider(ProviderError::Transient))
     ));
+    assert_eq!(
+        runtime
+            .latest_context_usage_for_seat(Some(project), seat)
+            .await
+            .unwrap(),
+        Some(ContextUsage::default())
+    );
     let events = runtime
         .events_after(project, EventCursor::ZERO)
         .await
@@ -113,6 +120,9 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
         result,
         Err(RuntimeError::Provider(ProviderError::Protocol))
     ));
+    let boundary_event = provisional.try_recv().unwrap();
+    assert!(boundary_event.text.is_empty());
+    assert_eq!(boundary_event.context_usage, Some(ContextUsage::default()));
     let usage_event = provisional.try_recv().unwrap();
     assert!(usage_event.text.is_empty());
     assert_eq!(

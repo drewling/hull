@@ -391,7 +391,7 @@ impl Runtime {
             Err((error, partial)) => {
                 return Err(Box::new(SummaryFailure {
                     error,
-                    usage: partial.tokens,
+                    usage: partial.and_then(|partial| partial.tokens),
                 }));
             }
         };

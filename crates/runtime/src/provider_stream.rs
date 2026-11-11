@@ -60,7 +60,7 @@ impl Runtime {
         publish_provisional: bool,
         dispatch_context: crate::provider_dispatch::ProviderDispatchContext,
         include_saved_plan: bool,
-    ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
+    ) -> Result<ProviderTurn, (RuntimeError, Option<Box<ProviderTurn>>)> {
         let messages = match crate::provider_dispatch::prepare_dispatch(
             self,
             messages,
@@ -70,13 +70,13 @@ impl Runtime {
         .await
         {
             Ok(messages) => messages,
-            Err(error) => return Err((error, Box::new(empty_turn()))),
+            Err(error) => return Err((error, None)),
         };
         let route_id = route.id.clone();
         let request = ProviderRequest::new(route.clone(), messages, tools, max_output_tokens)
             .with_effort(effort);
         let stream: ProviderStream = tokio::select! {
-            () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(empty_turn()))),
+            () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), None)),
             result = adapter.stream(request, cancellation.clone()) => match result {
                 Ok(stream) => stream,
                 Err(error) => {
@@ -85,12 +85,19 @@ impl Runtime {
                         provider_error = %error,
                         "provider call failed to start"
                     );
-                    return Err((RuntimeError::Provider(error), Box::new(empty_turn())));
+                    return Err((RuntimeError::Provider(error), None));
                 }
             }
         };
         let mut stream = stream;
-        let mut turn = empty_turn();
+        let mut turn = ProviderTurn {
+            text: String::new(),
+            tokens: None,
+            tool_calls: Vec::new(),
+            unrequested_tool_calls: Vec::new(),
+            activity_started: false,
+            tool_activity_started: false,
+        };
         // Each call replaces the previous response measurement, even without reported usage.
         let mut sequence = 1_u64;
         let _ = self.inner.provisional.send(ProvisionalOutput {
@@ -104,7 +111,7 @@ impl Runtime {
         let mut pending = BTreeMap::<u32, StartedToolCall>::new();
         loop {
             let next = tokio::select! {
-                () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(turn))),
+                () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Some(Box::new(turn)))),
                 item = stream.next() => item,
             };
             match next {
@@ -166,7 +173,7 @@ impl Runtime {
                     {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
+                            Some(Box::new(turn)),
                         ));
                     }
                 }
@@ -174,13 +181,13 @@ impl Runtime {
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
+                            Some(Box::new(turn)),
                         ));
                     };
                     if started.not_requested || started.complete.is_some() {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
+                            Some(Box::new(turn)),
                         ));
                     }
                     started.not_requested = true;
@@ -191,13 +198,13 @@ impl Runtime {
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
+                            Some(Box::new(turn)),
                         ));
                     };
                     if started.complete.is_some() {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
+                            Some(Box::new(turn)),
                         ));
                     }
                     started.argument_fragments.push_str(&fragment);
@@ -213,7 +220,7 @@ impl Runtime {
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
+                            Some(Box::new(turn)),
                         ));
                     };
                     if started.complete.is_some()
@@ -222,7 +229,7 @@ impl Runtime {
                     {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
+                            Some(Box::new(turn)),
                         ));
                     }
                     if !started.argument_fragments.is_empty() {
@@ -231,13 +238,13 @@ impl Runtime {
                         else {
                             return Err((
                                 RuntimeError::Provider(ProviderError::Protocol),
-                                Box::new(turn),
+                                Some(Box::new(turn)),
                             ));
                         };
                         if fragment_arguments != arguments {
                             return Err((
                                 RuntimeError::Provider(ProviderError::Protocol),
-                                Box::new(turn),
+                                Some(Box::new(turn)),
                             ));
                         }
                     }
@@ -248,7 +255,7 @@ impl Runtime {
                         Err(_invalid_name) => {
                             return Err((
                                 RuntimeError::Provider(ProviderError::Protocol),
-                                Box::new(turn),
+                                Some(Box::new(turn)),
                             ));
                         }
                     };
@@ -261,7 +268,7 @@ impl Runtime {
                 Some(Ok(ProviderEvent::Incomplete)) => {
                     return Err((
                         RuntimeError::Provider(ProviderError::Protocol),
-                        Box::new(turn),
+                        Some(Box::new(turn)),
                     ));
                 }
                 Some(Err(error)) => {
@@ -270,12 +277,12 @@ impl Runtime {
                         provider_error = %error,
                         "provider stream failed"
                     );
-                    return Err((RuntimeError::Provider(error), Box::new(turn)));
+                    return Err((RuntimeError::Provider(error), Some(Box::new(turn))));
                 }
                 Some(Ok(_)) => {
                     return Err((
                         RuntimeError::Provider(ProviderError::UnsupportedCapability),
-                        Box::new(turn),
+                        Some(Box::new(turn)),
                     ));
                 }
                 None => break,
@@ -286,7 +293,7 @@ impl Runtime {
                 let Some(call) = started.complete.take() else {
                     return Err((
                         RuntimeError::Provider(ProviderError::Protocol),
-                        Box::new(turn),
+                        Some(Box::new(turn)),
                     ));
                 };
                 if started.not_requested {
@@ -298,19 +305,8 @@ impl Runtime {
         } else {
             Err((
                 RuntimeError::Provider(ProviderError::Protocol),
-                Box::new(turn),
+                Some(Box::new(turn)),
             ))
         }
-    }
-}
-
-fn empty_turn() -> ProviderTurn {
-    ProviderTurn {
-        text: String::new(),
-        tokens: None,
-        tool_calls: Vec::new(),
-        unrequested_tool_calls: Vec::new(),
-        activity_started: false,
-        tool_activity_started: false,
     }
 }

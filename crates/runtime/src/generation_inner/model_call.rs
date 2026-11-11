@@ -65,17 +65,17 @@ pub(super) async fn run(
     let turn = match turn {
         Ok(turn) => turn,
         Err((error, partial)) => {
-            let partial = *partial;
-            *state.generation_activity_started |= partial.activity_started;
-            *state.generation_tool_activity_started |= partial.tool_activity_started;
             let retryable_context_error = matches!(
                 &error,
                 RuntimeError::Provider(provider_error)
                     if provider_error.failure_kind()
                         == hull_providers::FailureKind::ContextWindowExceeded
             );
-            *state.final_text = partial.text;
-            if partial.tokens.is_some() {
+            state.final_text.clear();
+            if let Some(partial) = partial {
+                *state.generation_activity_started |= partial.activity_started;
+                *state.generation_tool_activity_started |= partial.tool_activity_started;
+                *state.final_text = partial.text;
                 runtime
                     .record_response_usage(input.usage_source, partial.tokens)
                     .await;
