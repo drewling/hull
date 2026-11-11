@@ -110,9 +110,7 @@ impl Render for AppShell {
             self.selected_index
                 .and_then(|index| self.snapshot.seats.get(index))
                 .and_then(|seat| match &seat.pod {
-                    hull_core::ViewAvailability::Available(Some(pod)) => {
-                        pod_labels.get(pod).cloned()
-                    }
+                    Ok(Some(pod)) => pod_labels.get(pod).cloned(),
                     _ => None,
                 }),
             detail_layout,

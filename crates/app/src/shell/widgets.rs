@@ -242,12 +242,12 @@ pub(super) fn main_region(
     let theme = cx.hull_theme();
     let content = if snapshot.project_name.is_none() {
         no_project_empty_state(project_notice, cx)
-    } else if snapshot.availability == hull_core::ViewAvailability::Unknown {
+    } else if snapshot.availability == crate::view_model::RosterAvailability::Loading {
         div()
             .flex_1()
             .h_full()
             .child(loading_main(snapshot, loading_scroll_handle, cx))
-    } else if snapshot.availability != hull_core::ViewAvailability::Available(()) {
+    } else if snapshot.availability != crate::view_model::RosterAvailability::Available {
         div()
             .flex_1()
             .w_full()

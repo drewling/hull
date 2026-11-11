@@ -250,7 +250,7 @@ impl AppShell {
         }
         if self.runtime_data.is_none() {
             self.snapshot = SeatRoster {
-                availability: hull_core::ViewAvailability::Available(()),
+                availability: crate::view_model::RosterAvailability::Available,
                 project_name: None,
                 seats: Vec::new(),
             };

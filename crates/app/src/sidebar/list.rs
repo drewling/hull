@@ -322,9 +322,7 @@ fn seat_row(
 ) -> impl IntoElement {
     let theme = cx.hull_theme();
     let task = match &seat.current_task {
-        hull_core::ViewAvailability::Available(Some(task)) => {
-            Some(task.title.trim()).filter(|title| !title.is_empty())
-        }
+        Ok(Some(task)) => Some(task.title.trim()).filter(|title| !title.is_empty()),
         _ => None,
     };
     let (_, activity_detail) =
