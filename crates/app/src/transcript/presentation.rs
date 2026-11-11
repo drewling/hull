@@ -524,7 +524,6 @@ fn render_plain_message_row(
 ) -> gpui::Div {
     let cx = render_context.cx;
     let weak = render_context.weak;
-    let copied_target = render_context.copied_target;
     let expanded_message_details = render_context.expanded_message_details;
     let expanded = expanded_message_details.contains(&key);
     if message.covered_up_to().is_some() {
@@ -574,7 +573,7 @@ fn render_plain_message_row(
             message_copy_accessibility_label(role, display_sequence)
         },
         copy_body,
-        copied_target == Some(message_target),
+        render_context.copied_target == Some(message_target),
         {
             let weak = weak.clone();
             move |_, cx| {
@@ -585,6 +584,9 @@ fn render_plain_message_row(
     );
     let user_message = message.role() == Role::User;
     let row = div()
+        .id(format!("transcript-message-{suffix}"))
+        .role(gpui::Role::Group)
+        .aria_label(format!("{role}: {body}"))
         .when(!user_message, |row| row.w_full())
         .when(user_message, |row| {
             row.max_w(gpui::relative(0.85))
@@ -597,8 +599,7 @@ fn render_plain_message_row(
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
         .px(px(crate::theme::spacing::MD))
-        .py(px(crate::theme::spacing::SM));
-    let row = row
+        .py(px(crate::theme::spacing::SM))
         .child(
             div()
                 .w_full()

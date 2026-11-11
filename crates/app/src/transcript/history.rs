@@ -10,13 +10,13 @@ impl TranscriptView {
         let data = self.data.clone();
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
-        self.load_task = Some(cx.spawn(async move |this, cx| {
+        self.history_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target).await;
             let _ = this.update(cx, |this, cx| {
                 if this.target != target || this.request_generation != request_generation {
                     return;
                 }
-                this.load_task = None;
+                this.history_task = None;
                 match result {
                     Ok(descriptors) => {
                         this.apply_run_descriptors(descriptors, cx);

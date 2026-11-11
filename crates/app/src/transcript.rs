@@ -64,6 +64,7 @@ pub(crate) struct TranscriptView {
     pending_run_refresh: Option<RunId>,
     history_reload_pending: bool,
     list: ListState,
+    history_task: Option<Task<()>>,
     load_task: Option<Task<()>>,
     request_generation: u64,
     error: Option<&'static str>,
@@ -473,6 +474,7 @@ impl TranscriptView {
             pending_run_refresh: None,
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
+            history_task: None,
             load_task: None,
             request_generation: 0,
             error: None,
@@ -524,6 +526,7 @@ impl TranscriptView {
 
         self.find = None;
         self.request_generation = self.request_generation.wrapping_add(1);
+        self.history_task = None;
         self.load_task = None;
         self.copied_target = None;
         self.copy_task = None;
@@ -614,6 +617,7 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         self.request_generation = self.request_generation.wrapping_add(1);
+        self.history_task = None;
         self.load_task = None;
         self.run = Some(started.run);
         self.older_run_load_state = OlderRunLoadState::Idle;

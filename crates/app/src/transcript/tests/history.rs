@@ -189,9 +189,22 @@ async fn completed_stream_refreshes_empty_failed_and_stopped_runs(
                 );
             })
         });
+        window
+            .condition(&view, |view, _| {
+                view.loaded_runs
+                    .iter()
+                    .all(|run| !run.page_load_state.is_loading())
+            })
+            .await;
         store
             .finish_run(CommandId::new(), run, state, SeatId::HULL_LEAD, None)
             .unwrap();
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.refresh_from_durable_event(cx);
+                view.refresh_run_content(run, cx);
+            });
+        });
         completion_sender.send(Ok(state)).unwrap();
         window
             .condition(&view, |view, _| {
@@ -199,7 +212,7 @@ async fn completed_stream_refreshes_empty_failed_and_stopped_runs(
                     .iter()
                     .position(|row| row.run == run)
                     .is_some_and(|index| {
-                        super::presentation::transcript_run_outcome(
+                        crate::transcript::presentation::transcript_run_outcome(
                             &view.rows,
                             &view.loaded_runs,
                             index,
