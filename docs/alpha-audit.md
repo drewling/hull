@@ -299,12 +299,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: move the app fakes to ScriptedProvider and keep bespoke ones only where it cannot express them. About -1K LOC.
 - Depends on: none.
 
-**P2-37 Deterministic tests instead of wall-clock polling**, medium, rewrite, L
-- Merges: TC-12.
-- Evidence: there are 35 sleeps, 17 deadline loops, about 25 `wait_for_*` helpers and 66 tokio runtimes in app tests. `routines_view/tests.rs:9-46` sleeps on its own runtime. CI uses `--test-threads=2` because of flakes.
-- How: use gpui's `run_until_parked` and `advance_clock`, a paused tokio clock, and channels. Keep one `eventually()` per crate for subprocess tests. Add `disallowed-methods` for `thread::sleep` and `tokio::time::sleep`. Drop `--test-threads=2`.
-- Depends on: P2-36.
-
 **P2-39 Delete the tests that pin removed machinery, in the same PR as the machinery**, high, delete, L
 - Merges: RT-24, STORE-26, APP-21, TC-15.
 - Evidence: runtime has about 31.5K test LOC across 9 binaries, with 91 names about uncertain, reconcile, replay or admission. Store has 10,661 test LOC and 152 tests, including 10,001-event and 1 MB replay tests and `transaction_replay.rs` (430). App has about 32K test LOC (`routines_view/tests.rs` 889, `wake_consumer/tests.rs` 792, `project_events/tests.rs` 737). In total 83 test names guard admission, cursor or revision behaviour.
