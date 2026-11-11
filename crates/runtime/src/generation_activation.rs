@@ -99,9 +99,13 @@ pub(super) async fn activate_prepared(
             Ok(attempt) => attempt,
             Err(error) => {
                 if let Some(scope) = scope {
-                    let _ = runtime
+                    if runtime
                         .cleanup_failed_attempt_admission(scope.project(), run, owner)
-                        .await;
+                        .await
+                        .is_err()
+                    {
+                        tracing::warn!(%run, "could not clean up failed attempt admission");
+                    }
                 }
                 return Err(error);
             }

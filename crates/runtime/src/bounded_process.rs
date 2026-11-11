@@ -124,8 +124,10 @@ pub(super) async fn run_bounded_process_with_output(
             };
         };
         let Some(mut stdin) = child.stdin.take() else {
-            let _ = signal_process_group(process_group, libc::SIGKILL);
-            let _ = child.wait().await;
+            kill_group_best_effort(process_group, libc::SIGKILL);
+            if let Err(error) = child.wait().await {
+                tracing::warn!(kind = ?error.kind(), "could not reap process after stdin setup failed");
+            }
             return ToolOutcome::Error {
                 code: "outcome_unknown".into(),
                 message: "process stdin could not be established; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
@@ -134,16 +136,20 @@ pub(super) async fn run_bounded_process_with_output(
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let Some(stdout) = stdout else {
-            let _ = signal_process_group(process_group, libc::SIGKILL);
-            let _ = child.wait().await;
+            kill_group_best_effort(process_group, libc::SIGKILL);
+            if let Err(error) = child.wait().await {
+                tracing::warn!(kind = ?error.kind(), "could not reap process after stdout setup failed");
+            }
             return ToolOutcome::Error {
                 code: "outcome_unknown".into(),
                 message: "process stdout could not be established; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
             };
         };
         let Some(stderr) = stderr else {
-            let _ = signal_process_group(process_group, libc::SIGKILL);
-            let _ = child.wait().await;
+            kill_group_best_effort(process_group, libc::SIGKILL);
+            if let Err(error) = child.wait().await {
+                tracing::warn!(kind = ?error.kind(), "could not reap process after stderr setup failed");
+            }
             return ToolOutcome::Error {
                 code: "outcome_unknown".into(),
                 message: "process stderr could not be established; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
@@ -221,7 +227,7 @@ pub(super) async fn run_bounded_process_with_output(
             output.set_exit_code(status.as_ref().and_then(std::process::ExitStatus::code));
         }
         if process_group_exists(process_group) {
-            let _ = signal_process_group(process_group, libc::SIGTERM);
+            kill_group_best_effort(process_group, libc::SIGTERM);
             loop {
                 if !process_group_exists(process_group) {
                     break;
@@ -376,11 +382,22 @@ where
 
 #[cfg(unix)]
 async fn terminate_process_group(child: &mut tokio::process::Child, process_group: u32) -> bool {
-    let _ = signal_process_group(process_group, libc::SIGKILL);
-    let _ = child.start_kill();
-    let child_reaped = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait())
-        .await
-        .is_ok();
+    kill_group_best_effort(process_group, libc::SIGKILL);
+    if let Err(error) = child.start_kill() {
+        tracing::warn!(kind = ?error.kind(), "could not kill child process");
+    }
+    let child_reaped =
+        match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
+            Ok(Ok(_)) => true,
+            Ok(Err(error)) => {
+                tracing::warn!(kind = ?error.kind(), "could not reap child process");
+                false
+            }
+            Err(_) => {
+                tracing::warn!("timed out reaping child process");
+                false
+            }
+        };
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
     while process_group_exists(process_group) && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -389,9 +406,14 @@ async fn terminate_process_group(child: &mut tokio::process::Child, process_grou
 }
 
 #[cfg(unix)]
-fn signal_process_group(process_group: u32, signal: i32) -> bool {
+fn kill_group_best_effort(process_group: u32, signal: i32) {
     // SAFETY: negative pid addresses only the process group created for this child.
-    unsafe { libc::kill(-process_group.cast_signed(), signal) == 0 }
+    if unsafe { libc::kill(-process_group.cast_signed(), signal) } != 0 {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::ESRCH) {
+            tracing::warn!(process_group, signal, kind = ?error.kind(), "could not signal process group");
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

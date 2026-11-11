@@ -245,7 +245,12 @@ impl ShellTasks {
         task.cancellation.cancel();
         let mut join = task.join.lock().await;
         if let Some(join) = join.take() {
-            let _ = join.await;
+            if let Err(error) = join.await {
+                tracing::warn!(
+                    cancelled = error.is_cancelled(),
+                    "shell task join failed during cancellation"
+                );
+            }
         }
         drop(join);
         self.read(id, project, owner, run, 0, MAX_READ_BYTES)
@@ -269,7 +274,12 @@ impl ShellTasks {
         for (_, task) in &tasks {
             let mut join = task.join.lock().await;
             if let Some(join) = join.take() {
-                let _ = join.await;
+                if let Err(error) = join.await {
+                    tracing::warn!(
+                        cancelled = error.is_cancelled(),
+                        "shell task join failed during run cleanup"
+                    );
+                }
             }
         }
         if let Ok(mut registered) = self.tasks.lock() {
@@ -291,7 +301,12 @@ impl ShellTasks {
         for task in tasks {
             let mut join = task.join.lock().await;
             if let Some(join) = join.take() {
-                let _ = join.await;
+                if let Err(error) = join.await {
+                    tracing::warn!(
+                        cancelled = error.is_cancelled(),
+                        "shell task join failed during shutdown"
+                    );
+                }
             }
         }
     }
