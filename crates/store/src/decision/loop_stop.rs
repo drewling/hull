@@ -1,8 +1,8 @@
 use super::{DecisionRecord, load_decision_record};
 use crate::{Store, StoreError, load_run};
 use hull_core::{
-    AggregateId, AttemptId, DecisionId, DomainEvent, EventCursor, EventEnvelope, JournalScope,
-    ProjectId, RunId, RunState, RunStopReason,
+    AttemptId, DecisionId, DomainEvent, EventCursor, EventEnvelope, JournalScope, ProjectId, RunId,
+    RunState, RunStopReason,
 };
 use rusqlite::{Transaction, params};
 
@@ -13,7 +13,6 @@ pub struct InterruptedRunDecisionLink {
     pub run: RunId,
     pub attempt: AttemptId,
     pub reason: RunStopReason,
-    pub command_id: hull_core::CommandId,
     pub decision_created_cursor: EventCursor,
 }
 
@@ -109,7 +108,7 @@ fn match_stop_events(
         .any(|(event, cursor)| {
             event.cursor.get() != cursor
                 || event.scope != decision_event.scope
-                || event.correlation != decision_event.correlation
+                || event.actor != decision_event.actor
         })
     {
         return None;
@@ -119,43 +118,30 @@ fn match_stop_events(
     };
     let (run, attempt) = (*run, *attempt);
     if !matches!(
-        (&run_event.aggregate, &run_event.event),
-        (
-            AggregateId::Run(aggregate_run),
-            DomainEvent::RunTransitioned {
+        &run_event.event,
+        DomainEvent::RunTransitioned {
                 run: event_run,
                 state: RunState::Interrupted,
-            }
-        ) if *aggregate_run == run && *event_run == run
+            } if *event_run == run
     ) {
         return None;
     }
-    let reason = match (&stop_event.aggregate, &stop_event.event) {
-        (
-            AggregateId::Run(aggregate_run),
-            DomainEvent::RunStopRecorded {
-                run: event_run,
-                attempt: event_attempt,
-                reason,
-            },
-        ) if *aggregate_run == run && *event_run == run && *event_attempt == attempt => *reason,
+    let reason = match &stop_event.event {
+        DomainEvent::RunStopRecorded {
+            run: event_run,
+            attempt: event_attempt,
+            reason,
+        } if *event_run == run && *event_attempt == attempt => *reason,
         _ => return None,
     };
-    let (
-        AggregateId::Decision(aggregate_decision),
-        JournalScope::Project(scope),
-        DomainEvent::DecisionCreated { snapshot },
-    ) = (
-        &decision_event.aggregate,
-        &decision_event.scope,
-        &decision_event.event,
-    )
+    let (JournalScope::Project(scope), DomainEvent::DecisionCreated { snapshot }) =
+        (&decision_event.scope, &decision_event.event)
     else {
         return None;
     };
-    if *aggregate_decision != decision
-        || snapshot.request.id != decision
+    if snapshot.request.id != decision
         || snapshot.request.id != record.snapshot.request.id
+        || snapshot.source_run != Some(run)
         || scope.project() != project
         || *scope != snapshot.request.scope
         || snapshot.request.scope != record.snapshot.request.scope
@@ -167,7 +153,6 @@ fn match_stop_events(
         run,
         attempt,
         reason,
-        command_id: decision_event.correlation,
         decision_created_cursor: record.created_cursor,
     })
 }

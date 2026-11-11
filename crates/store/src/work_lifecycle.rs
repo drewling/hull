@@ -1,10 +1,9 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent,
-    MAX_PROJECT_ROSTER_LIMIT, ProjectId, QueueItemCloseReason, QueueItemId, Scope, SeatId, Store,
-    StoreError, TaskId, Timestamp, WorkSnapshot, append_event, increment_work_revision,
-    insert_work_evidence, load_work_artifacts, next_aggregate_version, parse_id, timestamp_text,
-    validate_evidence_obligation, validate_work_not_cancelled, validate_work_revision, work_scope,
-    work_snapshot,
+    Actor, ArtifactRef, CommandId, CommitReceipt, DomainEvent, MAX_PROJECT_ROSTER_LIMIT, ProjectId,
+    QueueItemCloseReason, QueueItemId, Scope, SeatId, Store, StoreError, TaskId, Timestamp,
+    WorkSnapshot, append_event, increment_work_revision, insert_work_evidence, load_work_artifacts,
+    parse_id, timestamp_text, validate_evidence_obligation, validate_work_not_cancelled,
+    validate_work_revision, work_scope, work_snapshot,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -20,7 +19,7 @@ impl Store {
     )]
     pub fn set_obligation_blocked(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         task: TaskId,
         item: QueueItemId,
         expected_queue_version: u64,
@@ -63,11 +62,7 @@ impl Store {
                     "UPDATE queue_items SET blocked_reason=?2,blocked_event_cursor=CASE WHEN ?2 IS NULL THEN NULL ELSE blocked_event_cursor END,version=version+1 WHERE id=?1 AND version=?3",
                     params![item.to_string(), reason, version],
                 )?;
-                let aggregate_version = next_aggregate_version(
-                    &transaction,
-                    "queue_item",
-                    &item.to_string(),
-                )?;
+
                 let event = match reason {
                     Some(ref reason) => DomainEvent::ObligationBlocked {
                         task,
@@ -79,9 +74,6 @@ impl Store {
                 let cursor = append_event(
                     &transaction,
                     &scope,
-                    AggregateId::QueueItem(item),
-                    aggregate_version,
-                    command_id,
                     Actor::Seat(owner),
                     event,
                 )?;
@@ -193,17 +185,10 @@ impl Store {
             if changed != 1 {
                 return Err(StoreError::QueueItemNotActive);
             }
-            let queue_event_version = next_aggregate_version(
-                &transaction,
-                "queue_item",
-                &item.to_string(),
-            )?;
+
             let close_cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::QueueItem(item),
-                queue_event_version,
-                command_id,
                 Actor::Seat(owner),
                 DomainEvent::QueueItemClosed {
                     task,
@@ -227,7 +212,7 @@ impl Store {
     /// revision is stale.
     pub fn accept_work(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         task: TaskId,
         actor: Actor,
         expected_work_revision: u64,
@@ -296,13 +281,10 @@ impl Store {
                     i64::try_from(expected_work_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                 ],
             )?;
-            let aggregate_version = next_aggregate_version(&transaction, "task", &task.to_string())?;
+
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Task(task),
-                aggregate_version,
-                command_id,
                 actor,
                 DomainEvent::WorkAccepted {
                     task,
@@ -351,7 +333,7 @@ impl Store {
     /// the expected revision is stale, or persistence fails.
     pub fn set_work_execution_input(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         task: TaskId,
         actor: Actor,
@@ -411,9 +393,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Task(task),
-                next_aggregate_version(&transaction, "task", &task.to_string())?,
-                command_id,
                 actor,
                 DomainEvent::WorkExecutionInputPinned {
                     task,
