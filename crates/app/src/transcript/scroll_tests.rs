@@ -23,6 +23,11 @@ fn seed_loaded_transcript(
     view.history_load_state = TranscriptHistoryLoadState::Loaded;
     view.run_descriptors = vec![
         SeatTranscriptRun {
+            run: current_run,
+            task: Some(TaskId::new()),
+            user_messages: vec![],
+        },
+        SeatTranscriptRun {
             run: older_run,
             task: Some(task),
             user_messages: vec![Message::new(
@@ -33,19 +38,14 @@ fn seed_loaded_transcript(
                 }],
             )],
         },
-        SeatTranscriptRun {
-            run: current_run,
-            task: Some(TaskId::new()),
-            user_messages: vec![],
-        },
     ];
     view.loaded_runs = vec![LoadedTranscriptRun {
-        metadata: view.run_descriptors[1].clone(),
-        descriptor_index: 1,
+        metadata: view.run_descriptors[0].clone(),
+        descriptor_index: 0,
         next_cursor: None,
         page_load_state: TranscriptPageLoadState::Loaded,
     }];
-    view.next_older_run_index = 0;
+    view.next_older_run_index = 1;
     view.rows = vec![TranscriptRow {
         run: current_run,
         kind: TranscriptRowKind::Prompt {
@@ -350,6 +350,10 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
                 .iter()
                 .any(|loaded| loaded.metadata.run == older_run),
             "scroll should insert the available older run"
+        );
+        assert_eq!(
+            view.rows.iter().map(|row| row.run).collect::<Vec<_>>(),
+            vec![older_run, current_run]
         );
     });
 }

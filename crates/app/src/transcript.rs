@@ -490,8 +490,7 @@ impl TranscriptView {
         view.list.set_follow_mode(FollowMode::Tail);
         let weak = cx.entity().downgrade();
         view.list.set_scroll_handler(move |event, _, cx| {
-            // Runs are newest first, so older runs come after the visible history.
-            if event.visible_range.end >= event.count {
+            if event.visible_range.start == 0 && event.count > 0 {
                 // ListState invokes this while its RefCell is mutably borrowed. Loading an older
                 // run can splice the same state, so defer the update until the callback returns.
                 let weak = weak.clone();
@@ -637,9 +636,6 @@ impl TranscriptView {
                 loaded.descriptor_index = loaded.descriptor_index.saturating_add(1);
             }
         }
-        self.loaded_runs
-            .sort_by_key(|loaded| loaded.descriptor_index);
-        self.reorder_run_rows();
         self.recalculate_loaded_run_count();
         self.error = None;
         self.copied_target = None;

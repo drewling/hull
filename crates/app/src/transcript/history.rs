@@ -121,7 +121,7 @@ impl TranscriptView {
                 .unwrap_or(usize::MAX);
         }
         self.loaded_runs
-            .sort_by_key(|loaded| loaded.descriptor_index);
+            .sort_by_key(|loaded| std::cmp::Reverse(loaded.descriptor_index));
         if old_order != self.loaded_run_order() {
             self.reorder_run_rows();
         }
@@ -168,7 +168,7 @@ impl TranscriptView {
         let index = self
             .loaded_runs
             .iter()
-            .position(|loaded| loaded.descriptor_index > descriptor_index)
+            .position(|loaded| loaded.descriptor_index < descriptor_index)
             .unwrap_or(self.loaded_runs.len());
         self.loaded_runs.insert(
             index,
