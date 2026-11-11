@@ -195,6 +195,7 @@ mod tests {
                 .parse::<JiffTimestamp>()
                 .expect("test timestamp parses"),
         )
+        .unwrap()
     }
 
     #[test]

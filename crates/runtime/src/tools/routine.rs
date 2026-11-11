@@ -719,7 +719,7 @@ mod tests {
         let mut definition = routine_definition(project, target);
         let zone = ValidatedZone::parse("America/Chicago").unwrap();
         let local: jiff::civil::DateTime = "2026-11-06T09:30:00".parse().unwrap();
-        let resolved_at = Timestamp::from_utc("2026-11-06T15:30:00Z".parse().unwrap());
+        let resolved_at = Timestamp::from_utc("2026-11-06T15:30:00Z".parse().unwrap()).unwrap();
         let due = hull_core::NextDue {
             nominal: NominalScheduledOccurrenceKey::Recurring {
                 routine: definition.id,

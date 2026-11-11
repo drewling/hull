@@ -280,6 +280,9 @@ async fn claude_code_login_imports_wrapped_and_bare_shapes() {
         parse_claude_code_credentials(offset).unwrap().expires_at,
         bare.expires_at
     );
+    let before_epoch =
+        br#"{"accessToken":"a","refreshToken":"r","expiresAt":"1969-12-31T23:59:59.5Z"}"#;
+    assert!(parse_claude_code_credentials(before_epoch).is_none());
     let no_scopes = br#"{"accessToken":"a","refreshToken":"r","expiresAt":1000}"#;
     assert!(parse_claude_code_credentials(no_scopes).is_some());
     let no_inference =

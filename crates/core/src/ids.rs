@@ -223,8 +223,7 @@ impl EventCursor {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize)]
-#[serde(transparent)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Timestamp(jiff::Timestamp);
 
 impl std::fmt::Display for Timestamp {
@@ -237,6 +236,14 @@ impl std::fmt::Display for Timestamp {
 impl Serialize for Timestamp {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Timestamp {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = jiff::Timestamp::deserialize(deserializer)?;
+        Self::from_utc(value)
+            .ok_or_else(|| serde::de::Error::custom("timestamps before year zero are unsupported"))
     }
 }
 
@@ -253,12 +260,13 @@ impl Timestamp {
         let seconds = i64::try_from(seconds).ok()?;
         jiff::Timestamp::new(seconds, nanos.cast_signed())
             .ok()
-            .map(Self)
+            .and_then(Self::from_utc)
     }
 
+    /// Rejects negative years, whose textual order differs from chronological order.
     #[must_use]
-    pub const fn from_utc(value: jiff::Timestamp) -> Self {
-        Self(value)
+    pub fn from_utc(value: jiff::Timestamp) -> Option<Self> {
+        (value.to_zoned(jiff::tz::TimeZone::UTC).year() >= 0).then_some(Self(value))
     }
 
     #[must_use]

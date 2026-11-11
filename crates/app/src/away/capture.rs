@@ -87,7 +87,7 @@ fn fixed_timestamp(value: &str) -> Option<Timestamp> {
     value
         .parse::<jiff::Timestamp>()
         .ok()
-        .map(Timestamp::from_utc)
+        .and_then(Timestamp::from_utc)
 }
 
 fn capture_item(index: usize, project: ProjectId) -> BriefingItem {

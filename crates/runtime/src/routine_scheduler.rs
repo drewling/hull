@@ -212,9 +212,11 @@ fn find_recurring_nominal(
 }
 
 fn resolved(value: &jiff::Zoned) -> OccurrenceResolution {
-    let jiff_timestamp = value.timestamp();
+    let Some(scheduled_for) = Timestamp::from_utc(value.timestamp()) else {
+        return resolution_error(OccurrenceResolutionError::TimestampOutOfRange);
+    };
     OccurrenceResolution::Resolved {
-        scheduled_for: Timestamp::from_utc(jiff_timestamp),
+        scheduled_for,
         offset_seconds: value.offset().seconds(),
     }
 }
@@ -275,8 +277,8 @@ mod tests {
     fn dst_gap_becomes_due_only_after_the_nominal_local_time() {
         let key = recurring_key(jiff::civil::date(2024, 3, 10).at(2, 30, 0, 0));
         let resolution = resolve_nominal(&key);
-        let before_gap = Timestamp::from_utc("2024-03-10T06:59:00Z".parse().unwrap());
-        let after_gap = Timestamp::from_utc("2024-03-10T07:31:00Z".parse().unwrap());
+        let before_gap = Timestamp::from_utc("2024-03-10T06:59:00Z".parse().unwrap()).unwrap();
+        let after_gap = Timestamp::from_utc("2024-03-10T07:31:00Z".parse().unwrap()).unwrap();
 
         assert!(matches!(
             resolution,
@@ -289,7 +291,7 @@ mod tests {
     #[test]
     fn weekly_projection_finds_the_next_selected_civil_day() {
         let zone = ValidatedZone::parse("UTC").unwrap();
-        let scheduled_at = Timestamp::from_utc("2026-10-24T09:00:00Z".parse().unwrap());
+        let scheduled_at = Timestamp::from_utc("2026-10-24T09:00:00Z".parse().unwrap()).unwrap();
         let mut definition = RoutineDefinition {
             id: RoutineId::new(),
             revision: RoutineRevision::FIRST,

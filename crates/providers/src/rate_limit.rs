@@ -168,8 +168,8 @@ fn parse_openai_reset(value: &str, now: SystemTime) -> Option<u64> {
 }
 
 fn parse_anthropic_reset(value: &str, _now: SystemTime) -> Option<u64> {
-    let timestamp = value.parse::<Timestamp>().ok()?.as_second();
-    u64::try_from(timestamp).ok()
+    let timestamp = value.parse::<Timestamp>().ok()?;
+    (timestamp >= Timestamp::UNIX_EPOCH).then(|| u64::try_from(timestamp.as_second()).ok())?
 }
 
 fn unix_seconds(time: SystemTime) -> Option<u64> {
@@ -270,7 +270,7 @@ mod tests {
             Some(1)
         );
         assert_eq!(
-            super::parse_anthropic_reset("1969-12-31T23:59:59Z", UNIX_EPOCH),
+            super::parse_anthropic_reset("1969-12-31T23:59:59.5Z", UNIX_EPOCH),
             None
         );
     }

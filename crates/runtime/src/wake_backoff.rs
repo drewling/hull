@@ -35,7 +35,8 @@ pub(crate) fn decide_wake_retry(
     }
     now.as_utc()
         .checked_add(delay)
-        .map(Timestamp::from_utc)
+        .ok()
+        .and_then(Timestamp::from_utc)
         .map_or(WakeRetryDecision::Stop, WakeRetryDecision::RetryAt)
 }
 
@@ -43,11 +44,11 @@ pub(crate) fn decide_wake_retry(
 mod tests {
     use super::*;
     fn now() -> Timestamp {
-        Timestamp::from_utc(jiff::Timestamp::new(1_800_000_000, 0).unwrap())
+        Timestamp::from_utc(jiff::Timestamp::new(1_800_000_000, 0).unwrap()).unwrap()
     }
 
     fn shift(timestamp: Timestamp, by: SignedDuration) -> Timestamp {
-        Timestamp::from_utc(timestamp.as_utc().checked_add(by).unwrap())
+        Timestamp::from_utc(timestamp.as_utc().checked_add(by).unwrap()).unwrap()
     }
 
     #[test]

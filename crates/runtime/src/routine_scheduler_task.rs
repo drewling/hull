@@ -282,11 +282,13 @@ async fn resume_project_learning(
 fn retry_deadline(now: Timestamp) -> Option<Timestamp> {
     now.as_utc()
         .checked_add(jiff::SignedDuration::from_secs(LEARNING_RETRY_SECONDS))
-        .map(Timestamp::from_utc)
+        .ok()
+        .and_then(Timestamp::from_utc)
 }
 
 fn resync_deadline(now: Timestamp) -> Option<Timestamp> {
     now.as_utc()
         .checked_add(jiff::SignedDuration::from_secs(CLOCK_RESYNC_SECONDS))
-        .map(Timestamp::from_utc)
+        .ok()
+        .and_then(Timestamp::from_utc)
 }
