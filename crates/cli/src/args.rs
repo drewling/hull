@@ -3,7 +3,6 @@
 use super::{AuthCommand, CliCommand, CliError, CliRequest, PipeOutputFormat};
 use clap::{Parser, Subcommand, error::ErrorKind};
 use hull_runtime::{SeatTurnLimit, auth::AuthProvider};
-use std::path::PathBuf;
 
 /// Why arguments did not become a request.
 #[derive(Debug, thiserror::Error)]
@@ -117,8 +116,6 @@ enum SeatCommand {
     Send {
         #[arg(long)]
         route: Option<String>,
-        #[arg(long)]
-        source: Option<PathBuf>,
         #[arg(long)]
         effort: Option<String>,
         #[arg(long)]
@@ -306,7 +303,6 @@ fn seat_request(seat: String, command: SeatCommand) -> Result<CliCommand, ParseE
         },
         SeatCommand::Send {
             route,
-            source,
             effort,
             max_output_tokens,
             text,
@@ -314,7 +310,6 @@ fn seat_request(seat: String, command: SeatCommand) -> Result<CliCommand, ParseE
             seat,
             text,
             route,
-            source,
             effort: effort
                 .map(|effort| effort.parse())
                 .transpose()

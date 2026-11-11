@@ -290,8 +290,6 @@ pub enum StoreError {
     AttemptNotFound,
     #[error("run or attempt is not in a state that permits this operation")]
     InvalidTransition,
-    #[error("route configuration revision is not pinned by the run")]
-    UnpinnedRouteRevision,
     #[error("project file path or root is invalid")]
     InvalidProjectFilePath,
     #[error("project mutation snapshot context is invalid")]

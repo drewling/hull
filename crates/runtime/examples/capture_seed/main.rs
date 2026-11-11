@@ -138,7 +138,13 @@ fn main() -> ExitCode {
         eprintln!("{error}");
         return ExitCode::from(2);
     }
-    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("capture_seed: could not start runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     match runtime.block_on(seed(&root, fixture)) {
         Ok(summary) => {
             println!("{summary}");

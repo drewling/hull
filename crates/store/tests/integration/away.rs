@@ -188,6 +188,20 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
     let owner = SeatId::new();
     create_seat(&store, project, owner);
     let (task, item) = create_work(&store, project, owner);
+    let other_project = create_project(&store, "Other project");
+    let other_owner = SeatId::new();
+    create_seat(&store, other_project, other_owner);
+    let (other_task, other_item) = create_work(&store, other_project, other_owner);
+    store
+        .set_obligation_blocked(
+            CommandId::new(),
+            other_task,
+            other_item,
+            1,
+            other_owner,
+            Some("private waiting".into()),
+        )
+        .unwrap();
     let blocked = store
         .set_obligation_blocked(
             CommandId::new(),
@@ -232,6 +246,13 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
             .any(|entry| entry.kind == BriefingKind::Waiting
                 && entry.task == Some(task)
                 && entry.cursor == blocked)
+    );
+    assert!(briefing.items.iter().all(|entry| entry.project == project));
+    assert!(
+        briefing
+            .items
+            .iter()
+            .all(|entry| entry.task != Some(other_task))
     );
 }
 

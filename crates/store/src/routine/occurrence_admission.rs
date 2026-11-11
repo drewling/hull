@@ -49,7 +49,7 @@ fn persist_routine_work(
             scope.slice().map(|id| id.to_string()),
             work.outcome,
             work.done_condition,
-            serde_json::to_string(&Some(work.source_revision.clone()))?,
+            serde_json::to_string(&Option::<hull_core::SourceRevision>::None)?,
         ],
     )?;
     transaction.execute(
@@ -113,7 +113,7 @@ fn append_routine_work_events(
             task,
             outcome: work.outcome.clone(),
             done_condition: work.done_condition.clone(),
-            source_revision: Some(work.source_revision.clone()),
+            source_revision: None,
         },
     )?;
     append_event(
