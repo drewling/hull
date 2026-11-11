@@ -122,7 +122,7 @@ fn format_routine_item(item: RoutineListItem) -> String {
                 RoutineLastRunState::Ok => "completed",
                 RoutineLastRunState::Failed => "failed",
             };
-            format!("{state} at {} UTC", last_run.at.as_utc().to_rfc3339())
+            format!("{state} at {} UTC", last_run.at.as_utc())
         },
     );
     format!(
@@ -486,7 +486,7 @@ fn recurrence_label(recurrence: &Recurrence) -> String {
     match recurrence {
         Recurrence::OneOff { at } => format!(
             "one-time at {} UTC (an absolute instant, with no recurring time zone)",
-            at.as_utc().to_rfc3339()
+            at.as_utc()
         ),
         Recurrence::Daily { at_local, zone } => {
             format!("daily at {at_local} in {}", zone.name())
@@ -519,10 +519,7 @@ fn next_run_label(due: &NextDue) -> String {
     let Some(resolved_at) = due.resolved_at else {
         return match &due.nominal {
             NominalScheduledOccurrenceKey::OneOff { at, .. } => {
-                format!(
-                    "unresolved one-time instant {} UTC",
-                    at.as_utc().to_rfc3339()
-                )
+                format!("unresolved one-time instant {} UTC", at.as_utc())
             }
             NominalScheduledOccurrenceKey::Recurring {
                 local, zone_name, ..
@@ -531,14 +528,11 @@ fn next_run_label(due: &NextDue) -> String {
     };
     match &due.nominal {
         NominalScheduledOccurrenceKey::OneOff { .. } => {
-            format!("{} UTC", resolved_at.as_utc().to_rfc3339())
+            format!("{} UTC", resolved_at.as_utc())
         }
         NominalScheduledOccurrenceKey::Recurring {
             local, zone_name, ..
-        } => format!(
-            "{local} in {zone_name} ({} UTC)",
-            resolved_at.as_utc().to_rfc3339()
-        ),
+        } => format!("{local} in {zone_name} ({} UTC)", resolved_at.as_utc()),
     }
 }
 
@@ -715,7 +709,7 @@ mod tests {
         let mut definition = routine_definition(project, target);
         let zone = ValidatedZone::parse("America/Chicago").unwrap();
         let local: jiff::civil::DateTime = "2026-11-06T09:30:00".parse().unwrap();
-        let resolved_at = Timestamp::from_utc("2026-11-06T15:30:00Z".parse().unwrap());
+        let resolved_at = Timestamp::from_utc("2026-11-06T15:30:00Z".parse().unwrap()).unwrap();
         let due = hull_core::NextDue {
             nominal: NominalScheduledOccurrenceKey::Recurring {
                 routine: definition.id,
@@ -736,7 +730,7 @@ mod tests {
         assert!(confirmation.contains(&format!("Persisted target seat ID: {target}.")));
         assert!(confirmation.contains("weekly on Monday, Friday at 09:30:00 in America/Chicago"));
         assert!(confirmation.contains("2026-11-06T09:30:00 in America/Chicago"));
-        assert!(confirmation.contains(&format!("{} UTC)", resolved_at.as_utc().to_rfc3339())));
+        assert!(confirmation.contains(&format!("{} UTC)", resolved_at.as_utc())));
 
         let mut unresolved_definition = definition.clone();
         let unresolved_due = NextDue {

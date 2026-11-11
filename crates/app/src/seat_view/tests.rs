@@ -1,7 +1,7 @@
 use super::*;
 use futures_util::stream;
 use gpui::{Modifiers, Render, div};
-use hull_core::{QueueItemId, RunId, RunState, Scope, ViewAvailability};
+use hull_core::{QueueItemId, RunId, RunState, Scope, ViewError};
 use hull_runtime::Store;
 use hull_runtime::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,

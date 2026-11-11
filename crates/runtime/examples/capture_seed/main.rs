@@ -648,7 +648,7 @@ fn seed_question(
     question: &str,
     options: &[&str],
 ) -> Result<DecisionRequest, Box<dyn std::error::Error>> {
-    let created_at = Timestamp::from_utc(chrono::Utc::now());
+    let created_at = Timestamp::now();
     let request = DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,

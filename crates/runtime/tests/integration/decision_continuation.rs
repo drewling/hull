@@ -187,7 +187,7 @@ async fn runtime_review_url_activation_revalidates_authorized_current_link() {
         &store,
         project,
         requester,
-        Timestamp::from_utc(chrono::Utc::now()),
+        Timestamp::now(),
         vec![link.clone()],
     ))
     .await;
@@ -256,12 +256,15 @@ async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_wate
     create_project_and_seat(&runtime, project, requester).await;
     create_project_and_seat(&runtime, other_project, other_requester).await;
 
-    let first_time = Timestamp::from_utc(chrono::Utc::now());
+    let at = |seconds: i64| {
+        Timestamp::from_utc(jiff::Timestamp::constant(1_800_000_000 + seconds, 0)).unwrap()
+    };
+    let first_time = at(0);
     let (first, _) = Box::pin(create_and_route_to_user(
         &store, project, requester, first_time,
     ))
     .await;
-    let second_time = Timestamp::from_utc(first_time.as_utc() + chrono::Duration::seconds(1));
+    let second_time = at(1);
     let (second, _) = Box::pin(create_and_route_to_user(
         &store,
         project,
@@ -269,7 +272,7 @@ async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_wate
         second_time,
     ))
     .await;
-    let other_time = Timestamp::from_utc(first_time.as_utc() + chrono::Duration::seconds(2));
+    let other_time = at(2);
     let (foreign, _) = Box::pin(create_and_route_to_user(
         &store,
         other_project,
@@ -295,7 +298,7 @@ async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_wate
         .expect("second authorized decision has a next page");
 
     // A new decision after page one must not enter this existing cursor chain.
-    let third_time = Timestamp::from_utc(first_time.as_utc() + chrono::Duration::seconds(3));
+    let third_time = at(3);
     let (third, _) = Box::pin(create_and_route_to_user(
         &store, project, requester, third_time,
     ))

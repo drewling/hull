@@ -157,7 +157,7 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
             .unwrap();
         assert!(matches!(
             active.seats[0].current_run,
-            ViewAvailability::Available(Some(run)) if run == started.run
+            Ok(Some(run)) if run == started.run
         ));
         let output = tokio::time::timeout(Duration::from_secs(5), started.provisional.recv())
             .await
@@ -181,10 +181,7 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
             .seat_view_snapshot(fixture.project, 10)
             .await
             .unwrap();
-        assert!(matches!(
-            completed.seats[0].current_run,
-            ViewAvailability::Available(None)
-        ));
+        assert!(matches!(completed.seats[0].current_run, Ok(None)));
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });
     drop(fixture.data);
