@@ -2,7 +2,7 @@ use hull_core::{
     AttemptId, CommandId, ContentBlock, EventCursor, ExecutionState, Message, MessageId, ProjectId,
     QueueItemId, Role, RunId, SeatId, TaskId, ViewAvailability,
 };
-use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
 

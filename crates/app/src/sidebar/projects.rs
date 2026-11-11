@@ -286,7 +286,7 @@ mod tests {
     use crate::{runtime_data::RuntimeProjectData, sidebar::Sidebar};
     use gpui::AppContext as _;
     use hull_core::{CommandId, ProjectId};
-    use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
+    use hull_runtime::{Runtime, ShutdownMode, Store};
     use std::time::{Duration, Instant};
 
     fn runtime_with_projects(

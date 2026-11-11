@@ -171,7 +171,7 @@ fn reset_error(backup: Option<String>, source: OpenHostRuntimeError) -> OpenHost
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CommandId, RuntimeCommand, ShutdownMode};
+    use crate::{CommandId, ShutdownMode};
 
     #[tokio::test]
     async fn invalid_routes_leave_the_previous_database_in_place() {
