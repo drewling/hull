@@ -1,6 +1,4 @@
-use crate::{
-    Runtime, RuntimeCommand, ShutdownMode, ToolExecutionContext, ToolFuture, ToolRegistration,
-};
+use crate::{Runtime, ShutdownMode, ToolExecutionContext, ToolFuture, ToolRegistration};
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
     QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, ToolSchema,
@@ -247,27 +245,28 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: route_id,
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("provider-routes.json").unwrap(),
-                ContentHash::sha256(b"local OpenRouter Responses fixture"),
-            ),
-            messages: vec![Message::new(
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: route_id,
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("provider-routes.json").unwrap(),
+                    ContentHash::sha256(b"local OpenRouter Responses fixture"),
+                ),
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
                 MessageId::new(),
                 Role::User,
                 vec![ContentBlock::Text {
                     text: "Add 2 and 3 using the add tool".into(),
                 }],
             )],
-            effort: None,
-            max_output_tokens: Some(64),
-        })
+            None,
+        )
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

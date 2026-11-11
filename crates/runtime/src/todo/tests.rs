@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ProviderRegistration, Runtime, RuntimeCommand, SeatTurnLimit};
+use crate::{ProviderRegistration, Runtime, SeatTurnLimit};
 use futures_util::stream;
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, ProjectId, ProjectRelativePath, Role, RunContext,
@@ -488,27 +488,28 @@ async fn generate_todo_run_with_message(
     user_message: &str,
 ) -> Result<(), RuntimeError> {
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run,
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route,
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"todo route"),
-            ),
-            messages: vec![Message::new(
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route,
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("route.toml").unwrap(),
+                    ContentHash::sha256(b"todo route"),
+                ),
+                max_output_tokens: Some(32),
+            },
+            vec![Message::new(
                 MessageId::new(),
                 Role::User,
                 vec![ContentBlock::Text {
                     text: user_message.to_owned(),
                 }],
             )],
-            effort: None,
-            max_output_tokens: Some(32),
-        })
+            None,
+        )
         .await
 }
 

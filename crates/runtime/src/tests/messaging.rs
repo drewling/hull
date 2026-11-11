@@ -151,19 +151,19 @@ async fn seat_message_wakes_idle_seat_and_its_reply_reaches_the_sender() {
         reply_seen,
     });
     let (runtime, project, alpha, task) = two_seat_project(root.path(), provider.clone()).await;
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            RunId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            alpha,
-            MessageId::new(),
-            "start",
-            Some(64),
-        ))
-        .await
-        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        alpha,
+        MessageId::new(),
+        "start",
+        Some(64),
+    )
+    .await
+    .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), replies.recv())
         .await
         .expect("Alpha should receive Bravo's reply")

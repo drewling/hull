@@ -29,6 +29,7 @@ pub(crate) fn create_host_project(host: &super::RuntimeHost) -> RuntimeProjectDa
 
 pub(crate) fn create_routed_question(
     data: &RuntimeProjectData,
+    store: &hull_runtime::Store,
 ) -> hull_runtime::AnswerDecisionInput {
-    super::decisions::tests::create_routed_question(data)
+    super::decisions::tests::create_routed_question(data, store)
 }

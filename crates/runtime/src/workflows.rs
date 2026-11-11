@@ -126,11 +126,44 @@ impl Runtime {
             .await
     }
 
+    /// Completes a work obligation with verified evidence.
+    ///
+    /// # Errors
+    /// Returns an error if the evidence or work revision is invalid.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Completion requires the existing work and evidence pins"
+    )]
+    pub async fn complete_work_with_evidence(
+        &self,
+        command_id: CommandId,
+        project_hint: ProjectId,
+        task: TaskId,
+        item: QueueItemId,
+        expected_work_revision: u64,
+        owner: SeatId,
+        evidence: Vec<ArtifactRef>,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.complete_work_with_evidence_inner(
+            command_id,
+            project_hint,
+            task,
+            item,
+            expected_work_revision,
+            owner,
+            evidence,
+        )
+        .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "The helper preserves the canonical Store receipt tuple plus a non-authoritative project lookup hint."
     )]
-    pub(super) async fn complete_work_with_evidence(
+    pub(super) async fn complete_work_with_evidence_inner(
         &self,
         command_id: CommandId,
         project_hint: ProjectId,

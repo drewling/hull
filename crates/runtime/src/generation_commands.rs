@@ -44,7 +44,7 @@ impl Runtime {
         effort: Option<ProviderEffort>,
     ) -> Result<(), RuntimeError> {
         let (route, route_source) = seat_selection_placeholder_route()?;
-        self.generate(
+        self.generate_operation(
             CommandId::new(),
             run,
             Some((scope, task)),
@@ -66,8 +66,47 @@ impl Runtime {
         .map(|_| ())
     }
 
+    /// Generates a work turn using an explicitly selected route and its source revision.
+    ///
+    /// # Errors
+    /// Returns an error if admission, provider execution, or finalization fails.
+    pub async fn generate(
+        &self,
+        command_id: CommandId,
+        owner: SeatId,
+        execution: crate::SeatMessageExecution,
+        messages: Vec<Message>,
+        effort: Option<ProviderEffort>,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let work = execution
+            .work
+            .ok_or(RuntimeError::InvalidWorkExecutionInput)?;
+        self.generate_operation(
+            command_id,
+            execution.run,
+            Some(work),
+            owner,
+            execution.route,
+            execution.route_source,
+            messages,
+            execution.max_output_tokens,
+            effort,
+            None,
+            ToolDispatchMode::Enabled,
+            None,
+            None,
+            false,
+            None,
+            false,
+        )
+        .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    pub(super) async fn generate(
+    pub(super) async fn generate_operation(
         &self,
         command_id: CommandId,
         run: RunId,
@@ -118,7 +157,7 @@ impl Runtime {
         use_seat_model_selection: bool,
     ) -> Result<(), RuntimeError> {
         let execution = input.execution;
-        self.generate(
+        self.generate_operation(
             input.command_id,
             execution.run,
             execution.work,

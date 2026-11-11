@@ -9,8 +9,8 @@ use hull_core::{
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    DecisionReadContext, ProviderRegistration, Runtime, RuntimeCommand, WakeDispatchInput,
-    WakeDispatchOutcome, WorkExecutionInputV1,
+    DecisionReadContext, ProviderRegistration, Runtime, WakeDispatchInput, WakeDispatchOutcome,
+    WorkExecutionInputV1,
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::{
@@ -130,8 +130,7 @@ async fn seed_project_work(
     work_input
 }
 
-async fn create_routed_block(
-    runtime: &Runtime,
+fn create_routed_block(
     store: &Store,
     project: ProjectId,
     seat: SeatId,
@@ -174,18 +173,15 @@ async fn create_routed_block(
     store
         .finish_run(CommandId::new(), run, RunState::Completed, seat, None)
         .unwrap();
-    runtime
-        .submit(RuntimeCommand::AdvanceDecisionRoute(
-            AdvanceDecisionRouteInput {
-                command_id: CommandId::new(),
-                decision,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(seat),
-                owner: Some(seat),
-                user_override_reason: None,
-            },
-        ))
-        .await
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(seat),
+            owner: Some(seat),
+            user_override_reason: None,
+        })
         .unwrap();
     (decision, option)
 }
@@ -290,8 +286,7 @@ async fn harness() -> Harness {
         "Continue the routine task after its decision is answered",
     )
     .await;
-    let (decision, option) =
-        create_routed_block(&runtime, &store, project, seat, task, obligation).await;
+    let (decision, option) = create_routed_block(&store, project, seat, task, obligation);
     enable_away(&runtime).await;
     Harness {
         _root: root,

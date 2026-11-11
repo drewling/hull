@@ -4,8 +4,6 @@ use super::RuntimeProjectData;
 use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use crate::decisions::AnswerRejection;
 use hull_core::{CommandId, DecisionId, DecisionSnapshot, EventCursor, ProjectId};
-#[cfg(test)]
-use hull_runtime::RuntimeCommand;
 use hull_runtime::{
     AnswerDecisionInput, DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxCursor,
     DecisionInboxFilter, DecisionInboxPage,
@@ -302,10 +300,14 @@ pub(super) mod tests {
         }
     }
 
-    pub(crate) fn create_routed_question(data: &RuntimeProjectData) -> AnswerDecisionInput {
+    pub(crate) fn create_routed_question(
+        data: &RuntimeProjectData,
+        store: &hull_runtime::Store,
+    ) -> AnswerDecisionInput {
         use hull_core::*;
         use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput};
         let runtime = data.runtime.clone();
+        let store = store.clone();
         let project = data.project();
         let seat = SeatId::new();
         let task = TaskId::new();
@@ -356,27 +358,23 @@ pub(super) mod tests {
                 },
             ];
             let id = snapshot.request.id;
-            runtime
-                .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
+            store
+                .create_decision(CreateDecisionInput {
                     command_id: CommandId::new(),
                     actor: Actor::Seat(seat),
                     owner: seat,
                     request: snapshot.request,
-                }))
-                .await
+                })
                 .unwrap();
-            runtime
-                .submit(RuntimeCommand::AdvanceDecisionRoute(
-                    AdvanceDecisionRouteInput {
-                        command_id: CommandId::new(),
-                        decision: id,
-                        expected_revision: DecisionRevision::FIRST,
-                        actor: Actor::Seat(seat),
-                        owner: Some(seat),
-                        user_override_reason: None,
-                    },
-                ))
-                .await
+            store
+                .advance_decision_route(AdvanceDecisionRouteInput {
+                    command_id: CommandId::new(),
+                    decision: id,
+                    expected_revision: DecisionRevision::FIRST,
+                    actor: Actor::Seat(seat),
+                    owner: Some(seat),
+                    user_override_reason: None,
+                })
                 .unwrap();
             answer.answer.expected_revision = DecisionRevision::new(2).unwrap();
             answer
@@ -423,13 +421,49 @@ pub(super) mod tests {
         assert_eq!(evidence.episodes[0].selection_or_correction(), "Keep");
     }
 
+    fn decision_runtime_fixture() -> (
+        tempfile::TempDir,
+        hull_runtime::Store,
+        hull_runtime::Runtime,
+        tokio::runtime::Runtime,
+        RuntimeProjectData,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
+        let runtime = hull_runtime::Runtime::new(
+            store.clone(),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let project = ProjectId::new();
+        executor
+            .block_on(runtime.create_project(
+                CommandId::new(),
+                project,
+                "Test project".into(),
+                root.path().to_path_buf(),
+            ))
+            .unwrap();
+        let data = RuntimeProjectData::for_test(
+            runtime.clone(),
+            executor.handle().clone(),
+            project,
+            "Test project",
+        );
+        (root, store, runtime, executor, data)
+    }
+
     #[test]
     fn routed_question_answer_uses_public_runtime_and_sqlite() {
-        let root = std::env::temp_dir().join(format!("hull-answer-{}", uuid::Uuid::now_v7()));
-        let mut host = RuntimeHost::start_at(root.clone()).unwrap();
-        let data = super::super::test_support::create_host_project(&host);
+        let (_root, store, runtime, executor, data) = decision_runtime_fixture();
         let project = data.project();
-        let answer = create_routed_question(&data);
+        let answer = create_routed_question(&data, &store);
         let model = enable_project_learning(&data, project);
         let inbox = block_on_without_tokio(data.load_inbox(
             CommandId::new(),
@@ -492,19 +526,17 @@ pub(super) mod tests {
             0
         );
         drop(data);
-        host.shutdown_and_join();
-        drop(host);
-        std::fs::remove_dir_all(root).unwrap();
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
     }
 
     #[test]
     fn snooze_exclusion_only_removes_decisions_still_waiting() {
-        let root = std::env::temp_dir().join(format!("hull-snooze-count-{}", uuid::Uuid::now_v7()));
-        let mut host = RuntimeHost::start_at(root.clone()).unwrap();
-        let data = super::super::test_support::create_host_project(&host);
+        let (_root, store, runtime, executor, data) = decision_runtime_fixture();
         let project = data.project();
-        let snoozed = create_routed_question(&data);
-        let remaining = create_routed_question(&data);
+        let snoozed = create_routed_question(&data, &store);
+        let remaining = create_routed_question(&data, &store);
         let excluded = HashSet::from([snoozed.answer.decision]);
 
         assert_eq!(
@@ -530,9 +562,9 @@ pub(super) mod tests {
         );
 
         drop(data);
-        host.shutdown_and_join();
-        drop(host);
-        std::fs::remove_dir_all(root).unwrap();
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
     }
 
     #[test]

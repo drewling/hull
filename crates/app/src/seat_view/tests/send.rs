@@ -395,21 +395,22 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         let runtime = runtime.clone();
         tokio_runtime.spawn(async move {
             runtime
-                .submit(RuntimeCommand::Generate {
-                    command_id: CommandId::new(),
-                    run,
-                    task,
-                    scope: Scope::new(project, None, None).unwrap(),
-                    owner: seat_id,
-                    route: RouteId::from("seat-stop-test-route"),
-                    route_source: SourceRevision::new(
-                        ProjectRelativePath::new("routes/stop.toml").unwrap(),
-                        ContentHash::sha256(b"seat stop fixture route"),
-                    ),
-                    messages: Vec::new(),
-                    effort: None,
-                    max_output_tokens: Some(8),
-                })
+                .generate(
+                    CommandId::new(),
+                    seat_id,
+                    hull_runtime::SeatMessageExecution {
+                        run,
+                        work: Some((Scope::new(project, None, None).unwrap(), task)),
+                        route: RouteId::from("seat-stop-test-route"),
+                        route_source: SourceRevision::new(
+                            ProjectRelativePath::new("routes/stop.toml").unwrap(),
+                            ContentHash::sha256(b"seat stop fixture route"),
+                        ),
+                        max_output_tokens: Some(8),
+                    },
+                    Vec::new(),
+                    None,
+                )
                 .await
         })
     };

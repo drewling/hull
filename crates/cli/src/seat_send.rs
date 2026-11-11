@@ -3,8 +3,8 @@
 use super::{
     CliError, CommandId, ContentBlock, ContentHash, Message, MessageId, Path, PathBuf, ProjectId,
     ProjectRelativePath, ProviderEffort, ProviderRequestDefaults, ROSTER_LIMIT, Role, RunId,
-    Runtime, RuntimeCommand, Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision,
-    TaskId, parse_id, undo,
+    Runtime, Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision, TaskId, parse_id,
+    undo,
 };
 use serde_json::{Value, json};
 use std::env;
@@ -221,18 +221,19 @@ pub(super) async fn send(
             CliError("explicit route override did not resolve a source revision".into())
         })?;
         runtime
-            .submit(RuntimeCommand::Generate {
-                command_id: generate_command,
-                run,
-                task,
-                scope,
-                owner: seat_id,
-                route,
-                route_source: source_revision,
-                messages: vec![message],
-                max_output_tokens,
+            .generate(
+                generate_command,
+                seat_id,
+                hull_runtime::SeatMessageExecution {
+                    run,
+                    work: Some((scope, task)),
+                    route,
+                    route_source: source_revision,
+                    max_output_tokens,
+                },
+                vec![message],
                 effort,
-            })
+            )
             .await
             .map_err(|error| generation_cli_error(error, task, seat_id))?;
     } else {

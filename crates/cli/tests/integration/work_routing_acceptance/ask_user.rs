@@ -93,25 +93,28 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         ProjectRelativePath::new("routes/ask-user-generate.toml").unwrap(),
         ContentHash::sha256(b"Ask User Generate route revision"),
     );
-    let generate = || RuntimeCommand::Generate {
-        command_id,
-        run,
-        task,
-        scope: Scope::new(project, None, None).unwrap(),
-        owner,
-        route: route_id.clone(),
-        route_source: route_source.clone(),
-        messages: vec![Message::new(
-            message_id,
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Ask the user, then continue.".into(),
-            }],
-        )],
-        effort: None,
-        max_output_tokens: Some(64),
+    let generate = || {
+        runtime.generate(
+            command_id,
+            owner,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: route_id.clone(),
+                route_source: route_source.clone(),
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                message_id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Ask the user, then continue.".into(),
+                }],
+            )],
+            None,
+        )
     };
-    runtime.submit(generate()).await.unwrap();
+    generate().await.unwrap();
     assert_eq!(provider.request_count(), 1);
 
     let inbox = store
@@ -294,18 +297,19 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         ContentHash::sha256(b"queue-less ask_user route"),
     );
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run,
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: route_id.clone(),
-            route_source: route_source.clone(),
-            messages: vec![message],
-            effort: None,
-            max_output_tokens: Some(64),
-        })
+        .generate(
+            CommandId::new(),
+            seat,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: route_id.clone(),
+                route_source: route_source.clone(),
+                max_output_tokens: Some(64),
+            },
+            vec![message],
+            None,
+        )
         .await
         .unwrap();
 
