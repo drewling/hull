@@ -173,7 +173,7 @@ impl Runtime {
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Runtime construction validates and installs one cohesive set of registries and shared services."
     )]

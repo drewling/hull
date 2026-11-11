@@ -4,7 +4,7 @@ use hull_core::{AttemptId, CommandId, ProjectId, SeatId};
 use hull_runtime::{Runtime, RuntimeCommand, Store};
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises ordered activity transitions on the mounted production consumer."
 )]

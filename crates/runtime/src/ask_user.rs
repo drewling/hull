@@ -285,7 +285,7 @@ async fn load_referenced_run_artifacts(
     Some(crate::transcript_artifacts::image_artifacts(&messages))
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Argument normalization and request construction stay together so malformed asks are rejected before Store admission."
 )]

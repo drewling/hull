@@ -8,7 +8,7 @@ use hull_runtime::{Runtime, RuntimeCommand, Store};
 use std::time::Duration;
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises both rendered copy actions and their feedback lifetime."
 )]

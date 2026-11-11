@@ -243,7 +243,7 @@ impl Runtime {
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "This exhaustively routes direct Store commands; task-input validation is delegated below."
     )]

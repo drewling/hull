@@ -110,7 +110,7 @@ impl Runtime {
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Keep hook execution, cancellation checks, and pre-dispatch decisions in order."
     )]

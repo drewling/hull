@@ -106,7 +106,10 @@ impl Runtime {
     /// Returns an error when controls or sources do not authorize the request, state changes,
     /// selected evidence exceeds the declared bounds, generation fails, or the returned model is
     /// malformed or unsupported.
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The public rewrite flow keeps scope resolution, source acquisition, generation, and result handling ordered."
+    )]
     pub async fn rewrite_user_model(
         &self,
         input: RewriteUserModelInput,

@@ -211,7 +211,7 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
 }
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Keep cancellation, paired-result, and no-effect checks in one end-to-end regression."
 )]

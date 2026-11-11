@@ -168,7 +168,11 @@ impl SeatView {
         )
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Keeps view setup in one path and permits isolated preference-path tests.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "Keeps view setup in one path and permits isolated preference-path tests."
+    )]
     fn new_with_draft_preferences_path(
         data: RuntimeProjectData,
         refresh_project_home: Option<Listener>,
