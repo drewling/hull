@@ -19,7 +19,7 @@ Both sections share one bordered container. Mission and slice rows open a scoped
 | State | What shows |
 |---|---|
 | Loading | Real header name, skeleton rows and counts per section |
-| Error | "Couldn't load this project" with ghost Retry in place of sections; a failed section shows it alone |
+| Error | "Couldn't load this project" with ghost Retry in place of sections; a failed section shows it alone. A completed-results failure says "Couldn't load completed results" with Retry. |
 | Empty | "Nothing running here yet" under Active work; no Needs you section, never "Needs you · 0"; no work and no cost reads "No cost yet" |
 | Unknown cost | "Cost unknown", never $0; partial cost reads "At least $X"; several currencies are each listed. Unknown notes appear once per section, not per row |
 | Live status unconfirmed | Header adds nothing after the count; one muted "Live status is unconfirmed." line |
