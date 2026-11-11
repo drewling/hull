@@ -329,7 +329,7 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
-    let scroll_position = window.update(|window, _| window.bounds().center());
+    let scroll_position = window.update(|_, cx| view.read(cx).list.viewport_bounds().center());
     let scroll_event = gpui::ScrollWheelEvent {
         position: scroll_position,
         delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
