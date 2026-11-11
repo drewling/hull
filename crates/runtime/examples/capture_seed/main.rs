@@ -18,7 +18,7 @@ use hull_core::{
 };
 use hull_runtime::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectLeadState, Runtime,
-    RuntimeCommand, SetSeatPodInput, ShutdownMode,
+    SetSeatPodInput, ShutdownMode,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput, ReplaceSeatTodoPlanInput,

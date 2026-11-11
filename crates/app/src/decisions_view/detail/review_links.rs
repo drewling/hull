@@ -525,7 +525,7 @@ mod review_link_display_tests {
         use crate::runtime_data::RuntimeProjectData;
         use gpui::{px, size};
         use hull_core::{CommandId, ProjectId, ReviewLink, Scope};
-        use hull_runtime::{Runtime, RuntimeCommand, Store};
+        use hull_runtime::{Runtime, Store};
 
         test_cx.executor().allow_parking();
         test_cx.update(crate::theme::init_test_app);
