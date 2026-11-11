@@ -91,8 +91,7 @@ pub(crate) fn is_due(
             if zone.is_unknown() {
                 return false;
             }
-            timestamp_to_jiff(now)
-                .is_some_and(|instant| instant.to_zoned(zone).datetime() >= *local)
+            now.as_utc().to_zoned(zone).datetime() >= *local
         }
         OccurrenceResolution::Error { .. } => false,
     };
@@ -171,10 +170,6 @@ pub(crate) fn next_nominal_key(
         }
     }
     None
-}
-
-fn timestamp_to_jiff(value: Timestamp) -> Option<jiff::Timestamp> {
-    Some(value.as_utc())
 }
 
 fn find_recurring_nominal(

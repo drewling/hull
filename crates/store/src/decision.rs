@@ -298,7 +298,7 @@ fn save_snapshot(
             request.id.to_string(),
             i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
             urgency,
-            request.created_at.as_utc().to_string(),
+            request.created_at.to_string(),
             holder,
             state,
             serde_json::to_string(snapshot)?,

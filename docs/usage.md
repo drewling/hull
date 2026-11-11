@@ -97,7 +97,7 @@ The CLI and app share data.
 - `hull auth login openai|anthropic [--route ID]`, `hull auth logout PROVIDER`, `hull auth status [--check]` (`--check` may show a Keychain prompt and sends no model request).
 - `hull -p PROMPT` runs one prompt, prints the reply and saves the run. Add `-v` for tool calls or `--output-format stream-json`.
 - `hull run` starts the headless runtime (Ctrl-C stops it; `--idle-after-seconds N` stops it when idle).
-- `hull status`, `hull seats`, `hull projects` list state; add `--json`.
+- `hull status`, `hull seats`, `hull projects` list state; add `--json`. In seat JSON, available projection fields use `{"Ok": value}`; unavailable fields use `{"Err": "unknown"}`, `{"Err": "unavailable"}` or `{"Err": "unsupported"}`.
 - `hull seat SEAT_ID transcript` reads one page; pass `next_cursor` to `--cursor` for the next.
 - `hull seat SEAT_ID send TEXT [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N]`. Sending `/undo` rolls back the seat's latest project-file changes.
 - `hull work create [--seat ID] [--project ID] PROMPT`, `hull work list`, `hull work status TASK_ID`.

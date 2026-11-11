@@ -55,7 +55,7 @@ impl Store {
             let rows = statement.query_map(
                 params![
                     project.to_string(),
-                    now.as_utc().to_string(),
+                    now.to_string(),
                     after.map(|cursor| cursor.to_string()),
                     i64::try_from(limit + 1)
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
@@ -217,7 +217,7 @@ impl Store {
             let rows = statement.query_map(
                 params![
                     project.to_string(),
-                    now.as_utc().to_string(),
+                    now.to_string(),
                     i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
                 |row| {

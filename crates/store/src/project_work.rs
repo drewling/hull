@@ -234,7 +234,7 @@ impl Store {
                 params![
                     project.to_string(),
                     name,
-                    created_at.as_utc().to_string(),
+                    created_at.to_string(),
                     root_text,
                     sort_order
                 ],

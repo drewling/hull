@@ -55,7 +55,7 @@ impl Store {
                     project.to_string(),
                     name,
                     role,
-                    created_at.as_utc().to_string()
+                    created_at.to_string()
                 ],
             )?;
             let scope = Scope::new(project, None, None)
