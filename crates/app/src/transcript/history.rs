@@ -1,6 +1,38 @@
 use super::*;
 
 impl TranscriptView {
+    pub(crate) fn release_idle(&mut self, cx: &mut Context<Self>) {
+        self.history_task = None;
+        self.load_task = None;
+        self.hide_question_answers(cx);
+        self.copy_task = None;
+        self.stream_task = None;
+        self.tool_activity_task = None;
+        self.find = None;
+        self.run = None;
+        self.run_descriptors = Vec::new();
+        self.loaded_runs = Vec::new();
+        self.rows = Vec::new();
+        self.code_scroll_controls = HashMap::new();
+        self.summary_scroll_controls = HashMap::new();
+        self.expanded_message_details = HashSet::new();
+        self.expanded_tool_calls = HashSet::new();
+        self.provisional_text = String::new();
+        self.provisional_attempt = None;
+        self.provisional_sequence = 0;
+        self.copied_target = None;
+        self.error = None;
+        self.tool_activity = None;
+        self.active_run_waiting = false;
+        self.next_older_run_index = 0;
+        self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
+        self.older_run_load_state = OlderRunLoadState::Idle;
+        self.pending_run_refresh = None;
+        self.history_reload_pending = false;
+        self.list.reset(0);
+        cx.notify();
+    }
+
     pub(super) fn load_history(&mut self, cx: &mut Context<Self>) {
         if self.history_load_state == TranscriptHistoryLoadState::Loading {
             return;

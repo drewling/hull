@@ -58,6 +58,7 @@ impl SeatView {
                         ));
                     }
                     this.current_run = state;
+                    this.schedule_idle_release(cx);
                     cx.notify();
                 }
             });
@@ -106,11 +107,13 @@ impl SeatView {
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         self.active = active;
         if active {
+            self.wake_idle(cx);
             self.unread = false;
         } else {
             self.transcript
                 .update(cx, |transcript, cx| transcript.hide_question_answers(cx));
         }
+        self.schedule_idle_release(cx);
         cx.notify();
     }
 
@@ -129,6 +132,7 @@ impl SeatView {
         }
         let run = started.run;
         let target = self.target;
+        self.wake_idle(cx);
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let mut completion = std::mem::replace(&mut started.completion, receiver);
         let completed = completion.try_recv();
