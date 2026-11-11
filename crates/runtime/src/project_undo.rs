@@ -37,7 +37,7 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<ProjectUndoResult, RuntimeError> {
-        let mut admission = Some(self.project_write_lock(project).await);
+        let mut admission = self.project_write_lock(project).await;
         let roster = self.project_roster(project, 1).await?;
         let root = roster.project.root;
         let rounds = self
@@ -59,8 +59,8 @@ impl Runtime {
                     .map_err(RuntimeError::ProjectUndoFailed)?;
                     Ok((report, admission))
                 })
-                .await??;
-            admission = Some(held_admission);
+                .await?;
+            admission = held_admission;
             if report.restored_paths.is_empty()
                 && report.conflicts.is_empty()
                 && !report.already_restored_paths.is_empty()
