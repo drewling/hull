@@ -110,27 +110,21 @@ impl Runtime {
             seat_model_admission,
             persist_user_turn,
         };
+        self.track_generation_input(input).await
+    }
+
+    pub(crate) async fn track_generation_input(
+        &self,
+        input: generation_payload::GenerateInnerInput,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let run = input.run;
         let runtime = self.clone();
-        let (completed, result) = tokio::sync::oneshot::channel();
-        let active = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        if self
-            .inner
-            .shutting_down
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
-            return Err(RuntimeError::ShuttingDown);
-        }
-        self.inner.tasks.spawn(async move {
+        self.tracked_future(async move {
             let result = runtime.generate_inner(input).await;
             runtime.inner.shell_tasks.finish_run(run).await;
-            let _ = completed.send(result);
-        });
-        drop(active);
-        result.await.map_err(|_| RuntimeError::StoreWorkerFailed)?
+            result
+        })
+        .await?
     }
 
     pub(super) async fn generate_for_seat_message(

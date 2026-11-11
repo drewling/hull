@@ -42,9 +42,7 @@ impl Runtime {
         request: RetryStoppedDecision,
     ) -> Result<(), RuntimeError> {
         let input = self.prepare_decision_retry(request).await?;
-        let run = input.run;
-        let result = Box::pin(self.generate_inner(input)).await;
-        self.inner.shell_tasks.finish_run(run).await;
+        let result = self.track_generation_input(input).await;
         result.map(|_| ())
     }
 

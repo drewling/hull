@@ -69,7 +69,7 @@ pub(crate) struct SnapshotRestoreReport {
     pub(crate) conflicts: Vec<super::project_undo::ProjectUndoConflict>,
 }
 
-pub(crate) async fn restore_project_mutation_snapshots(
+pub(crate) fn restore_project_mutation_snapshots(
     root: PathBuf,
     snapshots: Vec<hull_store::ProjectMutationSnapshot>,
 ) -> Result<SnapshotRestoreReport, String> {
@@ -123,9 +123,8 @@ pub(crate) async fn restore_project_mutation_snapshots(
         Vec::new()
     } else {
         let paths = planned.iter().map(|change| change.path.clone()).collect();
-        install_patch(&root, planned, CancellationToken::new())
-            .await
-            .1
+        apply_changes(&root, &planned, || false)
+            .map(|_| ())
             .map_err(|outcome| match outcome {
                 ToolOutcome::Error { message, .. } => message,
                 ToolOutcome::Denied { reason } => reason,
@@ -172,16 +171,20 @@ impl Runtime {
             return patch_error("cancelled", "patch was cancelled before any files changed");
         }
 
-        let _admission = self.project_write_lock(project).await;
-        let captures = match self
-            .capture_patch_snapshots(project, &root, context, &planned)
+        let admission = self.project_write_lock(project).await;
+        let runtime = self.clone();
+        let context = context.clone();
+        self.tracked_future(async move {
+        let _admission = admission;
+        let captures = match runtime
+            .capture_patch_snapshots(project, &root, &context, &planned)
             .await
         {
             Ok(captures) => captures,
             Err(error) => return patch_error("snapshot_failed", &error),
         };
         if cancellation.is_cancelled() {
-            self.discard_patch_captures(project, context, &captures)
+            runtime.discard_patch_captures(project, &context, &captures)
                 .await;
             return patch_error("cancelled", "patch was cancelled before installation");
         }
@@ -191,7 +194,7 @@ impl Runtime {
         let mut undo_unavailable = false;
         for (index, change) in planned.into_iter().enumerate() {
             if cancellation.is_cancelled() {
-                self.discard_patch_captures(project, context, &captures[index..])
+                runtime.discard_patch_captures(project, &context, &captures[index..])
                     .await;
                 return patch_error(
                     "cancelled",
@@ -212,7 +215,7 @@ impl Runtime {
             let after_hash = match installed {
                 Ok(hash) => hash,
                 Err(ProjectFileWriteError::Conflict) => {
-                    self.discard_patch_captures(project, context, &captures[index..])
+                    runtime.discard_patch_captures(project, &context, &captures[index..])
                         .await;
                     return patch_error(
                         "patch_conflict",
@@ -225,7 +228,7 @@ impl Runtime {
                     );
                 }
                 Err(ProjectFileWriteError::InvalidPath | ProjectFileWriteError::Io) => {
-                    self.discard_patch_captures(project, context, &captures[index..])
+                    runtime.discard_patch_captures(project, &context, &captures[index..])
                         .await;
                     return patch_error(
                         "patch_install_failed",
@@ -247,7 +250,7 @@ impl Runtime {
             let tool_round = context.tool_round;
             let capture = &captures[index].capture;
             let completion = if capture.snapshot_available && !undo_unavailable {
-                self.store_call(move |store| {
+                runtime.store_call(move |store| {
                     store.complete_project_mutation_snapshots(
                         project,
                         run,
@@ -258,7 +261,7 @@ impl Runtime {
                 })
                 .await
             } else if capture.undo_unavailable_on_install && !undo_unavailable {
-                self.store_call(move |store| {
+                runtime.store_call(move |store| {
                     store.mark_project_mutation_undo_unavailable(project, run, seat, tool_round)
                 })
                 .await
@@ -266,7 +269,7 @@ impl Runtime {
                 Ok(())
             };
             if completion.is_err() {
-                self.discard_patch_captures(project, context, &captures[index..])
+                runtime.discard_patch_captures(project, &context, &captures[index..])
                     .await;
                 return ToolOutcome::Error {
                     code: "outcome_unknown".into(),
@@ -293,6 +296,9 @@ impl Runtime {
                 },
             }],
         }
+        })
+        .await
+        .unwrap_or_else(|error| patch_error("patch_failed", &error.to_string()))
     }
 
     async fn capture_patch_snapshots(
@@ -402,29 +408,6 @@ async fn validate_project_patch(
             "patch_failed",
             "patch validation could not complete",
         )),
-    }
-}
-
-async fn install_patch(
-    root: &Path,
-    planned: Vec<PlannedFileChange>,
-    cancellation: CancellationToken,
-) -> (Vec<PlannedFileChange>, Result<(), ToolOutcome>) {
-    let root = root.to_path_buf();
-    match tokio::task::spawn_blocking(move || {
-        let result = apply_changes(&root, &planned, || cancellation.is_cancelled()).map(|_| ());
-        (planned, result)
-    })
-    .await
-    {
-        Ok(done) => done,
-        Err(_) => (
-            Vec::new(),
-            Err(patch_error(
-                "patch_failed",
-                "patch installation could not complete",
-            )),
-        ),
     }
 }
 

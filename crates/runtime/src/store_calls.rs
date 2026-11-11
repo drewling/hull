@@ -279,4 +279,75 @@ mod tests {
         drop(runtime);
         drop(Store::open(store_path).unwrap());
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dropped_tracked_project_operation_keeps_gate_until_shutdown_joins_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(
+            Store::open(directory.path().join("store.sqlite")).unwrap(),
+            directory.path().join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let project = hull_core::ProjectId::new();
+        let worker_runtime = runtime.clone();
+        let operation_runtime = worker_runtime.clone();
+        let (started, started_receiver) = oneshot::channel();
+        let (release, wait_for_release) = oneshot::channel();
+        let caller = tokio::spawn(async move {
+            worker_runtime
+                .tracked_future(async move {
+                    let _gate = operation_runtime.project_write_lock(project).await;
+                    let _ = started.send(());
+                    let _ = wait_for_release.await;
+                })
+                .await
+        });
+        started_receiver.await.unwrap();
+        caller.abort();
+        let _ = caller.await;
+
+        let competing_runtime = runtime.clone();
+        let (waiting, waiting_receiver) = oneshot::channel();
+        let competitor = tokio::spawn(async move {
+            let gate = competing_runtime.project_write_lock(project);
+            tokio::pin!(gate);
+            let mut waiting = Some(waiting);
+            std::future::poll_fn(|context| {
+                let result = gate.as_mut().poll(context);
+                if result.is_pending()
+                    && let Some(waiting) = waiting.take()
+                {
+                    let _ = waiting.send(());
+                }
+                result
+            })
+            .await
+        });
+        waiting_receiver.await.unwrap();
+
+        let shutdown_runtime = runtime.clone();
+        let (shutdown_started, shutdown_started_receiver) = oneshot::channel();
+        let shutdown = tokio::spawn(async move {
+            let shutdown = shutdown_runtime.shutdown(ShutdownMode::Drain);
+            tokio::pin!(shutdown);
+            let mut started = Some(shutdown_started);
+            std::future::poll_fn(|context| {
+                let result = shutdown.as_mut().poll(context);
+                if result.is_pending()
+                    && let Some(started) = started.take()
+                {
+                    let _ = started.send(());
+                }
+                result
+            })
+            .await
+        });
+        shutdown_started_receiver.await.unwrap();
+        assert!(!shutdown.is_finished());
+        release.send(()).unwrap();
+        competitor.await.unwrap();
+        shutdown.await.unwrap().unwrap();
+    }
 }

@@ -712,6 +712,31 @@ impl Runtime {
         .await
     }
 
+    pub(crate) async fn tracked_future<T, F>(&self, future: F) -> Result<T, RuntimeError>
+    where
+        T: Send + 'static,
+        F: std::future::Future<Output = T> + Send + 'static,
+    {
+        let (completed, result) = tokio::sync::oneshot::channel();
+        let active = self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        if self
+            .inner
+            .shutting_down
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(RuntimeError::ShuttingDown);
+        }
+        self.inner.tasks.spawn(async move {
+            let _ = completed.send(future.await);
+        });
+        drop(active);
+        result.await.map_err(|_| RuntimeError::StoreWorkerFailed)
+    }
+
     /// Runs blocking non-Store work under the same shutdown accounting as Store workers.
     /// The guard lives inside the blocking closure, so cancelling this async caller cannot make
     /// shutdown believe the worker has drained while filesystem work is still running.
