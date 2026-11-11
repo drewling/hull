@@ -5,6 +5,7 @@ mod away_bridge;
 mod cancel_partial;
 mod decision_continuation;
 mod file_tool_acceptance;
+mod host_commands;
 mod hull_lead_acceptance;
 mod mcp_stdio_acceptance;
 mod process_tool_acceptance;

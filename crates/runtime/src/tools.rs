@@ -494,7 +494,7 @@ impl ToolRegistration {
         Self::skill_with_roots(Some((project, project_root.to_path_buf())), user_root)
     }
 
-    fn skill_with_roots(
+    pub(crate) fn skill_with_roots(
         project_root: Option<(ProjectId, PathBuf)>,
         user_root: Option<PathBuf>,
     ) -> Self {

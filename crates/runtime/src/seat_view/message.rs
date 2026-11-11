@@ -1,5 +1,5 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{CommandId, Message, ProjectId, RunId, Scope, SeatId, TaskId};
+use hull_core::{CommandId, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::RouteId;
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::{broadcast, oneshot};
@@ -52,14 +52,75 @@ impl Runtime {
     /// Returns an error for an invalid scope, message, route, or admission failure.
     pub async fn send_to_seat(
         &self,
-        input: DeliverSeatMessageInput,
+        mut input: DeliverSeatMessageInput,
     ) -> Result<SeatMessageDelivery, RuntimeError> {
         let project = input.project();
-        if project.is_none() != (input.seat == SeatId::HULL_LEAD) {
+        if project.is_none() != (input.seat == SeatId::HULL_LEAD)
+            || input.message.role() != Role::User
+            || input.message.content().is_empty()
+            || input.message.content().iter().any(|block| {
+                !matches!(block, hull_core::ContentBlock::Text { text } if !text.trim().is_empty())
+            })
+        {
             return Err(RuntimeError::InvalidSeatMessage);
+        }
+        if project.is_none() {
+            self.expand_host_command(&mut input).await?;
         }
         self.deliver_seat_message_inner(input, project.is_some())
             .await
+    }
+
+    async fn expand_host_command(
+        &self,
+        input: &mut DeliverSeatMessageInput,
+    ) -> Result<(), RuntimeError> {
+        let [hull_core::ContentBlock::Text { text }] = input.message.content() else {
+            return Ok(());
+        };
+        if !text.trim_start().starts_with('/') {
+            return Ok(());
+        }
+        let original = text.clone();
+        let user_root = self
+            .inner
+            .tools
+            .get(&(None, "skill".to_owned()))
+            .and_then(|tool| match &tool.backend {
+                crate::ToolBackend::Skill { user_root, .. } => user_root.clone(),
+                _ => None,
+            });
+        let registry = self.host_command_registry(user_root.as_deref()).await?;
+        let instruction = tokio::task::spawn_blocking(move || {
+            let invocation = match registry.parse(&original) {
+                Ok(Some(invocation)) => invocation,
+                Ok(None) | Err(crate::commands::CommandError::NotFound) => return Ok(None),
+                Err(error) => {
+                    if registry
+                        .matching_entry(&original)
+                        .is_some_and(|entry| entry.kind == crate::commands::CommandKind::BuiltIn)
+                    {
+                        return Ok(None);
+                    }
+                    return Err(error);
+                }
+            };
+            if invocation.entry.kind == crate::commands::CommandKind::BuiltIn {
+                return Ok(None);
+            }
+            registry
+                .expand(&invocation, None)
+                .map(|expanded| Some(expanded.instruction_layer))
+        })
+        .await
+        .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)?
+        .map_err(RuntimeError::CommandExpansion)?;
+        if let Some(instruction) = instruction {
+            let mut content = vec![hull_core::ContentBlock::Text { text: instruction }];
+            content.extend_from_slice(input.message.content());
+            input.message = Message::new(input.message.id(), Role::User, content);
+        }
+        Ok(())
     }
 
     /// Stops a queued or active seat message. Returns false while admission is still in flight
@@ -117,15 +178,6 @@ impl Runtime {
         if use_seat_model_selection {
             input.execution.max_output_tokens = None;
         }
-        if input.message.role() != hull_core::Role::User
-            || input.message.content().is_empty()
-            || input.message.content().iter().any(|block| {
-                !matches!(block, hull_core::ContentBlock::Text { text } if !text.trim().is_empty())
-            })
-        {
-            return Err(RuntimeError::InvalidSeatMessage);
-        }
-
         let run = input.execution.run;
         let task = input.execution.work.map(|(_, task)| task);
         let key = (input.project(), input.seat);

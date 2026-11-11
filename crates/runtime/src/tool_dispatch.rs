@@ -82,24 +82,23 @@ impl Runtime {
                         .get(&project)
                         .and_then(|context| context.tools.get(call.name()).cloned())
                 });
-        let registration = project_registration
-            .or_else(|| {
-                self.inner
-                    .tools
-                    .get(&(Some(project), call.name().to_owned()))
-                    .cloned()
-            })
-            .or_else(|| {
-                self.inner
-                    .tools
-                    .get(&(None, call.name().to_owned()))
-                    .cloned()
-            });
+        let registration = project_registration.or_else(|| {
+            self.inner
+                .tools
+                .get(&(Some(project), call.name().to_owned()))
+                .cloned()
+        });
         let registration = if registration.is_none() && call.name() == "skill" {
             self.project_skill_registration(project).await
         } else {
             registration
         };
+        let registration = registration.or_else(|| {
+            self.inner
+                .tools
+                .get(&(None, call.name().to_owned()))
+                .cloned()
+        });
         let Some(registration) = registration else {
             let context_has_other_tool =
                 self.inner
