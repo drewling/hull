@@ -71,7 +71,21 @@ use crate::runtime_data::{
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
 pub(in crate::shell) use destination_navigation::AppDestination;
-use destination_navigation::initial_destination;
+
+pub(super) fn initial_destination(
+    #[cfg(any(test, feature = "offscreen-capture"))] launch: &AppLaunch,
+    #[cfg(not(any(test, feature = "offscreen-capture")))] _: &AppLaunch,
+) -> AppDestination {
+    #[cfg(any(test, feature = "offscreen-capture"))]
+    let fixture_mode = launch.fixture.is_some();
+    #[cfg(not(any(test, feature = "offscreen-capture")))]
+    let fixture_mode = false;
+    if fixture_mode {
+        AppDestination::Seats
+    } else {
+        AppDestination::HullConversation
+    }
+}
 
 #[derive(Clone)]
 struct PortableImportNotice {
@@ -255,11 +269,14 @@ impl AppShell {
                 project_name: None,
                 seats: Vec::new(),
             };
-            self.no_project_open_folder_focus_pending = true;
-            self.set_destination(AppDestination::ProjectHome, cx);
+            if self.destination == AppDestination::ProjectHome {
+                self.no_project_open_folder_focus_pending = true;
+            }
         }
         self.request_project_list(cx);
-        self.request_project_entry_load(cx);
+        if !self.restore_destination(cx) {
+            self.request_project_entry_load(cx);
+        }
     }
 
     fn install_global_runtime_host(
@@ -491,6 +508,15 @@ impl AppShell {
             shell.sync_seat_view(window, cx);
             shell.sync_sidebar(cx);
             shell.ensure_hull_view(window, cx);
+            if shell.destination == AppDestination::Routines && shell.routines_view.is_none() {
+                shell.open_routines(window, cx);
+            }
+            if shell.destination == AppDestination::UserModel && shell.user_model_view.is_none() {
+                shell.open_user_model(window, cx);
+            }
+            if shell.destination == AppDestination::Settings && shell.settings_view.is_none() {
+                shell.open_settings(window, cx);
+            }
             if shell.destination == AppDestination::AwayBriefing {
                 let projects = shell.sidebar.read(cx).projects().to_vec();
                 shell
@@ -536,29 +562,36 @@ impl AppShell {
                         let host = match Self::install_global_runtime_host(host, cx) {
                             Ok(host) => host,
                             Err(error) => {
-                                shell.runtime_startup_error = Some(error);
+                                shell.runtime_host_failed(error, cx);
                                 return;
                             }
                         };
                         shell.attach_runtime_host(host, cx);
                     }
-                    Err(error) => {
-                        shell.runtime_startup_error = Some(error);
-                        if let Some(view) = &shell.settings_view {
-                            view.update(cx, |view, cx| view.set_runtime_state(None, false, cx));
-                        }
-                        shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
-                        shell.set_destination(AppDestination::Inbox, cx);
-                        cx.notify();
-                    }
+                    Err(error) => shell.runtime_host_failed(error, cx),
                 }
             });
         }));
         cx.notify();
     }
 
+    fn runtime_host_failed(&mut self, error: String, cx: &mut Context<Self>) {
+        self.runtime_startup_error = Some(error);
+        if let Some(view) = &self.settings_view {
+            view.update(cx, |view, cx| view.set_runtime_state(None, false, cx));
+        }
+        self.snapshot = AppSnapshot::load_error("Hull".to_owned());
+        cx.notify();
+    }
+
     pub(crate) fn retry_runtime_host(&mut self, cx: &mut Context<Self>) {
-        if self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some() {
+        if self.runtime_host.is_some() {
+            self.runtime_startup_error = None;
+            self.restore_destination(cx);
+            cx.notify();
+            return;
+        }
+        if self.runtime_bootstrap_task.is_some() {
             return;
         }
         self.start_runtime_host(cx);
@@ -694,7 +727,6 @@ impl AppShell {
                         shell.request_project_entry_load(cx);
                     }
                 }
-                shell.set_destination(AppDestination::Seats, cx);
                 shell.pending_run_stream = Some(PendingRunStream {
                     run: started.run,
                     authored_message: started.authored_message,
@@ -705,6 +737,7 @@ impl AppShell {
                     .seats
                     .iter()
                     .position(|seat| seat.id == owner.to_string());
+                shell.set_destination(AppDestination::Seats, cx);
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(4)).await;
                     let _ = this.update(cx, |shell, cx| {
@@ -750,7 +783,6 @@ impl AppShell {
                 self.request_project_entry_load(cx);
             }
         }
-        self.set_destination(AppDestination::Seats, cx);
         self.pending_run_stream = None;
         self.started_seat_to_select = Some(owner.to_string());
         self.selected_index = self
@@ -758,6 +790,7 @@ impl AppShell {
             .seats
             .iter()
             .position(|seat| seat.id == owner.to_string());
+        self.set_destination(AppDestination::Seats, cx);
         cx.notify();
     }
 

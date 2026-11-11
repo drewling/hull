@@ -145,7 +145,7 @@ fn seat_draft_key(
     }
 }
 
-fn update_preferences(
+pub(crate) fn update_preferences(
     path: &Path,
     update: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -167,7 +167,7 @@ fn update_preferences(
     fs::rename(&temporary, path).map_err(|error| error.to_string())
 }
 
-fn read_preferences(path: &Path) -> Result<serde_json::Value, String> {
+pub(crate) fn read_preferences(path: &Path) -> Result<serde_json::Value, String> {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
             .map_err(|error| format!("Could not read preferences: {error}")),
