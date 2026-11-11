@@ -68,11 +68,11 @@ fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
              PRAGMA ignore_check_constraints = OFF;",
         )
         .unwrap();
-    connection.pragma_update(None, "user_version", 75).unwrap();
+    connection.pragma_update(None, "user_version", 77).unwrap();
     drop(connection);
 
     let reopened = Store::open(&path).unwrap();
-    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v75.bak"));
+    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v77.bak"));
     assert!(
         reopened
             .project_list_snapshot(0, 10)
@@ -81,7 +81,7 @@ fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
             .projects
             .is_empty()
     );
-    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v75.bak")).unwrap();
+    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v77.bak")).unwrap();
     let preserved: String = backup
         .query_row(
             "SELECT name FROM projects WHERE id = ?1",

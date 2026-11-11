@@ -86,44 +86,16 @@ pub enum DecisionInboxFilter {
     Answered,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DecisionInboxAfter {
-    pub urgency: DecisionUrgency,
-    pub created_at: Timestamp,
-    pub decision: DecisionId,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DecisionInboxCursor {
-    pub actor: Actor,
-    pub authorized_projects: Vec<ProjectId>,
-    pub filter: DecisionInboxFilter,
-    pub high_water: EventCursor,
-    pub after: Option<DecisionInboxAfter>,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DecisionInboxPage {
     pub decisions: Vec<DecisionSnapshot>,
-    pub high_water: EventCursor,
-    pub next: Option<DecisionInboxCursor>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DecisionHistoryCursor {
-    pub actor: Actor,
-    pub authorized_projects: Vec<ProjectId>,
-    pub project: ProjectId,
-    pub decision: DecisionId,
-    pub high_water: EventCursor,
-    pub after: Option<EventCursor>,
+    pub next_after_id: Option<DecisionId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DecisionHistoryPage {
     pub events: Vec<EventEnvelope>,
-    pub high_water: EventCursor,
-    pub next: Option<DecisionHistoryCursor>,
+    pub next_before_id: Option<hull_core::EventId>,
 }
 
 mod commands;
@@ -381,115 +353,5 @@ fn validate_page_limit(limit: usize) -> Result<(), StoreError> {
         Err(StoreError::LimitExceeded)
     } else {
         Ok(())
-    }
-}
-
-fn validate_context_cursor(
-    transaction: &Transaction<'_>,
-    _actor: Actor,
-    _projects: &[ProjectId],
-    high_water: EventCursor,
-    context_matches: bool,
-) -> Result<(), StoreError> {
-    if !context_matches {
-        return Err(StoreError::InvalidDecisionCursor);
-    }
-    validate_high_water(transaction, high_water)
-}
-
-fn validate_high_water(
-    transaction: &Transaction<'_>,
-    high_water: EventCursor,
-) -> Result<(), StoreError> {
-    let current = crate::current_cursor(transaction)?;
-    if high_water > current {
-        return Err(StoreError::InvalidDecisionCursor);
-    }
-    if high_water != EventCursor::ZERO {
-        let exists: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM events WHERE cursor=?1)",
-            [i64::try_from(high_water.get())
-                .map_err(|source| StoreError::caused(StoreError::InvalidDecisionCursor, source))?],
-            |row| row.get(0),
-        )?;
-        if !exists {
-            return Err(StoreError::InvalidDecisionCursor);
-        }
-    }
-    Ok(())
-}
-
-fn validate_inbox_after(
-    transaction: &Transaction<'_>,
-    projects: &[ProjectId],
-    actor: Actor,
-    filter: DecisionInboxFilter,
-    high_water: EventCursor,
-    after: &DecisionInboxAfter,
-) -> Result<(), StoreError> {
-    for project in projects {
-        let snapshot_json: Option<String> = transaction
-            .query_row(
-                "SELECT snapshot_json FROM decisions
-                 WHERE project_id=?1 AND decision_id=?2 AND updated_cursor<=?3",
-                params![
-                    project.to_string(),
-                    after.decision.to_string(),
-                    i64::try_from(high_water.get()).map_err(|source| StoreError::caused(
-                        StoreError::InvalidDecisionCursor,
-                        source
-                    ))?,
-                ],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(snapshot_json) = snapshot_json else {
-            continue;
-        };
-        let snapshot: DecisionSnapshot = serde_json::from_str(&snapshot_json)?;
-        let request = &snapshot.request;
-        let visible = match filter {
-            DecisionInboxFilter::WaitingOnYou => {
-                request.state == DecisionState::Open && request.current_holder() == Some(actor)
-            }
-            DecisionInboxFilter::InProgressElsewhere => {
-                request.state == DecisionState::Open
-                    && request
-                        .current_holder()
-                        .is_some_and(|holder| holder != actor)
-            }
-            DecisionInboxFilter::Answered => request.state == DecisionState::Answered,
-        };
-        if visible && request.created_at == after.created_at && request.urgency == after.urgency {
-            return Ok(());
-        }
-    }
-    Err(StoreError::InvalidDecisionCursor)
-}
-
-fn validate_history_after(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    decision: DecisionId,
-    high_water: EventCursor,
-    after: EventCursor,
-) -> Result<(), StoreError> {
-    let exists: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM events WHERE project_id=?1 AND cursor=?2 AND cursor<=?3
-          AND aggregate_kind='decision' AND aggregate_id=?4)",
-        params![
-            project.to_string(),
-            i64::try_from(after.get())
-                .map_err(|source| StoreError::caused(StoreError::InvalidDecisionCursor, source))?,
-            i64::try_from(high_water.get())
-                .map_err(|source| StoreError::caused(StoreError::InvalidDecisionCursor, source))?,
-            decision.to_string()
-        ],
-        |row| row.get(0),
-    )?;
-    if exists {
-        Ok(())
-    } else {
-        Err(StoreError::InvalidDecisionCursor)
     }
 }

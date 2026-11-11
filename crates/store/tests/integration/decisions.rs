@@ -8,7 +8,7 @@ use hull_core::{
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
-    CreateWorkInput, DecisionInboxAfter, DecisionInboxFilter, Store, StoreError,
+    CreateWorkInput, DecisionInboxFilter, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -497,17 +497,33 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
         continuation_wake: None,
     };
     store.cancel_decision(cancel).unwrap();
-    let history = store
-        .decision_history_page(Actor::User, &[project], project, decision, None, 10)
+    let latest = store
+        .decision_history_page(Actor::User, &[project], project, decision, None, 1)
         .unwrap();
-    assert!(history.events.iter().any(|event| matches!(
+    assert_eq!(latest.events.len(), 1);
+    assert!(latest.next_before_id.is_some());
+    let older = store
+        .decision_history_page(
+            Actor::User,
+            &[project],
+            project,
+            decision,
+            latest.next_before_id,
+            10,
+        )
+        .unwrap();
+    assert_eq!(older.events.len(), 2);
+    assert!(older.next_before_id.is_none());
+    let mut history_events = older.events;
+    history_events.extend(latest.events);
+    assert!(history_events.iter().any(|event| matches!(
         &event.event,
         hull_core::DomainEvent::DecisionRouteAdvanced {
             user_override_reason: Some(reason),
             ..
         } if reason == "Urgent owner unavailable"
     )));
-    assert!(history.events.iter().any(|event| matches!(
+    assert!(history_events.iter().any(|event| matches!(
         &event.event,
         hull_core::DomainEvent::DecisionCancelled { reason, .. }
             if reason == "Request withdrawn"
@@ -515,7 +531,7 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
 }
 
 #[test]
-fn inbox_cursor_is_bound_to_actor_projects_and_filter_and_freezes_high_water() {
+fn inbox_pages_continue_after_the_last_decision_id() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     for _ in 0..2 {
         let request = request(project, requester, task, item);
@@ -538,13 +554,8 @@ fn inbox_cursor_is_bound_to_actor_projects_and_filter_and_freezes_high_water() {
         )
         .unwrap();
     assert_eq!(first.decisions.len(), 1);
-    let cursor = first.next.unwrap();
+    let after_id = first.next_after_id.unwrap();
     let after_page = request(project, requester, task, item);
-    let after_page_key = DecisionInboxAfter {
-        urgency: after_page.urgency,
-        created_at: after_page.created_at,
-        decision: after_page.id,
-    };
     let after_page_id = after_page.id;
     store
         .create_decision(CreateDecisionInput {
@@ -559,37 +570,35 @@ fn inbox_cursor_is_bound_to_actor_projects_and_filter_and_freezes_high_water() {
             Actor::User,
             &[project],
             DecisionInboxFilter::InProgressElsewhere,
-            Some(cursor.clone()),
-            1,
+            Some(after_id),
+            10,
         )
         .unwrap();
-    assert_eq!(second.decisions.len(), 1);
+    assert_eq!(second.decisions.len(), 2);
     let repeated = store
         .decision_inbox_page(
             Actor::User,
             &[project],
             DecisionInboxFilter::InProgressElsewhere,
-            Some(cursor.clone()),
-            1,
+            Some(after_id),
+            10,
         )
         .unwrap();
     assert_eq!(repeated.decisions, second.decisions);
-    assert_eq!(repeated.high_water, first.high_water);
-    assert!(second.next.is_none());
+    assert_eq!(second.next_after_id, repeated.next_after_id);
+    assert!(second.next_after_id.is_none());
     assert!(
         second
             .decisions
             .iter()
-            .all(|decision| decision.request.id != after_page_id)
+            .any(|decision| decision.request.id == after_page_id)
     );
-    let mut forged_cursor = cursor.clone();
-    forged_cursor.after = Some(after_page_key);
     assert!(matches!(
         store.decision_inbox_page(
             Actor::User,
             &[project],
             DecisionInboxFilter::InProgressElsewhere,
-            Some(forged_cursor),
+            Some(DecisionId::new()),
             1,
         ),
         Err(StoreError::InvalidDecisionCursor)
@@ -600,10 +609,12 @@ fn inbox_cursor_is_bound_to_actor_projects_and_filter_and_freezes_high_water() {
                 Actor::User,
                 &[project],
                 DecisionInboxFilter::Answered,
-                Some(cursor),
+                Some(after_id),
                 1,
             )
-            .is_err()
+            .unwrap()
+            .decisions
+            .is_empty()
     );
 }
 
@@ -670,18 +681,18 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
             .all(|row| row.request.urgency == DecisionUrgency::Normal)
     );
 
-    let cursor = first.next.clone();
+    let after_id = first.next_after_id;
     let second = store
         .decision_inbox_page(
             Actor::User,
             &projects,
             DecisionInboxFilter::InProgressElsewhere,
-            cursor.clone(),
+            after_id,
             100,
         )
         .unwrap();
     assert_eq!(second.decisions.len(), 5);
-    assert!(second.next.is_none());
+    assert!(second.next_after_id.is_none());
     assert!(
         second
             .decisions
@@ -696,7 +707,7 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
             Actor::User,
             &changed_membership,
             DecisionInboxFilter::InProgressElsewhere,
-            cursor,
+            after_id,
             100,
         ),
         Err(StoreError::InvalidDecisionCursor)
