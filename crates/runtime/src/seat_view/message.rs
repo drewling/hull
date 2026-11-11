@@ -132,7 +132,7 @@ impl Runtime {
                 drop(active);
                 if start_worker {
                     let runtime = self.clone();
-                    tokio::spawn(async move {
+                    self.inner.tasks.spawn(async move {
                         runtime.drain_queued_seat_messages(key).await;
                     });
                 }

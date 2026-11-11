@@ -1,7 +1,5 @@
 use super::{EvidenceEpisode, EvidenceEpisodePage};
-use crate::{
-    Runtime, RuntimeError, RuntimeInner, RuntimeOperationGuard, UserModelRewriteDispatchPin,
-};
+use crate::{Runtime, RuntimeError, RuntimeInner, UserModelRewriteDispatchPin};
 use hull_core::{
     Actor, AttemptId, BeliefUncertainty, CommandId, ConditionalBelief, ConditionalBeliefInput,
     ContentBlock, EvidenceCursor, EvidenceEpisodeId, ModelDimension, ModelRevision, ModelScope,
@@ -111,7 +109,7 @@ impl Runtime {
         &self,
         input: RewriteUserModelInput,
     ) -> Result<RewriteUserModelOutcome, RuntimeError> {
-        let _operation: RuntimeOperationGuard = self.begin_public_operation()?;
+        let _operation = self.begin_public_operation()?;
         let project = match &input.scope {
             ModelScope::Project(project) => *project,
             ModelScope::OwnerGlobal => return Err(RuntimeError::InvalidUserModelInput),

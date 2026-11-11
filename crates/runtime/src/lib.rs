@@ -131,7 +131,6 @@ pub(crate) use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
-pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
 pub use runtime_read::{ReviewLinkActivation, ReviewLinkUnavailableReason};
 pub use seat_credentials::{
     SeatModelCredentialObservation, SeatModelCredentialRoute, SeatModelCredentialStatus,
@@ -298,14 +297,26 @@ struct ActiveRun {
     cancellation: CancellationToken,
     owner: SeatId,
     project: Option<ProjectId>,
-    cancellation_committed: Arc<AtomicBool>,
-    cancellation_receipt: Arc<Mutex<Option<CommitReceipt>>>,
-    terminal_persisted: Arc<AtomicBool>,
-    provider_stopped: Arc<AtomicBool>,
-    provider_stopped_notify: Arc<Notify>,
-    generation_finished: Arc<AtomicBool>,
-    cancel_waiters: Arc<AtomicUsize>,
-    finalization: Arc<AsyncMutex<()>>,
+    done: Arc<RunDone>,
+}
+
+struct RunDone {
+    finished: AtomicBool,
+    changed: Notify,
+}
+
+impl RunDone {
+    async fn wait(&self) {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if self.finished.load(Ordering::Acquire) {
+                return;
+            }
+            changed.await;
+        }
+    }
 }
 
 struct QueuedSeatMessage {
@@ -321,28 +332,12 @@ struct QueuedSeatMessages {
     changed: Arc<Notify>,
 }
 
-struct RunReservation {
-    inner: Arc<RuntimeInner>,
-    run: RunId,
-}
-
-impl Drop for RunReservation {
-    fn drop(&mut self) {
-        if let Ok(mut reservations) = self.inner.reservations.lock() {
-            reservations.remove(&self.run);
-        }
-        self.inner.changed.notify_waiters();
-    }
-}
-
 struct ActiveRunGuard {
     inner: Arc<RuntimeInner>,
     run: RunId,
-    provider_stopped: Arc<AtomicBool>,
-    provider_stopped_notify: Arc<Notify>,
-    generation_finished: Arc<AtomicBool>,
-    cancel_waiters: Arc<AtomicUsize>,
-    finalization: Arc<AsyncMutex<()>>,
+    done: Arc<RunDone>,
+    project: Option<ProjectId>,
+    owner: SeatId,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -353,25 +348,13 @@ enum ToolDispatchMode {
 
 impl Drop for ActiveRunGuard {
     fn drop(&mut self) {
-        self.provider_stopped.store(true, Ordering::Release);
-        self.provider_stopped_notify.notify_waiters();
-        self.generation_finished.store(true, Ordering::Release);
-        let removed_key = if self.cancel_waiters.load(Ordering::Acquire) == 0 {
-            self.inner.active.lock().ok().and_then(|mut active| {
-                let same_run = active
-                    .get(&self.run)
-                    .is_some_and(|active| Arc::ptr_eq(&active.finalization, &self.finalization));
-                same_run
-                    .then(|| active.remove(&self.run))
-                    .flatten()
-                    .map(|active| (active.project, active.owner))
-            })
-        } else {
-            None
-        };
-        if let Some(key) = removed_key {
-            self.inner.notify_queued_seat_messages(key);
+        if let Ok(mut active) = self.inner.active.lock() {
+            active.remove(&self.run);
         }
+        self.done.finished.store(true, Ordering::Release);
+        self.done.changed.notify_waiters();
+        self.inner
+            .notify_queued_seat_messages((self.project, self.owner));
         self.inner.changed.notify_one();
     }
 }
@@ -395,9 +378,9 @@ struct RuntimeInner {
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
     store_workers: Arc<store_workers::StoreWorkerPool>,
+    tasks: tokio_util::task::TaskTracker,
     active: Mutex<HashMap<RunId, ActiveRun>>,
     queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
-    reservations: Mutex<HashSet<RunId>>,
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
@@ -408,8 +391,6 @@ struct RuntimeInner {
     routine_scheduler_changed: Arc<tokio::sync::Notify>,
     routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     routine_scheduler_clock: Mutex<Option<Arc<dyn SchedulerClock>>>,
-    active_public_operations: AtomicUsize,
-    admission_gate: Mutex<()>,
     shell_tasks: Arc<shell::ShellTasks>,
     #[cfg(test)]
     wake_before_admission_hook: Mutex<Option<WakeBeforeAdmissionHook>>,
@@ -676,9 +657,7 @@ impl Runtime {
                 )
                 .await
                 .map(|_| ()),
-            RuntimeCommand::Cancel { command_id, run } => {
-                self.cancel(command_id, run).await.map(|_| ())
-            }
+            RuntimeCommand::Cancel { command_id: _, run } => self.cancel(run).await,
         }
         .map(|()| self.inner.routine_scheduler_changed.notify_one())
     }

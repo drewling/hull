@@ -7,10 +7,7 @@ use super::{
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{
-        Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicUsize},
-    },
+    sync::{Arc, Mutex, RwLock, atomic::AtomicBool},
 };
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
@@ -252,9 +249,9 @@ impl Runtime {
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
                 store_workers,
+                tasks: tokio_util::task::TaskTracker::new(),
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
-                reservations: Mutex::new(HashSet::new()),
                 user_model_rewrites: Mutex::new(HashSet::new()),
                 provisional,
                 admitted,
@@ -265,8 +262,6 @@ impl Runtime {
                 routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
                 routine_scheduler_task: Mutex::new(None),
                 routine_scheduler_clock: Mutex::new(None),
-                active_public_operations: AtomicUsize::new(0),
-                admission_gate: Mutex::new(()),
                 shell_tasks: Arc::new(shell::ShellTasks::default()),
                 #[cfg(test)]
                 wake_before_admission_hook: Mutex::new(None),

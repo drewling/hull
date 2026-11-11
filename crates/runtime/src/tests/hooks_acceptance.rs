@@ -229,6 +229,15 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
         .await
         .unwrap();
     assert!(generation.await.unwrap().is_err());
+    assert_eq!(
+        runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        hull_core::RunState::Cancelled
+    );
 
     assert_eq!(provider.request_count(), 1);
     assert!(!project_root.join("must-not-be-written.txt").exists());

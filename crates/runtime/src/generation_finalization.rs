@@ -1,4 +1,4 @@
-use crate::{ActiveRun, Runtime, RuntimeError};
+use crate::{Runtime, RuntimeError};
 use hull_core::{ArtifactRef, AttemptId, CommandId, ProjectId, RunId, RunState, SeatId, TaskId};
 use hull_store::QueueItemState;
 
@@ -9,7 +9,6 @@ pub(super) struct TerminalStateInput {
 }
 
 pub(super) enum TerminalTransition {
-    CancellationAlreadyCommitted,
     Finish {
         state: RunState,
         error: Option<String>,
@@ -36,11 +35,8 @@ pub(super) fn provider_failure_detail(error: Option<&RuntimeError>) -> Option<St
 pub(super) async fn persist_terminal_state(
     runtime: &Runtime,
     input: TerminalStateInput,
-    active_run: &ActiveRun,
 ) -> Option<RuntimeError> {
-    let TerminalTransition::Finish { state, error } = input.transition else {
-        return None;
-    };
+    let TerminalTransition::Finish { state, error } = input.transition;
     runtime
         .store_call(move |store| {
             store.finish_run(
@@ -52,11 +48,6 @@ pub(super) async fn persist_terminal_state(
             )
         })
         .await
-        .map(|_| {
-            active_run
-                .terminal_persisted
-                .store(true, std::sync::atomic::Ordering::Release);
-        })
         .err()
 }
 

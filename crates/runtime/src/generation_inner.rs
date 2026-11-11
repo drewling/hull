@@ -60,14 +60,13 @@ impl Runtime {
             default_system_message,
             default_system_is_persisted,
             cancellation,
-            finalization,
-            active_run,
             _active_guard,
         } = activation;
 
         let task = context.task();
         let mut attempt = first_attempt;
         let mut max_turns_stop_requested = false;
+        let mut terminal_persisted = false;
         for (route_index, (route, provider)) in candidate_routes.iter().enumerate() {
             let route = route.clone();
             let provider = provider.clone();
@@ -531,14 +530,7 @@ impl Runtime {
                 provider_error.as_ref(),
                 Some(RuntimeError::Provider(ProviderError::Cancelled))
             );
-            if cancellation.is_cancelled() || provider_cancelled {
-                active_run.provider_stopped.store(true, Ordering::Release);
-                active_run.provider_stopped_notify.notify_waiters();
-            }
-            let finalization_guard = finalization.lock().await;
-
             let cancelled = cancellation.is_cancelled();
-            let cancellation_committed = active_run.cancellation_committed.load(Ordering::Acquire);
             let predispatch_failure = provider_error
                 .as_ref()
                 .is_some_and(|error| matches!(error, RuntimeError::SavedPlanRefreshFailed(_)));
@@ -554,7 +546,6 @@ impl Runtime {
                 );
             let may_fallback = route_index + 1 < candidate_routes.len()
                 && !was_cancelled
-                && !cancellation_committed
                 && !tool_dispatched
                 && !committed_turn
                 && (!generation_activity_started || max_tokens_text_fallback)
@@ -578,12 +569,13 @@ impl Runtime {
                     }
                 }
                 if finalization_error.is_none() && !cancellation.is_cancelled() {
-                    drop(finalization_guard);
                     continue;
                 }
             }
 
-            if completed && !was_cancelled {
+            let persist_assistant_text =
+                completed && !was_cancelled || (was_cancelled && !final_text.is_empty());
+            if persist_assistant_text {
                 let message = Message::new(
                     MessageId::new(),
                     Role::Assistant,
@@ -614,7 +606,6 @@ impl Runtime {
             if completed
                 && finalization_error.is_none()
                 && !was_cancelled
-                && !cancellation_committed
                 && !max_turns_stop_requested
                 && !predispatch_failure
                 && !awaiting_user_answer
@@ -648,7 +639,6 @@ impl Runtime {
             if max_turns_stop_requested
                 && !awaiting_user_answer
                 && !was_cancelled
-                && !cancellation_committed
                 && let Some(scope) = scope
             {
                 let stop = loop_stop::max_turns(scope, run, attempt, owner);
@@ -656,7 +646,7 @@ impl Runtime {
                     .store_call(move |store| store.stop_run_with_decision(stop))
                     .await
                 {
-                    Ok(()) => active_run.terminal_persisted.store(true, Ordering::Release),
+                    Ok(()) => terminal_persisted = true,
                     Err(error) => {
                         finalization_error.get_or_insert(error);
                     }
@@ -666,9 +656,7 @@ impl Runtime {
                 generation_finalization::TerminalStateInput {
                     run,
                     owner,
-                    transition: if cancellation_committed {
-                        generation_finalization::TerminalTransition::CancellationAlreadyCommitted
-                    } else {
+                    transition: {
                         let state = if was_cancelled {
                             RunState::Cancelled
                         } else if predispatch_failure {
@@ -688,17 +676,17 @@ impl Runtime {
                         generation_finalization::TerminalTransition::Finish { state, error }
                     },
                 },
-                &active_run,
             )
             .await
             {
                 finalization_error.get_or_insert(error);
+            } else if !max_turns_stop_requested {
+                terminal_persisted = true;
             }
-            if active_run.terminal_persisted.load(Ordering::Acquire)
+            if terminal_persisted
                 && completed
                 && finalization_error.is_none()
                 && !was_cancelled
-                && !cancellation_committed
                 && !max_turns_stop_requested
                 && !predispatch_failure
                 && !awaiting_user_answer

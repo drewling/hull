@@ -88,7 +88,7 @@ impl Runtime {
         seat_model_admission: Option<hull_store::SeatModelAdmission>,
         persist_user_turn: bool,
     ) -> Result<CommitReceipt, RuntimeError> {
-        let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
+        let input = generation_payload::GenerateInnerInput {
             command_id,
             run,
             work,
@@ -109,10 +109,15 @@ impl Runtime {
             use_seat_model_selection,
             seat_model_admission,
             persist_user_turn,
-        }))
-        .await;
-        self.inner.shell_tasks.finish_run(run).await;
-        result
+        };
+        let runtime = self.clone();
+        let (completed, result) = tokio::sync::oneshot::channel();
+        self.inner.tasks.spawn(async move {
+            let result = runtime.generate_inner(input).await;
+            runtime.inner.shell_tasks.finish_run(run).await;
+            let _ = completed.send(result);
+        });
+        result.await.map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
     pub(super) async fn generate_for_seat_message(
