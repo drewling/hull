@@ -174,7 +174,7 @@ fn load_completion(
     type CompletionRow = (i64, String, String, String, String, String);
     let row: Option<CompletionRow> = transaction
         .query_row(
-            "SELECT outcome_revision,outcome_result,outcome_actor_json,outcome_declared_at,outcome_source_item_id,outcome_evidence_json FROM tasks WHERE id=?1 AND outcome_revision IS NOT NULL",
+            "SELECT outcome_revision,outcome_result,outcome_actor_json,outcome_declared_at,outcome_source_task_id,outcome_evidence_json FROM tasks WHERE id=?1 AND outcome_revision IS NOT NULL",
             [task.to_string()],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)),
         )
@@ -203,7 +203,7 @@ pub(super) fn load_cancellation(
     type CancellationRow = (i64, String, String, String, String, String, u32, String);
     let row: Option<CancellationRow> = transaction
         .query_row(
-            "SELECT cancellation_revision,cancellation_reason,cancellation_actor_json,cancellation_declared_at,cancellation_source_item_id,cancellation_source_run_id,cancellation_source_attempt,cancellation_evidence_json FROM tasks WHERE id=?1 AND cancellation_revision IS NOT NULL",
+            "SELECT cancellation_revision,cancellation_reason,cancellation_actor_json,cancellation_declared_at,cancellation_source_task_id,cancellation_source_run_id,cancellation_source_attempt,cancellation_evidence_json FROM tasks WHERE id=?1 AND cancellation_revision IS NOT NULL",
             [task.to_string()],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
         )
