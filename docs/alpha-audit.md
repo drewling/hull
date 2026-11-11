@@ -133,11 +133,6 @@ Do these first. Most are small, and several stop real damage now.
 - How: add captured references for the three apps and point `ia.md` at them.
 - Depends on: none.
 
-**P0-20 Add a relative-link check for Markdown**, low, doc, S
-- Evidence: `docs/architecture.md` and the crate READMEs now exist and were link-checked by hand; nothing in CI stops a later move from leaving dead relative links.
-- How: add a check to `scripts/check` that fails when a relative Markdown link in the allowed paths points at a missing file.
-- Depends on: none.
-
 ### Phase 1: delete dead, reversed and test-only code
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
@@ -545,7 +540,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] The manual pre-release `smoke.sh` passes against a real model (P4-03).
 
 **Docs and repo hygiene**
-- [ ] About 9 maintained docs, link check green, no `missions/` and no ADRs (P0-17 to P0-20).
+- [ ] About 9 maintained docs, link check green, no `missions/` and no ADRs (P0-17 to P0-19).
 - [ ] README screenshots are recaptured from the release SHA (P3-13).
 - [ ] CI green with PR tests, the ratchet script and the lint denies, and ratchet baselines no worse than at freeze.
 
