@@ -1,5 +1,6 @@
 //! Composed seat detail surface, independent of shell navigation.
 
+mod command_suggestions;
 mod presentation;
 mod provider_recovery;
 mod send;
@@ -98,6 +99,9 @@ pub(crate) struct SeatView {
     role: Option<String>,
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
+    command_task: Option<Task<()>>,
+    command_registry: Option<Result<hull_runtime::commands::CommandRegistry, String>>,
+    command_dismissed: Option<String>,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
     editor: Entity<TextareaState>,
@@ -270,6 +274,10 @@ impl SeatView {
                 }
                 view.composer_error = None;
                 view.composer_notice = None;
+                if view.command_dismissed.as_deref() != Some(raw_text.as_str()) {
+                    view.command_dismissed = None;
+                }
+                view.update_command_suggestions(cx);
                 if let Some(dictation) = view.dictation(cx) {
                     dictation.update(cx, |dictation, cx| dictation.editor_changed(cx));
                 }
@@ -322,6 +330,9 @@ impl SeatView {
             role: None,
             overflow_focus,
             message_task: None,
+            command_task: None,
+            command_registry: None,
+            command_dismissed: None,
             transcript,
             todo_view,
             editor,
@@ -406,6 +417,9 @@ impl SeatView {
             self.pending_sent_draft = None;
             self.target = target;
             self.message_task = None;
+            self.command_task = None;
+            self.command_registry = None;
+            self.command_dismissed = None;
             self.composer_sending = false;
             self.stop_requested_for = None;
             self.stop_error = None;
