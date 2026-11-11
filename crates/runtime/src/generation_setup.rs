@@ -15,6 +15,7 @@ pub(super) struct PreparedGenerationRoutes {
     pub(super) route: Route,
     pub(super) has_tools: bool,
     pub(super) provider: ProviderRegistration,
+    pub(super) fallbacks: std::vec::IntoIter<(Route, ProviderRegistration)>,
 }
 
 struct PrimaryRoute {
@@ -39,11 +40,46 @@ impl Runtime {
             .preflight_route(&primary.route)
             .map_err(RuntimeError::ProviderRoutePreflight)?;
         Ok(PreparedGenerationRoutes {
+            fallbacks: fallback_routes(&registry, input.route_id).into_iter(),
             route: primary.route,
             has_tools: primary.has_tools,
             provider: primary.provider,
         })
     }
+}
+
+fn fallback_routes(
+    registry: &RouteRegistry,
+    primary: &RouteId,
+) -> Vec<(Route, ProviderRegistration)> {
+    let candidates = match &registry.host_settings {
+        Some(settings) => settings.configured_routes.clone(),
+        None => {
+            let mut routes: Vec<_> = registry.routes.keys().cloned().collect();
+            routes.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+            routes
+        }
+    };
+    let mut seen = std::collections::HashSet::from([primary.clone()]);
+    candidates
+        .into_iter()
+        .filter(|id| seen.insert(id.clone()))
+        .filter(|id| {
+            registry.host_settings.as_ref().is_none_or(|settings| {
+                settings.route_summaries.iter().all(|summary| {
+                    summary.id != *id
+                        || summary.oauth_provider.is_none()
+                        || summary.has_credential_metadata
+                })
+            })
+        })
+        .filter_map(|id| {
+            let route = registry.routes.get(&id)?;
+            let provider = registry.providers.get(&route.provider)?;
+            provider.adapter.preflight_route(route).ok()?;
+            Some((route.clone(), provider.clone()))
+        })
+        .collect()
 }
 
 fn resolve_primary_route(
