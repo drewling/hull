@@ -6,8 +6,8 @@ use gpui::{
 use gpui_component::tooltip::Tooltip;
 
 use crate::{
-    fixtures::AppSeatStatus,
     theme::{CHIP_HEIGHT, META_SIZE, STATUS_DOT_SIZE, spacing},
+    view_model::AppSeatStatus,
 };
 
 /// Compact, non-interactive seat status for project and seat overview rows.
