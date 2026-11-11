@@ -615,7 +615,6 @@ impl RuntimeHostData {
             RuntimeCommand::CreateProject { .. }
                 | RuntimeCommand::RenameProject { .. }
                 | RuntimeCommand::ArchiveProject { .. }
-                | RuntimeCommand::ReorderProject { .. }
         ) {
             return Err(ProjectCommandError::Runtime(
                 RuntimeError::InvalidProjectCommand,
