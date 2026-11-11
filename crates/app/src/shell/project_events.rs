@@ -600,7 +600,7 @@ impl AppShell {
         });
         if selected_transcript_changed
             && let (Some(target), Some(view)) = (self.seat_view_target, self.seat_view.as_ref())
-            && target.project == project
+            && target.project == Some(project)
         {
             view.update(cx, |view, cx| view.refresh_transcript_for(target, cx));
         }

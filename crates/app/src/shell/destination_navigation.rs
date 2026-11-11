@@ -1,7 +1,6 @@
 use gpui::{AppContext, Context, Window};
 use hull_core::{ProjectId, Scope};
 
-use crate::hull_conversation::HullConversationView;
 use crate::launch::AppLaunch;
 use crate::routines_view::RoutinesView;
 use crate::user_model_view::UserModelView;
@@ -91,54 +90,57 @@ impl AppShell {
         {
             view.update(cx, |view, cx| view.set_active(false, cx));
         }
+        if self.destination != AppDestination::HullConversation
+            && destination == AppDestination::HullConversation
+            && let Some(view) = &self.hull_conversation
+        {
+            view.update(cx, |view, cx| view.set_active(true, cx));
+        }
         self.destination = destination;
+    }
+
+    pub(super) fn ensure_hull_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hull_conversation.is_some() {
+            return;
+        }
+        let Some(host) = self.host_runtime_data() else {
+            return;
+        };
+        let previous_focus = window.focused(cx);
+        let target = super::SeatViewTarget {
+            project: None,
+            seat: hull_core::SeatId::HULL_LEAD,
+        };
+        let view = match super::SeatViewEntity::new(host, target, None, window, cx) {
+            Ok(view) => view,
+            Err(error) => {
+                tracing::warn!(%error, "could not open Hull chat");
+                return;
+            }
+        };
+        let active = self.destination == AppDestination::HullConversation;
+        view.update(cx, |view, cx| view.set_active(active, cx));
+        if !active && let Some(focus) = previous_focus {
+            focus.focus(window, cx);
+        }
+        self.hull_conversation_subscription = Some(cx.observe(&view, |shell, view, cx| {
+            let unread = view.read(cx).has_unread();
+            if shell.hull_conversation_unread != unread {
+                shell.hull_conversation_unread = unread;
+                cx.notify();
+            }
+        }));
+        self.hull_conversation = Some(view);
     }
 
     pub(super) fn open_hull_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ui.roster.sidebar_overlay = false;
-        let created = self.hull_conversation.is_none();
-        if created {
-            let Some(controller) = self
-                .runtime_host
-                .as_ref()
-                .map(|host| host.hull_conversation_controller())
-            else {
-                self.set_destination(AppDestination::HullConversation, cx);
-                self.selected_index = None;
-                self.seat_view_target = None;
-                cx.notify();
-                return;
-            };
-            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
-            self.hull_conversation_subscription = Some(cx.observe(&view, |shell, view, cx| {
-                let unread = view.read(cx).has_unread();
-                if shell.hull_conversation_unread != unread {
-                    shell.hull_conversation_unread = unread;
-                    cx.notify();
-                }
-            }));
-            self.hull_conversation = Some(view);
-            self.hull_conversation_unread = false;
-        }
-
-        if let (Some(view), Some(provider_data)) =
-            (self.hull_conversation.as_ref(), self.host_runtime_data())
-        {
-            view.update(cx, |view, cx| {
-                view.refresh_provider_notice(&provider_data, cx);
-            });
-        }
-
-        let was_active = self.destination == AppDestination::HullConversation;
+        self.ensure_hull_view(window, cx);
         if let Some(view) = &self.hull_conversation {
-            let command_source = self.runtime_data.clone();
-            view.update(cx, |view, cx| view.set_command_source(command_source, cx));
-            if !was_active || created {
-                view.update(cx, |view, cx| view.set_active(true, cx));
-            }
-            if created {
-                view.update(cx, |view, cx| view.focus_composer(window, cx));
-            }
+            view.update(cx, |view, cx| {
+                view.set_active(true, cx);
+                view.focus_composer(window, cx);
+            });
         }
         self.set_destination(AppDestination::HullConversation, cx);
         self.selected_index = None;

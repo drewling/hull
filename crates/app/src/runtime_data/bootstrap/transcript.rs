@@ -1,26 +1,27 @@
 //! Runtime-owned transcript reads, using the same bounded executor as other app reads.
-use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData, map_join_error};
-use hull_core::{RunId, SeatId, TranscriptCursor};
+use super::{ProjectLoadError, ReadAdmission, RuntimeHostData, map_join_error};
+use crate::seat_view::SeatViewTarget;
+use hull_core::{RunId, TranscriptCursor};
 use hull_runtime::{RuntimeError, SeatTranscriptRun, TranscriptContentPage};
 
 const TRANSCRIPT_PAGE_LIMIT: usize = 50;
 const TRANSCRIPT_PAGE_MAX_BYTES: usize = 1_048_576;
 
-impl RuntimeProjectData {
+impl RuntimeHostData {
     /// Load this seat's runs newest first with each task's original user input.
     pub(crate) async fn load_seat_transcript_runs(
         &self,
-        seat: SeatId,
+        target: SeatViewTarget,
     ) -> Result<Vec<SeatTranscriptRun>, ProjectLoadError> {
         let Some(guard) = self.tracker.begin_when_available().await else {
             return Err(ProjectLoadError::ExecutorStopped);
         };
         let runtime = self.runtime.clone();
-        let project = (seat != SeatId::HULL_LEAD).then_some(self.project);
+        let project = target.project;
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                runtime.seat_transcript_runs(project, seat).await
+                runtime.seat_transcript_runs(project, target.seat).await
             })
             .await
             .map_err(map_join_error)?
@@ -30,11 +31,11 @@ impl RuntimeProjectData {
     /// Load one bounded page of verified transcript content for this seat's run.
     pub(crate) async fn load_transcript_content_page(
         &self,
-        seat: SeatId,
+        target: SeatViewTarget,
         run: RunId,
         after: Option<TranscriptCursor>,
     ) -> Result<TranscriptContentPage, ProjectLoadError> {
-        let project = (seat != SeatId::HULL_LEAD).then_some(self.project);
+        let project = target.project;
         if after.is_some_and(|cursor| cursor.project() != project || cursor.run() != run) {
             return Err(ProjectLoadError::from(RuntimeError::InvalidProjectCommand));
         }

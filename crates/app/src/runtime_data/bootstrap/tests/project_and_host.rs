@@ -260,35 +260,33 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
 }
 
 #[test]
-fn empty_host_preserves_chat_draft_without_creating_a_project() {
+fn empty_host_exposes_shared_hull_seat_without_creating_a_project() {
     let root = tempfile::tempdir().expect("isolated host directory");
     let mut host = RuntimeHost::start_at(root.path().to_path_buf()).expect("empty host starts");
-    assert!(host.selected_project_data().is_none());
-    assert!(!root.path().join("project-id").exists());
     let data = host.data();
-    let projects = block_on_without_tokio(data.load_projects(0, 10)).unwrap();
-    assert_eq!(projects.projects.len(), 0);
-    let chat = host.hull_conversation_controller();
-    assert_eq!(block_on_without_tokio(chat.load()).unwrap().len(), 0);
-    block_on_without_tokio(chat.save_draft(1, "Independent host draft".into())).unwrap();
-    drop(chat);
+    let target = crate::seat_view::SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    assert!(host.selected_project_data().is_none());
+    assert!(
+        block_on_without_tokio(data.load_projects(0, 10))
+            .unwrap()
+            .projects
+            .is_empty()
+    );
+    assert!(
+        block_on_without_tokio(data.load_seat_transcript_runs(target))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(
+        block_on_without_tokio(data.seat_run_state(target)),
+        Ok(None)
+    ));
+    assert!(!root.path().join("project-id").exists());
     drop(data);
     host.shutdown_and_join();
-    drop(host);
-
-    let mut reopened =
-        RuntimeHost::start_at(root.path().to_path_buf()).expect("host restarts without a project");
-    assert!(reopened.selected_project_data().is_none());
-    let chat = reopened.hull_conversation_controller();
-    assert_eq!(
-        block_on_without_tokio(chat.load_draft()).unwrap().text,
-        "Independent host draft"
-    );
-    let projects = block_on_without_tokio(reopened.data().load_projects(0, 10)).unwrap();
-    assert_eq!(projects.projects.len(), 0);
-    assert!(!root.path().join("project-id").exists());
-    drop(chat);
-    reopened.shutdown_and_join();
 }
 
 #[test]
@@ -319,13 +317,11 @@ fn broken_project_mcp_leaves_host_chat_available() {
         Some(super::super::ProjectRecoveryIssue::ContextUnavailable)
     );
 
-    let chat = host.hull_conversation_controller();
-    block_on_without_tokio(chat.save_draft(1, "Host still available".into())).unwrap();
-    assert_eq!(
-        block_on_without_tokio(chat.load_draft()).unwrap().text,
-        "Host still available"
-    );
-    drop(chat);
+    let target = crate::seat_view::SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    assert!(block_on_without_tokio(host.data().load_seat_transcript_runs(target)).is_ok());
     drop(selected);
     host.shutdown_and_join();
 }

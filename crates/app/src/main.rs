@@ -12,7 +12,6 @@ mod dictation;
 mod focus_test_support;
 mod focus_trap;
 mod format;
-mod hull_conversation;
 mod hull_row;
 mod hull_spinner;
 mod keymap;

@@ -11,15 +11,29 @@ fn started_new_work_prompt_survives_an_empty_history_refresh() {
             text: "Write the requested file".to_owned(),
         }],
     );
-    let optimistic = run_metadata_with_authored_message(run, task, Some(prompt.clone()));
+    let optimistic = run_metadata_with_authored_message(run, Some(task), Some(prompt.clone()));
     assert_eq!(optimistic.user_messages, vec![prompt]);
 
     let refreshed = SeatTranscriptRun {
         run,
+        state: Some(hull_core::RunState::Running),
         task: Some(task),
         user_messages: Vec::new(),
     };
     assert_eq!(merge_run_descriptor(&optimistic, &refreshed), optimistic);
+}
+
+#[test]
+fn host_run_does_not_create_a_synthetic_prompt() {
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Hello".into(),
+        }],
+    );
+    let metadata = run_metadata_with_authored_message(RunId::new(), None, Some(message));
+    assert!(metadata.user_messages.is_empty());
 }
 
 #[test]

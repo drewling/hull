@@ -13,7 +13,7 @@ impl TranscriptView {
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_seat_transcript_runs(target.seat).await;
+            let result = data.load_seat_transcript_runs(target).await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.target != target || this.request_generation != request_generation {
@@ -68,10 +68,12 @@ impl TranscriptView {
                 if std::mem::take(&mut this.history_reload_pending) {
                     this.load_history(cx);
                 }
+                this.rebuild_find(cx);
                 cx.notify();
             })
             .ok();
         }));
+        self.rebuild_find(cx);
         cx.notify();
     }
 
@@ -190,6 +192,7 @@ impl TranscriptView {
             self.list.splice(insertion..insertion, count);
         }
         self.recalculate_loaded_run_count();
+        self.rebuild_find(cx);
         cx.notify();
     }
 
@@ -293,6 +296,7 @@ impl TranscriptView {
         self.rows.retain(|row| row.run != run);
         self.rows.splice(start..start, replacement);
         self.list.splice(start..start + old_count, new_count);
+        self.rebuild_find(cx);
         cx.notify();
     }
 
@@ -386,9 +390,7 @@ impl TranscriptView {
         let data = self.data.clone();
         self.error = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .load_transcript_content_page(target.seat, run, cursor)
-                .await;
+            let result = data.load_transcript_content_page(target, run, cursor).await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.target != target || this.request_generation != request_generation {
@@ -450,10 +452,12 @@ impl TranscriptView {
                 {
                     this.load_history(cx);
                 }
+                this.rebuild_find(cx);
                 cx.notify();
             })
             .ok();
         }));
+        self.rebuild_find(cx);
         cx.notify();
     }
 
@@ -470,6 +474,7 @@ impl TranscriptView {
         } else if self.history_load_state == TranscriptHistoryLoadState::Loading {
             self.history_reload_pending = true;
         }
+        self.rebuild_find(cx);
         cx.notify();
     }
 
@@ -555,9 +560,7 @@ impl TranscriptView {
         page: TranscriptContentPage,
         cx: &mut Context<Self>,
     ) -> bool {
-        let project =
-            (self.target.seat != hull_core::SeatId::HULL_LEAD).then_some(self.target.project);
-        if page.project != project
+        if page.project != self.target.project
             || page.run != requested_run
             || !self
                 .loaded_runs
@@ -650,6 +653,7 @@ impl TranscriptView {
     pub(super) fn follow_latest(&mut self, cx: &mut Context<Self>) {
         self.list.scroll_to_end();
         self.list.set_follow_mode(FollowMode::Tail);
+        self.rebuild_find(cx);
         cx.notify();
     }
 

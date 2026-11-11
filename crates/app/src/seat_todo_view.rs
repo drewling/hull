@@ -68,7 +68,7 @@ impl SeatTodoView {
         cx: &mut Context<Self>,
     ) {
         let target = SeatViewTarget {
-            project: data.project(),
+            project: Some(data.project()),
             seat: seat.seat,
         };
         let attention = seat.attention;
