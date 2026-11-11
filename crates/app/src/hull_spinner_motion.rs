@@ -38,17 +38,15 @@ pub(super) struct Mover {
 pub(super) fn trail_at(phase: f32) -> [f32; 4] {
     let phase = phase.clamp(0.0, 1.0);
     for pair in TRAIL_KEYFRAMES.windows(2) {
-        if let &[(start, start_alpha), (end, end_alpha)] = pair {
-            if phase <= end {
-                let local = css_ease((phase - start) / (end - start));
-                let mut alpha = [0.0; 4];
-                for ((result, from), to) in
-                    alpha.iter_mut().zip(start_alpha.into_iter()).zip(end_alpha)
-                {
-                    *result = from + (to - from) * local;
-                }
-                return alpha;
+        if let &[(start, start_alpha), (end, end_alpha)] = pair
+            && phase <= end
+        {
+            let local = css_ease((phase - start) / (end - start));
+            let mut alpha = [0.0; 4];
+            for ((result, from), to) in alpha.iter_mut().zip(start_alpha).zip(end_alpha) {
+                *result = from + (to - from) * local;
             }
+            return alpha;
         }
     }
     [0.0; 4]
@@ -61,18 +59,17 @@ pub(super) fn mover_at(phase: f32) -> Mover {
             (start, from_x, from_y, from_rotate_x, from_rotate_y),
             (end, to_x, to_y, to_rotate_x, to_rotate_y),
         ] = pair
+            && phase <= end
         {
-            if phase <= end {
-                let edge = css_ease((phase - start) / (end - start));
-                let rotate_x = lerp(from_rotate_x, to_rotate_x, edge);
-                let rotate_y = lerp(from_rotate_y, to_rotate_y, edge);
-                return Mover {
-                    x: lerp(from_x, to_x, edge),
-                    y: lerp(from_y, to_y, edge),
-                    flip_scale_x: rotate_y.cos(),
-                    flip_scale_y: rotate_x.cos(),
-                };
-            }
+            let edge = css_ease((phase - start) / (end - start));
+            let rotate_x = lerp(from_rotate_x, to_rotate_x, edge);
+            let rotate_y = lerp(from_rotate_y, to_rotate_y, edge);
+            return Mover {
+                x: lerp(from_x, to_x, edge),
+                y: lerp(from_y, to_y, edge),
+                flip_scale_x: rotate_y.cos(),
+                flip_scale_y: rotate_x.cos(),
+            };
         }
     }
     Mover {
