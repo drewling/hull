@@ -232,9 +232,8 @@ fn partial_install_failure_identifies_changed_and_uninstalled_files() {
     };
     assert_eq!(code, "patch_conflict");
     assert!(message.contains("conflict.txt"));
-    assert!(message.contains("files changed before stopping: changed.txt"));
-    assert!(message.contains("Files not listed here were not installed"));
-    assert!(message.contains("inspect the changed files before retrying"));
+    assert!(message.contains("confirmed installed files: changed.txt"));
+    assert!(message.contains("Inspect the affected files before retrying"));
     assert_eq!(std::fs::read(root.join("changed.txt")).unwrap(), b"after");
     assert_eq!(
         std::fs::read(root.join("conflict.txt")).unwrap(),
@@ -252,4 +251,22 @@ fn patch_and_new_file_can_exceed_eight_mibibytes() {
 
     assert_eq!(changes[0].after.as_ref().unwrap().len(), line.len() + 1);
     assert!(patch.len() > 8 * 1024 * 1024);
+}
+
+#[test]
+fn uncertain_patch_reporting_never_claims_the_uncertain_target_was_unchanged() {
+    for applied in [Vec::new(), vec![path("confirmed.txt")]] {
+        let message = super::partial_patch_message(
+            "installation outcome for uncertain.txt is unknown",
+            &applied,
+        );
+        assert!(message.contains("installation outcome for uncertain.txt is unknown"));
+        assert!(!message.contains("no files changed"));
+        assert!(!message.contains("were not installed"));
+        assert!(message.contains(if applied.is_empty() {
+            "confirmed installed files: none"
+        } else {
+            "confirmed installed files: confirmed.txt"
+        }));
+    }
 }

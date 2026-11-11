@@ -512,18 +512,18 @@ fn patch_error(code: &str, message: &str) -> ToolOutcome {
 }
 
 fn partial_patch_message(reason: &str, applied: &[ProjectRelativePath]) -> String {
-    if applied.is_empty() {
-        format!("{reason}; no files changed")
+    let confirmed = if applied.is_empty() {
+        "none".to_owned()
     } else {
-        format!(
-            "{reason}; files changed before stopping: {}. Files not listed here were not installed; inspect the changed files before retrying",
-            applied
-                .iter()
-                .map(ProjectRelativePath::as_str)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    }
+        applied
+            .iter()
+            .map(ProjectRelativePath::as_str)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!(
+        "{reason}; confirmed installed files: {confirmed}. Inspect the affected files before retrying"
+    )
 }
 
 /// Parses V4A operations and validates every change against an immutable view of the files.
