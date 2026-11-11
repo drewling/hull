@@ -42,13 +42,18 @@ shot)
     DATA=$(mktemp -d "${TMPDIR:-/tmp}/hull-recording.XXXXXX")
     "$TARGET/debug/examples/capture_seed" "$DATA"
     LIVE_ARGS=()
+    HAS_LIVE_ARGS=0
     while (($#)); do
       case "$1" in
         --capture-fixture|--data-dir) shift 2 ;;
-        *) LIVE_ARGS+=("$1"); shift ;;
+        *) LIVE_ARGS+=("$1"); HAS_LIVE_ARGS=1; shift ;;
       esac
     done
-    set -- --data-dir "$DATA" "${LIVE_ARGS[@]}"
+    if [[ $HAS_LIVE_ARGS == 1 ]]; then
+      set -- --data-dir "$DATA" "${LIVE_ARGS[@]}"
+    else
+      set -- --data-dir "$DATA"
+    fi
     [[ -f $SCEN ]] || SCEN="$HERE/$SCEN"
     { printf 'cmd+n\n'; cat "$SCEN"; } > "$DATA/recording.scn"
     SCEN="$DATA/recording.scn"
