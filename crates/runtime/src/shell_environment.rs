@@ -1,10 +1,16 @@
 //! Captured login-shell environment shared by user process launches.
 
 use crate::RuntimeError;
+use crate::bounded_process::{
+    ProcessScope, kill_group_best_effort, process_group_exists, read_limited,
+    spawn_sanitized_process, terminate_process_group,
+};
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
+    process::Stdio,
 };
+use tokio::process::Command as TokioCommand;
 use tokio_util::sync::CancellationToken;
 
 /// A filtered login-shell environment. Values are never included in debug output.
@@ -57,7 +63,7 @@ pub async fn capture_login_shell_environment(
     let start = format!("HULL_LOGIN_ENV_START_{id}");
     let end = format!("HULL_LOGIN_ENV_END_{id}");
     let script = format!("printf '\\0{start}\\0'; /usr/bin/env -0 || exit $?; printf '{end}\\0'");
-    let bytes = crate::bounded_process::capture_login_output(
+    let bytes = capture_login_output(
         shell.to_path_buf(),
         script,
         crate::project_shell_environment(inherited),
@@ -74,6 +80,86 @@ pub async fn capture_login_shell_environment(
         return Err(RuntimeError::LoginShellEnvironment("HOME must be absolute"));
     }
     Ok(ShellEnvironment { values, user_root })
+}
+
+struct StartupProcessGuard {
+    process_group: u32,
+    reader: tokio::task::AbortHandle,
+    armed: bool,
+}
+
+impl Drop for StartupProcessGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            kill_group_best_effort(self.process_group, libc::SIGKILL);
+            self.reader.abort();
+        }
+    }
+}
+
+async fn capture_login_output(
+    shell: PathBuf,
+    script: String,
+    environment: Vec<(OsString, OsString)>,
+    cancellation: CancellationToken,
+) -> Result<Vec<u8>, RuntimeError> {
+    const OUTPUT_LIMIT: usize = 1024 * 1024;
+    if cancellation.is_cancelled() {
+        return Err(RuntimeError::LoginShellEnvironment("cancelled"));
+    }
+    let mut command = TokioCommand::new(shell);
+    command
+        .args(["-l", "-c", &script])
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = spawn_sanitized_process(command, environment, ProcessScope::StartupEnvironment)
+        .map_err(|_| RuntimeError::LoginShellEnvironment("could not start"))?;
+    let group = child.id().ok_or(RuntimeError::LoginShellEnvironment(
+        "process identity unavailable",
+    ))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or(RuntimeError::LoginShellEnvironment("output unavailable"))?;
+    let mut reader = tokio::spawn(read_limited(stdout, OUTPUT_LIMIT, None));
+    let mut guard = StartupProcessGuard {
+        process_group: group,
+        reader: reader.abort_handle(),
+        armed: true,
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let status = tokio::select! {
+        status = child.wait() => status.map_err(|_| RuntimeError::LoginShellEnvironment("could not wait"))?,
+        () = cancellation.cancelled() => {
+            terminate_process_group(&mut child, group).await;
+            return Err(RuntimeError::LoginShellEnvironment("cancelled"));
+        }
+        () = tokio::time::sleep_until(deadline) => {
+            terminate_process_group(&mut child, group).await;
+            return Err(RuntimeError::LoginShellEnvironment("timed out after 10 seconds"));
+        }
+    };
+    if process_group_exists(group) {
+        kill_group_best_effort(group, libc::SIGKILL);
+    }
+    let output = tokio::select! {
+        output = &mut reader => output.map_err(|_| RuntimeError::LoginShellEnvironment("output unavailable"))?
+            .map_err(|_| RuntimeError::LoginShellEnvironment("output unavailable"))?,
+        () = cancellation.cancelled() => return Err(RuntimeError::LoginShellEnvironment("cancelled")),
+        () = tokio::time::sleep_until(deadline) => return Err(RuntimeError::LoginShellEnvironment("timed out after 10 seconds")),
+    };
+    guard.armed = false;
+    if !status.success() {
+        return Err(RuntimeError::LoginShellEnvironment(
+            "shell exited unsuccessfully",
+        ));
+    }
+    if output.1 {
+        return Err(RuntimeError::LoginShellEnvironment("output exceeded 1 MiB"));
+    }
+    Ok(output.0)
 }
 
 fn parse_login_output(
