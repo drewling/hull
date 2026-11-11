@@ -135,6 +135,58 @@ fn request(
 }
 
 #[test]
+fn decision_history_paginates_without_accepting_another_decisions_cursor() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    let first = request(project, requester, task, item);
+    let second = request(project, requester, task, item);
+    let first_id = first.id;
+    let second_id = second.id;
+    for request in [first, second] {
+        store
+            .create_decision(CreateDecisionInput {
+                command_id: CommandId::new(),
+                actor: Actor::Seat(requester),
+                owner,
+                request,
+            })
+            .unwrap();
+    }
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision: first_id,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::User,
+            owner: None,
+            user_override_reason: Some("Owner unavailable".to_owned()),
+        })
+        .unwrap();
+    let first_page = store
+        .decision_history_page(Actor::User, &[project], project, first_id, None, 1)
+        .unwrap();
+    let second_history = store
+        .decision_history_page(Actor::User, &[project], project, second_id, None, 10)
+        .unwrap();
+    assert_eq!(second_history.events.len(), 1);
+    let cursor = first_page.next.unwrap();
+    let mut forged = cursor.clone();
+    forged.after = Some(second_history.events[0].cursor);
+    assert!(matches!(
+        store.decision_history_page(Actor::User, &[project], project, first_id, Some(forged), 1),
+        Err(StoreError::InvalidDecisionCursor)
+    ));
+    let next = store
+        .decision_history_page(Actor::User, &[project], project, first_id, Some(cursor), 1)
+        .unwrap();
+    assert_eq!(next.events.len(), 1);
+    assert!(matches!(
+        next.events[0].event,
+        hull_core::DomainEvent::DecisionRouteAdvanced { .. }
+    ));
+    assert!(next.next.is_none());
+}
+
+#[test]
 fn shared_project_feed_invalidates_decisions_and_seat_name_resolution() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     let baseline = store.project_list_snapshot(0, 10).unwrap();
