@@ -1,8 +1,8 @@
 app_env_read 28
-app_key_down 32
+app_key_down 31
 app_store_types 111
-clippy:allow_attributes 132
-clippy:allow_attributes_without_reason 54
+clippy:allow_attributes 131
+clippy:allow_attributes_without_reason 53
 clippy:disallowed_methods 49
 clippy:expect_used 31
 clippy:fn_params_excessive_bools 56

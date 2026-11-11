@@ -18,8 +18,8 @@ impl TranscriptView {
             .iter()
             .flat_map(|row| {
                 row.message()
-                    .content()
-                    .iter()
+                    .into_iter()
+                    .flat_map(|message| message.content())
                     .filter_map(|block| match block {
                         ContentBlock::ToolResult(result) => question_decision(result),
                         _ => None,
@@ -33,8 +33,8 @@ impl TranscriptView {
         let target = self.target;
         let weak = cx.entity().downgrade();
         cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, cx| {
-                let _ = weak.update(cx, |this, cx| {
+            let result = window.update(cx, |_, window, cx| {
+                weak.update(cx, |this, cx| {
                     if this.target != target {
                         return;
                     }
@@ -59,8 +59,11 @@ impl TranscriptView {
                         this.question_answers.insert(decision, answer);
                     }
                     cx.notify();
-                });
+                })
             });
+            if !matches!(result, Ok(Ok(()))) {
+                tracing::debug!("Window or transcript closed before question preparation");
+            }
         });
     }
 
@@ -118,7 +121,11 @@ pub(super) fn render_question_answers(
 
 fn row_question_decisions(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Vec<DecisionId> {
     let mut decisions = Vec::new();
-    for block in row.message().content() {
+    for block in row
+        .message()
+        .into_iter()
+        .flat_map(|message| message.content())
+    {
         let result = match block {
             ContentBlock::ToolCall(call) => pairs.results.get(&(row.run, call.id())),
             ContentBlock::ToolResult(result)

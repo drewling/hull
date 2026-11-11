@@ -88,7 +88,7 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
         assert!(view.state.selected().is_some());
         view.state.pending_answer.clone().unwrap()
     });
-    window.update(|window, cx| view.read(cx).focus_handle.focus(window, cx));
+    window.update(|window, cx| view.read(cx).focus_handle.clone().focus(window, cx));
     window.simulate_keystrokes("secondary-enter");
     window.update(|_, cx| {
         assert_eq!(
@@ -150,11 +150,19 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
         let view = view.read(cx);
         assert!(!view.state.can_answer());
         assert!(!view.state.can_retry_answer());
-        assert!(view.state.answer_confirmation.is_some());
+        assert!(
+            view.state.answer_confirmation.is_some(),
+            "{:?}",
+            view.state.answer_status
+        );
     });
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The complete external-answer flow verifies the preserved draft"
+)]
 async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -242,7 +250,8 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
             view.editor.read(cx).value().as_str(),
             "My unsent custom answer"
         );
-        view.focus_handle.focus(window, cx);
+        let focus = view.focus_handle.clone();
+        focus.focus(window, cx);
     });
     window.simulate_keystrokes("secondary-enter");
     window.update(|_, cx| assert!(view.read(cx).state.pending_answer.is_none()));

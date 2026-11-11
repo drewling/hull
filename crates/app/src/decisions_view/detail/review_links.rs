@@ -591,6 +591,7 @@ mod review_link_display_tests {
                     assert!(view.state.select(Some(decision)));
                     view.inline = inline;
                     view.detail_open = inline;
+                    view.set_inline_visibility(inline);
                     (
                         decision,
                         link,
@@ -600,6 +601,7 @@ mod review_link_display_tests {
                 })
             });
 
+            let previous_url = window.opened_url();
             window.update(|window, cx| window.draw(cx).clear(cx));
             window.update(|_, cx| {
                 view.update(cx, |view, cx| {
@@ -608,7 +610,7 @@ mod review_link_display_tests {
                     view.activate_review_link(project, decision, link.clone(), cx);
                 });
             });
-            assert_eq!(window.opened_url(), None);
+            assert_eq!(window.opened_url(), previous_url);
             window.update(|_, cx| {
                 let view = view.read(cx);
                 assert_eq!(

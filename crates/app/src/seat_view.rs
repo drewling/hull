@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
-use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewAvailability};
+use hull_core::{
+    CommandId, ProjectId, RunId, RunState, SeatView as RuntimeSeatView, ViewAvailability,
+};
 
 use crate::{
     composer_pill::{Composer, ComposerConfig, ComposerFocusMode, Listener},
@@ -241,6 +243,10 @@ impl SeatView {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Seat initialization keeps entity subscriptions and initial state together"
+    )]
     fn new_with_draft_preferences_path(
         data: RuntimeHostData,
         target: SeatViewTarget,

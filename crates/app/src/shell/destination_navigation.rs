@@ -317,7 +317,7 @@ impl AppShell {
             let inbox = cx.new(|cx| {
                 let mut view = match project_scope {
                     Some(project) => crate::decisions_view::DecisionsView::new_scoped(
-                        data,
+                        &data,
                         filter,
                         Some(project),
                         window,

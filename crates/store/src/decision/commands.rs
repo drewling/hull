@@ -1,3 +1,4 @@
+use super::context::{decision_answer_context, decision_cancellation_context};
 use super::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
     authorize_cancel, latest_decision, save_snapshot, validate_pinned_blocker,
@@ -268,6 +269,18 @@ impl Store {
             if snapshot.request.state != DecisionState::Open
                 || snapshot.request.revision != answer.expected_revision
             {
+                let mut statement = transaction.prepare(
+                    "SELECT events.payload FROM decision_snapshots JOIN events USING(cursor) WHERE decision_id=?1 AND state='answered' ORDER BY cursor DESC",
+                )?;
+                let payloads = statement.query_map([answer.decision.to_string()], |row| row.get::<_, String>(0))?;
+                for payload in payloads {
+                    let event: hull_core::EventEnvelope = serde_json::from_str(&payload?)?;
+                    if let DomainEvent::DecisionAnswered { answer: recorded, .. } = event.event
+                        && recorded == *answer
+                    {
+                        return Ok(());
+                    }
+                }
                 return Err(StoreError::RevisionConflict);
             }
             match answer.origin {
@@ -555,44 +568,4 @@ fn append_cancelled_block_wake(
         },
     )?;
     Ok(())
-}
-
-fn decision_answer_context(
-    snapshot: &DecisionSnapshot,
-    answer: &hull_core::DecisionAnswer,
-) -> Result<Option<String>, StoreError> {
-    let Some(option) = snapshot
-        .request
-        .response_options
-        .iter()
-        .find(|option| option.id == answer.selected_option)
-    else {
-        return Err(StoreError::InvalidDecision);
-    };
-    let context = serde_json::json!({
-        "question": &snapshot.request.question,
-        "selected_option": &option.label,
-        "response": &answer.payload,
-        "note": &answer.note,
-    });
-    serde_json::to_string(&context)
-        .map(Some)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-}
-
-fn decision_cancellation_context(
-    snapshot: &DecisionSnapshot,
-    reason: &str,
-) -> Result<Option<String>, StoreError> {
-    let context = serde_json::json!({
-        "kind": "cancelled",
-        "decision": snapshot.request.id,
-        "question": &snapshot.request.question,
-        "reason": reason,
-        "answer_supplied": false,
-        "safe_next_step": "Do not infer an answer. Reassess whether the task can safely continue; otherwise ask a new question or report what is blocked.",
-    });
-    serde_json::to_string(&context)
-        .map(Some)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }

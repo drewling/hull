@@ -6,8 +6,7 @@ use hull_core::{
 };
 use hull_runtime::NewRun;
 
-fn seed_host_question(root: &std::path::Path, decision: DecisionId) {
-    let store = Store::open(root.join("hull.sqlite")).unwrap();
+fn seed_host_question(store: &Store, decision: DecisionId) {
     let run = RunId::new();
     store
         .begin_run(&NewRun {
@@ -65,6 +64,50 @@ async fn wait_for_question_state(window: &mut gpui::VisualTestContext, selector:
     }
 }
 
+fn seeded_question_host() -> (
+    tempfile::TempDir,
+    std::sync::Arc<RuntimeHost>,
+    ProjectId,
+    ProjectId,
+    hull_runtime::AnswerDecisionInput,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let runtime =
+        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let owner = ProjectId::new();
+    let unrelated = ProjectId::new();
+    for project in [owner, unrelated] {
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: project.to_string(),
+                root: root.path().to_path_buf(),
+            }))
+            .unwrap();
+    }
+    let owner_data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        owner,
+        "Question owner",
+    );
+    let answer = test_support::create_routed_question(&owner_data);
+    let decision = answer.answer.decision;
+    seed_host_question(&store, decision);
+    drop(owner_data);
+    drop(runtime);
+    drop(store);
+    drop(executor);
+    let host = std::sync::Arc::new(RuntimeHost::start_at(root.path().to_path_buf()).unwrap());
+    (root, host, owner, unrelated, answer)
+}
+
 #[gpui::test]
 async fn global_events_refresh_hull_questions_outside_the_selected_project(
     test_cx: &mut gpui::TestAppContext,
@@ -73,25 +116,10 @@ async fn global_events_refresh_hull_questions_outside_the_selected_project(
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     for selected in [false, true] {
-        let root = tempfile::tempdir().unwrap();
-        let host = std::sync::Arc::new(RuntimeHost::start_at(root.path().to_path_buf()).unwrap());
-        let data = host.data();
-        let owner = ProjectId::new();
-        let unrelated = ProjectId::new();
-        for project in [owner, unrelated] {
-            data.submit_project_command(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
-                project,
-                name: project.to_string(),
-                root: root.path().to_path_buf(),
-            })
-            .await
-            .unwrap();
-        }
-        let owner_data = data.for_project(owner, "Question owner");
-        let answer = test_support::create_routed_question(&owner_data);
+        let (_root, host, owner, unrelated, answer) = seeded_question_host();
         let decision = answer.answer.decision;
-        seed_host_question(root.path(), decision);
+        let data = host.data();
+        let owner_data = data.for_project(owner, "Question owner");
         let (harness, window) = test_cx.add_window_view(shell_harness_view);
         window.update(|window, cx| {
             let shell = harness.read(cx).shell.clone();

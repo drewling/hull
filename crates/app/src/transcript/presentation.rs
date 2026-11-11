@@ -291,6 +291,10 @@ impl TranscriptView {
         empty
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Virtualized rows share the same rendering context and visibility lifecycle"
+    )]
     fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
         let rows = self.rows.clone();
         let loaded_runs = self.loaded_runs.clone();
@@ -317,9 +321,14 @@ impl TranscriptView {
             .items_center()
             .justify_center()
             .on_children_prepainted(move |_, _, cx| {
-                let _ = visibility_owner.update(cx, |this, cx| {
-                    this.update_question_visibility(cx);
-                });
+                if visibility_owner
+                    .update(cx, |this, cx| {
+                        this.update_question_visibility(cx);
+                    })
+                    .is_err()
+                {
+                    tracing::debug!("Transcript closed before question visibility update");
+                }
             })
             .child(
                 chat_column().h_full().child(

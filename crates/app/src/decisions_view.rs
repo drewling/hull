@@ -243,17 +243,21 @@ impl DecisionsView {
         }
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Inbox constructors consume the selected runtime data"
+    )]
     pub(crate) fn new(
         data: RuntimeProjectData,
         initial_filter: DecisionInboxFilter,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new_scoped(data, initial_filter, None, window, cx)
+        Self::new_scoped(&data, initial_filter, None, window, cx)
     }
 
     pub(crate) fn new_scoped(
-        data: RuntimeProjectData,
+        data: &RuntimeProjectData,
         initial_filter: DecisionInboxFilter,
         project_scope: Option<ProjectId>,
         window: &mut Window,
@@ -661,6 +665,7 @@ impl DecisionsView {
 
     fn close_detail(&mut self) {
         self.detail_open = false;
+        self.set_inline_visibility(false);
         self.invalidate_review_link_activation();
     }
 

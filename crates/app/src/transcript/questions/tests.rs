@@ -192,6 +192,7 @@ async fn hull_and_seat_question_drafts_and_choices_survive_virtualized_scroll(
             .await;
         let original = window.update(|_, cx| {
             view.update(cx, |view, cx| {
+                view.list.pause_following_tail();
                 view.list.scroll_to_reveal_item(0);
                 cx.notify();
                 view.question_answers[&first].clone()
@@ -217,6 +218,7 @@ async fn hull_and_seat_question_drafts_and_choices_survive_virtualized_scroll(
         window.simulate_keystrokes("escape 1");
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
+                view.list.pause_following_tail();
                 view.list.scroll_to_reveal_item(0);
                 cx.notify();
             })
@@ -240,6 +242,7 @@ async fn hull_and_seat_question_drafts_and_choices_survive_virtualized_scroll(
         );
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
+                view.list.pause_following_tail();
                 view.list.scroll_to_reveal_item(0);
                 cx.notify();
             })
