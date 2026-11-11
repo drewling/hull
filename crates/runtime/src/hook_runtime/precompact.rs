@@ -45,11 +45,13 @@ impl AutomaticCompactionHooks {
         let mut visible = Vec::new();
         for diagnostic in config.diagnostics {
             runtime
-                .persist_hook_diagnostic(
+                .persist_hook_text(
                     context,
                     attempt,
-                    diagnostic.source,
-                    diagnostic.message,
+                    format!(
+                        "Hook diagnostic from {}: {}",
+                        diagnostic.source, diagnostic.message
+                    ),
                     &mut visible,
                 )
                 .await?;
@@ -95,11 +97,10 @@ impl AutomaticCompactionHooks {
                         _ => "combined PreCompact context exceeded the size limit",
                     };
                     runtime
-                        .persist_hook_diagnostic(
+                        .persist_hook_text(
                             context,
                             attempt,
-                            handler.source,
-                            reason,
+                            format!("Hook diagnostic from {}: {reason}", handler.source),
                             &mut visible,
                         )
                         .await?;
