@@ -4,7 +4,6 @@ use super::{
     ActiveRun, CommandId, CommitReceipt, RunId, RunState, Runtime, RuntimeError, RuntimeInner,
     ShutdownMode, close_mcp_sessions,
 };
-use hull_store::HostConversationTurn;
 use std::sync::{Arc, atomic::Ordering};
 
 pub(super) struct RuntimeOperationGuard {
@@ -55,25 +54,6 @@ impl Drop for RuntimeOperationGuard {
 }
 
 impl Runtime {
-    /// Reads the durable host turn for a command after previously tracked Store workers finish.
-    ///
-    /// Call this only after the App's send future has completed. `Ok(None)` means no matching
-    /// row was visible after the Store worker barrier; it does not imply anything about provider
-    /// execution or outcome.
-    ///
-    /// # Errors
-    /// Returns an error if shutdown has begun or Store history cannot be read.
-    pub async fn host_conversation_turn_after_store_idle(
-        &self,
-        command_id: CommandId,
-    ) -> Result<Option<HostConversationTurn>, RuntimeError> {
-        self.wait_for_store_calls().await;
-        let history = self.host_conversation_history().await?;
-        Ok(history
-            .into_iter()
-            .find(|turn| turn.command_id == command_id))
-    }
-
     /// Stops new work, cancels or drains active generations, waits for all admitted Store calls
     /// and their blocking workers to finish, then closes Runtime-owned MCP sessions.
     ///

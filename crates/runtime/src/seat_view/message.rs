@@ -43,35 +43,69 @@ pub enum SeatMessageDelivery {
 }
 
 impl Runtime {
-    /// Submits a user message through the ordinary Generate admission path.
+    /// Sends a user message through the shared seat loop, using the saved model for project seats.
     ///
-    /// Runtime owns the sender identity. Callers cannot submit a seat/system actor label through
-    /// this host API. Messages sent during an active run wait in process memory and are admitted
-    /// through Generate after that run completes.
+    /// Subscribe to run admission before calling this method. Submitted returns after generation;
+    /// queued sends retain their admission and completion receivers.
     ///
     /// # Errors
-    /// Returns an error for invalid message content, an unavailable execution route, or a
-    /// Store/Generate admission failure.
-    pub async fn deliver_seat_message(
+    /// Returns an error for an invalid scope, message, route, or admission failure.
+    pub async fn send_to_seat(
         &self,
         input: DeliverSeatMessageInput,
     ) -> Result<SeatMessageDelivery, RuntimeError> {
-        self.deliver_seat_message_inner(input, false).await
+        let project = input.project();
+        if project.is_none() != (input.seat == SeatId::HULL_LEAD) {
+            return Err(RuntimeError::InvalidSeatMessage);
+        }
+        self.deliver_seat_message_inner(input, project.is_some())
+            .await
     }
 
-    /// Submits a user message using the seat's saved model selection.
-    ///
-    /// Unlike [`Runtime::deliver_seat_message`], the route supplied in `execution` is replaced
-    /// by the current or pending seat selection during Runtime admission.
+    /// Stops a queued or active seat message. Returns false while admission is still in flight
+    /// or the message has already finished. Subscribe to admission before calling to retry the
+    /// in-flight case without dropping its generation future.
     ///
     /// # Errors
-    /// Returns the same errors as [`Runtime::deliver_seat_message`], including when the selected
-    /// seat route is unavailable.
-    pub async fn deliver_seat_message_with_seat_model_selection(
-        &self,
-        input: DeliverSeatMessageInput,
-    ) -> Result<SeatMessageDelivery, RuntimeError> {
-        self.deliver_seat_message_inner(input, true).await
+    /// Returns an error if cancellation cannot be persisted or queue bookkeeping fails.
+    pub async fn cancel_seat_message(&self, run: RunId) -> Result<bool, RuntimeError> {
+        let queued = {
+            let active = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            if active.contains_key(&run) {
+                None
+            } else {
+                let mut queues = self
+                    .inner
+                    .queued_seat_messages
+                    .lock()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                let queued = queues.values_mut().find_map(|queue| {
+                    let position = queue
+                        .messages
+                        .iter()
+                        .position(|message| message.input.execution.run == run)?;
+                    queue.messages.remove(position)
+                });
+                let Some(queued) = queued else {
+                    return Ok(false);
+                };
+                Some(queued)
+            }
+        };
+        if let Some(queued) = queued {
+            drop(queued.started.send(Err(RuntimeError::RunNotActive)));
+            drop(queued.completion.send(Err(RuntimeError::RunNotActive)));
+            return Ok(true);
+        }
+        match self.cancel(CommandId::new(), run).await {
+            Ok(_) => Ok(true),
+            Err(RuntimeError::RunNotActive) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     pub(super) async fn deliver_seat_message_inner(

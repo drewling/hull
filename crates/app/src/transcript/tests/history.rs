@@ -37,7 +37,6 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
         .build()
         .unwrap();
     let project = ProjectId::new();
-    let seat_id = SeatId::new();
     executor
         .block_on(runtime.create_project(
             CommandId::new(),
@@ -46,28 +45,18 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
             root.path().to_owned(),
         ))
         .unwrap();
-    executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat_id,
-            "Test".into(),
-            "lead".into(),
-        ))
+    let runs = executor
+        .block_on(runtime.seat_transcript_runs(None, SeatId::HULL_LEAD))
         .unwrap();
-    let mut seat = executor
-        .block_on(runtime.seat_view_snapshot(project, 10))
-        .unwrap()
-        .seats
-        .remove(0);
-    seat.seat = SeatId::HULL_LEAD;
+    assert!(runs.iter().any(|item| item.run == run));
     let target = SeatViewTarget {
-        project,
+        project: None,
         seat: SeatId::HULL_LEAD,
     };
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
-    let (view, window) =
-        test_cx.add_window_view(move |_, cx| TranscriptView::new(data, target, seat, cx));
+    let (view, window) = test_cx.add_window_view(move |_, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, cx)
+    });
     for _ in 0..10_000 {
         window.run_until_parked();
         if window.update(|_, cx| !view.read(cx).rows.is_empty() || view.read(cx).error.is_some()) {

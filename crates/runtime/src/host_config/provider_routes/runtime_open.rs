@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn project_free_host_reopens_draft_without_creating_a_project() {
+    async fn project_free_host_reopens_without_creating_a_project() {
         let directory = tempfile::tempdir().unwrap();
         let opened = open_project_free_host_runtime(directory.path())
             .await
@@ -272,25 +272,27 @@ mod tests {
         );
         assert!(!directory.path().join("project-id").exists());
         assert!(opened.runtime.inner.hook_config_paths.is_none());
-        opened
-            .runtime
-            .save_host_conversation_draft(1, "Unsent host draft".into())
-            .await
-            .unwrap();
+        assert!(
+            opened
+                .runtime
+                .seat_transcript_runs(None, hull_core::SeatId::HULL_LEAD)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(opened);
 
         let reopened = open_project_free_host_runtime(directory.path())
             .await
             .unwrap();
-        assert_eq!(
+        assert!(
             reopened
                 .runtime
-                .host_conversation_draft()
+                .seat_transcript_runs(None, hull_core::SeatId::HULL_LEAD)
                 .await
                 .unwrap()
-                .text,
-            "Unsent host draft"
+                .is_empty()
         );
         assert_eq!(
             reopened
@@ -340,19 +342,13 @@ mod tests {
                 .await,
             Err(OpenHostRuntimeError::McpConfig(_))
         ));
-        reopened
-            .runtime
-            .save_host_conversation_draft(1, "Host remains available".into())
-            .await
-            .unwrap();
-        assert_eq!(
+        assert!(
             reopened
                 .runtime
-                .host_conversation_draft()
+                .seat_transcript_runs(None, hull_core::SeatId::HULL_LEAD)
                 .await
                 .unwrap()
-                .text,
-            "Host remains available"
+                .is_empty()
         );
         reopened
             .runtime

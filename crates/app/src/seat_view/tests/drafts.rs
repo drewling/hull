@@ -25,7 +25,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     let project = hull_core::ProjectId::new();
     let seat_id = hull_core::SeatId::new();
     let target = SeatViewTarget {
-        project,
+        project: Some(project),
         seat: seat_id,
     };
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
@@ -47,10 +47,9 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
 
     let (first_view, first_window) = test_cx.add_window_view(|window, cx| {
         SeatView::new_with_draft_preferences_path(
-            data.clone(),
-            None,
+            data.host_data(),
             target,
-            seat.clone(),
+            Some((data.clone(), seat.clone())),
             preferences_path.clone(),
             window,
             cx,
@@ -72,7 +71,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
         crate::voice_preferences::load_seat_composer_draft(
             &preferences_path,
             Some(directory.path()),
-            project,
+            Some(project),
             seat_id,
         )
         .unwrap()
@@ -84,7 +83,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
         crate::voice_preferences::load_seat_composer_draft(
             &preferences_path,
             Some(directory.path()),
-            project,
+            Some(project),
             hull_core::SeatId::new(),
         )
         .unwrap(),
@@ -96,7 +95,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
         crate::voice_preferences::load_seat_composer_draft(
             &preferences_path,
             Some(directory.path()),
-            hull_core::ProjectId::new(),
+            Some(hull_core::ProjectId::new()),
             seat_id,
         )
         .unwrap(),
@@ -113,10 +112,9 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     reopened_seat.current_run = Ok(Some(RunId::new()));
     let (reopened_view, reopened_window) = test_cx.add_window_view(|window, cx| {
         SeatView::new_with_draft_preferences_path(
-            data.clone(),
-            None,
+            data.host_data(),
             target,
-            reopened_seat.clone(),
+            Some((data.clone(), reopened_seat.clone())),
             preferences_path.clone(),
             window,
             cx,
@@ -152,7 +150,7 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
     let project = hull_core::ProjectId::new();
     let seat_id = hull_core::SeatId::new();
     let target = SeatViewTarget {
-        project,
+        project: Some(project),
         seat: seat_id,
     };
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
@@ -170,10 +168,9 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
 
     let (view, window) = test_cx.add_window_view(|window, cx| {
         SeatView::new_with_draft_preferences_path(
-            data,
-            None,
+            data.host_data(),
             target,
-            seat,
+            Some((data.clone(), seat)),
             preferences_path,
             window,
             cx,
@@ -252,7 +249,7 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
     let project = hull_core::ProjectId::new();
     let seat_id = hull_core::SeatId::new();
     let target = SeatViewTarget {
-        project,
+        project: Some(project),
         seat: seat_id,
     };
     let first_data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
@@ -277,10 +274,9 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
 
     let (first_view, first_window) = test_cx.add_window_view(|window, cx| {
         SeatView::new_with_draft_preferences_path(
-            first_data.clone(),
-            None,
+            first_data.host_data(),
             target,
-            seat.clone(),
+            Some((first_data.clone(), seat.clone())),
             preferences_path.clone(),
             window,
             cx,
@@ -291,7 +287,7 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
         crate::voice_preferences::load_seat_composer_draft(
             &preferences_path,
             Some(&first_data_dir),
-            project,
+            Some(project),
             seat_id,
         )
         .unwrap()
@@ -302,7 +298,7 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
         crate::voice_preferences::load_seat_composer_draft(
             &preferences_path,
             Some(&second_data_dir),
-            project,
+            Some(project),
             seat_id,
         )
         .unwrap(),
@@ -312,10 +308,9 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
 
     let (second_view, second_window) = test_cx.add_window_view(|window, cx| {
         SeatView::new_with_draft_preferences_path(
-            second_data.clone(),
-            None,
+            second_data.host_data(),
             target,
-            seat.clone(),
+            Some((second_data.clone(), seat.clone())),
             preferences_path.clone(),
             window,
             cx,
@@ -351,4 +346,89 @@ fn seat_view_with_route(route: Result<Option<String>, ViewError>) -> RuntimeSeat
         last_activity: LastActivity::Unknown,
         usage: UsageTotals::empty(UsageSubject::Seat(seat)),
     }
+}
+
+#[gpui::test]
+async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let directory = TempDir::new().unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let project = hull_core::ProjectId::new();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "test",
+        directory.path().to_path_buf(),
+    )
+    .host_data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let path = directory.path().join("preferences.json");
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data.clone(),
+            target,
+            None,
+            path.clone(),
+            window,
+            cx,
+        )
+    });
+    window.simulate_input("draft for Hull");
+    assert_eq!(
+        crate::voice_preferences::load_seat_composer_draft(
+            &path,
+            Some(directory.path()),
+            None,
+            target.seat
+        )
+        .unwrap()
+        .as_deref(),
+        Some("draft for Hull")
+    );
+    drop(view);
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data.clone(),
+            target,
+            None,
+            path.clone(),
+            window,
+            cx,
+        )
+    });
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).editor.read(cx).value().as_str(),
+            "draft for Hull"
+        )
+    });
+    assert!(
+        !SeatViewTarget {
+            project: None,
+            seat: hull_core::SeatId::new()
+        }
+        .is_valid()
+    );
+    assert!(
+        !SeatViewTarget {
+            project: Some(project),
+            seat: hull_core::SeatId::HULL_LEAD
+        }
+        .is_valid()
+    );
 }

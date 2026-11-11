@@ -3,7 +3,7 @@ use super::{
     project_lead, validate_run_owner, validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{ArtifactRef, SeatId, WakeId};
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 /// A lead-authored work assignment whose intent and initial queue item are committed together.
@@ -16,82 +16,7 @@ pub struct CreateProjectLeadWorkInput {
     pub wake: WakeId,
 }
 
-/// Host-requested work pinned to the exact persisted user turn that authorized it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CreateHostDelegatedProjectLeadWorkInput {
-    /// The command ID is also the persisted host-conversation source turn.
-    pub work: CreateWorkInput,
-    pub source_user_text: String,
-    pub project_name: String,
-    pub execution_input: ArtifactRef,
-    pub wake: WakeId,
-}
-
 impl Store {
-    /// Creates user-attributed lead work only from its matching pending host turn.
-    ///
-    /// The pending turn text, selected active project, project lead, and lead membership are
-    /// rechecked atomically with the task, pinned input, receipt, events, and wake intent. No seat
-    /// or project identity supplied by a model is trusted without resolving it to current Store
-    /// state.
-    ///
-    /// # Errors
-    /// Returns an error for a missing, altered, or settled source turn, a stale project, unavailable
-    /// lead, invalid scope/input, or persistence failure.
-    pub fn create_host_project_lead_work(
-        &self,
-        input: &CreateHostDelegatedProjectLeadWorkInput,
-    ) -> Result<CommitReceipt, StoreError> {
-        let work = &input.work;
-        let artifact = &input.execution_input;
-        if input.source_user_text.is_empty()
-            || work.scope.project().to_string()
-                != artifact.path.as_str().split('/').next().unwrap_or("")
-            || artifact
-                .media_type
-                .as_deref()
-                .is_some_and(|media_type| media_type != "application/json")
-        {
-            return Err(StoreError::InvalidWorkExecutionInput);
-        }
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let source: Option<(String, String)> = transaction
-                .query_row(
-                    "SELECT user_text,state FROM host_conversation_turns WHERE command_id=?1",
-                    [work.command_id.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((stored_text, state)) = source else {
-                return Err(StoreError::InvalidTransition);
-            };
-            if stored_text != input.source_user_text {
-                return Err(StoreError::CommandPayloadConflict);
-            }
-            if state != "pending" {
-                return Err(StoreError::InvalidTransition);
-            }
-
-            validate_active_project_name(&transaction, work.scope.project(), &input.project_name)?;
-            validate_scope_parents(&transaction, &work.scope)?;
-            if !project_lead::lead_matches(&transaction, work.scope.project(), work.owner)? {
-                return Err(StoreError::ProjectLeadUnavailable);
-            }
-            validate_seat_membership(&transaction, work.scope.project(), work.owner)?;
-
-            insert_lead_work_rows(&transaction, work, artifact, input.wake)?;
-            let input_cursor =
-                append_lead_work_events(&transaction, work, artifact, hull_core::Actor::User)?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(input_cursor),
-            };
-            transaction.commit()?;
-            Ok(receipt)
-        })
-    }
-
     /// Creates lead-delegated work and pins its authored input in one transaction.
     ///
     /// The active run owner and project lead designation are checked again in the write transaction,
@@ -135,24 +60,6 @@ impl Store {
             Ok(receipt)
         })
     }
-}
-
-fn validate_active_project_name(
-    transaction: &Transaction<'_>,
-    expected_project: ProjectId,
-    expected_name: &str,
-) -> Result<(), StoreError> {
-    let name: Option<String> = transaction
-        .query_row(
-            "SELECT name FROM projects WHERE id=?1 AND archived_at IS NULL",
-            [expected_project.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if name.as_deref() != Some(expected_name) {
-        return Err(StoreError::InvalidWorkExecutionInput);
-    }
-    Ok(())
 }
 
 fn insert_lead_work_rows(
@@ -370,130 +277,6 @@ mod tests {
         assert_eq!(reopened_snapshot.obligations, snapshot.obligations);
         assert!(reopened_snapshot.cursor > snapshot.cursor);
         assert_eq!(reopened.pending_wakes(project).unwrap(), wakes);
-    }
-
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "The regression verifies delegation and project-lead binding within one Store transaction journey."
-    )]
-    fn host_delegation_is_bound_to_one_pending_turn_and_current_project_lead() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::open(directory.path().join("host-lead-work.sqlite3")).unwrap();
-        let project = ProjectId::new();
-        let other_project = ProjectId::new();
-        let lead = SeatId::new();
-        let other_lead = SeatId::new();
-        let source_text = "Please ask the project lead to review release readiness.";
-        let command_id = CommandId::new();
-        store
-            .create_project(
-                CommandId::new(),
-                project,
-                "Atlas Project",
-                std::path::Path::new("/project"),
-            )
-            .unwrap();
-        store
-            .ensure_project_lead(CommandId::new(), project, lead)
-            .unwrap();
-        store
-            .create_project(
-                CommandId::new(),
-                other_project,
-                "Other Project",
-                std::path::Path::new("/project"),
-            )
-            .unwrap();
-        store
-            .ensure_project_lead(CommandId::new(), other_project, other_lead)
-            .unwrap();
-        let turn = store
-            .begin_host_conversation_turn(command_id, source_text)
-            .unwrap();
-        assert_eq!(turn.state, super::super::HostConversationTurnState::Pending);
-
-        let task = TaskId::new();
-        let first_obligation = hull_core::QueueItemId::new();
-        let input = CreateHostDelegatedProjectLeadWorkInput {
-            work: CreateWorkInput {
-                command_id,
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Review release readiness".into(),
-                outcome: source_text.into(),
-                done_condition: "Record review findings in project work.".into(),
-                first_obligation,
-                owner: lead,
-                source_revision: None,
-            },
-            source_user_text: source_text.into(),
-            project_name: "Atlas Project".into(),
-            execution_input: ArtifactRef {
-                path: ProjectRelativePath::new(format!(
-                    "{project}/work-execution-inputs/{task}/input.json"
-                ))
-                .unwrap(),
-                content_hash: ContentHash::sha256(b"Asked by Hull for Tayo"),
-                media_type: Some("application/json".into()),
-            },
-            wake: hull_core::WakeId::new(),
-        };
-
-        let mut wrong_project = input.clone();
-        wrong_project.work.scope = Scope::new(other_project, None, None).unwrap();
-        wrong_project.work.owner = other_lead;
-        wrong_project.project_name = "Other Project".into();
-        assert!(matches!(
-            store.create_host_project_lead_work(&wrong_project),
-            Err(StoreError::InvalidWorkExecutionInput)
-        ));
-
-        let mut altered_source = input.clone();
-        altered_source.source_user_text.push_str(" (updated)");
-        assert!(matches!(
-            store.create_host_project_lead_work(&altered_source),
-            Err(StoreError::CommandPayloadConflict)
-        ));
-
-        let mut wrong_lead = input.clone();
-        wrong_lead.work.owner = SeatId::new();
-        assert!(matches!(
-            store.create_host_project_lead_work(&wrong_lead),
-            Err(StoreError::ProjectLeadUnavailable)
-        ));
-        assert_eq!(store.pending_wakes(project).unwrap().len(), 0);
-
-        store.create_host_project_lead_work(&input).unwrap();
-        let snapshot = store.work_snapshot(project, task, 8).unwrap();
-        assert_eq!(snapshot.obligations[0].id, first_obligation);
-        assert_eq!(snapshot.obligations[0].owner, lead);
-        assert_eq!(store.pending_wakes(project).unwrap()[0].target, lead);
-        let events = store
-            .events_after(project, hull_core::EventCursor::ZERO, 32)
-            .unwrap();
-        let work_events: Vec<_> = events
-            .events
-            .iter()
-            .filter(|event| {
-                matches!(&event.event,
-                DomainEvent::TaskCreated { task: id, .. }
-                | DomainEvent::QueueItemCreated { task: id, .. }
-                | DomainEvent::WorkIntentRecorded { task: id, .. }
-                | DomainEvent::WorkExecutionInputPinned { task: id, .. } if *id == task)
-            })
-            .collect();
-        assert_eq!(work_events.len(), 4);
-        assert!(
-            work_events
-                .iter()
-                .all(|event| event.actor == hull_core::Actor::User)
-        );
-
-        store
-            .complete_host_conversation_turn(command_id, "Recorded for the project lead.")
-            .unwrap();
-        assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
     }
 
     fn start_lead_run(store: &Store, project: ProjectId, lead: SeatId, task: TaskId) -> RunId {

@@ -70,7 +70,7 @@ fn save_hold_to_talk(enabled: bool) -> Result<(), String> {
 pub(crate) fn load_seat_composer_draft(
     path: &Path,
     data_dir: Option<&Path>,
-    project: hull_core::ProjectId,
+    project: Option<hull_core::ProjectId>,
     seat: hull_core::SeatId,
 ) -> Result<Option<String>, String> {
     let Some(data_dir) = data_dir else {
@@ -100,7 +100,7 @@ pub(crate) fn load_seat_composer_draft(
 pub(crate) fn save_seat_composer_draft(
     path: &Path,
     data_dir: Option<&Path>,
-    project: hull_core::ProjectId,
+    project: Option<hull_core::ProjectId>,
     seat: hull_core::SeatId,
     text: &str,
 ) -> Result<(), String> {
@@ -136,10 +136,13 @@ pub(crate) fn save_seat_composer_draft(
 
 fn seat_draft_key(
     data_dir: &Path,
-    project: hull_core::ProjectId,
+    project: Option<hull_core::ProjectId>,
     seat: hull_core::SeatId,
 ) -> String {
-    format!("{}/{project}/{seat}", data_dir.display())
+    match project {
+        Some(project) => format!("{}/{project}/{seat}", data_dir.display()),
+        None => format!("{}/hull/{seat}", data_dir.display()),
+    }
 }
 
 fn update_preferences(

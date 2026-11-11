@@ -21,7 +21,6 @@ mod generation_setup;
 mod hook_runtime;
 mod hooks;
 pub mod host_config;
-mod host_conversation;
 mod loop_stop;
 mod loop_stop_retry;
 mod provider_dispatch;
@@ -94,7 +93,6 @@ pub use host_config::{
     host_tool_registrations, initialize_host_provider_routes, load_host_provider_routes,
     open_host_runtime, open_project_free_host_runtime,
 };
-pub use host_conversation::{HostConversationStreamEvent, HostConversationStreamUpdate};
 pub use hull_core::{
     AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, EventCursor,
     LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode, SeatModelRoute,
@@ -156,8 +154,7 @@ pub use hull_store::{
     DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
     DecisionNotification, DecisionNotificationEligibility, DecisionNotificationKind,
     DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput, DueWakePage, EditRoutineInput,
-    EventPage, EvidenceEpisodePage, EvidencePageCursor, HostConversationDraft,
-    HostConversationTurn, HostConversationTurnState, MAX_DUE_WAKE_PAGE_SIZE,
+    EventPage, EvidenceEpisodePage, EvidencePageCursor, MAX_DUE_WAKE_PAGE_SIZE,
     MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor, NewRun,
     PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
     ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListChangePage,
@@ -388,7 +385,6 @@ struct RuntimeInner {
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
-    host_conversation_provisional: broadcast::Sender<HostConversationStreamEvent>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,

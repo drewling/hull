@@ -180,12 +180,11 @@ impl TranscriptView {
                 .justify_center()
                 .gap_2()
                 .text_color(theme.text_muted)
-                .child(self.error.unwrap_or(if self.history_lookup_allowed {
-                    "No completed run is available for this seat."
-                } else {
-                    "No transcript is available because this seat has no current run."
-                }));
-            if self.error.is_some() && self.history_lookup_allowed {
+                .child(
+                    self.error
+                        .unwrap_or("No completed run is available for this seat."),
+                );
+            if self.error.is_some() {
                 failed = failed.child(
                     Button::new("transcript-history-retry")
                         .label("Retry")
@@ -299,6 +298,7 @@ impl TranscriptView {
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
+        let find_results = self.find.as_ref().map(|find| find.results.clone());
         let mut content = div()
             .flex_1()
             .min_h_0()
@@ -318,6 +318,7 @@ impl TranscriptView {
                             expanded_message_details: &expanded_message_details,
                             expanded_tool_calls: &expanded_tool_calls,
                             tool_pairs: &tool_pairs,
+                            find: find_results.as_ref(),
                             window,
                         };
                         rows.get(index).map_or_else(
@@ -441,6 +442,7 @@ impl Render for TranscriptView {
             .flex()
             .flex_col()
             .bg(theme.bg)
+            .child(self.render_find(cx))
             .child(self.render_toolbar(cx))
             .child(self.render_content(cx, &weak))
     }

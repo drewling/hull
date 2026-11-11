@@ -52,11 +52,18 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
     let data =
         RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Activity");
     let target = SeatViewTarget {
-        project,
+        project: Some(project),
         seat: seat_id,
     };
-    let (view, window) =
-        cx.add_window_view(move |_, cx| TranscriptView::new(data, target, seat, cx));
+    let (view, window) = cx.add_window_view(move |_, cx| {
+        TranscriptView::new(
+            data.host_data(),
+            target,
+            seat.display_name.clone(),
+            Some(seat),
+            cx,
+        )
+    });
     let run = RunId::new();
     let attempt = AttemptId::FIRST;
     window.update(|_, cx| {

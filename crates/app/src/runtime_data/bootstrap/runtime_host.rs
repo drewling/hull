@@ -158,14 +158,6 @@ impl RuntimeHost {
             .map(|(project, name)| self.data.for_project(*project, name.clone()))
     }
 
-    pub(crate) fn hull_conversation_controller(&self) -> super::super::HullConversationController {
-        super::super::HullConversationController::from_host(
-            self.data.runtime.clone(),
-            self.data.executor.clone(),
-            self.data.tracker.clone(),
-        )
-    }
-
     #[cfg(test)]
     pub(super) fn shutdown_and_join(&mut self) {
         if let Some(stop) = self.stop.take() {

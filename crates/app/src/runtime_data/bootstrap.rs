@@ -12,6 +12,7 @@ mod read_admission;
 pub(crate) mod routines;
 mod runtime_host;
 mod seat_message;
+mod seat_stream;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod todo;
@@ -21,7 +22,7 @@ mod wake_consumer;
 pub(crate) use decisions::AnswerSubmissionError;
 use hull_core::{
     Actor, AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, QueueItemId, Role,
-    RunId, Scope, SeatId, SeatView as RuntimeSeatView, TaskId,
+    RunId, RunState, Scope, SeatId, SeatView as RuntimeSeatView, TaskId,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 use hull_runtime::{
@@ -64,14 +65,14 @@ pub(crate) struct WorkStartPlan {
 }
 
 pub(crate) struct StartedRun {
-    pub project: ProjectId,
-    pub task: TaskId,
+    pub project: Option<ProjectId>,
+    pub task: Option<TaskId>,
     pub owner: SeatId,
     pub run: RunId,
     pub attempt: AttemptId,
     pub tool_activity: Option<hull_runtime::ToolActivitySubscription>,
     pub provisional: broadcast::Receiver<ProvisionalOutput>,
-    pub completion: oneshot::Receiver<Result<(), RuntimeError>>,
+    pub completion: oneshot::Receiver<Result<RunState, RuntimeError>>,
 }
 
 pub(crate) enum SeatMessageResult {
@@ -198,7 +199,9 @@ impl RuntimeProjectData {
     pub fn project_name(&self) -> &str {
         &self.project_name
     }
+}
 
+impl RuntimeHostData {
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
         self.project_contexts.data_dir()
     }
@@ -206,9 +209,7 @@ impl RuntimeProjectData {
     pub(crate) fn executor(&self) -> Handle {
         self.executor.clone()
     }
-}
 
-impl RuntimeHostData {
     #[cfg(test)]
     pub(crate) fn for_test(
         runtime: Runtime,
@@ -777,14 +778,14 @@ impl RuntimeProjectData {
                 .await;
             // The run may have created due seat work. Recheck it before the polling interval ends.
             project_contexts.changed().notify_one();
-            // A closed view no longer needs the completion receipt.
-            drop(completion_tx.send(result));
+            // A closed view no longer needs the completion.
+            drop(completion_tx.send(result.map(|()| RunState::Completed)));
         });
         loop {
             tokio::select! {
                 event = admitted.recv() => match event {
                     Ok(event) if event.project == Some(project) && event.task == Some(task) && event.run == run && event.attempt == attempt && event.owner == owner => {
-                        return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
+                        return Ok(StartedRun { project: Some(project), task: Some(task), owner, run, attempt, tool_activity, provisional, completion });
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
                     Err(broadcast::error::RecvError::Closed) => return Err(String::from(
@@ -799,15 +800,15 @@ impl RuntimeProjectData {
                     };
                     if result.is_ok() || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
                         let (completion_tx, completion) = oneshot::channel();
-                        // The receiver is returned with the completed run below.
+                        // The returned receiver observes the completed run.
                         drop(completion_tx.send(result));
-                        return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
+                        return Ok(StartedRun { project: Some(project), task: Some(task), owner, run, attempt, tool_activity, provisional, completion });
                     }
                     match result {
                         Err(_) => return Err(String::from(
                             "The work was saved, but the provider run did not start. Retry the same work.",
                         )),
-                        Ok(()) => return Err(String::from(
+                        Ok(_) => return Err(String::from(
                             "The run could not be confirmed for this work. Reload the seat and check its transcript.",
                         )),
                     }

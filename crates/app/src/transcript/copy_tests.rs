@@ -51,7 +51,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Copy test");
     // A mismatched target prevents unrelated asynchronous transcript loads in this UI fixture.
     let target = SeatViewTarget {
-        project: ProjectId::new(),
+        project: Some(ProjectId::new()),
         seat: seat_id,
     };
     let body = "Before\n```rust\nlet value = 42;\n```\nAfter";
@@ -59,7 +59,13 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
     let run = RunId::new();
     let key = TranscriptMessageKey::Block { run, sequence: 1 };
     let (view, window) = test_cx.add_window_view(move |_, cx| {
-        let mut view = TranscriptView::new(data, target, seat, cx);
+        let mut view = TranscriptView::new(
+            data.host_data(),
+            target,
+            seat.display_name.clone(),
+            Some(seat),
+            cx,
+        );
         view.error = None;
         view.run = Some(run);
         view.rows = vec![TranscriptRow {

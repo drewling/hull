@@ -61,8 +61,7 @@ async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
     let (runtime, provider) = runtime(root.path(), started.clone());
     let first = RunId::new();
     let running = runtime.clone();
-    let generation =
-        tokio::spawn(async move { running.deliver_seat_message(message(first)).await });
+    let generation = tokio::spawn(async move { running.send_to_seat(message(first)).await });
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
@@ -99,7 +98,7 @@ async fn cancelled_partial_write_failure_reaches_generation_caller() {
     let (runtime, _) = runtime(root.path(), started.clone());
     let run = RunId::new();
     let running = runtime.clone();
-    let generation = tokio::spawn(async move { running.deliver_seat_message(message(run)).await });
+    let generation = tokio::spawn(async move { running.send_to_seat(message(run)).await });
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();

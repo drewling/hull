@@ -1,9 +1,9 @@
 //! Explicit loop-stop retry transport. A retry never answers the decision.
-use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
+use super::{ProjectLoadError, ReadAdmission, RuntimeHostData, RuntimeProjectData};
 use hull_core::{CommandId, DecisionId, ProjectId, RunId};
 use hull_runtime::{DecisionReadContext, InterruptedRunDecisionLink, RetryStoppedDecision};
 
-impl RuntimeProjectData {
+impl RuntimeHostData {
     pub async fn cancel_run(&self, command: CommandId, run: RunId) -> Result<(), ProjectLoadError> {
         let runtime = self.runtime.clone();
         self.executor
@@ -12,7 +12,9 @@ impl RuntimeProjectData {
             .map_err(super::map_join_error)?
             .map_err(ProjectLoadError::from)
     }
+}
 
+impl RuntimeProjectData {
     pub async fn load_loop_stop_retry(
         &self,
         projects: Vec<ProjectId>,

@@ -1,5 +1,5 @@
 use super::{RuntimeProjectData, SeatMessageResult, StartedRun, message_blocks};
-use hull_core::{AttemptId, CommandId, Message, MessageId, Role, RunId};
+use hull_core::{AttemptId, CommandId, Message, MessageId, Role, RunId, ViewError};
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
 use tokio::sync::oneshot;
 
@@ -47,7 +47,7 @@ impl RuntimeProjectData {
         } else {
             context.route_settings
         };
-        let route = Self::resolve_start_route_with_settings(&route_settings)?;
+        let route = super::RuntimeHostData::resolve_start_route_with_settings(&route_settings)?;
         let runtime = self.runtime.clone();
         let project = self.project;
         let task_id = task.id;
@@ -57,16 +57,6 @@ impl RuntimeProjectData {
             .await
             .map_err(|_| "Hull stopped before the message could be prepared.".to_owned())?
             .map_err(|_| "The seat task could not be loaded. Refresh and try again.".to_owned())?;
-        let guard = self.tracker.begin_operation().ok_or_else(|| {
-            "Hull is shutting down. Reopen the project to send a message.".to_owned()
-        })?;
-        let tool_activity = self
-            .runtime
-            .prepare_tool_activity(run)
-            .inspect_err(|_| tracing::warn!("Could not prepare seat tool activity"))
-            .ok();
-        let provisional = self.runtime.subscribe_provisional();
-        let runtime = self.runtime.clone();
         let input = DeliverSeatMessageInput {
             command_id: CommandId::new(),
             seat: seat.seat,
@@ -82,52 +72,175 @@ impl RuntimeProjectData {
                 max_output_tokens: None,
             },
         };
-        let delivery = self
+        self.host_data().dispatch_seat_message(input).await
+    }
+}
+
+impl super::RuntimeHostData {
+    pub(crate) async fn send_seat_message(
+        &self,
+        target: crate::seat_view::SeatViewTarget,
+        project_seat: Option<(RuntimeProjectData, hull_core::SeatView)>,
+        text: String,
+        run: RunId,
+    ) -> Result<SeatMessageResult, String> {
+        match (target.project, project_seat) {
+            (Some(project), Some((data, seat)))
+                if target.seat != hull_core::SeatId::HULL_LEAD
+                    && data.project() == project
+                    && seat.project == project
+                    && seat.seat == target.seat =>
+            {
+                data.send_seat_message(seat, text, run).await
+            }
+            (None, None) if target.seat == hull_core::SeatId::HULL_LEAD => {
+                let text = text.trim().to_owned();
+                if text.is_empty() {
+                    return Err("Write a message for Hull.".to_owned());
+                }
+                let route = self.resolve_start_route()?;
+                self.dispatch_seat_message(DeliverSeatMessageInput {
+                    command_id: CommandId::new(),
+                    seat: target.seat,
+                    message: Message::new(MessageId::new(), Role::User, message_blocks(None, text)),
+                    execution: SeatMessageExecution {
+                        run,
+                        work: None,
+                        route: route.route,
+                        max_output_tokens: None,
+                    },
+                })
+                .await
+            }
+            _ => Err("This chat no longer matches the selected seat.".to_owned()),
+        }
+    }
+
+    pub(crate) async fn seat_run_state(
+        &self,
+        target: crate::seat_view::SeatViewTarget,
+    ) -> Result<Option<hull_runtime::RunAdmitted>, ViewError> {
+        let runtime = self.runtime.clone();
+        match self
             .executor
             .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .deliver_seat_message_with_seat_model_selection(input)
-                    .await
+                let Some((run, hull_core::RunState::Running)) =
+                    runtime.seat_run_state(target.project, target.seat).await?
+                else {
+                    return Ok(None);
+                };
+                let record = runtime
+                    .run_record(target.project, run)
+                    .await?
+                    .ok_or(hull_runtime::RuntimeError::StoreWorkerFailed)?;
+                Ok::<_, hull_runtime::RuntimeError>(Some(hull_runtime::RunAdmitted {
+                    project: target.project,
+                    task: record.context.task(),
+                    run,
+                    attempt: record.attempt,
+                    owner: target.seat,
+                }))
             })
             .await
-            .map_err(|_| "Hull stopped before the message was submitted.".to_owned())?
-            .map_err(|error| format!("The message could not be sent: {error}"))?;
-        let (run, attempt, completion) = match delivery {
-            SeatMessageDelivery::Submitted { run, .. } => {
-                let (completion_tx, completion) = oneshot::channel();
-                // The receiver is returned with the started run below.
-                drop(completion_tx.send(Ok(())));
-                (run, AttemptId::FIRST, completion)
-            }
-            SeatMessageDelivery::Queued {
-                started,
-                completion: queued_completion,
-                ..
-            } => {
-                let (completion_tx, completion) = oneshot::channel();
-                tokio::spawn(async move {
-                    if let Ok(result) = queued_completion.await {
-                        // A closed view no longer needs the completion receipt.
-                        drop(completion_tx.send(result));
+        {
+            Ok(Ok(state)) => Ok(state),
+            _ => Err(ViewError::Unknown),
+        }
+    }
+
+    async fn dispatch_seat_message(
+        &self,
+        input: DeliverSeatMessageInput,
+    ) -> Result<SeatMessageResult, String> {
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        let guard = self
+            .tracker
+            .begin_cancellable_operation(cancellation.clone())
+            .ok_or_else(|| "Hull is shutting down. Reopen Hull to send a message.".to_owned())?;
+        let project = input.execution.work.map(|(scope, _)| scope.project());
+        let task = input.execution.work.map(|(_, task)| task);
+        let owner = input.seat;
+        let run = input.execution.run;
+        let tool_activity = self
+            .runtime
+            .prepare_tool_activity(run)
+            .inspect_err(|error| tracing::warn!(%error, "Could not prepare seat tool activity"))
+            .ok();
+        let provisional = self.runtime.subscribe_provisional();
+        let mut admitted = self.runtime.subscribe_run_admitted();
+        let mut cancellation_admitted = self.runtime.subscribe_run_admitted();
+        let runtime = self.runtime.clone();
+        let (completion_tx, mut completion) = oneshot::channel();
+        self.executor.spawn(async move {
+            let _guard = guard;
+            let delivery = async {
+                match runtime.send_to_seat(input).await {
+                    Ok(SeatMessageDelivery::Submitted { .. }) => Ok(()),
+                    Ok(SeatMessageDelivery::Queued { started, completion, .. }) => {
+                        started.await.map_err(|_| hull_runtime::RuntimeError::StoreWorkerFailed)??;
+                        completion.await.unwrap_or(Err(hull_runtime::RuntimeError::StoreWorkerFailed))
                     }
-                });
-                let admitted = started
-                    .await
-                    .map_err(|_| "The queued message stopped before it could start.".to_owned())?
-                    .map_err(|error| format!("The queued message could not start: {error}"))?;
-                (admitted.run, admitted.attempt, completion)
+                    Err(error) => Err(error),
+                }
+            };
+            tokio::pin!(delivery);
+            let result = tokio::select! {
+                result = &mut delivery => result,
+                () = cancellation.cancelled() => {
+                    let stopping = async {
+                        loop {
+                            if runtime.cancel_seat_message(run).await? { return Ok::<_, hull_runtime::RuntimeError>(()); }
+                            loop {
+                                match cancellation_admitted.recv().await {
+                                    Ok(event) if event.run == run => break,
+                                    Ok(_) => {},
+                                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),
+                                }
+                            }
+                        }
+                    };
+                    tokio::pin!(stopping);
+                    tokio::select! {
+                        result = &mut delivery => result,
+                        stopped = &mut stopping => {
+                            if let Err(error) = stopped {
+                                tracing::warn!(%error, %run, "Could not stop seat run during shutdown");
+                            }
+                            delivery.await
+                        }
+                    }
+                }
+            };
+            // The mounted stream owns the receiver and observes provider or queue failure.
+            drop(completion_tx.send(result.map(|()| hull_core::RunState::Completed)));
+        });
+        loop {
+            tokio::select! {
+                event = admitted.recv() => match event {
+                    Ok(event) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
+                        return Ok(SeatMessageResult::Started(StartedRun {
+                            project, task, owner, run, attempt: event.attempt, tool_activity, provisional, completion,
+                        }));
+                    }
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {},
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) =>
+                        return Err("Hull stopped before the run could be observed.".to_owned()),
+                },
+                result = &mut completion => {
+                    let result = result.map_err(|_| "Hull stopped before the message could be confirmed.".to_owned())?;
+                    let was_admitted = std::iter::from_fn(|| admitted.try_recv().ok())
+                        .any(|event| event.project == project && event.task == task && event.owner == owner && event.run == run);
+                    if !was_admitted && result.is_err() {
+                        return Err(result.err().map_or_else(|| "The message could not start.".to_owned(), |error| error.to_string()));
+                    }
+                    let (sender, completion) = oneshot::channel();
+                    drop(sender.send(result));
+                    return Ok(SeatMessageResult::Started(StartedRun {
+                        project, task, owner, run, attempt: AttemptId::FIRST, tool_activity, provisional, completion,
+                    }));
+                }
             }
-        };
-        Ok(SeatMessageResult::Started(StartedRun {
-            project,
-            task: task_id,
-            owner: seat.seat,
-            run,
-            attempt,
-            tool_activity,
-            provisional,
-            completion,
-        }))
+        }
     }
 }
