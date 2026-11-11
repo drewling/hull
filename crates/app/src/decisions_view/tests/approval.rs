@@ -5,7 +5,7 @@ use super::*;
     clippy::too_many_lines,
     reason = "Exercises the rendered approval flow from focused-row Enter through cancellation and confirmation."
 )]
-fn focused_row_enter_shows_approval_confirmation_before_submission(
+async fn focused_row_enter_shows_approval_confirmation_before_submission(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use crate::runtime_data::RuntimeProjectData;
@@ -146,20 +146,29 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
         "explicit confirmation starts exactly the pending approval"
     );
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        window.run_until_parked();
-        if window.update(|_, cx| !view.read(cx).state.answer_in_flight) {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the original approval request did not settle"
-        );
+    // Start Tokio only after asserting confirmation and pending submission above.
+    let (stop_driver, driver_stopped) = tokio::sync::oneshot::channel::<()>();
+    let driver = std::thread::spawn(move || {
         executor.block_on(async {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            let _ = driver_stopped.await;
         });
-    }
+        executor
+    });
+    crate::notification_test_support::wait_for_view(
+        window,
+        &view,
+        std::time::Duration::from_secs(5),
+        |view, _| {
+            if !view.state.answer_in_flight {
+                Ok(())
+            } else {
+                Err("the original approval request did not settle".to_owned())
+            }
+        },
+    )
+    .await;
+    drop(stop_driver);
+    let _executor = driver.join().expect("Tokio driver finishes");
     window.update(|_, cx| {
         let state = &view.read(cx).state;
         assert!(state.pending_answer.is_none());
