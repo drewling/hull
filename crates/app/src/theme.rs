@@ -1,6 +1,6 @@
 use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*, px, rgb, rgba};
 
-use crate::fixtures::AppSeatStatus;
+use crate::view_model::AppSeatStatus;
 
 pub(crate) fn focus_ring(
     child: impl IntoElement,
@@ -422,7 +422,7 @@ pub const TITLEBAR_CONTENT_LEADING_INSET: f32 = 16.0;
 #[cfg(test)]
 mod tests {
     use super::Theme;
-    use crate::fixtures::AppSeatStatus;
+    use crate::view_model::AppSeatStatus;
     use gpui::{
         IntoElement, Modifiers, Render, WindowAppearance, div, point, prelude::*, px, size,
     };

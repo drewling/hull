@@ -229,7 +229,7 @@ pub(super) fn away_footer(
 }
 
 pub(crate) fn status_dot(
-    status: crate::fixtures::AppSeatStatus,
+    status: crate::view_model::AppSeatStatus,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();

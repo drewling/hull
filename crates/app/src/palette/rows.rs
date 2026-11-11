@@ -24,7 +24,7 @@ pub(super) struct PaletteResults {
     results: Vec<PaletteResult>,
     seat_overflow: usize,
     pub(super) query: String,
-    recent_seats: Vec<String>,
+    recent_seats: Vec<hull_core::SeatId>,
     palette: WeakEntity<CommandPalette>,
 }
 
@@ -40,7 +40,11 @@ impl PaletteResults {
         }
     }
 
-    pub(super) fn set_items(&mut self, items: Vec<PaletteResult>, running_seats: &[String]) {
+    pub(super) fn set_items(
+        &mut self,
+        items: Vec<PaletteResult>,
+        running_seats: &[hull_core::SeatId],
+    ) {
         self.items = items;
         for id in running_seats {
             self.remember_seat(id);
@@ -48,9 +52,9 @@ impl PaletteResults {
         self.refilter();
     }
 
-    pub(super) fn remember_seat(&mut self, id: &str) {
+    pub(super) fn remember_seat(&mut self, id: &hull_core::SeatId) {
         self.recent_seats.retain(|recent| recent != id);
-        self.recent_seats.insert(0, id.to_owned());
+        self.recent_seats.insert(0, *id);
         self.recent_seats.truncate(5);
         self.refilter();
     }
