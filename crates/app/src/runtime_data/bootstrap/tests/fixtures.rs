@@ -1,17 +1,14 @@
-use futures_util::{StreamExt, stream};
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
     QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
+use hull_runtime::testing::{ScriptedProvider, text_turn};
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
     RuntimeCommand,
 };
 use hull_runtime::{CreateWorkInput, Store};
-use hull_runtime::{
-    CredentialRef, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteId,
-};
+use hull_runtime::{CredentialRef, ProviderId, Route, RouteId};
 use std::{
     future::Future,
     pin::pin,
@@ -20,71 +17,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tokio_util::sync::CancellationToken;
 
 use super::super::{RuntimeProjectData, WorkStartPlan};
-
-pub(super) struct StartProofProvider {
-    requested: Arc<std::sync::Mutex<Option<String>>>,
-    started: Arc<tokio::sync::Notify>,
-    release: Arc<tokio::sync::Notify>,
-}
-
-impl Provider for StartProofProvider {
-    fn count_input_tokens(
-        &self,
-        request: ProviderRequest,
-        cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        Box::pin(async move {
-            if cancellation.is_cancelled() {
-                return Err(ProviderError::Cancelled);
-            }
-            let characters = request
-                .messages()
-                .iter()
-                .flat_map(Message::content)
-                .map(|block| match block {
-                    ContentBlock::Text { text } => text.chars().count(),
-                    _ => 32,
-                })
-                .sum::<usize>();
-            Ok(u32::try_from(characters.div_ceil(4)).unwrap_or(u32::MAX))
-        })
-    }
-
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let requested = self.requested.clone();
-        let started = self.started.clone();
-        let release = self.release.clone();
-        Box::pin(async move {
-            *requested.lock().unwrap() = Some(
-                request
-                    .messages()
-                    .iter()
-                    .flat_map(|message| message.content().iter())
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
-            started.notify_one();
-            let tail = stream::once(async move {
-                release.notified().await;
-                Ok(ProviderEvent::Completed)
-            });
-            Ok(Box::pin(
-                stream::iter([Ok(ProviderEvent::TextDelta("Started reply".into()))]).chain(tail),
-            ) as ProviderStream)
-        })
-    }
-}
 
 pub(super) struct ComposerStartFixture {
     pub(super) executor: tokio::runtime::Runtime,
@@ -94,7 +28,7 @@ pub(super) struct ComposerStartFixture {
     pub(super) root: std::path::PathBuf,
     pub(super) owner: SeatId,
     task: TaskId,
-    pub(super) requested: Arc<std::sync::Mutex<Option<String>>>,
+    pub(super) provider: Arc<ScriptedProvider>,
     pub(super) provider_started: Arc<tokio::sync::Notify>,
     pub(super) provider_release: Arc<tokio::sync::Notify>,
     _temp_dir: tempfile::TempDir,
@@ -122,9 +56,12 @@ impl ComposerStartFixture {
             "fixture-model",
             Some(CredentialRef::from("fixture-credential")),
         );
-        let requested = Arc::new(std::sync::Mutex::new(None));
         let provider_started = Arc::new(tokio::sync::Notify::new());
         let provider_release = Arc::new(tokio::sync::Notify::new());
+        let provider = Arc::new(
+            ScriptedProvider::new(vec![text_turn("Started reply")])
+                .with_gate(provider_started.clone(), provider_release.clone()),
+        );
         let store = Store::open(root.join("hull.sqlite")).unwrap();
         let runtime = Runtime::new(
             store.clone(),
@@ -133,11 +70,7 @@ impl ComposerStartFixture {
             vec![ProviderRegistration {
                 id: ProviderId::from("composer-start-proof-provider"),
                 name: "Start proof provider".into(),
-                adapter: Arc::new(StartProofProvider {
-                    requested: requested.clone(),
-                    started: provider_started.clone(),
-                    release: provider_release.clone(),
-                }),
+                adapter: provider.clone(),
             }],
         )
         .unwrap();
@@ -189,7 +122,7 @@ impl ComposerStartFixture {
             root,
             owner,
             task,
-            requested,
+            provider,
             provider_started,
             provider_release,
             _temp_dir: temp_dir,
@@ -221,6 +154,23 @@ impl ComposerStartFixture {
             pin_command: CommandId::new(),
             run: RunId::new(),
         }
+    }
+
+    pub(super) fn requested_text(&self) -> Option<String> {
+        self.provider.requests(|requests| {
+            requests.last().map(|request| {
+                request
+                    .messages
+                    .iter()
+                    .flat_map(Message::content)
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+        })
     }
 }
 
