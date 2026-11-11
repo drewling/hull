@@ -276,12 +276,7 @@ fn project_seats_for_task(
         Ok(())
     };
     let seat_ids = if active_seats.is_empty() {
-        match &coverage {
-            Ok(()) => Ok(active_seats),
-            Err(ViewError::Unknown) => Err(ViewError::Unknown),
-            Err(ViewError::Unavailable) => Err(ViewError::Unavailable),
-            Err(ViewError::Unsupported) => Err(ViewError::Unsupported),
-        }
+        coverage.map(|()| active_seats)
     } else {
         Ok(active_seats)
     };
@@ -344,42 +339,8 @@ mod tests {
         let project = ProjectId::new();
         let seat = SeatId::new();
         let task = TaskId::new();
-        let runtime = Runtime::new(
-            Store::open(root.path().join("store.sqlite")).unwrap(),
-            root.path().join("artifacts"),
-            Vec::new(),
-            Vec::new(),
-        )
-        .unwrap();
-        runtime
-            .create_project(
-                CommandId::new(),
-                project,
-                "Active work".to_owned(),
-                std::env::temp_dir(),
-            )
-            .await
-            .unwrap();
-        runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                "Builder".to_owned(),
-                "implementer".to_owned(),
-            )
-            .await
-            .unwrap();
-        runtime
-            .create_task(
-                CommandId::new(),
-                project,
-                task,
-                "Ship feature".to_owned(),
-                seat,
-            )
-            .await
-            .unwrap();
+        let runtime = crate::tests::test_runtime(root.path());
+        crate::tests::create_project_and_task(&runtime, project, seat, task).await;
 
         let seat_view = runtime
             .seat_view_snapshot(project, ACTIVE_WORK_SEAT_LIMIT)

@@ -430,39 +430,15 @@ fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
     let seat = item.definition.target;
     let routine = item.definition.id;
     let expected_revision = item.definition.revision;
-    let command_id = CommandId::new();
-
-    assert!(matches!(
-        fixture.store.delete_own_routine(DeleteOwnRoutineInput {
-            command_id: CommandId::new(),
-            project,
-            seat: SeatId::new(),
-            run,
-            routine,
-            expected_revision,
-        }),
-        Err(StoreError::RoutineNotFound)
-    ));
-    assert!(
-        fixture
-            .store
-            .routine(project, routine)
-            .unwrap()
-            .unwrap()
-            .deleted_at
-            .is_none()
-    );
-
     let input = DeleteOwnRoutineInput {
-        command_id,
+        command_id: CommandId::new(),
         project,
         seat,
         run,
         routine,
         expected_revision,
     };
-    fixture.store.delete_own_routine(input).unwrap();
-    assert!(
+    let deleted = || {
         fixture
             .store
             .routine(project, routine)
@@ -470,7 +446,17 @@ fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
             .unwrap()
             .deleted_at
             .is_some()
-    );
+    };
+    assert!(matches!(
+        fixture.store.delete_own_routine(DeleteOwnRoutineInput {
+            seat: SeatId::new(),
+            ..input.clone()
+        }),
+        Err(StoreError::RoutineNotFound)
+    ));
+    assert!(!deleted());
+    fixture.store.delete_own_routine(input).unwrap();
+    assert!(deleted());
 
     let deletion_events = fixture
         .store

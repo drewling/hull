@@ -171,24 +171,13 @@ fn usage_totals_sum_by_seat_and_mission_and_keep_unpriced_responses_visible() {
     let (first_mission, second_mission) = (MissionId::new(), MissionId::new());
     let first_run = start_usage_attempt(&store, project, first);
     let second_run = start_usage_attempt(&store, project, second);
-    record_response(
-        &store,
-        (project, first, first_mission),
-        first_run,
-        (1, Some(100)),
-    );
-    record_response(
-        &store,
-        (project, first, first_mission),
-        first_run,
-        (2, None),
-    );
-    record_response(
-        &store,
-        (project, second, second_mission),
-        second_run,
-        (4, Some(50)),
-    );
+    for (seat, mission, run, usage) in [
+        (first, first_mission, first_run, (1, Some(100))),
+        (first, first_mission, first_run, (2, None)),
+        (second, second_mission, second_run, (4, Some(50))),
+    ] {
+        record_response(&store, (project, seat, mission), run, usage);
+    }
 
     let seats = store.usage_totals(project, UsageBy::Seat).unwrap();
     let seat_totals = |seat| {
