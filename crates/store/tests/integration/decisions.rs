@@ -548,9 +548,21 @@ fn route_override_reason_is_preserved_in_event_history() {
     let latest = store
         .decision_history_page(Actor::User, &[project], project, decision, None, 1)
         .unwrap();
-    assert_eq!(latest.events.len(), 2);
-    assert!(latest.next_before_id.is_none());
-    let history_events = latest.events;
+    assert_eq!(latest.events.len(), 1);
+    let older = store
+        .decision_history_page(
+            Actor::User,
+            &[project],
+            project,
+            decision,
+            latest.next_before_id,
+            1,
+        )
+        .unwrap();
+    assert!(latest.next_before_id.is_some());
+    assert_eq!(older.events.len(), 1);
+    assert!(older.next_before_id.is_none());
+    let history_events: Vec<_> = latest.events.into_iter().chain(older.events).collect();
     assert!(history_events.iter().any(|event| matches!(
         &event.event,
         hull_core::DomainEvent::DecisionRouteAdvanced {
