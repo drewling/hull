@@ -199,6 +199,9 @@ fn host_runtime_startup_error(
     error: &hull_runtime::OpenHostRuntimeError,
 ) -> (&'static str, &'static str) {
     match error {
+        hull_runtime::OpenHostRuntimeError::DataReset { source, .. } => {
+            host_runtime_startup_error(source)
+        }
         hull_runtime::OpenHostRuntimeError::Store(error)
             if error.is_kind(&hull_runtime::StoreError::CoordinatorAlreadyRunning) =>
         {
@@ -246,7 +249,16 @@ fn initialize_runtime(
         .map_err(|error| {
             let (category, message) = host_runtime_startup_error(&error);
             tracing::error!(category, "host Runtime startup failed");
-            message.to_owned()
+            let backup = match &error {
+                hull_runtime::OpenHostRuntimeError::DataReset { backup, .. } => Some(backup),
+                _ => None,
+            };
+            match backup {
+                Some(backup) => {
+                    format!("{message}. Hull moved your old data to {backup} in the data folder.")
+                }
+                None => message.to_owned(),
+            }
         })?;
     let runtime = opened.runtime;
     let route_settings = opened.route_settings;
@@ -258,10 +270,16 @@ fn initialize_runtime(
     });
     tokio
         .block_on(async { runtime.start_routine_scheduler() })
-        .map_err(|_| "Hull routine scheduler could not start".to_owned())?;
+        .map_err(|_| match &opened.data_reset {
+            Some(backup) => format!("Hull routine scheduler could not start. Hull moved your old data to {backup} in the data folder."),
+            None => "Hull routine scheduler could not start".to_owned(),
+        })?;
     tokio
         .block_on(runtime.open_projects_with_pending_messages(root))
-        .map_err(|_| "Hull could not deliver saved messages".to_owned())?;
+        .map_err(|_| match &opened.data_reset {
+            Some(backup) => format!("Hull could not deliver saved messages. Hull moved your old data to {backup} in the data folder."),
+            None => "Hull could not deliver saved messages".to_owned(),
+        })?;
     Ok(InitializedRuntime {
         runtime,
         route_settings,

@@ -58,14 +58,27 @@ impl Store {
             });
         }
         let (mut connection, moved_aside_as) = open_hull_database(path)?;
-        connection.busy_timeout(BUSY_TIMEOUT)?;
-        connection.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
-        )?;
-        initialize_schema(&mut connection)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::restart_interrupt::interrupt_unfinished(&transaction)?;
-        transaction.commit()?;
+        let result = (|| -> Result<(), StoreError> {
+            connection.busy_timeout(BUSY_TIMEOUT)?;
+            connection.execute_batch(
+                "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
+            )?;
+            initialize_schema(&mut connection)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::restart_interrupt::interrupt_unfinished(&transaction)?;
+            transaction.commit()?;
+            Ok(())
+        })();
+        if let Err(source) = result {
+            return Err(match moved_aside_as {
+                Some(backup) => StoreError::DataReset {
+                    backup,
+                    source: Box::new(source),
+                },
+                None => source,
+            });
+        }
         Ok(Self {
             inner: Arc::new(StoreInner {
                 connection: Mutex::new(connection),
@@ -75,7 +88,7 @@ impl Store {
         })
     }
 
-    /// The file name the previous database was moved to when this open started fresh.
+    /// Preserved database backups, including a reset interrupted before its notice was shown.
     pub fn moved_aside_as(&self) -> Option<&str> {
         self.inner.moved_aside_as.as_deref()
     }
@@ -83,8 +96,26 @@ impl Store {
 
 /// Opens the database file, first moving any other non-empty file at that path aside.
 ///
-/// Only reads happen before the file is moved, and it is renamed, never deleted.
+/// Backups preserve the database and its SQLite sidecars before the live files are removed.
 fn open_hull_database(path: &Path) -> Result<(Connection, Option<String>), StoreError> {
+    if !path.try_exists()? {
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = path.as_os_str().to_os_string();
+            sidecar.push(suffix);
+            if PathBuf::from(sidecar).try_exists()? {
+                return Err(std::io::Error::other(
+                    "orphaned Hull data requires recovery before opening",
+                )
+                .into());
+            }
+        }
+        if !database_backups(path)?.is_empty() {
+            return Err(std::io::Error::other(
+                "orphaned Hull data requires recovery before opening",
+            )
+            .into());
+        }
+    }
     let connection = Connection::open(path)?;
     connection.busy_timeout(BUSY_TIMEOUT)?;
     let application_id: i64 =
@@ -99,35 +130,117 @@ fn open_hull_database(path: &Path) -> Result<(Connection, Option<String>), Store
     if is_empty
         || (application_id == HULL_APPLICATION_ID && schema_version == CURRENT_SCHEMA_VERSION)
     {
-        return Ok((connection, None));
+        let backups = database_backups(path)?;
+        let preserved = (!backups.is_empty()).then(|| backups.join(", "));
+        return Ok((connection, preserved));
     }
     drop(connection);
     let backup = move_database_aside(path, schema_version)?;
-    Ok((Connection::open(path)?, Some(backup)))
+    let connection = Connection::open(path).map_err(|source| StoreError::DataReset {
+        backup: backup.clone(),
+        source: Box::new(source.into()),
+    })?;
+    Ok((connection, Some(backup)))
 }
 
-/// Renames the database and its WAL and SHM files to `<name>.v<version>.bak` and returns that
-/// file name. Uncheckpointed commits stay with their file.
+fn database_backups(path: &Path) -> Result<Vec<String>, StoreError> {
+    let Some(name) = path.file_name() else {
+        return Ok(Vec::new());
+    };
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    let prefix = format!("{}.v", name.to_string_lossy());
+    let mut backups = Vec::new();
+    for entry in std::fs::read_dir(parent.unwrap_or_else(|| Path::new(".")))? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name.starts_with(&prefix) && name.ends_with(".bak") {
+            backups.push(name);
+        }
+    }
+    backups.sort();
+    Ok(backups)
+}
+
+/// Moves the database and its WAL and SHM files without overwriting existing backups.
 fn move_database_aside(path: &Path, schema_version: i64) -> Result<String, StoreError> {
     let backup = PathBuf::from(format!(
         "{}.v{schema_version}.bak",
         path.as_os_str().to_string_lossy()
     ));
-    std::fs::rename(path, &backup)?;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut target = backup.as_os_str().to_os_string();
+        target.push(suffix);
+        if PathBuf::from(target).try_exists()? {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "a database backup already exists",
+            )
+            .into());
+        }
+    }
+    let mut sidecars = Vec::new();
     for suffix in ["-wal", "-shm"] {
         let mut sidecar = path.as_os_str().to_os_string();
         sidecar.push(suffix);
         let sidecar = PathBuf::from(sidecar);
-        if sidecar.exists() {
+        if sidecar.try_exists()? {
             let mut target = backup.as_os_str().to_os_string();
             target.push(suffix);
-            std::fs::rename(sidecar, target)?;
+            sidecars.push((sidecar, PathBuf::from(target)));
         }
     }
-    Ok(backup
+    let backup_name = backup
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default())
+        .unwrap_or_default();
+    let mut linked = Vec::new();
+    for (source, target) in sidecars
+        .iter()
+        .chain(std::iter::once(&(path.to_path_buf(), backup.clone())))
+    {
+        if let Err(error) = std::fs::hard_link(source, target) {
+            for created in linked {
+                std::fs::remove_file(created)?;
+            }
+            return Err(error.into());
+        }
+        linked.push(target.clone());
+    }
+    if let Err(error) = std::fs::remove_file(path) {
+        for created in linked {
+            std::fs::remove_file(created)?;
+        }
+        return Err(error.into());
+    }
+    for (source, _) in &sidecars {
+        if let Err(error) = std::fs::remove_file(source) {
+            restore_database(path, &backup, &sidecars).map_err(|source| StoreError::DataReset {
+                backup: backup_name.clone(),
+                source: Box::new(source),
+            })?;
+            return Err(error.into());
+        }
+    }
+    Ok(backup_name)
+}
+
+fn restore_database(
+    path: &Path,
+    backup: &Path,
+    sidecars: &[(PathBuf, PathBuf)],
+) -> Result<(), StoreError> {
+    for (source, target) in sidecars {
+        if !source.try_exists()? {
+            std::fs::hard_link(target, source)?;
+        }
+    }
+    std::fs::hard_link(backup, path)?;
+    for (_, target) in sidecars {
+        std::fs::remove_file(target)?;
+    }
+    std::fs::remove_file(backup)?;
+    Ok(())
 }
 
 fn initialize_schema(connection: &mut Connection) -> Result<(), StoreError> {
@@ -161,7 +274,7 @@ fn provision_hull_lead(transaction: &Transaction<'_>) -> Result<(), StoreError> 
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if existing.0.is_some() || existing.1 != "lead" {
-        return Err(StoreError::SchemaVersionMismatch);
+        return Err(StoreError::MalformedRecord);
     }
     Ok(())
 }
@@ -192,6 +305,22 @@ fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), Stor
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reopening_after_reset_keeps_the_preserved_data_notice() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        let backup = directory.path().join("hull.sqlite3.v76.bak");
+        std::fs::write(&backup, b"preserved database").unwrap();
+        std::fs::File::create(&path).unwrap();
+
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.moved_aside_as(), Some("hull.sqlite3.v76.bak"));
+        drop(store);
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v76.bak"));
+        assert_eq!(std::fs::read(backup).unwrap(), b"preserved database");
+    }
 
     #[test]
     fn fresh_store_provisions_one_stable_project_free_hull_lead() {
@@ -286,5 +415,88 @@ mod tests {
             .query_row("SELECT value FROM preserved_data", [], |row| row.get(0))
             .unwrap();
         assert_eq!(kept, "keep");
+    }
+
+    #[test]
+    fn sidecar_backup_collision_leaves_originals_and_allows_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        let wal = directory.path().join("hull.sqlite3-wal");
+        let shm = directory.path().join("hull.sqlite3-shm");
+        let backup = directory.path().join("hull.sqlite3.v76.bak");
+        let backup_wal = directory.path().join("hull.sqlite3.v76.bak-wal");
+        let backup_shm = directory.path().join("hull.sqlite3.v76.bak-shm");
+        std::fs::write(&path, b"database").unwrap();
+        std::fs::write(&wal, b"wal").unwrap();
+        std::fs::write(&shm, b"shm").unwrap();
+        std::fs::write(&backup_shm, b"earlier backup").unwrap();
+
+        assert!(move_database_aside(&path, 76).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"database");
+        assert_eq!(std::fs::read(&wal).unwrap(), b"wal");
+        assert_eq!(std::fs::read(&shm).unwrap(), b"shm");
+        assert_eq!(std::fs::read(&backup_shm).unwrap(), b"earlier backup");
+        assert!(!backup.exists());
+        assert!(!backup_wal.exists());
+
+        std::fs::remove_file(&backup_shm).unwrap();
+        assert_eq!(
+            move_database_aside(&path, 76).unwrap(),
+            "hull.sqlite3.v76.bak"
+        );
+        assert_eq!(std::fs::read(backup).unwrap(), b"database");
+        assert_eq!(std::fs::read(backup_wal).unwrap(), b"wal");
+        assert_eq!(std::fs::read(backup_shm).unwrap(), b"shm");
+    }
+
+    #[test]
+    fn interrupted_sidecar_removal_restores_originals_before_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        let wal = directory.path().join("hull.sqlite3-wal");
+        let shm = directory.path().join("hull.sqlite3-shm");
+        let backup = directory.path().join("hull.sqlite3.v76.bak");
+        let backup_wal = directory.path().join("hull.sqlite3.v76.bak-wal");
+        let backup_shm = directory.path().join("hull.sqlite3.v76.bak-shm");
+        std::fs::write(&backup, b"database").unwrap();
+        std::fs::write(&backup_wal, b"wal").unwrap();
+        std::fs::write(&backup_shm, b"shm").unwrap();
+        std::fs::hard_link(&backup_shm, &shm).unwrap();
+        let sidecars = [(wal.clone(), backup_wal), (shm.clone(), backup_shm)];
+
+        restore_database(&path, &backup, &sidecars).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"database");
+        assert_eq!(std::fs::read(&wal).unwrap(), b"wal");
+        assert_eq!(std::fs::read(&shm).unwrap(), b"shm");
+        assert_eq!(
+            move_database_aside(&path, 76).unwrap(),
+            "hull.sqlite3.v76.bak"
+        );
+    }
+
+    #[test]
+    fn orphaned_sidecars_block_fresh_store_until_recovered() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        let wal = directory.path().join("hull.sqlite3-wal");
+        std::fs::write(&wal, b"preserved wal").unwrap();
+
+        assert!(matches!(Store::open(&path), Err(StoreError::Io(_))));
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(&wal).unwrap(), b"preserved wal");
+        std::fs::remove_file(wal).unwrap();
+        assert!(Store::open(path).is_ok());
+    }
+
+    #[test]
+    fn orphaned_backup_blocks_a_fresh_store_when_no_sidecars_remain() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        let backup = directory.path().join("hull.sqlite3.v76.bak");
+        std::fs::write(&backup, b"preserved database").unwrap();
+
+        assert!(matches!(Store::open(&path), Err(StoreError::Io(_))));
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(backup).unwrap(), b"preserved database");
     }
 }

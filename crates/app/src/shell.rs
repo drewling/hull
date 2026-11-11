@@ -236,9 +236,7 @@ impl AppShell {
         self.runtime_data = host.selected_project_data();
         let provider_data = host.data();
         if let Some(backup) = host.data_reset() {
-            let notice = format!(
-                "Hull started with fresh data. Your old data is kept in the data folder as {backup}."
-            );
+            let notice = format!("Previous Hull data is preserved in the data folder as {backup}.");
             self.new_work_notice = Some(notice);
         }
         self.runtime_host = Some(host);

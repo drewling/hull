@@ -4,9 +4,8 @@ use crate::{
     RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope, SeatId, TaskId, Timestamp,
     TodoPlan, UserModelChange, UserModelId,
 };
-use serde::de::{MapAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::{fmt, path::PathBuf};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EventEnvelope {
@@ -25,9 +24,14 @@ pub struct EventEnvelope {
 
 /// Scope of an event in the one durable journal.
 ///
-/// Project values retain the legacy bare [`Scope`] JSON representation. Owner-global values use
-/// the explicit `{"kind":"owner_global"}` marker.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// Each journal scope uses an explicit kind marker.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "id",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 pub enum JournalScope {
     Project(Scope),
     Host,
@@ -55,99 +59,6 @@ impl JournalScope {
 impl From<Scope> for JournalScope {
     fn from(scope: Scope) -> Self {
         Self::Project(scope)
-    }
-}
-
-impl Serialize for JournalScope {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        match self {
-            Self::Project(scope) => scope.serialize(serializer),
-            Self::OwnerGlobal => {
-                use serde::ser::SerializeStruct;
-
-                let mut marker = serializer.serialize_struct("JournalScope", 1)?;
-                marker.serialize_field("kind", "owner_global")?;
-                marker.end()
-            }
-            Self::Host => {
-                use serde::ser::SerializeStruct;
-
-                let mut marker = serializer.serialize_struct("JournalScope", 1)?;
-                marker.serialize_field("kind", "host")?;
-                marker.end()
-            }
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for JournalScope {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct ScopeValue(serde_json::Value);
-
-        impl<'de> Deserialize<'de> for ScopeValue {
-            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-            where
-                D: Deserializer<'de>,
-            {
-                struct ScopeValueVisitor;
-
-                impl<'de> Visitor<'de> for ScopeValueVisitor {
-                    type Value = serde_json::Value;
-
-                    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                        formatter.write_str("a journal scope object")
-                    }
-
-                    fn visit_map<A>(self, mut access: A) -> Result<Self::Value, A::Error>
-                    where
-                        A: MapAccess<'de>,
-                    {
-                        let mut object = serde_json::Map::new();
-                        while let Some((key, value)) =
-                            access.next_entry::<String, serde_json::Value>()?
-                        {
-                            if object.contains_key(&key) {
-                                return Err(serde::de::Error::custom(
-                                    "duplicate journal scope field",
-                                ));
-                            }
-                            object.insert(key, value);
-                        }
-                        Ok(serde_json::Value::Object(object))
-                    }
-                }
-
-                deserializer.deserialize_map(ScopeValueVisitor).map(Self)
-            }
-        }
-
-        let value = ScopeValue::deserialize(deserializer)?.0;
-        if let Some(object) = value.as_object()
-            && object.contains_key("kind")
-        {
-            if object.len() == 1
-                && object.get("kind").and_then(serde_json::Value::as_str) == Some("owner_global")
-            {
-                return Ok(Self::OwnerGlobal);
-            }
-            if object.len() == 1
-                && object.get("kind").and_then(serde_json::Value::as_str) == Some("host")
-            {
-                return Ok(Self::Host);
-            }
-            return Err(serde::de::Error::custom(
-                "malformed or ambiguous journal scope marker",
-            ));
-        }
-        Scope::deserialize(value)
-            .map(Self::Project)
-            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -184,7 +95,7 @@ pub struct DecisionSnapshot {
     pub request: DecisionRequest,
     pub blocker_pin: Option<DecisionBlockerPin>,
     /// Run that invoked this decision, when created through the run-bound tool path.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source_run: Option<crate::RunId>,
 }
 
@@ -228,7 +139,6 @@ pub enum DomainEvent {
     SeatCreated {
         seat: crate::SeatId,
         name: String,
-        #[serde(default)]
         role: String,
     },
     SeatRenamed {
@@ -266,9 +176,7 @@ pub enum DomainEvent {
     MissionCreated {
         mission: crate::MissionId,
         name: String,
-        #[serde(default)]
         goal: Option<String>,
-        #[serde(default)]
         done_condition: Option<String>,
     },
     SliceCreated {
@@ -417,14 +325,12 @@ mod journal_scope_tests {
     };
 
     #[test]
-    fn project_scope_keeps_the_legacy_bare_json_shape() {
+    fn project_scope_uses_an_explicit_kind_marker() {
         let scope = Scope::new(ProjectId::new(), None, None).unwrap();
-        let legacy_json = serde_json::to_string(&scope).unwrap();
         let encoded_scope = serde_json::to_string(&JournalScope::Project(scope)).unwrap();
-
-        assert_eq!(encoded_scope, legacy_json);
+        assert!(encoded_scope.starts_with(r#"{"kind":"project","id":{"project""#));
         assert_eq!(
-            serde_json::from_str::<JournalScope>(&legacy_json).unwrap(),
+            serde_json::from_str::<JournalScope>(&encoded_scope).unwrap(),
             JournalScope::Project(scope)
         );
     }
