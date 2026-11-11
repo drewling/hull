@@ -141,6 +141,14 @@ impl SeatView {
             let _retained_view = retained_view;
             let result = completion.await;
             let succeeded = matches!(&result, Ok(Ok(())));
+            let failure = match &result {
+                Ok(Err(error)) => Some(format!("{error} Use Send to try again.")),
+                Err(_) => Some(
+                    "Couldn't confirm the run's outcome. Check the conversation before sending again."
+                        .to_owned(),
+                ),
+                Ok(Ok(())) => None,
+            };
             if let Ok(result) = result {
                 let _ = sender.send(result);
             }
@@ -148,6 +156,9 @@ impl SeatView {
                 if this.target == target {
                     if this.stream_run == Some(run) {
                         this.stream_run = None;
+                        if let Some(failure) = failure {
+                            this.composer_error = Some(failure);
+                        }
                     }
                     if succeeded {
                         if !this.active {
@@ -156,6 +167,7 @@ impl SeatView {
                         this.apply_run_transition(target, run, RunState::Completed, cx);
                     }
                     this.refresh_run_state(cx);
+                    cx.notify();
                 }
             });
         })

@@ -9,6 +9,155 @@ use std::time::Duration;
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "Exercises a provider failure and an explicit retry on the mounted composer"
+)]
+async fn provider_failure_keeps_draft_visible_until_explicit_send(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let directory = TempDir::new().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        vec![Err(ProviderError::HttpResponse {
+            status: 500,
+            message: None,
+            source: Box::new(ProviderError::InvalidRequest),
+        })],
+        text_turn("retry succeeded"),
+    ]));
+    let route = RouteId::from("host-route");
+    let provider_id = ProviderId::from("scripted");
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "Scripted".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    let settings = HostProviderRouteSettings {
+        default_route: Some(route.clone()),
+        route_source: Some(SourceRevision::new(
+            ProjectRelativePath::new("route.toml").unwrap(),
+            ContentHash::sha256(b"route"),
+        )),
+        request_defaults: vec![],
+        configured_routes: vec![route.clone()],
+        route_summaries: vec![ConfiguredRouteSummary {
+            id: route,
+            provider_id: "scripted".into(),
+            model: "model".into(),
+            provider_name: "OpenAI",
+            oauth_provider: None,
+            authentication_configured: true,
+        }],
+    };
+    runtime
+        .set_initial_host_provider_route_settings(settings.clone())
+        .unwrap();
+    let data = crate::runtime_data::RuntimeHostData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        hull_core::ProjectId::new(),
+        settings,
+    );
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data,
+            target,
+            None,
+            directory.path().join("preferences.json"),
+            window,
+            cx,
+        )
+    });
+    window
+        .condition(&view, |view, _| {
+            matches!(view.current_run, ViewAvailability::Available(None))
+        })
+        .await;
+    window.simulate_input("try this request");
+    window.update(|_, cx| view.update(cx, |view, cx| view.send_message(cx)));
+    window
+        .condition(&view, |view, _| {
+            view.composer_error
+                .as_ref()
+                .is_some_and(|error| error.contains("HTTP 500"))
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "try this request");
+        assert!(!view.composer_sending);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| {
+                    snapshot.role() == Some(gpui::Role::Status)
+                        && snapshot.label().is_some_and(|label| {
+                            label.contains("HTTP 500") && label.contains("Send")
+                        })
+                })
+        );
+    });
+    assert_eq!(
+        provider.request_count(),
+        1,
+        "failure must not resubmit the draft"
+    );
+    window
+        .condition(&view, |view, _| {
+            matches!(view.current_run, ViewAvailability::Available(None))
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| {
+                    snapshot.role() == Some(gpui::Role::Button)
+                        && snapshot.label() == Some("Send message")
+                        && snapshot.disabled() == Some(false)
+                })
+        );
+    });
+    let send = window.debug_bounds("seat-chat.send").unwrap();
+    window.simulate_click(send.center(), Modifiers::default());
+    window
+        .condition(&view, |view, cx| {
+            provider.request_count() == 2 && view.editor.read(cx).value().is_empty()
+        })
+        .await;
+    window.update(|_, cx| assert!(view.read(cx).composer_error.is_none()));
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "Exercises external admission and completion on the same mounted host view"
 )]
 async fn hidden_project_free_hull_reply_preserves_unsent_draft(test_cx: &mut gpui::TestAppContext) {
