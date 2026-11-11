@@ -23,7 +23,6 @@ impl Runtime {
         project: ProjectId,
         root: PathBuf,
         context: &RunContext,
-        tool_round: u64,
         call: &ToolCall,
         cancellation: CancellationToken,
     ) -> Result<ToolOutcome, RuntimeError> {
@@ -43,21 +42,14 @@ impl Runtime {
             .iter()
             .any(|field| call.arguments().get(field).is_some())
         {
-            // A continuation replaces the prior receipt with authority for only this page.
-            crate::project_edit::invalidate_read(
-                self,
-                project,
-                context.owner,
-                context.run,
-                relative.as_str(),
-            );
             let request = match paging::Request::parse(call.arguments()) {
                 Ok(request) => request,
                 Err(error) => return Ok(error.outcome()),
             };
             let page_path = relative.clone();
+            let read_root = root.clone();
             let page = tokio::task::spawn_blocking(move || {
-                paging::read(&root, &page_path, &request, &cancellation)
+                paging::read(&read_root, &page_path, &request, &cancellation)
             })
             .await
             .map_err(RuntimeError::StoreWorkerFailedCause)?;
@@ -65,24 +57,14 @@ impl Runtime {
                 Ok(page) => page,
                 Err(error) => return Ok(error.outcome()),
             };
-            crate::project_edit::record_read(
-                self,
-                project,
-                context.owner,
-                context.run,
-                tool_round,
-                &relative,
-                crate::project_edit::ReadReceipt {
-                    hash: page.version,
-                    page_range: Some(page.offset..page.end_offset),
-                },
-            );
+            crate::project_edit::record_read(self, context.owner, &root, &relative, page.version);
             return Ok(page.outcome);
         }
         let read_path = relative.clone();
         let read_cancellation = cancellation.clone();
+        let read_root = root.clone();
         let result = tokio::task::spawn_blocking(move || {
-            read_project_text_or_first_page(&root, &read_path, &read_cancellation)
+            read_project_text_or_first_page(&read_root, &read_path, &read_cancellation)
         })
         .await
         .map_err(RuntimeError::StoreWorkerFailedCause)??;
@@ -91,15 +73,10 @@ impl Runtime {
             DefaultProjectRead::Page(page) => {
                 crate::project_edit::record_read(
                     self,
-                    project,
                     context.owner,
-                    context.run,
-                    tool_round,
+                    &root,
                     &relative,
-                    crate::project_edit::ReadReceipt {
-                        hash: page.version,
-                        page_range: Some(page.offset..page.end_offset),
-                    },
+                    page.version,
                 );
                 return Ok(page.outcome);
             }
@@ -107,15 +84,10 @@ impl Runtime {
         };
         crate::project_edit::record_read(
             self,
-            project,
             context.owner,
-            context.run,
-            tool_round,
+            &root,
             &relative,
-            crate::project_edit::ReadReceipt {
-                hash: ContentHash::sha256(text.as_bytes()),
-                page_range: None,
-            },
+            ContentHash::sha256(text.as_bytes()),
         );
         Ok(ToolOutcome::Success {
             content: vec![ContentBlock::Text { text }],

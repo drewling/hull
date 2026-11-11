@@ -112,8 +112,6 @@ struct Page {
 pub(super) struct PageRead {
     pub(super) outcome: ToolOutcome,
     pub(super) version: ContentHash,
-    pub(super) offset: u64,
-    pub(super) end_offset: u64,
 }
 
 pub(super) fn read(
@@ -171,8 +169,6 @@ pub(super) fn read(
             content: vec![ContentBlock::Text { text }],
         },
         version: hash,
-        offset: request.offset,
-        end_offset,
     })
 }
 

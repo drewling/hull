@@ -237,6 +237,21 @@ impl Runtime {
                 }
             };
 
+            match after_hash.as_ref() {
+                Some(hash) => crate::project_edit::record_read(
+                    self,
+                    context.run.owner,
+                    &root,
+                    &change.path,
+                    hash.clone(),
+                ),
+                None => crate::project_edit::invalidate_read(
+                    self,
+                    context.run.owner,
+                    &root,
+                    change.path.as_str(),
+                ),
+            }
             applied.push(change.path.clone());
             let completed_image = ProjectMutationAfterImage {
                 path: change.path.clone(),

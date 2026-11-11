@@ -1,5 +1,5 @@
 use crate::{
-    NativeSearchContext, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
+    NativeSearchContext, ToolFuture, ToolRegistration,
     tools::{RuntimeTool, tool_error},
 };
 use hull_core::{ContentBlock, ContentHash, ToolCall, ToolOutcome, ToolSchema};
@@ -519,7 +519,7 @@ impl WebSearchTool {
                     Ok(text) => Ok(ToolOutcome::Success {
                         content: vec![ContentBlock::Text { text }],
                     }),
-                    Err(_) => Err(ToolFailure),
+                    Err(_) => Err(crate::RuntimeError::ToolFailed),
                 },
                 Err(SearchFailure::Cancelled) => Ok(ToolOutcome::Cancelled),
                 Err(SearchFailure::Deadline) => Ok(tool_error(
@@ -530,7 +530,7 @@ impl WebSearchTool {
                     "credential_rejected",
                     "A configured web search provider rejected its credentials. Check the provider key configuration.",
                 )),
-                Err(SearchFailure::RateLimited(_)) => Err(ToolFailure),
+                Err(SearchFailure::RateLimited(_)) => Err(crate::RuntimeError::ToolFailed),
                 Err(SearchFailure::Unavailable) => Ok(tool_error(
                     "provider_unavailable",
                     "Web search providers are unavailable.",
@@ -545,23 +545,16 @@ impl RuntimeTool for WebSearchTool {
         &self.schema
     }
 
-    fn invoke(
-        &self,
-        _context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        self.invoke_search(call, cancellation, None)
-    }
-
-    fn invoke_with_native_search(
-        &self,
-        _context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-        native_search: Option<NativeSearchContext>,
-    ) -> ToolFuture<'_> {
-        self.invoke_search(call, cancellation, native_search)
+    fn execute<'a>(
+        &'a self,
+        _runtime: &'a crate::Runtime,
+        invocation: crate::ToolInvocation,
+    ) -> ToolFuture<'a> {
+        self.invoke_search(
+            invocation.call,
+            invocation.cancellation,
+            invocation.native_search,
+        )
     }
 }
 

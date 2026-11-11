@@ -60,9 +60,9 @@ fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_outpu
         )),
     )
     .unwrap();
-    let crate::tools::ToolBackend::Host(tool) = registration.backend else {
-        panic!("todo registration must use the Runtime tool backend");
-    };
+    let tool = registration.tool;
+    let root = tempfile::tempdir().unwrap();
+    let runtime = crate::tests::test_runtime(root.path());
     let project = ProjectId::new();
     let seat = SeatId::new();
     let context = crate::tools::ToolExecutionContext {
@@ -89,7 +89,16 @@ fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_outpu
         .unwrap();
 
     let outcome = tracing::subscriber::with_default(subscriber, || {
-        executor.block_on(tool.invoke(context, call, CancellationToken::new()))
+        executor.block_on(tool.execute(
+            &runtime,
+            crate::ToolInvocation {
+                context,
+                call,
+                cancellation: CancellationToken::new(),
+                tool_round: 1,
+                native_search: None,
+            },
+        ))
     })
     .unwrap();
 
@@ -118,9 +127,9 @@ async fn todo_replace_explains_uuid_format_for_plain_string_item_ids() {
         )),
     )
     .unwrap();
-    let crate::tools::ToolBackend::Host(tool) = registration.backend else {
-        panic!("todo registration must use the Runtime tool backend");
-    };
+    let tool = registration.tool;
+    let root = tempfile::tempdir().unwrap();
+    let runtime = crate::tests::test_runtime(root.path());
     let id_description =
         tool.schema().schema["properties"]["items"]["items"]["properties"]["id"]["description"]
             .as_str()
@@ -153,7 +162,16 @@ async fn todo_replace_explains_uuid_format_for_plain_string_item_ids() {
     .unwrap();
 
     let outcome = tool
-        .invoke(context, call, CancellationToken::new())
+        .execute(
+            &runtime,
+            crate::ToolInvocation {
+                context,
+                call,
+                cancellation: CancellationToken::new(),
+                tool_round: 1,
+                native_search: None,
+            },
+        )
         .await
         .unwrap();
 

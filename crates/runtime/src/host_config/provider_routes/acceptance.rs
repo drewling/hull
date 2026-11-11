@@ -1,11 +1,9 @@
-use crate::{
-    Runtime, RuntimeCommand, ShutdownMode, ToolExecutionContext, ToolFuture, ToolRegistration,
-};
+use crate::{Runtime, RuntimeCommand, ShutdownMode, ToolFuture, ToolRegistration};
+use hull_core::ToolOutcome;
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
     QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, ToolSchema,
 };
-use hull_core::{ToolCall, ToolOutcome};
 use hull_providers::CredentialRef;
 use hull_providers::adapters::{AuthError, CredentialSource, Secret};
 use hull_store::Store;
@@ -18,7 +16,6 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
-use tokio_util::sync::CancellationToken;
 
 const OPENROUTER_FIXTURE_KEY: &str = "openrouter-local-fixture-key";
 
@@ -40,12 +37,17 @@ impl crate::RuntimeTool for AddFixtureTool {
         &self.schema
     }
 
-    fn invoke(
-        &self,
-        _context: ToolExecutionContext,
-        call: ToolCall,
-        _cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
+    fn execute<'a>(
+        &'a self,
+        _runtime: &'a crate::Runtime,
+        invocation: crate::ToolInvocation,
+    ) -> ToolFuture<'a> {
+        let crate::ToolInvocation {
+            context: _context,
+            call,
+            cancellation: _cancellation,
+            ..
+        } = invocation;
         self.calls.fetch_add(1, Ordering::SeqCst);
         let result = call.arguments()["a"].as_i64().unwrap_or_default()
             + call.arguments()["b"].as_i64().unwrap_or_default();

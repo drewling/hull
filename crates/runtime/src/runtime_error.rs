@@ -69,6 +69,8 @@ pub enum RuntimeError {
     McpCallRejected,
     #[error("provider requested a tool that is not registered")]
     UnknownTool,
+    #[error("tool execution failed; check state before retrying")]
+    ToolFailed,
     #[error("tool call arguments do not match the registered schema")]
     InvalidToolArguments,
     #[error("runtime command reached the wrong dispatcher")]

@@ -1,9 +1,9 @@
 //! The Hull lead's tools. It has no project, so it never sees project file, shell or MCP tools:
 //! it lists projects and messages their leads.
 
-use super::{schema, tool_error};
-use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
-use hull_core::{ProjectId, SeatId, ToolCall, ToolOutcome, ToolSchema};
+use super::{RuntimeTool, ToolFuture, ToolInvocation, ToolRegistration, schema, tool_error};
+use crate::{ContentBlock, Runtime, RuntimeError};
+use hull_core::{ProjectId, SeatId, ToolOutcome, ToolSchema};
 use serde::Serialize;
 
 pub(crate) const HULL_LEAD_PROMPT: &str = include_str!("../prompts/hull_lead.txt");
@@ -45,15 +45,32 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
     ]
 }
 
-pub(crate) async fn dispatch(
-    runtime: &Runtime,
-    context: ToolExecutionContext,
-    call: &ToolCall,
-) -> ToolOutcome {
-    match call.name() {
-        "list_projects" => list_projects(runtime).await,
-        "send_message" => super::messaging::send_message(runtime, context, call).await,
-        name => tool_error("unknown_tool", format!("`{name}` is not a Hull lead tool.")),
+struct HostTool {
+    schema: ToolSchema,
+}
+
+pub(super) fn registration(name: &str) -> Option<ToolRegistration> {
+    tool_schemas()
+        .into_iter()
+        .find(|schema| schema.name == name)
+        .map(|schema| ToolRegistration::new(std::sync::Arc::new(HostTool { schema })))
+}
+
+impl RuntimeTool for HostTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+    fn execute<'a>(&'a self, runtime: &'a Runtime, invocation: ToolInvocation) -> ToolFuture<'a> {
+        Box::pin(async move {
+            Ok(match self.name() {
+                "list_projects" => list_projects(runtime).await,
+                "send_message" => {
+                    super::messaging::send_message(runtime, invocation.context, &invocation.call)
+                        .await
+                }
+                name => tool_error("unknown_tool", format!("`{name}` is not a Hull lead tool.")),
+            })
+        })
     }
 }
 

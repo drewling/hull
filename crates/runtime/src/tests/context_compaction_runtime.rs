@@ -1,8 +1,6 @@
 use super::*;
 use futures_util::stream;
-use hull_core::{
-    ContentBlock, Message, Role, TodoItem, TodoItemId, TodoStatus, TokenUsage, ToolCall,
-};
+use hull_core::{ContentBlock, Message, Role, TodoItem, TodoItemId, TodoStatus, TokenUsage};
 use hull_providers::{ProviderError, ProviderFuture, ProviderRequest, ProviderStream};
 use std::{
     path::Path,
@@ -240,12 +238,17 @@ impl RuntimeTool for LargeOutputTool {
         &self.schema
     }
 
-    fn invoke(
-        &self,
-        _context: ToolExecutionContext,
-        _call: ToolCall,
-        _cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
+    fn execute<'a>(
+        &'a self,
+        _runtime: &'a crate::Runtime,
+        invocation: crate::ToolInvocation,
+    ) -> ToolFuture<'a> {
+        let crate::ToolInvocation {
+            context: _context,
+            call: _call,
+            cancellation: _cancellation,
+            ..
+        } = invocation;
         self.calls.fetch_add(1, Ordering::SeqCst);
         Box::pin(async {
             Ok(hull_core::ToolOutcome::Success {

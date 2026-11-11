@@ -1,8 +1,8 @@
 use super::tools::{close_logged, connect_mcp_servers};
 use super::{
     ContentHash, McpServerRegistration, McpSession, ProviderRegistration, Route, Runtime,
-    RuntimeError, RuntimeInner, Store, ToolBackend, ToolRegistration, ask_user, hooks,
-    project_edit, shell, store_workers::StoreWorkerPool, todo,
+    RuntimeError, RuntimeInner, Store, ToolRegistration, ask_user, hooks, shell,
+    store_workers::StoreWorkerPool, todo,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -217,7 +217,7 @@ impl Runtime {
                 .map_err(|_| RuntimeError::InvalidToolRegistration)?;
             let name = schema.name.clone();
             let key = (tool.project_scope(), name.clone());
-            let mcp_tool = matches!(&tool.backend, ToolBackend::Mcp { .. });
+            let mcp_tool = tool.is_mcp;
             if name.trim().is_empty()
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
@@ -249,7 +249,7 @@ impl Runtime {
                 mcp_failures: RwLock::new(HashMap::new()),
                 project_context_registration_gates: AsyncMutex::new(HashMap::new()),
                 project_write_locks: Mutex::new(HashMap::new()),
-                project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
+                project_file_reads: Mutex::new(HashMap::new()),
                 mcp_sessions,
                 store_workers,
                 active: Mutex::new(HashMap::new()),

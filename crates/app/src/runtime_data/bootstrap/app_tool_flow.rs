@@ -3,7 +3,7 @@ use futures_util::stream;
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
     ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, TodoItem,
-    TodoItemId, TodoStatus, ToolCall, ToolOutcome, ToolSchema,
+    TodoItemId, TodoStatus, ToolOutcome, ToolSchema,
 };
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
@@ -12,7 +12,7 @@ use hull_runtime::{
 use hull_runtime::{CreateWorkInput, Store};
 use hull_runtime::{
     CredentialRef, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteId, RuntimeTool, ToolExecutionContext, ToolFuture,
+    ProviderRequest, ProviderStream, Route, RouteId, RuntimeTool, ToolFuture,
 };
 use serde_json::{Value, json};
 use std::{
@@ -34,12 +34,17 @@ impl RuntimeTool for AppToolFlowWebSearch {
         &self.schema
     }
 
-    fn invoke(
-        &self,
-        _context: ToolExecutionContext,
-        _call: ToolCall,
-        _cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
+    fn execute<'a>(
+        &'a self,
+        _runtime: &'a hull_runtime::Runtime,
+        invocation: hull_runtime::ToolInvocation,
+    ) -> ToolFuture<'a> {
+        let hull_runtime::ToolInvocation {
+            context: _context,
+            call: _call,
+            cancellation: _cancellation,
+            ..
+        } = invocation;
         Box::pin(async {
             Ok(ToolOutcome::Success {
                 content: vec![ContentBlock::Text {

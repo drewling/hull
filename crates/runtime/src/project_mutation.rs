@@ -182,6 +182,7 @@ impl Runtime {
             return Err(ProjectMutationWriteError::Io);
         };
 
+        crate::project_edit::record_read(self, seat, &root, &path, new_hash.clone());
         if capture.snapshot_available {
             let image = ProjectMutationAfterImage {
                 path: path.clone(),

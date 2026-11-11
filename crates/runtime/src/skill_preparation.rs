@@ -1,6 +1,6 @@
 //! Skill preparation keeps filesystem traversal off async executor threads.
 
-use crate::{Runtime, ToolBackend, ToolRegistration, skills::SkillRegistry};
+use crate::{Runtime, ToolRegistration, skills::SkillRegistry};
 use hull_core::ProjectId;
 
 impl Runtime {
@@ -29,7 +29,7 @@ impl Runtime {
                 self.inner
                     .tools
                     .values()
-                    .find(|registration| matches!(registration.backend, ToolBackend::Skill { .. }))
+                    .find(|registration| registration.tool.skill_roots().is_some())
                     .cloned()
             })?;
         if self
@@ -45,9 +45,8 @@ impl Runtime {
         {
             return Some(registration);
         }
-        let ToolBackend::Skill { user_root, .. } = registration.backend else {
-            return None;
-        };
+        let (_, user_root) = registration.tool.skill_roots()?;
+        let user_root = user_root.map(std::path::Path::to_path_buf);
         let root = self.project_roster(project, 1).await.ok()?.project.root;
         self.blocking_call(move || {
             Ok(std::fs::canonicalize(root)
@@ -61,17 +60,11 @@ impl Runtime {
 
     pub(super) async fn skill_model_index(&self, project: ProjectId) -> Option<String> {
         let registration = self.project_skill_registration(project).await?;
-        let ToolBackend::Skill {
-            project_root: registered_project_root,
-            user_root,
-        } = registration.backend
-        else {
-            return None;
-        };
+        let (registered_project_root, user_root) = registration.tool.skill_roots()?;
         let roster = self.project_roster(project, 1).await.ok()?;
-        let project_root = registered_project_root
-            .filter(|(registered_project, _)| *registered_project == project)
-            .map_or(roster.project.root, |(_, root)| root);
+        let project_root =
+            registered_project_root.map_or(roster.project.root, std::path::Path::to_path_buf);
+        let user_root = user_root.map(std::path::Path::to_path_buf);
         self.blocking_call(move || {
             let mut index =
                 SkillRegistry::discover(Some(&project_root), user_root.as_deref()).model_index();

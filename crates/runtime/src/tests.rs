@@ -25,6 +25,7 @@ mod generation_routes;
 mod hooks_acceptance;
 mod messaging;
 mod project_file_tools;
+mod read_before_edit;
 mod routine_cancellation;
 mod tool_effects;
 mod work_outcome;
@@ -164,30 +165,6 @@ struct ProjectReadThenEditProvider {
     large_page_edit: bool,
 }
 
-fn project_read_page_version(request: &ProviderRequest) -> Option<String> {
-    request
-        .messages()
-        .iter()
-        .flat_map(Message::content)
-        .filter_map(|block| match block {
-            ContentBlock::ToolResult(result) => match result.outcome() {
-                hull_core::ToolOutcome::Success { content } => Some(content),
-                _ => None,
-            },
-            _ => None,
-        })
-        .flat_map(|content| content.iter())
-        .filter_map(|block| match block {
-            ContentBlock::Text { text } => serde_json::from_str::<serde_json::Value>(text).ok(),
-            _ => None,
-        })
-        .find_map(|page| {
-            page.get("version")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
-}
-
 fn project_read_result_matches(request: &ProviderRequest, expected: &str) -> bool {
     request
         .messages()
@@ -239,11 +216,6 @@ impl Provider for ProjectReadThenEditProvider {
         let saw_changed_file_error = self.saw_changed_file_error.clone();
         let large_page_edit = self.large_page_edit;
         Box::pin(async move {
-            let page_version = if invocation == 1 && large_page_edit {
-                project_read_page_version(&request).ok_or(ProviderError::Transient)?
-            } else {
-                String::new()
-            };
             if invocation == 1 {
                 let expected = if large_page_edit { "page" } else { "before" };
                 let read_was_returned = project_read_result_matches(&request, expected);
@@ -272,8 +244,6 @@ impl Provider for ProjectReadThenEditProvider {
                         "path":"notes.txt",
                         "old_string":"needle",
                         "new_string":"changed",
-                        "offset":0,
-                        "version":page_version,
                     }),
                 )
             } else {
@@ -319,12 +289,17 @@ impl RuntimeTool for EchoTool {
         &self.schema
     }
 
-    fn invoke(
-        &self,
-        _context: ToolExecutionContext,
-        call: ToolCall,
-        _cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
+    fn execute<'a>(
+        &'a self,
+        _runtime: &'a crate::Runtime,
+        invocation: crate::ToolInvocation,
+    ) -> ToolFuture<'a> {
+        let crate::ToolInvocation {
+            context: _context,
+            call,
+            cancellation: _cancellation,
+            ..
+        } = invocation;
         self.calls.fetch_add(1, Ordering::SeqCst);
         let value = call.arguments()["text"]
             .as_str()
@@ -343,12 +318,17 @@ impl RuntimeTool for CancelledTool {
         &self.schema
     }
 
-    fn invoke(
-        &self,
-        _context: ToolExecutionContext,
-        _call: ToolCall,
-        _cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
+    fn execute<'a>(
+        &'a self,
+        _runtime: &'a crate::Runtime,
+        invocation: crate::ToolInvocation,
+    ) -> ToolFuture<'a> {
+        let crate::ToolInvocation {
+            context: _context,
+            call: _call,
+            cancellation: _cancellation,
+            ..
+        } = invocation;
         Box::pin(async { Ok(ToolOutcome::Cancelled) })
     }
 }

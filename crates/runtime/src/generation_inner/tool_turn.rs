@@ -137,14 +137,16 @@ pub(super) async fn run(
             };
             *tool_dispatched = true;
             match runtime
-                .dispatch_tool(
-                    context,
-                    attempt,
-                    call.clone(),
+                .dispatch_tool(crate::ToolInvocation {
+                    context: crate::ToolExecutionContext {
+                        run: context.clone(),
+                        attempt,
+                    },
+                    call: call.clone(),
                     tool_round,
-                    cancellation.clone(),
+                    cancellation: cancellation.clone(),
                     native_search,
-                )
+                })
                 .await
             {
                 Ok(result) => result,

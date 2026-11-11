@@ -21,11 +21,17 @@ pub(super) async fn update(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
+    if mutation.run.project() != Some(project) {
+        return project_edit::error(
+            "project_mismatch",
+            "seat instructions are outside the authorized project",
+        );
+    }
     let _admission = runtime.project_write_lock(project).await;
     let run = &mutation.run;
     let seat = run.owner;
     let validated =
-        match validate_update(runtime, project, mutation, call, cancellation.clone()).await {
+        match validate_update(runtime, &root, mutation, call, cancellation.clone()).await {
             Ok(validated) => validated,
             Err(outcome) => return outcome,
         };
@@ -56,7 +62,7 @@ pub(super) async fn update(
     let result = runtime
         .store_call({
             let input = ReplaceLeadSeatInstruction {
-                project_root: root,
+                project_root: root.clone(),
                 project,
                 run: run.run,
                 expected_source: validated.expected_source,
@@ -71,7 +77,7 @@ pub(super) async fn update(
         .await;
     match result {
         Ok(after_hash) => {
-            project_edit::invalidate_read(runtime, project, seat, run.run, source_path.as_str());
+            project_edit::record_read(runtime, seat, &root, &source_path, after_hash.clone());
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: format!(
@@ -84,7 +90,7 @@ pub(super) async fn update(
             runtime
                 .discard_capture_if_new(project, mutation, &source_path, capture.newly_captured)
                 .await;
-            project_edit::invalidate_read(runtime, project, seat, run.run, source_path.as_str());
+            project_edit::invalidate_read(runtime, seat, &root, source_path.as_str());
             project_edit::error(
                 "source_revision_changed",
                 "seat instruction source changed before installation; newer workspace intent was preserved",
@@ -101,19 +107,19 @@ pub(super) async fn update(
 
 async fn validate_update(
     runtime: &Runtime,
-    project: ProjectId,
+    root: &Path,
     mutation: &ProjectMutationContext,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> Result<ValidatedInstructionUpdate, ToolOutcome> {
     let run = &mutation.run;
     let seat = run.owner;
-    if Some(project) != run.project() {
+    let Some(project) = run.project() else {
         return Err(project_edit::error(
             "project_mismatch",
             "seat instructions are outside the authorized project",
         ));
-    }
+    };
     if cancellation.is_cancelled() {
         return Err(ToolOutcome::Error {
             code: "outcome_unknown".into(),
@@ -165,17 +171,12 @@ async fn validate_update(
             "the lead seat has no existing portable instruction file",
         ));
     };
-    let Some(read_hash) = project_edit::take_read_hash(
-        runtime,
-        project,
-        seat,
-        run.run,
-        mutation.tool_round,
-        expected_source.source.path.as_str(),
-    ) else {
+    let Some(read_hash) =
+        project_edit::read_hash(runtime, seat, root, expected_source.source.path.as_str())
+    else {
         return Err(project_edit::error(
             "read_required",
-            "read the lead seat instruction file immediately before updating it",
+            "read the lead seat instruction file before updating it",
         ));
     };
     if read_hash != expected_source.source.content_hash {

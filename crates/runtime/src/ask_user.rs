@@ -2,20 +2,17 @@ use hull_core::{
     Actor, ArtifactRef, BlockedWorkContext, CommandId, ContentBlock, ContentHash, DecisionHopState,
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionRouteHop, DecisionState, DecisionUrgency,
-    ProjectRelativePath, ReviewLink, Timestamp, ToolCall, ToolCallId, ToolOutcome, ToolSchema,
+    ProjectRelativePath, ReviewLink, Timestamp, ToolCallId, ToolOutcome, ToolSchema,
 };
 use hull_store::{CreateDecisionForRunInput, Store, StoreError};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
-use tokio_util::sync::CancellationToken;
 
 use crate::{
     RuntimeError,
-    tools::{
-        RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, tool_error,
-    },
+    tools::{RuntimeTool, ToolExecutionContext, ToolFuture, ToolRegistration, tool_error},
 };
 
 const TOOL_NAME: &str = "project.ask_user";
@@ -157,12 +154,17 @@ impl RuntimeTool for AskUserTool {
         &self.schema
     }
 
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
+    fn execute<'a>(
+        &'a self,
+        _runtime: &'a crate::Runtime,
+        invocation: crate::ToolInvocation,
+    ) -> ToolFuture<'a> {
+        let crate::ToolInvocation {
+            context,
+            call,
+            cancellation,
+            ..
+        } = invocation;
         let store = match self.store.lock() {
             Ok(store) if store.is_some() => Some(self.store.clone()),
             Ok(_) => None,
@@ -244,7 +246,7 @@ impl RuntimeTool for AskUserTool {
                         "decision_id": decision_id,
                         "outcome": "recorded"
                     }))
-                    .map_err(|_| ToolFailure)?;
+                    .map_err(|_| crate::RuntimeError::ToolFailed)?;
                     Ok(ToolOutcome::Success {
                         content: vec![ContentBlock::Text { text }],
                     })

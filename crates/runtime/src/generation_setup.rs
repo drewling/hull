@@ -91,12 +91,11 @@ fn resolve_primary_route(
                 .tools
                 .keys()
                 .any(|(project, _)| project.is_none() || *project == input.project)
-            || runtime.inner.tools.values().any(|registration| {
-                matches!(
-                    registration.backend,
-                    crate::tools::ToolBackend::Skill { .. }
-                )
-            })
+            || runtime
+                .inner
+                .tools
+                .values()
+                .any(|registration| registration.tool.skill_roots().is_some())
             || runtime
                 .inner
                 .project_host_contexts

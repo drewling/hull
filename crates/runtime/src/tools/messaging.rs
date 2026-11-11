@@ -1,11 +1,13 @@
-use super::{ToolBackend, ToolRegistration, schema, tool_error};
+use super::{
+    RuntimeTool, ToolFuture, ToolInvocation, ToolRegistration, ToolScope, schema, tool_error,
+};
 use crate::{
     CommandId, ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageDelivery,
     SeatMessageExecution, ToolExecutionContext,
 };
 use hull_core::{
     Message, MessageId, ProjectId, QueueItemId, Role, RunId, Scope, SeatId, TaskId, Timestamp,
-    ToolCall, ToolOutcome,
+    ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_store::{CreateWorkInput, PendingMessage};
 use serde::Deserialize;
@@ -35,10 +37,10 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectSendMessage { project },
+        Self::new(std::sync::Arc::new(super::messaging::ProjectSendMessage {
             schema,
-        }
+            project,
+        }))
     }
 }
 
@@ -371,6 +373,30 @@ impl Runtime {
             route,
             route_source,
             max_output_tokens: None,
+        })
+    }
+}
+
+pub(super) struct ProjectSendMessage {
+    pub(super) schema: ToolSchema,
+    pub(super) project: ProjectId,
+}
+
+impl RuntimeTool for ProjectSendMessage {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+    fn scope(&self) -> ToolScope {
+        ToolScope::Project(self.project)
+    }
+    fn execute<'a>(&'a self, runtime: &'a Runtime, invocation: ToolInvocation) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let ToolInvocation {
+                context: tool_execution_context,
+                call,
+                ..
+            } = invocation;
+            Ok(crate::tools::messaging::send_message(runtime, tool_execution_context, &call).await)
         })
     }
 }

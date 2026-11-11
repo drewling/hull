@@ -1,9 +1,9 @@
 use crate::{
-    ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
+    ToolFuture, ToolRegistration,
     tools::{RuntimeTool, tool_error},
 };
 use futures_util::StreamExt;
-use hull_core::{ContentBlock, ContentHash, ToolCall, ToolOutcome, ToolSchema};
+use hull_core::{ContentBlock, ContentHash, ToolOutcome, ToolSchema};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -113,12 +113,17 @@ impl RuntimeTool for WebFetchTool {
         &self.schema
     }
 
-    fn invoke(
-        &self,
-        _context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
+    fn execute<'a>(
+        &'a self,
+        _runtime: &'a crate::Runtime,
+        invocation: crate::ToolInvocation,
+    ) -> ToolFuture<'a> {
+        let crate::ToolInvocation {
+            context: _context,
+            call,
+            cancellation,
+            ..
+        } = invocation;
         Box::pin(async move {
             let Ok(arguments) = serde_json::from_value::<FetchArguments>(call.arguments().clone())
             else {
@@ -140,7 +145,7 @@ impl RuntimeTool for WebFetchTool {
                     Ok(text) => Ok(ToolOutcome::Success {
                         content: vec![ContentBlock::Text { text }],
                     }),
-                    Err(_) => Err(ToolFailure),
+                    Err(_) => Err(crate::RuntimeError::ToolFailed),
                 },
                 Err(error) if error.code == "cancelled" => Ok(ToolOutcome::Cancelled),
                 Err(error) => Ok(tool_error(error.code, error.message)),

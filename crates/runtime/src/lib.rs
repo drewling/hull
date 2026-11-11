@@ -175,8 +175,8 @@ pub use hull_store::{
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
     McpServerFailure, McpServerRegistration, McpTransportConfig, NativeSearchContext,
-    ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
-    ToolRegistrationError,
+    ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFuture, ToolInvocation, ToolRegistration,
+    ToolRegistrationError, ToolScope,
 };
 pub use wake_backoff::WakeRetryDecision;
 pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
@@ -208,7 +208,6 @@ use std::{
 };
 use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
-use tools::ToolBackend;
 
 const STORE_CONCURRENCY: usize = 4;
 const PROVISIONAL_CAPACITY: usize = 128;
@@ -392,7 +391,7 @@ struct RuntimeInner {
         HashMap<ProjectId, std::sync::Weak<host_config::ProjectContextRegistrationGate>>,
     >,
     project_write_locks: Mutex<HashMap<ProjectId, Arc<AsyncMutex<()>>>>,
-    project_file_reads: Mutex<project_edit::ReadLedger>,
+    project_file_reads: Mutex<HashMap<(SeatId, PathBuf), ContentHash>>,
     mcp_sessions: Vec<Arc<McpSession>>,
     store_workers: Arc<store_workers::StoreWorkerPool>,
     active: Mutex<HashMap<RunId, ActiveRun>>,

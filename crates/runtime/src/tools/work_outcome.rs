@@ -1,6 +1,6 @@
-use super::{ToolBackend, ToolRegistration, schema};
+use super::{RuntimeTool, ToolFuture, ToolInvocation, ToolRegistration, ToolScope, schema};
 use crate::{CommandId, ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
-use hull_core::{ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome};
+use hull_core::{ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome, ToolSchema};
 use hull_store::QueueItemState;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -36,10 +36,9 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectCompleteWork { project },
-            schema,
-        }
+        Self::new(std::sync::Arc::new(
+            super::work_outcome::ProjectCompleteWork { schema, project },
+        ))
     }
 
     /// Registers a durable cancellation declaration for the whole active work item.
@@ -72,10 +71,9 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectCancelWork { project },
-            schema,
-        }
+        Self::new(std::sync::Arc::new(
+            super::work_outcome::ProjectCancelWork { schema, project },
+        ))
     }
 }
 
@@ -376,6 +374,68 @@ fn work_command_failure(error: RuntimeError, kind: WorkOutcomeKind) -> ToolOutco
             kind.rejected()
         }
         _ => kind.uncertain(),
+    }
+}
+
+pub(super) struct ProjectCompleteWork {
+    pub(super) schema: ToolSchema,
+    pub(super) project: ProjectId,
+}
+
+impl RuntimeTool for ProjectCompleteWork {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+    fn scope(&self) -> ToolScope {
+        ToolScope::Project(self.project)
+    }
+    fn execute<'a>(&'a self, runtime: &'a Runtime, invocation: ToolInvocation) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let ToolInvocation {
+                context: tool_execution_context,
+                call,
+                cancellation,
+                ..
+            } = invocation;
+            Ok(crate::tools::work_outcome::complete_work(
+                runtime,
+                tool_execution_context,
+                &call,
+                cancellation,
+            )
+            .await)
+        })
+    }
+}
+
+pub(super) struct ProjectCancelWork {
+    pub(super) schema: ToolSchema,
+    pub(super) project: ProjectId,
+}
+
+impl RuntimeTool for ProjectCancelWork {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+    fn scope(&self) -> ToolScope {
+        ToolScope::Project(self.project)
+    }
+    fn execute<'a>(&'a self, runtime: &'a Runtime, invocation: ToolInvocation) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let ToolInvocation {
+                context: tool_execution_context,
+                call,
+                cancellation,
+                ..
+            } = invocation;
+            Ok(crate::tools::work_outcome::cancel_work(
+                runtime,
+                tool_execution_context,
+                &call,
+                cancellation,
+            )
+            .await)
+        })
     }
 }
 

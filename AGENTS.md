@@ -33,6 +33,8 @@ Hull is a fast, light Rust + GPUI macOS app for running teams of AI agents on on
 
 ## Code and safety
 
+- A tool is one family file implementing `RuntimeTool` plus one registration line.
+
 Follow `docs/RUST.md` for the Rust, GPUI, layering, test and machinery rules. In particular:
 
 - No production `unwrap`, `expect`, `panic!` or unchecked indexing; propagate with `?`. Handle ignored results with `.log_err()` or explain why.

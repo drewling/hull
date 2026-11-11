@@ -1,684 +1,131 @@
-mod mcp;
-mod validation;
-
-use super::bounded_process::{ProcessRunConfig, run_bounded_process_with_output};
-use super::project_shell::validate_project_shell_arguments;
-use super::{
-    NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext, ToolFailure,
+use crate::{
+    PreToolUseSpec, Runtime, RuntimeError, ToolInvocation, ToolRegistration, ToolScope,
     tool_outcome_class,
 };
-use crate::team_composition;
-use crate::{
-    project_edit, project_list_dir,
-    project_mutation::{self, ProjectMutationContext},
-    project_search, skill_tool, tool_schema,
-    tools::ToolBackend,
-};
-use hull_core::{
-    AttemptId, ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
-};
-use hull_core::{McpCall, Timestamp};
-use hull_mcp::{McpError, McpSession};
+use hull_core::{ToolCall, ToolOutcome, ToolResult};
 use hull_providers::ProviderError;
-use std::path::{Path, PathBuf};
-use tokio_util::sync::CancellationToken;
-use validation::validate_tool_backend;
-
-fn not_dispatched(
-    call: &ToolCall,
-    outcome: ToolOutcome,
-) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
-    Ok((call.clone(), hull_core::ToolResult::new(call.id(), outcome)))
-}
 
 impl Runtime {
-    #[allow(
-        clippy::too_many_lines,
-        reason = "One linear validate-then-dispatch path."
-    )]
-    #[tracing::instrument(
-        name = "runtime.tool",
-        skip_all,
-        fields(
-            run_id = %context.run,
-            attempt_id = %attempt,
-            tool_call_id = %call.id(),
-            tool_round,
-        )
-    )]
-    #[allow(clippy::too_many_arguments)]
+    #[tracing::instrument(name = "runtime.tool", skip_all, fields(
+        run_id = %invocation.context.run.run,
+        attempt_id = %invocation.context.attempt,
+        tool_call_id = %invocation.call.id(),
+        tool_round = invocation.tool_round,
+    ))]
     pub(super) async fn dispatch_tool(
         &self,
-        context: &RunContext,
-        attempt: AttemptId,
-        mut call: ToolCall,
-        tool_round: u64,
-        cancellation: CancellationToken,
-        native_search: Option<NativeSearchContext>,
-    ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
-        let call_id = call.id();
-        let Some(project) = context.project() else {
-            let context = ToolExecutionContext {
-                run: context.clone(),
-                attempt,
-            };
-            let outcome = crate::tools::host::dispatch(self, context, &call).await;
-            return not_dispatched(&call, outcome);
+        mut invocation: ToolInvocation,
+    ) -> Result<(ToolCall, ToolResult), RuntimeError> {
+        let context = invocation.context.run.clone();
+        let registration = self.find_tool(&context, invocation.call.name()).await?;
+        let scope = registration.tool.scope();
+        let authorized = match scope {
+            ToolScope::Host => true,
+            ToolScope::Project(project) => context.project() == Some(project),
+            ToolScope::ProjectLead(project) => {
+                context.project() == Some(project)
+                    && self
+                        .active_project_lead_matches(project, context.run, context.owner)
+                        .await?
+            }
         };
-        let pending_mutation_snapshots = self
-            .store_call(move |store| store.project_has_pending_mutation_snapshots(project))
-            .await?;
-        if pending_mutation_snapshots {
-            return not_dispatched(&call, ToolOutcome::Error {
-                        code: "recovery_required".into(),
-                        message: "A previous project patch could not be rolled back safely. No further tools will run until project recovery is resolved.".into(),
-                    });
-        }
-        let project_registration =
-            self.inner
-                .project_host_contexts
-                .read()
-                .ok()
-                .and_then(|contexts| {
-                    contexts
-                        .get(&project)
-                        .and_then(|context| context.tools.get(call.name()).cloned())
-                });
-        let registration = project_registration
-            .or_else(|| {
-                self.inner
-                    .tools
-                    .get(&(Some(project), call.name().to_owned()))
-                    .cloned()
+        let denied = if !authorized {
+            Some(ToolOutcome::Denied {
+                reason: "tool is not authorized for this seat and project".into(),
             })
-            .or_else(|| {
-                self.inner
-                    .tools
-                    .get(&(None, call.name().to_owned()))
-                    .cloned()
-            });
-        let registration = if registration.is_none() && call.name() == "skill" {
-            self.project_skill_registration(project).await
+        } else if !valid_arguments(&registration, &invocation.call) {
+            Some(invalid_arguments())
         } else {
-            registration
+            self.prepare_tool(&registration, &mut invocation).await?
         };
-        let Some(registration) = registration else {
-            let context_has_other_tool =
-                self.inner
-                    .project_host_contexts
-                    .read()
-                    .is_ok_and(|contexts| {
-                        contexts.iter().any(|(tool_project, context)| {
-                            *tool_project != project && context.tools.contains_key(call.name())
-                        })
-                    });
-            if context_has_other_tool
-                || self.inner.tools.keys().any(|(tool_project, name)| {
-                    *tool_project != Some(project) && name == call.name()
-                })
-            {
-                return not_dispatched(
-                    &call,
-                    ToolOutcome::Denied {
-                        reason: "tool is not authorized for this project".into(),
-                    },
-                );
-            }
-            return Err(RuntimeError::UnknownTool);
-        };
-        let required_lead_project = registration.backend.requires_project_lead();
-        if let Some(lead_project) = required_lead_project
-            && (lead_project != project
-                || !self
-                    .active_project_lead_matches(lead_project, context.run, context.owner)
-                    .await?)
-        {
-            return not_dispatched(
-                &call,
-                ToolOutcome::Denied {
-                    reason: "project team management is unavailable to this seat".to_owned(),
-                },
-            );
-        }
-        let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
-        if call.provider_call_id().is_none()
-            || (!is_mcp
-                && !tool_schema::tool_arguments_match(
-                    &registration.schema().schema,
-                    call.arguments(),
-                ))
-        {
-            return not_dispatched(
-                &call,
-                ToolOutcome::Error {
-                    code: "invalid_tool_arguments".into(),
-                    message: "tool arguments are invalid; correct them and try again".into(),
-                },
-            );
-        }
-        if let Some(paths) = self.hook_paths_for_project(project) {
-            let hook_result = self
-                .run_pre_tool_use_hooks(PreToolUseSpec {
-                    paths: &paths,
-                    context,
-                    attempt,
-                    schema: &registration.schema().schema,
-                    call: call.clone(),
-                    cancellation: cancellation.clone(),
-                })
-                .await;
-            let hook_result = match hook_result {
-                Ok(result) => result,
-                Err(RuntimeError::Provider(ProviderError::Cancelled)) => {
-                    return not_dispatched(&call, ToolOutcome::Cancelled);
-                }
-                Err(RuntimeError::InvalidToolArguments) => {
-                    return not_dispatched(
-                        &call,
-                        ToolOutcome::Error {
-                            code: "invalid_tool_arguments".into(),
-                            message: "tool arguments are invalid; correct them and try again"
-                                .into(),
-                        },
-                    );
-                }
-                Err(error) => return Err(error),
-            };
-            match hook_result {
-                Ok(transformed) => call = transformed,
-                Err(outcome) => return not_dispatched(&call, outcome),
-            }
-        }
-        if let ToolBackend::Mcp { project, .. } = &registration.backend
-            && Some(*project) != context.project()
-        {
-            return not_dispatched(
-                &call,
-                ToolOutcome::Denied {
-                    reason: "MCP server is not authorized for this project".into(),
-                },
-            );
-        }
-        if let Err(error) = validate_tool_backend(&registration.backend, context, &call) {
-            if matches!(error, RuntimeError::InvalidToolArguments) {
-                return not_dispatched(
-                    &call,
-                    ToolOutcome::Error {
-                        code: "invalid_tool_arguments".into(),
-                        message: "tool arguments are invalid; correct them and try again".into(),
-                    },
-                );
-            }
-            return Err(error);
-        }
-        let project_shell_root = if matches!(&registration.backend, ToolBackend::ProjectShell)
-            && matches!(
-                call.arguments()
-                    .get("action")
-                    .and_then(serde_json::Value::as_str),
-                None | Some("run" | "start")
-            ) {
-            let roster = self.project_roster(project, 1).await?;
-            let root = roster.project.root;
-            let root = self
-                .blocking_call(move || {
-                    let root = std::fs::canonicalize(root)
-                        .map_err(|_| RuntimeError::InvalidProjectRoot)?;
-                    if !root.is_dir() {
-                        return Err(RuntimeError::InvalidProjectRoot);
-                    }
-                    Ok(root)
-                })
-                .await?;
-            let working_directory = self
-                .resolved_seat_working_directory(project, context.owner, Some(root.as_path()))
-                .await?;
-            Some(working_directory.unwrap_or(root))
-        } else {
-            None
-        };
-
-        if cancellation.is_cancelled() {
-            return not_dispatched(&call, ToolOutcome::Cancelled);
-        }
-
-        let activity_guard = if cancellation.is_cancelled() || is_mcp {
-            None
-        } else {
-            self.inner
-                .tool_activity
-                .begin(context.run, attempt, call.id())
-        };
-        let tool_execution_context = ToolExecutionContext {
-            run: context.clone(),
-            attempt,
-        };
-        let outcome = if cancellation.is_cancelled() && !is_mcp {
+        let call = invocation.call.clone();
+        let outcome = if let Some(outcome) = denied {
+            outcome
+        } else if invocation.cancellation.is_cancelled() {
             ToolOutcome::Cancelled
-        } else if let ToolBackend::ProjectFileRead { project, root } = &registration.backend {
-            match self
-                .project_file_read(
-                    *project,
-                    root.clone(),
-                    context,
-                    tool_round,
-                    &call,
-                    cancellation,
-                )
-                .await
-            {
-                Ok(outcome) => outcome,
-                Err(_) => ToolOutcome::Error {
-                    code: "file_read_failed".into(),
-                    message: "project file could not be read".into(),
-                },
-            }
-        } else if let ToolBackend::ProjectFileWrite { project, root } = &registration.backend {
-            self.project_file_write(
-                *project,
-                root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round)
-                    .ok_or(RuntimeError::InvalidToolArguments)?,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectEdit { project, root } = &registration.backend {
-            project_edit::edit(
-                self,
-                *project,
-                root.clone(),
-                context,
-                &ProjectMutationContext::new(context.clone(), tool_round)
-                    .ok_or(RuntimeError::InvalidToolArguments)?,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectApplyPatch { project, root } = &registration.backend {
-            self.apply_project_patch(
-                *project,
-                root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round)
-                    .ok_or(RuntimeError::InvalidToolArguments)?,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectGrep { project, root } = &registration.backend {
-            project_search::grep(*project, root.clone(), context, &call, cancellation).await
-        } else if let ToolBackend::ProjectGlob { project, root } = &registration.backend {
-            project_search::glob(*project, root.clone(), context, &call, cancellation).await
-        } else if let ToolBackend::ProjectListDir { project, root } = &registration.backend {
-            project_list_dir::list_dir(*project, root.clone(), context, &call, cancellation).await
-        } else if let ToolBackend::Skill {
-            project_root: registered_project_root,
-            user_root,
-        } = &registration.backend
-        {
-            let roster = self.project_roster(project, 1).await?;
-            let project_root = registered_project_root
-                .as_ref()
-                .filter(|(registered_project, _)| *registered_project == project)
-                .map_or(roster.project.root, |(_, root)| root.clone());
-            let user_root = user_root.clone();
-            let arguments = call
-                .arguments()
-                .as_object()
-                .ok_or(RuntimeError::InvalidToolArguments)?;
-            let name = arguments
-                .get("name")
-                .map(|value| {
-                    value
-                        .as_str()
-                        .map(str::to_owned)
-                        .ok_or(RuntimeError::InvalidToolArguments)
-                })
-                .transpose()?;
-            skill_tool::dispatch(
-                cancellation,
-                self.blocking_call(move || {
-                    Ok(skill_tool::invoke(
-                        Some(&project_root),
-                        user_root.as_deref(),
-                        name.as_deref(),
-                    ))
-                }),
-            )
-            .await
-        } else if let ToolBackend::ProjectCreatePod { project } = &registration.backend {
-            team_composition::create_pod(
-                self,
-                *project,
-                context.owner,
-                context.run,
-                context.owner,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectCreateSeat { project } = &registration.backend {
-            team_composition::create_seat(
-                self,
-                *project,
-                context.owner,
-                context.run,
-                context.owner,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectSetSeatPod { project } = &registration.backend {
-            team_composition::set_seat_pod(
-                self,
-                *project,
-                context.owner,
-                context.run,
-                context.owner,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectUpdateLeadSeatInstructions { project, root } =
-            &registration.backend
-        {
-            crate::portable_instruction_update::update(
-                self,
-                *project,
-                root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round)
-                    .ok_or(RuntimeError::InvalidToolArguments)?,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectSetWorkingDirectory { root, .. } = &registration.backend {
-            crate::seat_working_directory_tool::set_working_directory(
-                self,
-                root.clone(),
-                context,
-                attempt,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectRenamePod { project } = &registration.backend {
-            team_composition::rename_pod(
-                self,
-                *project,
-                context.owner,
-                context.run,
-                context.owner,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectRenameSeat { project } = &registration.backend {
-            team_composition::rename_seat(
-                self,
-                *project,
-                context.owner,
-                context.run,
-                context.owner,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectSendMessage { .. } = &registration.backend {
-            crate::tools::messaging::send_message(self, tool_execution_context, &call).await
-        } else if let ToolBackend::ProjectCompleteWork { .. } = &registration.backend {
-            crate::tools::work_outcome::complete_work(
-                self,
-                tool_execution_context,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectCancelWork { .. } = &registration.backend {
-            crate::tools::work_outcome::cancel_work(
-                self,
-                tool_execution_context,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
-            team_composition::list_project_seats(self, *project, &call, cancellation).await
-        } else if let ToolBackend::ProjectListActiveWork { project } = &registration.backend {
-            team_composition::list_project_active_work(self, *project, cancellation).await
-        } else if let ToolBackend::ProjectReadTaskResult { project } = &registration.backend {
-            team_composition::read_project_task_result(
-                self,
-                *project,
-                context.owner,
-                context.run,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectListMissions { project } = &registration.backend {
-            team_composition::list_project_missions(self, *project, cancellation).await
-        } else if let ToolBackend::ProjectCreateMission { project } = &registration.backend {
-            team_composition::create_mission(
-                self,
-                *project,
-                context.run,
-                context.owner,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectCreateSlice { project } = &registration.backend {
-            team_composition::create_slice(
-                self,
-                *project,
-                context.run,
-                context.owner,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectReadSeatPlan { project } = &registration.backend {
-            team_composition::read_project_seat_plan(
-                self,
-                *project,
-                context.owner,
-                context.run,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectCreateRoutine { .. } = &registration.backend {
-            crate::tools::routine::create_routine(self, tool_execution_context, &call, cancellation)
-                .await
-        } else if let ToolBackend::ProjectCreateOwnRoutine { .. } = &registration.backend {
-            crate::tools::routine::create_own_routine(
-                self,
-                tool_execution_context,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectListOwnRoutines { .. } = &registration.backend {
-            crate::tools::routine::list_own_routines(
-                self,
-                tool_execution_context,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectCancelOwnRoutine { .. } = &registration.backend {
-            crate::tools::routine::cancel_own_routine(
-                self,
-                tool_execution_context,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
-            self.execute_project_shell(project_shell_root, context, &call, cancellation)
-                .await
-        } else if let ToolBackend::BoundedProcess {
-            project,
-            root,
-            executable,
-            fixed_args,
-            timeout,
-            max_input_bytes,
-            max_output_bytes,
-        } = &registration.backend
-        {
-            run_bounded_process_with_output(
-                ProcessRunConfig {
-                    project: *project,
-                    root: root.clone(),
-                    executable: executable.clone(),
-                    fixed_args: fixed_args.clone(),
-                    stdin_data: Some(
-                        call.arguments()["input"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned(),
-                    ),
-                    timeout: Some(*timeout),
-                    environment: Vec::new(),
-                    max_input_bytes: *max_input_bytes,
-                    max_output_bytes: *max_output_bytes,
-                    capture_error_output: false,
-                },
-                context,
-                cancellation,
-                None,
-            )
-            .await
-        } else if let ToolBackend::Mcp {
-            session,
-            catalog_revision,
-            ..
-        } = &registration.backend
-        {
-            let activity_registry = self.inner.tool_activity.clone();
-            let activity_run = context.run;
-            let activity_call = call.id();
-            let request = McpCall::new(
-                context.clone(),
-                call.clone(),
-                catalog_revision.clone(),
-                registration.schema().schema_hash.clone(),
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(30)),
-            );
-            mcp::invoke_mcp_tool(&request, session, cancellation, move || {
-                activity_registry.begin(activity_run, attempt, activity_call)
-            })
-            .await?
         } else {
-            match &registration.backend {
-                ToolBackend::Host(tool) => match tool
-                    .invoke_with_native_search(
-                        tool_execution_context,
-                        call.clone(),
-                        cancellation,
-                        native_search,
-                    )
-                    .await
-                {
-                    Ok(outcome) => outcome,
-                    Err(ToolFailure) => ToolOutcome::Error {
-                        code: "tool_failed".into(),
-                        message: "tool execution failed; check state before retrying".into(),
-                    },
-                },
-                _ => ToolOutcome::Error {
-                    code: "tool_backend_unavailable".into(),
-                    message: "registered tool backend could not be invoked".into(),
-                },
+            let _activity = if registration.is_mcp {
+                None
+            } else {
+                self.inner
+                    .tool_activity
+                    .begin(context.run, invocation.context.attempt, call.id())
+            };
+            match registration.tool.execute(self, invocation).await {
+                Ok(outcome) => outcome,
+                Err(RuntimeError::InvalidToolArguments) => invalid_arguments(),
+                Err(RuntimeError::ToolFailed) => crate::tools::tool_error(
+                    "tool_failed",
+                    "tool execution failed; check state before retrying",
+                ),
+                Err(error) => return Err(error),
             }
         };
-        drop(activity_guard);
         tracing::info!(
             outcome = tool_outcome_class(&outcome),
             "tool execution finished"
         );
-        Ok((call, hull_core::ToolResult::new(call_id, outcome)))
+        Ok((call.clone(), ToolResult::new(call.id(), outcome)))
     }
 
-    async fn project_file_write(
+    async fn prepare_tool(
         &self,
-        project: ProjectId,
-        root: PathBuf,
-        context: &ProjectMutationContext,
-        call: &ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolOutcome {
-        if cancellation.is_cancelled() {
-            return ToolOutcome::Cancelled;
-        }
-        let Ok(path) =
-            ProjectRelativePath::new(call.arguments()["path"].as_str().unwrap_or_default())
-        else {
-            return ToolOutcome::Error {
-                code: "invalid_path".into(),
-                message: "project-relative path is invalid".into(),
-            };
+        registration: &ToolRegistration,
+        invocation: &mut ToolInvocation,
+    ) -> Result<Option<ToolOutcome>, RuntimeError> {
+        let context = &invocation.context.run;
+        let Some(project) = context.project() else {
+            return Ok(None);
         };
-        let file_contents = call.arguments()["content"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        let expected_hash = call.arguments()["expected_hash"]
-            .as_str()
-            .map(|value| ContentHash::new(value.to_owned()))
-            .transpose();
-        let Ok(expected_hash) = expected_hash else {
-            return ToolOutcome::Error {
-                code: "invalid_hash".into(),
-                message: "expected content hash is invalid".into(),
-            };
-        };
-        let bytes = file_contents.into_bytes();
-        match self
-            .write_project_file_for_turn(
-                project,
-                root,
-                context,
-                path,
-                expected_hash,
-                bytes,
-                cancellation,
-            )
-            .await
+        if self
+            .store_call(move |store| store.project_has_pending_mutation_snapshots(project))
+            .await?
         {
-            Ok(Some(result)) => ToolOutcome::Success {
-                content: vec![hull_core::ContentBlock::Text {
-                    text: if result.undo_unavailable {
-                        format!(
-                            "installed {} {}; undo is unavailable for this tool round because a complete before-image was not retained",
-                            result.path, result.new_hash
-                        )
-                    } else {
-                        format!("installed {} {}", result.path, result.new_hash)
-                    },
-                }],
-            },
-            Ok(None) => ToolOutcome::Error {
-                code: "write_conflict".into(),
-                message: "project file changed before the write could be installed".into(),
-            },
-            Err(project_mutation::ProjectMutationWriteError::Runtime(RuntimeError::Provider(
-                ProviderError::Cancelled,
-            ))) => ToolOutcome::Cancelled,
-            Err(project_mutation::ProjectMutationWriteError::InvalidPath) => ToolOutcome::Error {
-                code: "invalid_path".into(),
-                message: "project-relative path or root is invalid".into(),
-            },
-            Err(project_mutation::ProjectMutationWriteError::Io) => ToolOutcome::Error {
-                code: "write_failed".into(),
-                message: "project file could not be atomically replaced".into(),
-            },
-            Err(project_mutation::ProjectMutationWriteError::Runtime(_)) => ToolOutcome::Error {
-                code: "write_failed".into(),
-                message: "project file could not be written".into(),
-            },
+            return Ok(Some(crate::tools::tool_error(
+                "recovery_required",
+                "A previous project patch could not be rolled back safely. No further tools will run until project recovery is resolved.",
+            )));
+        }
+        let Some(paths) = self.hook_paths_for_project(project) else {
+            return Ok(None);
+        };
+        let result = self
+            .run_pre_tool_use_hooks(PreToolUseSpec {
+                paths: &paths,
+                context,
+                attempt: invocation.context.attempt,
+                schema: &registration.schema().schema,
+                call: invocation.call.clone(),
+                cancellation: invocation.cancellation.clone(),
+            })
+            .await;
+        match result {
+            Ok(Ok(call)) => {
+                invocation.call = call;
+                Ok(None)
+            }
+            Ok(Err(outcome)) => Ok(Some(outcome)),
+            Err(RuntimeError::Provider(ProviderError::Cancelled)) => {
+                Ok(Some(ToolOutcome::Cancelled))
+            }
+            Err(RuntimeError::InvalidToolArguments) => Ok(Some(invalid_arguments())),
+            Err(error) => Err(error),
         }
     }
+}
+
+fn valid_arguments(registration: &ToolRegistration, call: &ToolCall) -> bool {
+    call.provider_call_id().is_some()
+        && (registration.is_mcp
+            || crate::tool_schema::tool_arguments_match(
+                &registration.schema().schema,
+                call.arguments(),
+            ))
+}
+
+fn invalid_arguments() -> ToolOutcome {
+    crate::tools::tool_error(
+        "invalid_tool_arguments",
+        "tool arguments are invalid; correct them and try again",
+    )
 }

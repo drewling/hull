@@ -1,5 +1,13 @@
-use hull_core::{AttemptId, ContentHash, ProjectId, RunContext, ToolCall, ToolOutcome, ToolSchema};
-use hull_mcp::McpSession;
+mod files;
+mod instructions;
+mod planning;
+mod process;
+mod routine_tools;
+mod search;
+mod skill;
+mod team;
+use crate::{Runtime, RuntimeError};
+use hull_core::{AttemptId, ProjectId, RunContext, ToolCall, ToolOutcome, ToolSchema};
 use hull_providers::{Provider, ProviderError, ProviderSearchResult, Route};
 use std::{
     future::Future,
@@ -16,7 +24,6 @@ use tokio_util::sync::CancellationToken;
 pub(crate) mod host;
 mod mcp;
 pub(crate) mod messaging;
-mod project;
 pub(crate) mod routine;
 pub(crate) mod work_outcome;
 
@@ -48,7 +55,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
     user_root: Option<PathBuf>,
 ) -> Vec<ToolRegistration> {
     let mut tools = vec![
-        ToolRegistration::project_shell(),
+        ToolRegistration::project_shell(project),
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
         ToolRegistration::project_set_working_directory(project, project_root),
@@ -93,7 +100,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
 
 /// Boxed future for an immutable Runtime-owned tool implementation.
 pub type ToolFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<ToolOutcome, ToolFailure>> + Send + 'a>>;
+    Pin<Box<dyn Future<Output = Result<ToolOutcome, crate::RuntimeError>> + Send + 'a>>;
 
 pub(crate) fn tool_error(code: &str, message: impl Into<String>) -> ToolOutcome {
     ToolOutcome::Error {
@@ -112,11 +119,6 @@ pub(crate) fn project_of(context: &RunContext) -> Result<ProjectId, crate::Runti
 pub(crate) fn no_project() -> ToolOutcome {
     tool_error("project_required", "This tool needs a project run.")
 }
-
-/// Safe tool execution failure. Runtime deliberately maps it to a generic persisted error.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("tool execution failed")]
-pub struct ToolFailure;
 
 /// A host-supplied process registration was not safe to admit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -187,173 +189,46 @@ impl NativeSearchContext {
     }
 }
 
-/// An implementation that may be called only after Runtime has committed dispatch admission.
+/// Authorization checked by Runtime before hooks or tool execution.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ToolScope {
+    Host,
+    Project(ProjectId),
+    ProjectLead(ProjectId),
+}
+
+/// One admitted invocation. Runtime owns hook ordering and transcript persistence.
+pub struct ToolInvocation {
+    pub context: ToolExecutionContext,
+    pub call: ToolCall,
+    pub cancellation: CancellationToken,
+    pub tool_round: u64,
+    pub native_search: Option<NativeSearchContext>,
+}
+
+/// One tool implementation, including its authority and execution.
 pub trait RuntimeTool: Send + Sync {
+    fn name(&self) -> &str {
+        &self.schema().name
+    }
     fn schema(&self) -> &ToolSchema;
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_>;
-
-    /// Invokes a host tool with its selected native-search capability, if any.
-    fn invoke_with_native_search(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-        _native_search: Option<NativeSearchContext>,
-    ) -> ToolFuture<'_> {
-        self.invoke(context, call, cancellation)
+    fn scope(&self) -> ToolScope {
+        ToolScope::Host
+    }
+    fn execute<'a>(
+        &'a self,
+        runtime: &'a crate::Runtime,
+        invocation: ToolInvocation,
+    ) -> ToolFuture<'a>;
+    fn skill_roots(&self) -> Option<(Option<&Path>, Option<&Path>)> {
+        None
     }
 }
 
-/// Host-configured tool implementation. The Runtime retains sole control of dispatch ordering.
 #[derive(Clone)]
 pub struct ToolRegistration {
-    pub(crate) backend: ToolBackend,
-    schema: ToolSchema,
-}
-
-#[derive(Clone)]
-pub(crate) enum ToolBackend {
-    Host(Arc<dyn RuntimeTool>),
-    ProjectShell,
-    ProjectFileRead {
-        project: ProjectId,
-        root: PathBuf,
-    },
-    ProjectFileWrite {
-        project: ProjectId,
-        root: PathBuf,
-    },
-    ProjectEdit {
-        project: ProjectId,
-        root: PathBuf,
-    },
-    ProjectGrep {
-        project: ProjectId,
-        root: PathBuf,
-    },
-    ProjectGlob {
-        project: ProjectId,
-        root: PathBuf,
-    },
-    ProjectListDir {
-        project: ProjectId,
-        root: PathBuf,
-    },
-    ProjectApplyPatch {
-        project: ProjectId,
-        root: PathBuf,
-    },
-    ProjectCreatePod {
-        project: ProjectId,
-    },
-    ProjectCreateSeat {
-        project: ProjectId,
-    },
-    ProjectRenamePod {
-        project: ProjectId,
-    },
-    ProjectRenameSeat {
-        project: ProjectId,
-    },
-    ProjectSetSeatPod {
-        project: ProjectId,
-    },
-    ProjectUpdateLeadSeatInstructions {
-        project: ProjectId,
-        root: PathBuf,
-    },
-    ProjectSetWorkingDirectory {
-        project: ProjectId,
-        root: PathBuf,
-    },
-    ProjectSendMessage {
-        project: ProjectId,
-    },
-    ProjectCompleteWork {
-        project: ProjectId,
-    },
-    ProjectCancelWork {
-        project: ProjectId,
-    },
-    ProjectListSeats {
-        project: ProjectId,
-    },
-    ProjectListActiveWork {
-        project: ProjectId,
-    },
-    ProjectReadTaskResult {
-        project: ProjectId,
-    },
-    ProjectListMissions {
-        project: ProjectId,
-    },
-    ProjectCreateMission {
-        project: ProjectId,
-    },
-    ProjectCreateSlice {
-        project: ProjectId,
-    },
-    ProjectReadSeatPlan {
-        project: ProjectId,
-    },
-    ProjectCreateRoutine {
-        project: ProjectId,
-    },
-    ProjectCreateOwnRoutine {
-        project: ProjectId,
-    },
-    ProjectListOwnRoutines {
-        project: ProjectId,
-    },
-    ProjectCancelOwnRoutine {
-        project: ProjectId,
-    },
-    BoundedProcess {
-        project: ProjectId,
-        root: PathBuf,
-        executable: PathBuf,
-        fixed_args: Arc<[String]>,
-        timeout: Duration,
-        max_input_bytes: usize,
-        max_output_bytes: usize,
-    },
-    Mcp {
-        project: ProjectId,
-        session: Arc<McpSession>,
-        catalog_revision: ContentHash,
-    },
-    Skill {
-        project_root: Option<(ProjectId, PathBuf)>,
-        user_root: Option<PathBuf>,
-    },
-}
-
-impl ToolBackend {
-    pub(crate) fn requires_project_lead(&self) -> Option<ProjectId> {
-        match self {
-            Self::ProjectCreatePod { project }
-            | Self::ProjectCreateSeat { project }
-            | Self::ProjectRenamePod { project }
-            | Self::ProjectRenameSeat { project }
-            | Self::ProjectSetSeatPod { project }
-            | Self::ProjectUpdateLeadSeatInstructions { project, .. }
-            | Self::ProjectListSeats { project }
-            | Self::ProjectListActiveWork { project }
-            | Self::ProjectReadTaskResult { project }
-            | Self::ProjectListMissions { project }
-            | Self::ProjectCreateMission { project }
-            | Self::ProjectCreateSlice { project }
-            | Self::ProjectReadSeatPlan { project }
-            | Self::ProjectCreateRoutine { project } => Some(*project),
-            _ => None,
-        }
-    }
+    pub(crate) tool: Arc<dyn RuntimeTool>,
+    pub(crate) is_mcp: bool,
 }
 
 const MAX_PROCESS_OUTPUT_BYTES: usize = 64 * 1024;
@@ -372,251 +247,24 @@ pub struct ProcessLimits {
 
 impl ToolRegistration {
     pub(crate) fn project_scope(&self) -> Option<ProjectId> {
-        match &self.backend {
-            ToolBackend::Host(_) | ToolBackend::ProjectShell => None,
-            ToolBackend::Skill { project_root, .. } => {
-                project_root.as_ref().map(|(project, _)| *project)
-            }
-            ToolBackend::ProjectFileRead { project, .. }
-            | ToolBackend::ProjectFileWrite { project, .. }
-            | ToolBackend::ProjectEdit { project, .. }
-            | ToolBackend::ProjectGrep { project, .. }
-            | ToolBackend::ProjectGlob { project, .. }
-            | ToolBackend::ProjectListDir { project, .. }
-            | ToolBackend::ProjectApplyPatch { project, .. }
-            | ToolBackend::ProjectCreatePod { project }
-            | ToolBackend::ProjectCreateSeat { project }
-            | ToolBackend::ProjectRenamePod { project }
-            | ToolBackend::ProjectRenameSeat { project }
-            | ToolBackend::ProjectSetSeatPod { project }
-            | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
-            | ToolBackend::ProjectSetWorkingDirectory { project, .. }
-            | ToolBackend::ProjectSendMessage { project }
-            | ToolBackend::ProjectCompleteWork { project }
-            | ToolBackend::ProjectCancelWork { project }
-            | ToolBackend::ProjectListSeats { project }
-            | ToolBackend::ProjectListActiveWork { project }
-            | ToolBackend::ProjectReadTaskResult { project }
-            | ToolBackend::ProjectListMissions { project }
-            | ToolBackend::ProjectCreateMission { project }
-            | ToolBackend::ProjectCreateSlice { project }
-            | ToolBackend::ProjectReadSeatPlan { project }
-            | ToolBackend::ProjectCreateRoutine { project }
-            | ToolBackend::ProjectCreateOwnRoutine { project }
-            | ToolBackend::ProjectListOwnRoutines { project }
-            | ToolBackend::ProjectCancelOwnRoutine { project }
-            | ToolBackend::BoundedProcess { project, .. }
-            | ToolBackend::Mcp { project, .. } => Some(*project),
+        match self.tool.scope() {
+            ToolScope::Host => None,
+            ToolScope::Project(project) | ToolScope::ProjectLead(project) => Some(project),
         }
     }
 
     #[must_use]
     pub fn new(tool: Arc<dyn RuntimeTool>) -> Self {
-        let schema = tool.schema().clone();
         Self {
-            backend: ToolBackend::Host(tool),
-            schema,
+            tool,
+            is_mcp: false,
         }
-    }
-
-    pub(crate) fn mcp(
-        project: ProjectId,
-        session: Arc<McpSession>,
-        catalog_revision: ContentHash,
-        schema: ToolSchema,
-    ) -> Self {
-        Self {
-            backend: ToolBackend::Mcp {
-                project,
-                session,
-                catalog_revision,
-            },
-            schema,
-        }
-    }
-
-    /// Registers a shell that runs commands from the active project's root.
-    ///
-    /// Calls may set a positive `timeout_seconds` deadline. If omitted, the command runs until
-    /// completion or cancellation. Explicit deadlines have no Hull-defined 24-hour maximum and
-    /// must fit the platform timer range.
-    ///
-    /// Runtime resolves the root from the current project when the tool is invoked. A `start`
-    /// returns its task ID immediately and may report `queued` while active process capacity is
-    /// occupied. Use that ID with `read` or `cancel`; queued tasks start when capacity is available.
-    /// The shell command is provided by the model and is not subject to the fixed-executable
-    /// argument restrictions of [`Self::bounded_process`].
-    #[must_use]
-    pub fn project_shell() -> Self {
-        let schema = schema(
-            "shell",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": ["run", "start", "read", "cancel"],
-                        "description": "start returns a task_id immediately and may report queued while active process capacity is occupied. Use that task_id with read or cancel."
-                    },
-                    "command": {"type": "string"},
-                    "timeout_seconds": {
-                        "type": "integer",
-                        "description": "Optional positive whole-command deadline in seconds. Omit to run until completion or cancellation. No Hull-defined upper cap; platform timer range applies."
-                    },
-                    "task_id": {
-                        "type": "string",
-                        "description": "Use the task_id returned by start with read or cancel, including while its status is queued."
-                    },
-                    "after_offset": {"type": "integer"},
-                    "max_bytes": {"type": "integer"}
-                },
-                "required": [],
-                "additionalProperties": false
-            }),
-        );
-        Self {
-            backend: ToolBackend::ProjectShell,
-            schema,
-        }
-    }
-
-    /// Registers an explicit, read-only skill loader for the current project and user roots.
-    #[must_use]
-    pub fn skill(user_root: impl Into<PathBuf>) -> Self {
-        Self::skill_with_roots(None, Some(user_root.into()))
-    }
-
-    pub(crate) fn skill_for_project(
-        project: ProjectId,
-        project_root: &std::path::Path,
-        user_root: Option<PathBuf>,
-    ) -> Self {
-        Self::skill_with_roots(Some((project, project_root.to_path_buf())), user_root)
-    }
-
-    fn skill_with_roots(
-        project_root: Option<(ProjectId, PathBuf)>,
-        user_root: Option<PathBuf>,
-    ) -> Self {
-        let schema = schema(
-            "skill",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "name": {
-                        "type": "string",
-                        "description": "Load this skill by its registered name. Omit to list available skills."
-                    }
-                },
-                "additionalProperties": false
-            }),
-        );
-        Self {
-            backend: ToolBackend::Skill {
-                project_root,
-                user_root,
-            },
-            schema,
-        }
-    }
-
-    /// Registers one explicitly host-authorized command with fixed arguments.
-    ///
-    /// The model supplies only bounded stdin data. It cannot select an executable, add
-    /// arguments, alter environment variables, or choose a working directory. Runtime enforces
-    /// the selected stdin limit and fixed arguments, and enforces the registration's timeout and
-    /// output bound. On Unix, Runtime kills the owned process group and bounds the final output
-    /// drain. A descendant that calls `setsid` and escapes that group may outlive the timeout.
-    /// Runtime reports a timeout as an error rather than as success.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the executable, project root, tool name, arguments, or resource
-    /// limits do not satisfy the bounded-process registration policy.
-    pub fn bounded_process(
-        project: ProjectId,
-        root: impl Into<PathBuf>,
-        tool_name: &str,
-        executable: impl Into<PathBuf>,
-        fixed_args: Vec<String>,
-        limits: ProcessLimits,
-    ) -> Result<Self, ToolRegistrationError> {
-        let fixed_args_bytes = fixed_args
-            .iter()
-            .try_fold(0usize, |total, arg| total.checked_add(arg.len()));
-        let root = std::fs::canonicalize(root.into()).map_err(|_| ToolRegistrationError)?;
-        if !root.is_dir()
-            || !valid_tool_name(tool_name)
-            || limits.timeout.is_zero()
-            || tokio::time::Instant::now()
-                .checked_add(limits.timeout)
-                .is_none()
-            || limits.max_input_bytes == 0
-            || limits.max_output_bytes == 0
-            || limits.max_output_bytes > MAX_PROCESS_OUTPUT_BYTES
-            || fixed_args.len() > limits.max_fixed_args_count
-            || fixed_args_bytes.is_none_or(|bytes| bytes > limits.max_fixed_args_bytes)
-            || fixed_args.iter().any(|arg| arg.contains('\0'))
-        {
-            return Err(ToolRegistrationError);
-        }
-        let executable =
-            std::fs::canonicalize(executable.into()).map_err(|_| ToolRegistrationError)?;
-        if !executable.is_file() {
-            return Err(ToolRegistrationError);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if std::fs::metadata(&executable)
-                .map_err(|_| ToolRegistrationError)?
-                .permissions()
-                .mode()
-                & 0o111
-                == 0
-            {
-                return Err(ToolRegistrationError);
-            }
-        }
-        let schema = schema(
-            tool_name,
-            serde_json::json!({
-                "type": "object",
-                "properties": {"input": {"type": "string"}},
-                "required": ["input"],
-                "additionalProperties": false
-            }),
-        );
-        Ok(Self {
-            backend: ToolBackend::BoundedProcess {
-                project,
-                root,
-                executable,
-                fixed_args: fixed_args
-                    .into_iter()
-                    .map(|arg| String::from(arg.into_boxed_str()))
-                    .collect::<Vec<_>>()
-                    .into(),
-                timeout: limits.timeout,
-                max_input_bytes: limits.max_input_bytes,
-                max_output_bytes: limits.max_output_bytes,
-            },
-            schema,
-        })
     }
 
     #[must_use]
     pub fn schema(&self) -> &ToolSchema {
-        &self.schema
+        self.tool.schema()
     }
-}
-
-fn valid_tool_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
 }
 
 fn schema(name: &str, schema: serde_json::Value) -> ToolSchema {
@@ -630,186 +278,56 @@ fn schema(name: &str, schema: serde_json::Value) -> ToolSchema {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{ToolBackend, ToolRegistration};
-    use hull_core::ProjectId;
-    use std::path::PathBuf;
-
-    #[test]
-    fn skill_registration_accepts_default_list_and_optional_name() {
-        let registration = ToolRegistration::skill_with_roots(None, None);
-
-        assert_eq!(registration.schema().name, "skill");
-        assert_eq!(
-            registration.schema().schema["properties"],
-            serde_json::json!({
-                "name": {
-                    "type": "string",
-                    "description": "Load this skill by its registered name. Omit to list available skills."
-                }
+impl Runtime {
+    pub(super) async fn find_tool(
+        &self,
+        context: &RunContext,
+        name: &str,
+    ) -> Result<ToolRegistration, RuntimeError> {
+        let Some(project) = context.project() else {
+            return crate::tools::host::registration(name).ok_or(RuntimeError::UnknownTool);
+        };
+        let registration = self
+            .inner
+            .project_host_contexts
+            .read()
+            .ok()
+            .and_then(|contexts| {
+                contexts
+                    .get(&project)
+                    .and_then(|context| context.tools.get(name).cloned())
             })
-        );
-        assert_eq!(registration.schema().schema["additionalProperties"], false);
-        for arguments in [
-            serde_json::json!({}),
-            serde_json::json!({"name": "project-review"}),
-        ] {
-            assert!(crate::tool_schema::tool_arguments_match(
-                &registration.schema().schema,
-                &arguments
-            ));
+            .or_else(|| {
+                self.inner
+                    .tools
+                    .get(&(Some(project), name.to_owned()))
+                    .cloned()
+            })
+            .or_else(|| self.inner.tools.get(&(None, name.to_owned())).cloned());
+        if let Some(registration) = registration {
+            return Ok(registration);
         }
-    }
-
-    #[test]
-    fn lead_instruction_update_is_project_scoped_and_accepts_only_replacement_text() {
-        let project = ProjectId::new();
-        let registration = ToolRegistration::project_update_lead_seat_instructions(
-            project,
-            PathBuf::from("/fixture/project"),
-        );
-
-        assert_eq!(
-            registration.schema().name,
-            "project.update_lead_seat_instructions"
-        );
-        assert_eq!(registration.project_scope(), Some(project));
-        assert_eq!(registration.backend.requires_project_lead(), Some(project));
-        assert_eq!(
-            registration.schema().schema["required"],
-            serde_json::json!(["instructions"])
-        );
-        assert_eq!(registration.schema().schema["additionalProperties"], false);
-        assert!(crate::tool_schema::tool_arguments_match(
-            &registration.schema().schema,
-            &serde_json::json!({"instructions": "replacement"})
-        ));
-        assert!(!crate::tool_schema::tool_arguments_match(
-            &registration.schema().schema,
-            &serde_json::json!({"instructions": "replacement", "path": "other.md"})
-        ));
-    }
-
-    #[test]
-    fn project_set_working_directory_requires_a_relative_path_and_current_revision() {
-        let project = ProjectId::new();
-        let registration = ToolRegistration::project_set_working_directory(
-            project,
-            PathBuf::from("/fixture/project"),
-        );
-
-        assert_eq!(registration.schema().name, "project.set_working_directory");
-        assert_eq!(registration.project_scope(), Some(project));
-        assert_eq!(registration.backend.requires_project_lead(), None);
-        assert_eq!(
-            registration.schema().schema["required"],
-            serde_json::json!(["path", "expected_revision"])
-        );
-        assert_eq!(
-            registration.schema().schema["properties"]["path"]["type"],
-            serde_json::json!(["string", "null"])
-        );
-        assert_eq!(
-            registration.schema().schema["properties"]["expected_revision"]["type"],
-            "integer"
-        );
-        assert_eq!(registration.schema().schema["additionalProperties"], false);
-    }
-
-    #[test]
-    fn project_apply_patch_registration_requires_patch_and_keeps_project_scope() {
-        let project = ProjectId::new();
-        let root = PathBuf::from("/fixture/project");
-        let registration = ToolRegistration::project_apply_patch(project, root.clone());
-
-        assert_eq!(registration.schema().name, "project.apply_patch");
-        assert_eq!(
-            registration.schema().schema["required"],
-            serde_json::json!(["patch"])
-        );
-        assert_eq!(registration.project_scope(), Some(project));
-        assert!(matches!(
-            &registration.backend,
-            ToolBackend::ProjectApplyPatch {
-                project: registered_project,
-                root: registered_root
-            } if *registered_project == project && registered_root == &root
-        ));
-    }
-
-    #[test]
-    fn project_create_routine_is_project_scoped_and_requires_schedule_details() {
-        let project = ProjectId::new();
-        let registration = ToolRegistration::project_create_routine(project);
-
-        assert_eq!(registration.schema().name, "project.create_routine");
-        assert_eq!(registration.project_scope(), Some(project));
-        assert_eq!(
-            registration.schema().schema["required"],
-            serde_json::json!(["title", "instruction", "target", "schedule_kind"])
-        );
-        assert_eq!(
-            registration.schema().schema["properties"]["schedule_kind"]["enum"],
-            serde_json::json!(["one_off", "daily", "weekly"])
-        );
-        assert_eq!(
-            registration.schema().schema["properties"]["weekdays"]["description"],
-            "Required for weekly: distinct weekday numbers, Monday=1 through Sunday=7."
-        );
-        assert_eq!(
-            registration.schema().schema["properties"]["time"]["description"],
-            "Required for daily and weekly: local 24-hour time in HH:MM form, for example 09:30."
-        );
-        assert_eq!(
-            registration.schema().schema["properties"]["at"]["description"],
-            "Required for one_off: an RFC 3339 datetime with an explicit UTC offset, for example 2026-10-29T09:00:00-05:00."
-        );
-        assert_eq!(registration.schema().schema["additionalProperties"], false);
-    }
-
-    #[test]
-    fn project_list_seats_is_project_scoped_and_lead_only() {
-        let project = ProjectId::new();
-        let registration = ToolRegistration::project_list_seats(project);
-
-        assert_eq!(registration.schema().name, "project.list_seats");
-        assert_eq!(registration.project_scope(), Some(project));
-        assert_eq!(registration.backend.requires_project_lead(), Some(project));
-        assert_eq!(registration.schema().schema["additionalProperties"], false);
-        assert_eq!(
-            registration.schema().schema["properties"]["cursor"]["type"],
-            serde_json::json!(["object", "null"])
-        );
-        assert_eq!(
-            registration.schema().schema["properties"]["cursor"]["required"],
-            serde_json::json!(["project", "high_water", "created_at", "seat"])
-        );
-        assert_eq!(
-            registration.schema().schema["properties"]["cursor"]["additionalProperties"],
-            false
-        );
-    }
-
-    #[test]
-    fn project_read_seat_plan_is_project_scoped_and_lead_only() {
-        let project = ProjectId::new();
-        let registration = ToolRegistration::project_read_seat_plan(project);
-
-        assert_eq!(registration.schema().name, "project.read_seat_plan");
-        assert_eq!(registration.project_scope(), Some(project));
-        assert_eq!(registration.backend.requires_project_lead(), Some(project));
-        assert_eq!(
-            registration.schema().schema["required"],
-            serde_json::json!(["seat_id"])
-        );
-        assert_eq!(registration.schema().schema["additionalProperties"], false);
-        assert_eq!(
-            registration.schema().schema["properties"]
-                .as_object()
-                .unwrap()
-                .len(),
-            1
-        );
+        if name == "skill"
+            && let Some(registration) = self.project_skill_registration(project).await
+        {
+            return Ok(registration);
+        }
+        self.inner
+            .tools
+            .iter()
+            .find(|((_, tool_name), _)| tool_name == name)
+            .map(|(_, tool)| tool.clone())
+            .or_else(|| {
+                self.inner
+                    .project_host_contexts
+                    .read()
+                    .ok()
+                    .and_then(|contexts| {
+                        contexts
+                            .values()
+                            .find_map(|context| context.tools.get(name).cloned())
+                    })
+            })
+            .ok_or(RuntimeError::UnknownTool)
     }
 }

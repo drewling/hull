@@ -10,9 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     DecisionReadContext, Runtime, RuntimeError,
-    tools::{
-        RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, tool_error,
-    },
+    tools::{RuntimeTool, ToolExecutionContext, ToolFuture, ToolRegistration, tool_error},
 };
 
 const TOOL_NAME: &str = "todo";
@@ -145,12 +143,17 @@ impl RuntimeTool for TodoTool {
         &self.schema
     }
 
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
+    fn execute<'a>(
+        &'a self,
+        _runtime: &'a crate::Runtime,
+        invocation: crate::ToolInvocation,
+    ) -> ToolFuture<'a> {
+        let crate::ToolInvocation {
+            context,
+            call,
+            cancellation,
+            ..
+        } = invocation;
         self.invoke_inner(context, call, cancellation)
     }
 }
@@ -220,7 +223,7 @@ async fn execute_todo_action(
     call: ToolCall,
     arguments: TodoArguments,
     cancellation: CancellationToken,
-) -> Result<ToolOutcome, ToolFailure> {
+) -> Result<ToolOutcome, RuntimeError> {
     let Some(project) = context.run.project() else {
         return Ok(crate::tools::no_project());
     };
@@ -284,7 +287,7 @@ async fn execute_todo_action(
             "The todo store is no longer available.",
         )),
         TodoStoreCall::Completed(Err(RuntimeError::Store(error))) => Ok(store_error(&error)),
-        TodoStoreCall::Completed(Err(_)) => Err(ToolFailure),
+        TodoStoreCall::Completed(Err(_)) => Err(crate::RuntimeError::ToolFailed),
         TodoStoreCall::Completed(Ok(plan)) => {
             let view = TodoPlanView {
                 plan: &plan,
@@ -294,7 +297,7 @@ async fn execute_todo_action(
                 Ok(text) => Ok(ToolOutcome::Success {
                     content: vec![ContentBlock::Text { text }],
                 }),
-                Err(_) => Err(ToolFailure),
+                Err(_) => Err(crate::RuntimeError::ToolFailed),
             }
         }
     }

@@ -1,7 +1,8 @@
-use std::{collections::HashSet, sync::Arc};
-
-use hull_core::{ContentHash, ProjectId};
+use super::{RuntimeTool, ToolFuture, ToolInvocation, ToolRegistration, ToolScope};
+use crate::{Runtime, RuntimeError};
+use hull_core::{ContentHash, McpCall, ProjectId, Timestamp, ToolOutcome, ToolSchema};
 use hull_mcp::{HttpHeaders, McpError, McpSession, McpToolCatalog, SessionKey, StdioServer};
+use std::{collections::HashSet, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 /// Transport configuration for one Runtime-owned MCP session.
@@ -145,5 +146,95 @@ async fn connect_one(registration: McpServerRegistration) -> Result<ConnectedMcp
 pub(crate) async fn close_logged(sessions: &[Arc<McpSession>]) {
     if let Err(error) = crate::close_mcp_sessions(sessions).await {
         tracing::warn!(%error, "closing MCP sessions failed");
+    }
+}
+
+pub(super) struct Mcp {
+    pub(super) schema: ToolSchema,
+    pub(super) project: ProjectId,
+    pub(super) session: Arc<McpSession>,
+    pub(super) catalog_revision: ContentHash,
+}
+
+impl RuntimeTool for Mcp {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+    fn scope(&self) -> ToolScope {
+        ToolScope::Project(self.project)
+    }
+    fn execute<'a>(&'a self, runtime: &'a Runtime, invocation: ToolInvocation) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let ToolInvocation {
+                context: tool_execution_context,
+                call,
+                cancellation,
+                ..
+            } = invocation;
+            let context = &tool_execution_context.run;
+            let attempt = tool_execution_context.attempt;
+            let Self {
+                session,
+                catalog_revision,
+                ..
+            } = self;
+            Ok({
+                let activity_registry = runtime.inner.tool_activity.clone();
+                let activity_run = context.run;
+                let activity_call = call.id();
+                let request = McpCall::new(
+                    context.clone(),
+                    call.clone(),
+                    catalog_revision.clone(),
+                    self.schema().schema_hash.clone(),
+                    Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(30)),
+                );
+                invoke_mcp_tool(&request, session, cancellation, move || {
+                    activity_registry.begin(activity_run, attempt, activity_call)
+                })
+                .await?
+            })
+        })
+    }
+}
+
+async fn invoke_mcp_tool(
+    request: &McpCall,
+    session: &McpSession,
+    cancellation: CancellationToken,
+    dispatch_started: impl FnOnce() -> Option<crate::tool_activity::ToolActivityGuard> + Send,
+) -> Result<ToolOutcome, RuntimeError> {
+    match session
+        .invoke_with_dispatch_hook(request, &cancellation, dispatch_started)
+        .await
+    {
+        Ok(result) => Ok(result.outcome().clone()),
+        Err(McpError::CancelledBeforeDispatch | McpError::Closed) => Ok(ToolOutcome::Cancelled),
+        Err(McpError::CallFailed(_)) if cancellation.is_cancelled() => Ok(ToolOutcome::Cancelled),
+        Err(McpError::CallFailed(_)) => Ok(ToolOutcome::Error {
+            code: "mcp_call_failed".into(),
+            message:
+                "MCP call may have been sent; check state before retrying. It is not replayed."
+                    .into(),
+        }),
+        Err(_) => Err(RuntimeError::McpCallRejected),
+    }
+}
+
+impl ToolRegistration {
+    pub(crate) fn mcp(
+        project: ProjectId,
+        session: Arc<McpSession>,
+        catalog_revision: ContentHash,
+        schema: ToolSchema,
+    ) -> Self {
+        let mut registration = Self::new(Arc::new(Mcp {
+            schema,
+            project,
+            session,
+            catalog_revision,
+        }));
+        registration.is_mcp = true;
+        registration
     }
 }
