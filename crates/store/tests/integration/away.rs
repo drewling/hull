@@ -1,6 +1,7 @@
 use hull_core::{
-    Actor, AttemptId, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, PresenceMode,
-    ProjectId, QueueItemId, RunId, RunState, Scope, SeatId, SetPresenceInput, TaskId,
+    Actor, ArtifactRef, AttemptId, AwayBriefingInput, AwayIntervalId, AwayPolicy,
+    AwayPolicyRevision, BriefingKind, CommandId, ContentHash, PresenceMode, ProjectId,
+    ProjectRelativePath, QueueItemId, RunId, RunState, Scope, SeatId, SetPresenceInput, TaskId,
 };
 use hull_store::{CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -166,16 +167,116 @@ fn public_store_presence_is_revisioned_and_durable() {
     let saved = reopened.latest_returned_away_interval().unwrap().unwrap();
     assert_eq!(saved.start_cursor, start_cursor);
     assert_eq!(saved.ended.unwrap().end_cursor, end_cursor);
+    assert!(matches!(
+        reopened.set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::new(3).unwrap(),
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        }),
+        Err(StoreError::AwayPolicyConflict)
+    ));
 }
 
 #[test]
-fn declared_work_outcome_closes_final_assignment_and_survives_reopen() {
+fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("away-blocker.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let project = create_project(&store, "Blocked project");
+    let owner = SeatId::new();
+    create_seat(&store, project, owner);
+    let (task, item) = create_work(&store, project, owner);
+    let other_project = create_project(&store, "Other project");
+    let other_owner = SeatId::new();
+    create_seat(&store, other_project, other_owner);
+    let (other_task, other_item) = create_work(&store, other_project, other_owner);
+    store
+        .set_obligation_blocked(
+            CommandId::new(),
+            other_task,
+            other_item,
+            1,
+            other_owner,
+            Some("private waiting".into()),
+        )
+        .unwrap();
+    let blocked = store
+        .set_obligation_blocked(
+            CommandId::new(),
+            task,
+            item,
+            1,
+            owner,
+            Some("waiting".into()),
+        )
+        .unwrap()
+        .last_cursor
+        .unwrap();
+    let interval = AwayIntervalId::new();
+    for (expected_revision, mode) in [(1, PresenceMode::Away), (2, PresenceMode::Present)] {
+        store
+            .set_presence(SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::new(expected_revision).unwrap(),
+                mode,
+                interval: Some(interval),
+            })
+            .unwrap();
+    }
+    store
+        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
+        .unwrap();
+    drop(store);
+
+    let reopened = Store::open(&path).unwrap();
+    let briefing = reopened
+        .away_briefing(AwayBriefingInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+        })
+        .unwrap();
+    assert!(
+        briefing
+            .items
+            .iter()
+            .any(|entry| entry.kind == BriefingKind::Waiting
+                && entry.task == Some(task)
+                && entry.cursor == blocked)
+    );
+    assert!(briefing.items.iter().all(|entry| entry.project == project));
+    assert!(
+        briefing
+            .items
+            .iter()
+            .all(|entry| entry.task != Some(other_task))
+    );
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One durable workflow test protects the atomic outcome, terminalization, and acceptance linkage across reopen."
+)]
+fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("work-outcome.sqlite3");
     let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Outcome project");
     let owner = SeatId::new();
     let (task, item, run, attempt, owner) = start_run(&store, project, owner);
+    let artifact = ArtifactRef {
+        path: ProjectRelativePath::new("evidence/result.txt").unwrap(),
+        content_hash: ContentHash::sha256(b"recorded result"),
+        media_type: Some("text/plain".to_owned()),
+    };
+    store
+        .attach_work_evidence(CommandId::new(), task, item, 1, owner, artifact.clone())
+        .unwrap();
+
     let declaration = CommandId::new();
     store
         .declare_work_completed(
@@ -184,20 +285,20 @@ fn declared_work_outcome_closes_final_assignment_and_survives_reopen() {
             item,
             run,
             attempt,
-            1,
+            2,
             owner,
             "Implemented and verified the result".to_owned(),
-            Vec::new(),
+            vec![artifact.clone()],
         )
         .unwrap();
 
     let declared = store.work_snapshot(project, task, 10).unwrap();
     let outcome = declared.completion.as_ref().unwrap();
-    assert_eq!(outcome.revision, 2);
+    assert_eq!(outcome.revision, 3);
     assert_eq!(outcome.result, "Implemented and verified the result");
     assert_eq!(outcome.actor, Actor::Seat(owner));
     assert_eq!(outcome.source_item, item);
-    assert!(outcome.evidence.is_empty());
+    assert_eq!(outcome.evidence, vec![artifact.clone()]);
     assert!(outcome.current);
     assert!(!outcome.accepted);
     assert_eq!(
@@ -209,15 +310,20 @@ fn declared_work_outcome_closes_final_assignment_and_survives_reopen() {
         .finish_run(CommandId::new(), run, RunState::Completed, owner, None)
         .unwrap();
 
+    store
+        .accept_work(CommandId::new(), task, Actor::User, 3, vec![artifact])
+        .unwrap();
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
-    let persisted = reopened.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(persisted.completion, declared.completion);
-    assert!(persisted.acceptance.is_none());
-    let outcome = persisted.completion.as_ref().unwrap();
+    let accepted = reopened.work_snapshot(project, task, 10).unwrap();
+    let outcome = accepted.completion.as_ref().unwrap();
+    assert_eq!(
+        accepted.acceptance.as_ref().unwrap().outcome_revision,
+        Some(3)
+    );
     assert!(outcome.current);
-    assert!(!outcome.accepted);
+    assert!(outcome.accepted);
 }
 
 mod work_outcome_cancellation;

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, AggregateId, AnswerOrigin, DecisionHopState, DecisionQuestionKind, DecisionRevision,
+    Actor, AnswerOrigin, DecisionHopState, DecisionQuestionKind, DecisionRevision,
     DecisionSnapshot, DecisionState, DomainEvent, RunState, Scope, Timestamp,
 };
 use rusqlite::{TransactionBehavior, params};
@@ -112,9 +112,6 @@ impl Store {
             let decision_cursor = crate::append_event(
                 &transaction,
                 &request.scope,
-                AggregateId::Decision(request.id),
-                request.revision.get(),
-                input.command_id,
                 Actor::Seat(input.owner),
                 DomainEvent::DecisionCreated {
                     snapshot: snapshot.clone(),
@@ -228,9 +225,6 @@ impl Store {
             let cursor = crate::append_event(
                 &transaction,
                 &scope,
-                AggregateId::Decision(input.decision),
-                next_revision.get(),
-                input.command_id,
                 input.actor,
                 DomainEvent::DecisionRouteAdvanced {
                     snapshot: snapshot.clone(),
@@ -335,9 +329,6 @@ impl Store {
             let decision_cursor = crate::append_event(
                 &transaction,
                 &scope,
-                AggregateId::Decision(answer.decision),
-                next_revision.get(),
-                answer.command,
                 answer.actor,
                 DomainEvent::DecisionAnswered {
                     snapshot: Box::new(snapshot.clone()),
@@ -359,17 +350,10 @@ impl Store {
                 if changed != 1 {
                     return Err(StoreError::DecisionBlockerChanged);
                 }
-                let queue_version = crate::next_aggregate_version(
-                    &transaction,
-                    "queue_item",
-                    &pin.item.to_string(),
-                )?;
+
                 crate::append_event(
                     &transaction,
                     &scope,
-                    AggregateId::QueueItem(pin.item),
-                    queue_version,
-                    answer.command,
                     answer.actor,
                     DomainEvent::ObligationUnblocked { task: pin.task, item: pin.item },
                 )?;
@@ -396,9 +380,6 @@ impl Store {
                 crate::append_event(
                     &transaction,
                     &scope,
-                    AggregateId::Task(task),
-                    crate::next_aggregate_version(&transaction, "task", &task.to_string())?,
-                    answer.command,
                     answer.actor,
                     DomainEvent::WakeRequested { wake, task },
                 )?;

@@ -473,7 +473,8 @@ fn validate_history_after(
 ) -> Result<(), StoreError> {
     let exists: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM events WHERE project_id=?1 AND cursor=?2 AND cursor<=?3
-          AND aggregate_kind='decision' AND aggregate_id=?4)",
+          AND EXISTS (SELECT 1 FROM decision_snapshots d
+                      WHERE d.cursor=events.cursor AND d.project_id=?1 AND d.decision_id=?4))",
         params![
             project.to_string(),
             i64::try_from(after.get())
@@ -499,7 +500,7 @@ fn validate_event_after(
 ) -> Result<(), StoreError> {
     let exists: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM events WHERE cursor=?1 AND cursor<=?2
-          AND aggregate_kind='decision' AND project_id IN (
+          AND EXISTS (SELECT 1 FROM decision_snapshots d WHERE d.cursor=events.cursor AND d.project_id=events.project_id) AND project_id IN (
             SELECT value FROM json_each(?3)))",
         params![
             i64::try_from(after.get())

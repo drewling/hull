@@ -1,9 +1,9 @@
 use super::{CommitReceipt, StoreError, current_cursor};
 use hull_core::{
-    Actor, AggregateId, CommandId, DomainEvent, EventCursor, EventEnvelope, EvidenceCursor,
-    EvidenceEpisode, EvidenceTrust, JournalScope, LearningControls, ModelScope, ModelSource,
-    ModelSourceId, ModelStateRevision, ProjectId, RunState, SourceStatus, UserModelChange,
-    UserModelEvent, UserModelId, UserModelRevision,
+    Actor, CommandId, DomainEvent, EventCursor, EventEnvelope, EvidenceCursor, EvidenceEpisode,
+    EvidenceTrust, JournalScope, LearningControls, ModelScope, ModelSource, ModelSourceId,
+    ModelStateRevision, ProjectId, RunState, SourceStatus, UserModelChange, UserModelEvent,
+    UserModelId, UserModelRevision,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -438,19 +438,14 @@ fn changed_receipt(
     transaction: &Transaction<'_>,
     command_id: CommandId,
     actor: Actor,
-    model: UserModelId,
+    _model: UserModelId,
     scope: &ModelScope,
     state_revision: ModelStateRevision,
     change: UserModelEvent,
 ) -> Result<super::CommitReceipt, super::StoreError> {
-    let aggregate_version =
-        super::next_aggregate_version(transaction, "user_model", &model.to_string())?;
     let event_cursor = super::append_event_with_scope(
         transaction,
         journal_scope(scope)?,
-        AggregateId::UserModel(model),
-        aggregate_version,
-        command_id,
         actor,
         DomainEvent::UserModelChanged {
             change: UserModelChange {
