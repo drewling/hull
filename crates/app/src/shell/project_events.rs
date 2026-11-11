@@ -256,9 +256,11 @@ impl AppShell {
                             shell.runtime_seats.clear();
                             AppSnapshot::load_error(project_name)
                         };
-                        shell.selected_index = selected_seat.and_then(|id| {
-                            shell.snapshot.seats.iter().position(|seat| seat.id == id)
-                        });
+                        shell.selected_index = selected_seat_position(
+                            &shell.snapshot.seats,
+                            &mut shell.started_seat_to_select,
+                            selected_seat.as_deref(),
+                        );
                         shell.rail_index = shell
                             .selected_index
                             .unwrap_or(0)

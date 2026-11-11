@@ -443,7 +443,7 @@ impl AppShell {
     pub(super) fn initialize_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.destination.is_inbox()
             && self.inbox.is_none()
-            && let Some(data) = self.runtime_data.clone()
+            && let Some(data) = self.host_runtime_data()
         {
             let project_scope = match self.destination {
                 AppDestination::ProjectInbox(project) => Some(project),
@@ -451,16 +451,13 @@ impl AppShell {
             };
             let filter = hull_runtime::DecisionInboxFilter::WaitingOnYou;
             let inbox = cx.new(|cx| {
-                let mut view = match project_scope {
-                    Some(project) => crate::decisions_view::DecisionsView::new_scoped(
-                        &data,
-                        filter,
-                        Some(project),
-                        window,
-                        cx,
-                    ),
-                    None => crate::decisions_view::DecisionsView::new(data, filter, window, cx),
-                };
+                let mut view = crate::decisions_view::DecisionsView::new_scoped(
+                    &data,
+                    filter,
+                    project_scope,
+                    window,
+                    cx,
+                );
                 view.restore_session_snoozes(
                     self.session_snoozed_decisions.clone(),
                     self.session_snooze_undo,

@@ -563,9 +563,10 @@ mod review_link_display_tests {
         for inline in [false, true] {
             let data = data.clone();
             let (view, window) = test_cx.add_window_view(move |window, cx| {
-                DecisionsView::new(
-                    data,
+                DecisionsView::new_scoped(
+                    &data.host_data(),
                     hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                    None,
                     window,
                     cx,
                 )

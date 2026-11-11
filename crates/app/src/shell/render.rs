@@ -488,9 +488,6 @@ impl AppShell {
     }
 
     fn render_inbox_main_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        if self.snapshot.screen == AppScreen::NoProject {
-            return no_project_empty_state(self.project_notice.as_deref(), cx).into_any_element();
-        }
         if let Some(inbox) = &self.inbox {
             return div()
                 .flex_1()

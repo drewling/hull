@@ -1,4 +1,6 @@
 //! Native inbox. Presentation is disposable, every answer goes through Runtime.
+#[cfg(test)]
+use crate::runtime_data::RuntimeProjectData;
 mod answer;
 #[cfg(test)]
 use answer::manual_answer_payload;
@@ -49,10 +51,7 @@ use crate::{
     decisions::{InboxState, InboxStatus},
     hull_row::HullRow,
     notices::Notices,
-    runtime_data::{
-        AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData,
-        RuntimeProjectData,
-    },
+    runtime_data::{AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData},
     theme::{
         BODY_SIZE, INBOX_ANSWER_INPUT_HEIGHT, INBOX_DECISION_ROW_HEIGHT, INBOX_DETAIL_BREAKPOINT,
         INBOX_LIST_MIN_WIDTH, INBOX_LIST_WIDTH, INBOX_SKELETON_LINE_HEIGHT,
@@ -243,27 +242,14 @@ impl DecisionsView {
         }
     }
 
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "Inbox constructors consume the selected runtime data"
-    )]
-    pub(crate) fn new(
-        data: RuntimeProjectData,
-        initial_filter: DecisionInboxFilter,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self::new_scoped(&data, initial_filter, None, window, cx)
-    }
-
     pub(crate) fn new_scoped(
-        data: &RuntimeProjectData,
+        data: &RuntimeHostData,
         initial_filter: DecisionInboxFilter,
         project_scope: Option<ProjectId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut view = Self::build(data.host_data(), initial_filter, project_scope, window, cx);
+        let mut view = Self::build(data.clone(), initial_filter, project_scope, window, cx);
         view._clock = Some(Self::start_clock(cx));
         view.reload(false, cx);
         cx.on_next_frame(window, Self::focus);

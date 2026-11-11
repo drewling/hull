@@ -308,7 +308,7 @@ fn starting_work_persists_the_admitted_owner_before_project_load(
                 Some(admitted.owner.to_string().as_str())
             );
             assert!(shell.selected_index.is_none());
-            shell.request_project_load(cx);
+            shell.request_project_entry_load(cx);
         });
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -526,4 +526,50 @@ fn restored_seat_requires_its_project_and_seat_to_exist() {
             .unwrap()
             .is_some()
     );
+}
+
+#[gpui::test]
+fn restored_global_inbox_opens_without_the_previous_project(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let directory = tempfile::tempdir().unwrap();
+    save_destination(
+        &directory.path().join("preferences.json"),
+        &SavedDestination {
+            destination: AppDestination::Inbox,
+            project: Some(ProjectId::new()),
+            seat: None,
+        },
+    )
+    .unwrap();
+    let (shell, window) = test_cx.add_window_view(|window, cx| {
+        super::super::AppShell::new(
+            window,
+            cx,
+            AppLaunch {
+                data_dir: Some(directory.path().to_path_buf()),
+                fixture: None,
+            },
+        )
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        window.run_until_parked();
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        if window.update(|_, cx| shell.read(cx).inbox.is_some()) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "global Inbox did not open"
+        );
+        std::thread::yield_now();
+    }
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.destination, AppDestination::Inbox);
+        assert!(shell.runtime_data.is_none());
+        assert!(shell.runtime_startup_error.is_none());
+    });
 }

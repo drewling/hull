@@ -47,9 +47,10 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
         "Inbox approval test",
     );
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(
-            data,
+        DecisionsView::new_scoped(
+            &data.host_data(),
             hull_runtime::DecisionInboxFilter::WaitingOnYou,
+            None,
             window,
             cx,
         )
@@ -263,7 +264,13 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         "Inbox choice test",
     );
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
+        DecisionsView::new_scoped(
+            &data.host_data(),
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            window,
+            cx,
+        )
     });
 
     let (decision, option) = window.update(|window, cx| {

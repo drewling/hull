@@ -25,9 +25,10 @@ fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(cx: &mut gpui
     let data =
         RuntimeProjectData::for_test(runtime.clone(), executor.handle().clone(), project, "Retry");
     let (view, window) = cx.add_window_view(move |window, cx| {
-        DecisionsView::new(
-            data,
+        DecisionsView::new_scoped(
+            &data.host_data(),
             hull_runtime::DecisionInboxFilter::WaitingOnYou,
+            None,
             window,
             cx,
         )

@@ -587,7 +587,9 @@ impl AppShell {
     pub(crate) fn retry_runtime_host(&mut self, cx: &mut Context<Self>) {
         if self.runtime_host.is_some() {
             self.runtime_startup_error = None;
-            self.restore_destination(cx);
+            if !self.restore_destination(cx) {
+                self.request_project_entry_load(cx);
+            }
             cx.notify();
             return;
         }

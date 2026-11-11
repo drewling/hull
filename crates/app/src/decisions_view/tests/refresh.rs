@@ -49,9 +49,10 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     let view_for_window = view_slot.clone();
     let (_root, window) = cx.add_window_view(move |window, cx| {
         let view = cx.new(|cx| {
-            DecisionsView::new(
-                data,
+            DecisionsView::new_scoped(
+                &data.host_data(),
                 hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                None,
                 window,
                 cx,
             )
@@ -250,7 +251,13 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         .expect("prepare an answered direct decision");
 
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(data, DecisionInboxFilter::InProgressElsewhere, window, cx)
+        DecisionsView::new_scoped(
+            &data.host_data(),
+            DecisionInboxFilter::InProgressElsewhere,
+            None,
+            window,
+            cx,
+        )
     });
 
     macro_rules! wait_until {
