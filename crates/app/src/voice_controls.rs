@@ -22,12 +22,22 @@ use crate::{
     },
 };
 
-mod fixture;
-#[cfg(test)]
-pub(crate) use fixture::run_capture_fixture_child;
-pub(crate) use fixture::{
-    capture_fixture_elapsed_seconds, capture_fixture_state, simulated_marker,
-};
+pub(crate) fn capture_fixture_state(cx: &gpui::App) -> Option<VoiceControlState> {
+    #[cfg(feature = "offscreen-capture")]
+    if let Some(scenario) = cx.try_global::<crate::offscreen_capture::CaptureScenario>() {
+        return scenario.voice;
+    }
+    let _ = cx;
+    #[cfg(test)]
+    return match std::env::var("HULL_VOICE_CAPTURE").as_deref() {
+        Ok("ready") => Some(VoiceControlState::Ready),
+        Ok("recording") => Some(VoiceControlState::Recording),
+        Ok("transcribing") => Some(VoiceControlState::Transcribing),
+        _ => None,
+    };
+    #[cfg(not(test))]
+    None
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum DictateKeyPhase {
@@ -68,12 +78,20 @@ pub(crate) enum RecordingCancelVisibility {
 pub(crate) enum VoiceControlPreview {
     #[default]
     Live,
+    #[cfg(feature = "offscreen-capture")]
     Simulated,
 }
 
 impl VoiceControlPreview {
     const fn is_simulated(self) -> bool {
-        matches!(self, Self::Simulated)
+        #[cfg(feature = "offscreen-capture")]
+        {
+            matches!(self, Self::Simulated)
+        }
+        #[cfg(not(feature = "offscreen-capture"))]
+        {
+            false
+        }
     }
 }
 
@@ -432,13 +450,14 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
 }
 
 pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
+    #[cfg(feature = "offscreen-capture")]
     if let Some(state) = capture_fixture_state(props.cx) {
-        return fixture::render(props, state);
+        return crate::offscreen_capture::voice::render(props, state);
     }
     render_voice_controls_inner(props)
 }
 
-fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
+pub(crate) fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     if props.state == VoiceControlState::Hidden {
         return None;
     }
@@ -484,7 +503,11 @@ fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyEleme
         ));
     }
     if props.preview.is_simulated() && props.status_source == VoiceStatusSource::Fixture {
-        children.push(fixture::simulated_marker(props.id_prefix, props.cx));
+        #[cfg(feature = "offscreen-capture")]
+        children.push(crate::offscreen_capture::voice::simulated_marker(
+            props.id_prefix,
+            props.cx,
+        ));
     }
     let controls = div()
         .id(format!("{}.voice-controls", props.id_prefix))

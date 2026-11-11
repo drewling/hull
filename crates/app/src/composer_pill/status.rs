@@ -161,14 +161,17 @@ impl Composer {
                 .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
                 .child(text)
         };
+        #[cfg(feature = "offscreen-capture")]
         if let Some(state) = crate::voice_controls::capture_fixture_state(cx) {
-            let mut row = status_row(format!("{id_prefix}.status-0"))
-                .child(crate::voice_controls::simulated_marker(id_prefix, cx));
+            let mut row = status_row(format!("{id_prefix}.status-0")).child(
+                crate::offscreen_capture::voice::simulated_marker(id_prefix, cx),
+            );
             let text = match state {
                 VoiceControlState::Recording => Some(format!(
                     "Recording {}",
                     crate::voice_controls::format_recording_elapsed(Duration::from_secs(
-                        crate::voice_controls::capture_fixture_elapsed_seconds(cx),
+                        cx.try_global::<crate::offscreen_capture::CaptureScenario>()
+                            .map_or(7, |scenario| scenario.voice_elapsed_seconds),
                     ))
                 )),
                 VoiceControlState::Transcribing => Some("Transcribing…".to_owned()),

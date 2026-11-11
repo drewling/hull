@@ -109,9 +109,6 @@ pub struct AppShell {
     settings_view: Option<gpui::Entity<crate::settings_view::SettingsView>>,
     settings_subscription: Option<gpui::Subscription>,
     pub(crate) new_work: Option<gpui::Entity<NewWorkComposer>>,
-    #[cfg(feature = "offscreen-capture")]
-    capture_new_work_recording:
-        Option<gpui::Entity<crate::capture_fixtures::NewWorkRecordingFixture>>,
     new_work_subscription: Option<Subscription>,
     new_work_notice: Option<String>,
     destination: AppDestination,
@@ -304,38 +301,6 @@ impl AppShell {
         let capture_mode = launch.fixture.is_some();
         #[cfg(not(any(test, feature = "offscreen-capture")))]
         let capture_mode = false;
-        #[cfg(feature = "offscreen-capture")]
-        let capture_new_work_recording = if launch
-            .fixture
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.screen == AppScreen::Populated)
-            && crate::voice_controls::capture_fixture_state(cx)
-                == Some(crate::voice_controls::VoiceControlState::Recording)
-        {
-            Some(cx.new(|cx| crate::capture_fixtures::NewWorkRecordingFixture::new(window, cx)))
-        } else {
-            None
-        };
-        #[cfg(feature = "offscreen-capture")]
-        let project_items = if capture_new_work_recording.is_some() {
-            snapshot
-                .project_name
-                .as_ref()
-                .map(|name| {
-                    vec![hull_runtime::ProjectListItem {
-                        id: ProjectId::new(),
-                        name: name.clone(),
-                        root: std::path::PathBuf::new(),
-                        created_at: hull_core::Timestamp::now(),
-                        order: 0,
-                        archived_at: None,
-                    }]
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        #[cfg(not(feature = "offscreen-capture"))]
         let project_items = Vec::new();
         let destination = initial_destination(&launch);
         let appearance_subscription =
@@ -392,8 +357,6 @@ impl AppShell {
             settings_view: None,
             settings_subscription: None,
             new_work: None,
-            #[cfg(feature = "offscreen-capture")]
-            capture_new_work_recording,
             new_work_subscription: None,
             new_work_notice: None,
             destination,

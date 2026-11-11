@@ -1142,9 +1142,22 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn simulated_dictate_shortcut_does_not_dispatch_new_work_capture() {
-        crate::voice_controls::run_capture_fixture_child(
-            "runtime_data::bootstrap::new_work::tests::simulated_dictate_shortcut_child",
-            "ready",
+        let test_name =
+            "runtime_data::bootstrap::new_work::tests::simulated_dictate_shortcut_child";
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--ignored", "--exact", test_name, "--nocapture"])
+            .env("HULL_VOICE_CAPTURE", "ready")
+            .output()
+            .expect("simulated voice fixture child starts");
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .any(|line| line.starts_with(&format!("test {test_name} "))
+                        && line.ends_with(" ... ok")),
+            "simulated voice fixture child failed:\n{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 

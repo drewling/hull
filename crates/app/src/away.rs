@@ -8,8 +8,6 @@ use hull_runtime::{DecisionReadContext, ProjectListItem};
 use crate::runtime_data::RuntimeHostData;
 use footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 
-#[cfg(feature = "offscreen-capture")]
-pub(crate) mod capture;
 pub(crate) mod footer;
 mod rendering;
 mod requests;
@@ -39,7 +37,7 @@ enum Work {
 }
 
 #[derive(Default, PartialEq, Eq)]
-enum Returned {
+pub(crate) enum Returned {
     #[default]
     Unchecked,
     Loading,
@@ -55,19 +53,23 @@ pub(crate) struct AwayView {
     policy: Option<AwayPolicy>,
     work: Work,
     status_error: Option<String>,
-    interval: Option<AwayInterval>,
-    returned: Returned,
-    context: Option<DecisionReadContext>,
-    items: Vec<BriefingItem>,
+    pub(crate) interval: Option<AwayInterval>,
+    pub(crate) returned: Returned,
+    pub(crate) context: Option<DecisionReadContext>,
+    pub(crate) items: Vec<BriefingItem>,
     briefing_loading: bool,
-    briefing_failed: bool,
+    pub(crate) briefing_failed: bool,
     /// The user asked to return; cleared when they navigate elsewhere before the return lands.
     returning: bool,
     open_on_return: Option<(AwayIntervalId, EventCursor)>,
-    focus_done_pending: bool,
+    pub(crate) focus_done_pending: bool,
     task: Option<Task<()>>,
     #[cfg(feature = "offscreen-capture")]
-    capture: Option<(capture::Scenario, ProjectId, AwayInterval)>,
+    pub(crate) capture: Option<(
+        crate::offscreen_capture::away::Scenario,
+        ProjectId,
+        AwayInterval,
+    )>,
 }
 
 impl EventEmitter<AwayEvent> for AwayView {}

@@ -2,20 +2,10 @@ use crate::theme::ActiveHullTheme as _;
 
 use gpui::{AnyElement, ParentElement, Styled, div, prelude::*, px};
 
-use super::{
+use crate::voice_controls::{
     VoiceControlHandlers, VoiceControlPreview, VoiceControlProps, VoiceControlState,
     VoiceStatusSource,
 };
-
-#[cfg(test)]
-fn state_for_setting(setting: Option<&str>) -> Option<VoiceControlState> {
-    match setting {
-        Some("ready") => Some(VoiceControlState::Ready),
-        Some("recording") => Some(VoiceControlState::Recording),
-        Some("transcribing") => Some(VoiceControlState::Transcribing),
-        _ => None,
-    }
-}
 
 fn simulated_status(state: VoiceControlState) -> Option<&'static str> {
     match state {
@@ -25,55 +15,7 @@ fn simulated_status(state: VoiceControlState) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn capture_fixture_state(cx: &gpui::App) -> Option<VoiceControlState> {
-    let _ = cx;
-    #[cfg(feature = "offscreen-capture")]
-    {
-        if let Some(scenario) = cx.try_global::<crate::offscreen_capture::CaptureScenario>() {
-            return scenario.voice;
-        }
-    }
-    #[cfg(test)]
-    {
-        return state_for_setting(std::env::var("HULL_VOICE_CAPTURE").ok().as_deref());
-    }
-    #[cfg(not(test))]
-    {
-        None
-    }
-}
-
-pub(crate) fn capture_fixture_elapsed_seconds(cx: &gpui::App) -> u64 {
-    #[cfg(feature = "offscreen-capture")]
-    {
-        if let Some(scenario) = cx.try_global::<crate::offscreen_capture::CaptureScenario>() {
-            return scenario.voice_elapsed_seconds;
-        }
-    }
-    let _ = cx;
-    7
-}
-
-#[cfg(test)]
-pub(crate) fn run_capture_fixture_child(test_name: &str, setting: &str) {
-    let output =
-        std::process::Command::new(std::env::current_exe().expect("test executable is available"))
-            .args(["--ignored", "--exact", test_name, "--nocapture"])
-            .env("HULL_VOICE_CAPTURE", setting)
-            .output()
-            .expect("simulated voice fixture child starts");
-    let test_passed = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .any(|line| line.starts_with(&format!("test {test_name} ")) && line.ends_with(" ... ok"));
-    assert!(
-        output.status.success() && test_passed,
-        "simulated voice fixture child did not pass {test_name}:\n{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-pub(super) fn render(
+pub(crate) fn render(
     props: &VoiceControlProps<'_>,
     state: VoiceControlState,
 ) -> Option<AnyElement> {
@@ -101,7 +43,7 @@ pub(super) fn render(
         cx: props.cx,
         window: props.window,
     };
-    super::render_voice_controls_inner(&fixture)
+    crate::voice_controls::render_voice_controls_inner(&fixture)
 }
 
 pub(crate) fn simulated_marker(id_prefix: &str, cx: &gpui::App) -> AnyElement {
