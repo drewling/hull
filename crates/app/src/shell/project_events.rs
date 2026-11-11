@@ -214,7 +214,7 @@ impl AppShell {
         let project_name = data.project_name().to_owned();
         let event_generation = self.project_event_generation;
         let window_handle = self.window_handle;
-        let task = cx.spawn(async move |this, cx| {
+        self.project_home_task = Some(cx.spawn(async move |this, cx| {
             if ensure_project_context {
                 let _ = data.ensure_project_context().await;
             }
@@ -227,10 +227,8 @@ impl AppShell {
                         .filter(|snapshot| snapshot.project == selection.project())
                         .map(|snapshot| snapshot.cursor);
                     let selection_is_current = shell.project_event_generation == event_generation
-                        && shell
-                            .runtime_data
-                            .as_ref()
-                            .is_some_and(|data| data.project() == selection.project())
+                        && shell.runtime_data.as_ref().map(RuntimeProjectData::project)
+                            == Some(selection.project())
                         && shell
                             .project_home
                             .as_ref()
@@ -279,10 +277,10 @@ impl AppShell {
                         shell.start_project_event_consumer(data, cursor, event_generation, cx);
                     }
                     shell.sync_seat_view(window, cx);
-                });
+                })
+                .ok();
             });
-        });
-        self.project_home_task = Some(task);
+        }));
         cx.notify();
     }
 

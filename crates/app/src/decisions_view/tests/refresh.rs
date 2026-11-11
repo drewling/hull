@@ -95,10 +95,15 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     );
     assert_eq!(initial.1, Some(decision_id));
     window.update(|window, cx| {
+        view.read(cx)
+            .editor
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    window.simulate_input("row answer draft");
+    window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.editor.update(cx, |editor, cx| {
-                editor.set_value("row answer draft", window, cx);
-            });
             view.open_decision(Some(project), decision_id, window, cx);
             assert_eq!(view.editor_decision, Some(decision_id));
             assert!(view.inbox_voice_can_toggle(window));
@@ -333,10 +338,15 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         }
     );
     window.update(|window, cx| {
+        view.read(cx)
+            .editor
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    window.simulate_input("direct answer draft");
+    window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.editor.update(cx, |editor, cx| {
-                editor.set_value("direct answer draft", window, cx);
-            });
             assert_eq!(view.editor_decision, Some(waiting_id));
             assert!(view.inbox_voice_can_toggle(window));
             assert_eq!(view.editor.read(cx).value(), "direct answer draft");
@@ -395,6 +405,7 @@ fn snoozing_a_question_displays_and_edits_only_the_next_questions_draft(
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let root = tempfile::tempdir().expect("snooze draft directory");
     let runtime = Runtime::new(
         Store::open(root.path().join("draft.sqlite")).expect("snooze draft store"),
@@ -413,7 +424,7 @@ fn snoozing_a_question_displays_and_edits_only_the_next_questions_draft(
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
-    window.update(|window, cx| {
+    let (first_id, second_id, microphone) = window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.load_task = None;
             let (dictation, microphone) =
@@ -429,17 +440,30 @@ fn snoozing_a_question_displays_and_edits_only_the_next_questions_draft(
             view.state.authorized_projects = vec![project];
             view.state.status = crate::decisions::InboxStatus::Ready;
             view.select(second_id, window, cx);
-            view.editor.update(cx, |editor, cx| {
-                editor.set_value("Second answer", window, cx)
-            });
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+            (first_id, second_id, microphone)
+        })
+    });
+    window.simulate_input("Second answer");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
             view.select(first_id, window, cx);
-            view.editor.update(cx, |editor, cx| {
-                editor.set_value("First answer", window, cx)
-            });
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+    });
+    window.simulate_input("First answer");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
             view.dictation
                 .update(cx, |dictation, cx| dictation.begin(cx));
             assert!(*microphone.capturing.borrow());
-            view.snooze_selected(window, cx);
+            view.row_focus_handle.focus(window, cx);
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_keystrokes("h");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
             assert!(!*microphone.capturing.borrow());
             view.dictation
                 .update(cx, |dictation, cx| dictation.stop(cx));
@@ -447,10 +471,22 @@ fn snoozing_a_question_displays_and_edits_only_the_next_questions_draft(
             assert_eq!(view.editor_decision, Some(second_id));
             assert_eq!(view.editor.read(cx).value(), "Second answer");
             assert_eq!(view.state.draft, "Second answer");
-            view.editor.update(cx, |editor, cx| {
-                editor.set_value("Second answer edited", window, cx)
-            });
-            view.undo_snooze(first_id, window, cx);
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+    });
+    window.simulate_keystrokes("cmd-a");
+    window.simulate_input("Second answer edited");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let undo = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|snapshot| snapshot.label() == Some("Undo snooze"))
+            .expect("accessible undo action")
+            .bounds()
+    });
+    window.simulate_click(undo.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
             assert_eq!(view.editor.read(cx).value(), "First answer");
             view.select(second_id, window, cx);
             assert_eq!(view.state.draft, "Second answer edited");

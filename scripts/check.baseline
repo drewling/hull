@@ -9,7 +9,7 @@ clippy:fn_params_excessive_bools 56
 clippy:indexing_slicing 189
 clippy:let_underscore_must_use 230
 clippy:panic 1
-clippy:struct_excessive_bools 21
+clippy:struct_excessive_bools 20
 clippy:too_many_arguments 162
 clippy:too_many_lines 376
 clippy:unwrap_used 269

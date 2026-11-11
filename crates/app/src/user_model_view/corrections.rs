@@ -5,7 +5,7 @@ use super::interaction::{
     BeliefRowId, CorrectionKeyAction, CorrectionTarget, UserModelActivity, correction_key_action,
     correction_key_chord,
 };
-use gpui::{Context, Focusable, Window};
+use gpui::{AppContext as _, Context, Focusable, Window};
 use hull_core::{Actor, CommandId, EvidenceEpisode, EvidenceEpisodeInput, EvidenceTrust};
 use hull_runtime::CorrectUserModelEvidenceInput;
 use std::time::Duration;
@@ -87,41 +87,31 @@ impl UserModelView {
         self.activity = UserModelActivity::Mutating;
         cx.spawn(async move |this, cx| {
             let outcome = data.correct_user_model(input).await;
-            let restore_focus = this
-                .update(cx, |this, cx| {
+            let _ = cx.update_window(window_handle, |_, window, app| {
+                let _ = this.update(app, |this, cx| {
                     if this.selection != selection {
-                        return false;
+                        return;
                     }
                     this.activity = UserModelActivity::Idle;
                     if outcome.is_ok() {
                         this.show_saved_notice(cx);
                         this.correcting = None;
-                        this.reload(cx);
-                        true
+                        if focus_before_save
+                            .as_ref()
+                            .is_some_and(|focus| focus.is_focused(window))
+                        {
+                            this.restore_list_focus(window, cx);
+                        }
                     } else {
                         this.notice_is_error = false;
                         this.notice = Some(
                             "Could not save this correction. Your text is still here. Try again."
                                 .into(),
                         );
-                        this.reload(cx);
-                        false
                     }
-                })
-                .unwrap_or(false);
-            if restore_focus {
-                let _ = cx.update_window(window_handle, |_, window, app| {
-                    let _ = this.update(app, |this, cx| {
-                        if this.correcting.is_none()
-                            && focus_before_save
-                                .as_ref()
-                                .is_some_and(|focus| focus.is_focused(window))
-                        {
-                            this.restore_list_focus(window, cx);
-                        }
-                    });
+                    this.reload(cx);
                 });
-            }
+            });
         })
         .detach();
     }

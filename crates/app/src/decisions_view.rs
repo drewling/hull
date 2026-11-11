@@ -262,15 +262,6 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus_handle = cx.focus_handle();
-        let row_focus_handle = cx.focus_handle().tab_stop(true);
-        let choice_focus_handle = cx.focus_handle().tab_stop(true);
-        let voice_focus_handle = cx.focus_handle();
-        let voice_stop_focus_handle = cx.focus_handle();
-        let snooze_undo_focus_handle = cx.focus_handle();
-        let confirmation_group_focus = cx.focus_handle();
-        let confirmation_cancel_focus = cx.focus_handle();
-        let confirmation_confirm_focus = cx.focus_handle();
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your answer"));
         let editor_focus = editor.read(cx).focus_handle(cx);
         let weak_view = cx.entity().downgrade();
@@ -285,10 +276,9 @@ impl DecisionsView {
                 is_held: false,
                 prefer_character_input: false,
             };
-            let is_editor_command =
-                named_inbox_key_action(&event, cx.try_global::<crate::keymap::KeymapState>())
-                    == Some(InboxKeyAction::AnswerSelected);
-            if !is_editor_command {
+            if named_inbox_key_action(&event, cx.try_global::<crate::keymap::KeymapState>())
+                != Some(InboxKeyAction::AnswerSelected)
+            {
                 return;
             }
             let _ = weak_view.update(cx, |this, cx| {
@@ -309,30 +299,27 @@ impl DecisionsView {
                 cx.notify();
             }
         });
-        let dictation = cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx));
-        let clock = Self::start_clock(cx);
-        let window_handle = window.window_handle();
         let mut view = Self {
-            focus_handle,
-            row_focus_handle,
-            choice_focus_handle,
-            voice_focus_handle,
-            voice_stop_focus_handle,
-            snooze_undo_focus_handle,
-            confirmation_group_focus,
-            confirmation_cancel_focus,
-            confirmation_confirm_focus,
+            focus_handle: cx.focus_handle(),
+            row_focus_handle: cx.focus_handle().tab_stop(true),
+            choice_focus_handle: cx.focus_handle().tab_stop(true),
+            voice_focus_handle: cx.focus_handle(),
+            voice_stop_focus_handle: cx.focus_handle(),
+            snooze_undo_focus_handle: cx.focus_handle(),
+            confirmation_group_focus: cx.focus_handle(),
+            confirmation_cancel_focus: cx.focus_handle(),
+            confirmation_confirm_focus: cx.focus_handle(),
             confirmation_focus: ConfirmationFocusState::Idle,
             choice_selection: None,
             choice_focus: None,
             focus_first_row_pending: false,
             state: InboxState::default(),
+            dictation: cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx)),
             data,
             project_scope,
             scope_reload_after_answer_pending: false,
             editor,
             editor_decision: None,
-            dictation,
             _editor_key_interceptor: editor_key_interceptor,
             history: Vec::new(),
             history_for: None,
@@ -354,37 +341,36 @@ impl DecisionsView {
             _undo_focus_in: None,
             _undo_focus_out: None,
             _window_bounds: None,
-            window_handle,
+            window_handle: window.window_handle(),
             load_task: None,
             answer_task: None,
             loop_stop_retry: loop_stop_retry::LoopStopRetryState::default(),
-            _clock: clock,
+            _clock: Self::start_clock(cx),
         };
-        view._undo_focus_in =
-            Some(
-                cx.on_focus_in(&view.snooze_undo_focus_handle, window, |view, _, cx| {
-                    if let Some(toast) = &mut view.notices.toast {
-                        toast.set_focused(true, Instant::now());
-                        cx.notify();
-                    }
-                }),
-            );
-        view._undo_focus_out =
-            Some(
-                cx.on_focus_out(&view.snooze_undo_focus_handle, window, |view, _, _, cx| {
-                    if let Some(toast) = &mut view.notices.toast {
-                        toast.set_focused(false, Instant::now());
-                        cx.notify();
-                    }
-                }),
-            );
+        view._undo_focus_in = Some(cx.on_focus_in(
+            &view.snooze_undo_focus_handle,
+            window,
+            |view, _, cx| view.set_toast_focus(true, cx),
+        ));
+        view._undo_focus_out = Some(cx.on_focus_out(
+            &view.snooze_undo_focus_handle,
+            window,
+            |view, _, _, cx| view.set_toast_focus(false, cx),
+        ));
         view._window_bounds = Some(cx.observe_window_bounds(window, |view, window, cx| {
-            view.sync_detail_visibility(window, cx);
+            view.sync_detail_visibility(window, cx)
         }));
         view.state.filter = initial_filter;
         view.reload(false, cx);
         cx.on_next_frame(window, Self::focus);
         view
+    }
+
+    fn set_toast_focus(&mut self, focused: bool, cx: &mut Context<Self>) {
+        if let Some(toast) = &mut self.notices.toast {
+            toast.set_focused(focused, Instant::now());
+            cx.notify();
+        }
     }
 
     fn start_clock(cx: &mut Context<Self>) -> Task<()> {
@@ -415,6 +401,7 @@ impl DecisionsView {
 
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_first_row_pending = true;
+        self.focus_handle.focus(window, cx);
         if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
             self.close_detail(window, cx);
         }
@@ -536,12 +523,8 @@ impl DecisionsView {
     fn snooze_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.state.snooze_selected() {
             self.invalidate_review_link_activation();
-            self.cancel_answer_recording(cx);
+            self.sync_answer_editor(window, cx);
             self.choice_selection = None;
-            self.editor_decision = self.state.selected;
-            let draft = self.state.draft.clone();
-            self.editor
-                .update(cx, |editor, cx| editor.set_value(draft, window, cx));
             self.refresh_history(cx);
             self.snoozed_toast = Some(id);
             self.confirmation = None;
@@ -607,19 +590,23 @@ impl DecisionsView {
             self.direct_decision_target = None;
             self.direct_decision_projects.clear();
             self.direct_decision_loading = None;
-            self.cancel_answer_recording(cx);
+            self.sync_answer_editor(window, cx);
             self.choice_selection = None;
             self.detail_open = true;
-            self.editor_decision = Some(id);
             self.sync_detail_visibility(window, cx);
             focus_inbox_after_selection(window.bounds().size.width, &self.focus_handle, window, cx);
             self.confirmation = None;
-            let draft = self.state.draft.clone();
-            self.editor
-                .update(cx, |editor, cx| editor.set_value(draft, window, cx));
             self.refresh_history(cx);
             cx.notify();
         }
+    }
+
+    fn sync_answer_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_answer_recording(cx);
+        self.editor_decision = self.state.selected;
+        let draft = self.state.draft.clone();
+        self.editor
+            .update(cx, |editor, cx| editor.set_value(draft, window, cx));
     }
 
     fn can_retry_selected(&self) -> bool {
@@ -645,6 +632,7 @@ impl DecisionsView {
             self.state.select(Some(id));
             self.detail_open = true;
             self.editor_decision = Some(id);
+            self.sync_detail_visibility(window, cx);
             let draft = self.state.draft.clone();
             self.editor
                 .update(cx, |editor, cx| editor.set_value(draft, window, cx));
@@ -742,6 +730,10 @@ impl DecisionsView {
         if self.confirmation_focus != ConfirmationFocusState::InitialCancelPending {
             return;
         }
+        if self.confirmation.is_none() {
+            self.confirmation_focus = ConfirmationFocusState::Idle;
+            return;
+        }
         self.confirmation_focus = ConfirmationFocusState::Active;
         self.confirmation_cancel_focus.focus(window, cx);
     }
@@ -828,10 +820,16 @@ impl DecisionsView {
         if !self.focus_first_row_pending {
             return;
         }
+        if !self.focus_handle.contains_focused(window, cx) {
+            self.focus_first_row_pending = false;
+            return;
+        }
         if first_visible_decision_id(&self.state).is_some() {
             self.focus_first_row_pending = false;
             cx.on_next_frame(window, |view, window, cx| {
-                view.row_focus_handle.focus(window, cx);
+                if view.focus_handle.contains_focused(window, cx) {
+                    view.row_focus_handle.focus(window, cx);
+                }
             });
         } else if self.state.status != InboxStatus::Loading {
             self.focus_first_row_pending = false;

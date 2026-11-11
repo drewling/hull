@@ -731,13 +731,7 @@ impl AppShell {
                             "Routine request queued for the lead in {}",
                             queued.project_name
                         ));
-                        shell.navigate_to_queued_seat(
-                            queued.project,
-                            queued.project_name,
-                            queued.owner,
-                            window,
-                            cx,
-                        );
+                        shell.navigate_to_queued_seat(queued, window, cx);
                     }
                 }),
             );
@@ -746,12 +740,15 @@ impl AppShell {
 
     fn navigate_to_queued_seat(
         &mut self,
-        project: hull_core::ProjectId,
-        project_name: String,
-        owner: hull_core::SeatId,
+        queued: crate::runtime_data::new_work::QueuedRoutineIntent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let crate::runtime_data::new_work::QueuedRoutineIntent {
+            project,
+            project_name,
+            owner,
+        } = queued;
         if self
             .runtime_data
             .as_ref()

@@ -7,6 +7,18 @@ use super::{
     continuation_wake, detail, requires_answer_confirmation, retry_answer_status,
 };
 
+use crate::{
+    composer_pill::Listener,
+    dictation::{Dictation, hold_to_talk_enabled},
+    keymap::{self, ActionId, KeymapState},
+    voice_controls::{
+        RecordingCancelVisibility, VoiceControlHandlers, VoiceControlPreview, VoiceControlProps,
+        VoiceControlState, VoiceStatusSource, render_voice_controls,
+    },
+};
+use gpui::{ClickEvent, IntoElement as _, ParentElement as _, Styled as _, div};
+use std::rc::Rc;
+
 pub(super) const CHOOSE_ANSWER_HINT: &str = "Choose an answer";
 
 impl DecisionsView {
@@ -20,18 +32,6 @@ impl DecisionsView {
         window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
-        use crate::{
-            composer_pill::Listener,
-            dictation::{Dictation, hold_to_talk_enabled},
-            keymap::{self, ActionId, KeymapState},
-            voice_controls::{
-                RecordingCancelVisibility, VoiceControlHandlers, VoiceControlPreview,
-                VoiceControlProps, VoiceControlState, VoiceStatusSource, render_voice_controls,
-            },
-        };
-        use gpui::{ClickEvent, IntoElement as _, ParentElement as _, Styled as _, div};
-        use std::rc::Rc;
-
         let dictation = self.dictation.clone();
         let voice = |act: fn(&mut Dictation, &mut gpui::Window, &mut Context<Dictation>)| {
             let dictation = dictation.clone();

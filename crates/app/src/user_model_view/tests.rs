@@ -81,6 +81,10 @@ fn cancelling_a_correction_restores_focus_only_while_the_list_is_current(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises a real correction save through navigation, async reload and reopening the editor."
+)]
 async fn saving_a_correction_preserves_navigation_and_reopened_editor_focus(
     test_cx: &mut gpui::TestAppContext,
 ) {

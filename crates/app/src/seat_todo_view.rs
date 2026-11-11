@@ -41,6 +41,7 @@ impl SeatTodoView {
         data: RuntimeProjectData,
         target: SeatViewTarget,
         attention: SeatAttention,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
@@ -55,17 +56,22 @@ impl SeatTodoView {
             load_generation: 0,
             attention,
         };
-        view.load(cx);
+        view.load(window, cx);
         view
     }
 
     pub(crate) fn set_target(
         &mut self,
         data: RuntimeProjectData,
-        target: SeatViewTarget,
-        attention: SeatAttention,
+        seat: &hull_core::SeatView,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let target = SeatViewTarget {
+            project: data.project(),
+            seat: seat.seat,
+        };
+        let attention = seat.attention;
         if self.target == target {
             if self.attention != attention {
                 self.attention = attention;
@@ -81,7 +87,7 @@ impl SeatTodoView {
         self.has_completed_initial_load = false;
         self.initial_expansion_override = None;
         self.plan_scroll = ScrollHandle::new();
-        self.load(cx);
+        self.load(window, cx);
     }
 
     pub(crate) fn apply_projection(
@@ -106,13 +112,13 @@ impl SeatTodoView {
         cx.notify();
     }
 
-    fn load(&mut self, cx: &mut Context<Self>) {
+    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let data = self.data.clone();
         let target = self.target;
         self.load_generation = self.load_generation.wrapping_add(1);
         let generation = self.load_generation;
         self.state = TodoPlanLoadState::Loading;
-        self.load_task = Some(cx.spawn(async move |this, cx| {
+        self.load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = data.load_seat_todo_plan(target.seat).await;
             let expanded = this.update(cx, |this, cx| {
                 if this.target != target || this.load_generation != generation {
@@ -126,9 +132,10 @@ impl SeatTodoView {
             }).unwrap_or(false);
             if expanded {
                 cx.on_next_frame(move |window, cx| {
-                    let _ = this.update(cx, |this, cx| {
+                    // The view may have closed before the next frame.
+                    this.update(cx, |this, cx| {
                         this.schedule_plan_measurement(window, cx);
-                    });
+                    }).ok();
                 });
             }
         }));
@@ -285,7 +292,7 @@ impl SeatTodoView {
             .flex_shrink_0()
             .accessibility_label(label)
             .tooltip(label)
-            .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.load(window, cx)))
     }
 
     fn render_expanded_plan(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -380,7 +387,7 @@ fn seat_needs_restart(attention: SeatAttention) -> bool {
 }
 
 impl Render for SeatTodoView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if matches!(&self.state, TodoPlanLoadState::Ready(plan) if plan.items.is_empty()) {
             return div();
         }
@@ -531,3 +538,6 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
         )
         .child(details)
 }
+
+#[cfg(test)]
+mod tests;

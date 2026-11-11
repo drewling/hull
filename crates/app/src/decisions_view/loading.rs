@@ -1,4 +1,5 @@
 //! Inbox loading: reload, history refresh and direct decision lookup.
+use gpui::AppContext as _;
 use std::collections::HashMap;
 
 use tokio::sync::oneshot;
@@ -25,11 +26,7 @@ impl DecisionsView {
             self.reconcile_decision(&snapshot, cx);
         }
         self.confirmation = None;
-        let cursor = if append {
-            self.state.next.clone()
-        } else {
-            None
-        };
+        let cursor = self.state.next.clone().filter(|_| append);
         let request = self.state.begin_load(self.state.filter);
         let filter = self.state.filter;
         let project_scope = self.project_scope;
@@ -63,18 +60,15 @@ impl DecisionsView {
             let result = data
                 .load_inbox(request, query_ids.clone(), filter, cursor)
                 .await;
-            let seat_names = match result.result.as_ref() {
-                Ok(page) => {
-                    load_project_seat_names(
-                        &data,
-                        page.decisions
-                            .iter()
-                            .map(|decision| decision.request.scope.project()),
-                    )
-                    .await
-                }
-                Err(_) => HashMap::new(),
-            };
+            let seat_names = load_project_seat_names(
+                &data,
+                result
+                    .result
+                    .iter()
+                    .flat_map(|page| &page.decisions)
+                    .map(|decision| decision.request.scope.project()),
+            )
+            .await;
             let count = if append {
                 None
             } else {
@@ -96,11 +90,7 @@ impl DecisionsView {
                     }
                     if this.state.selected != selected_before_load {
                         this.invalidate_review_link_activation();
-                        this.cancel_answer_recording(cx);
-                        this.editor_decision = this.state.selected;
-                        let draft = this.state.draft.clone();
-                        this.editor
-                            .update(cx, |editor, cx| editor.set_value(draft, window, cx));
+                        this.sync_answer_editor(window, cx);
                     }
                     this.state.apply_load_metadata(
                         result.request,
