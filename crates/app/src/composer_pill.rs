@@ -64,6 +64,7 @@ pub(crate) struct ComposerPillFocusHandles {
     pub voice_stop: FocusHandle,
     pub voice_discard: FocusHandle,
     pub send: FocusHandle,
+    pub retry: FocusHandle,
     pub routine: FocusHandle,
     pub schedule: FocusHandle,
     pub examples: Vec<FocusHandle>,
@@ -125,7 +126,6 @@ pub(crate) struct ComposerConfig {
     pub max_width: f32,
     pub show_routine: bool,
     pub show_schedule: bool,
-    pub retry_button: bool,
     pub show_model_chip: bool,
     pub provider_sign_in: bool,
     pub reserve_model_status_line: bool,
@@ -153,6 +153,7 @@ pub(crate) struct ComposerStatus {
     pub model_menu_status: Option<String>,
     pub recovery_notice: Option<ComposerRecoveryNotice>,
     pub error: Option<String>,
+    pub retry_button: bool,
     pub notice: Option<String>,
     pub send_disabled_reason: Option<String>,
     pub stop_active: bool,
@@ -263,6 +264,7 @@ impl Composer {
             voice_stop: cx.focus_handle(),
             voice_discard: cx.focus_handle(),
             send: cx.focus_handle(),
+            retry: cx.focus_handle(),
             routine: cx.focus_handle(),
             schedule: cx.focus_handle(),
             examples: (0..NEW_WORK_EXAMPLES.len())
@@ -293,6 +295,7 @@ impl Composer {
             &focus.model,
             &focus.voice,
             &focus.send,
+            &focus.retry,
             &focus.routine,
             &focus.schedule,
         ]
@@ -429,7 +432,7 @@ impl Render for Composer {
         let pill = pill
             .child(toolbar)
             .children(status_messages)
-            .when_some(self.error_view(cx), gpui::ParentElement::child);
+            .when_some(self.error_view(window, cx), gpui::ParentElement::child);
         let composer = self.container(recovery_notice, pill, examples);
         self.attach_focus_handlers(composer, focus_order)
     }

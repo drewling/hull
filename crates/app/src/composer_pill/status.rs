@@ -53,7 +53,11 @@ impl Composer {
             .child(progress)
     }
 
-    pub(super) fn error_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    pub(super) fn error_view(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
         let theme = cx.hull_theme();
         let error = self.status.error.clone().or_else(|| {
             self.dictation
@@ -63,7 +67,7 @@ impl Composer {
         let id_prefix = self.config.id_prefix;
         let retry_id = format!("{id_prefix}.retry");
         let retry = self
-            .config
+            .status
             .retry_button
             .then(|| Self::emit(cx, ComposerEvent::Retry));
         Some(
@@ -78,17 +82,25 @@ impl Composer {
                 .text_color(theme.status_error)
                 .child(error)
                 .when_some(retry, |this, handler| {
-                    this.child(
-                        Button::new(retry_id.clone())
-                            .accessibility_id(retry_id)
-                            .debug_selector(|| "composer-retry".to_owned())
-                            .label("Retry")
-                            .small()
-                            .ghost()
-                            .rounded(px(CONTROL_RADIUS))
-                            .text_color(theme.text_muted)
-                            .on_click(move |event, window, cx| handler(event, window, cx)),
-                    )
+                    let click_handler = handler.clone();
+                    let button = Button::new(retry_id.clone())
+                        .accessibility_id(retry_id)
+                        .debug_selector(|| "composer-retry".to_owned())
+                        .label("Retry")
+                        .small()
+                        .ghost()
+                        .rounded(px(CONTROL_RADIUS))
+                        .text_color(theme.text_muted)
+                        .tab_stop(false)
+                        .on_click(move |event, window, cx| click_handler(event, window, cx))
+                        .into_any_element();
+                    this.child(Self::focusable_control(
+                        button,
+                        &self.focus.retry,
+                        window,
+                        &handler,
+                        cx,
+                    ))
                 })
                 .test_support(),
         )

@@ -52,7 +52,6 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 max_width: 720.,
                 show_routine: false,
                 show_schedule: false,
-                retry_button: false,
                 show_model_chip: true,
                 provider_sign_in: true,
                 reserve_model_status_line: false,

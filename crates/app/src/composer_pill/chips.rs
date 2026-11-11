@@ -102,7 +102,7 @@ impl Composer {
         Self::focusable_control(button, focus, window, handler, cx).into_any_element()
     }
 
-    fn focusable_control(
+    pub(super) fn focusable_control(
         child: AnyElement,
         focus: &FocusHandle,
         window: &Window,

@@ -54,7 +54,6 @@ fn composer_config(show_model_chip: bool) -> ComposerConfig {
         max_width: crate::theme::CHAT_COLUMN_MAX_WIDTH,
         show_routine: false,
         show_schedule: false,
-        retry_button: false,
         show_model_chip,
         provider_sign_in: false,
         reserve_model_status_line: false,

@@ -424,7 +424,6 @@ impl NewWorkComposer {
                     max_width: COMPOSER_MAX_WIDTH,
                     show_routine: true,
                     show_schedule: true,
-                    retry_button: true,
                     show_model_chip: true,
                     provider_sign_in: true,
                     reserve_model_status_line: true,
@@ -666,6 +665,7 @@ impl NewWorkComposer {
                 .or_else(|| model_picker.status.clone())
                 .or_else(|| model_picker.credential_notice.clone()),
             error: model_picker.error.clone().or(presentation.error),
+            retry_button: true,
             notice: self.status.routine_notice.clone(),
             send_disabled_reason: self.send_disabled_reason(
                 model_picker,

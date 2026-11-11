@@ -138,8 +138,16 @@ async fn provider_failure_keeps_draft_visible_until_explicit_send(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
-    let send = window.debug_bounds("seat-chat-retry").unwrap();
-    window.simulate_click(send.center(), Modifiers::default());
+    window.update(|window, cx| {
+        let focus = view.read(cx).composer.read(cx).focus_handles().send.clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        let composer = view.read(cx).composer.read(cx);
+        assert!(composer.focus_handles().retry.is_focused(window));
+    });
+    window.simulate_keystrokes("enter");
     window
         .condition(&view, |view, cx| {
             provider.request_count() == 2 && view.editor.read(cx).value().is_empty()

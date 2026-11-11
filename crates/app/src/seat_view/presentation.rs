@@ -222,6 +222,11 @@ impl SeatView {
                     .or_else(|| picker.credential_notice.clone())
             }),
             recovery_notice,
+            retry_button: self.composer_error.is_some()
+                && self.pending_sent_draft.is_some()
+                && self.active_run().is_none()
+                && !self.composer_sending
+                && !is_run_unknown,
             error: self
                 .composer_error
                 .clone()
@@ -269,7 +274,7 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ComposerEvent::Send => self.send_message(cx),
+            ComposerEvent::Send | ComposerEvent::Retry => self.send_message(cx),
             ComposerEvent::ModelMenuOpen(open) => {
                 if let Some(picker) = &self.model_picker {
                     picker.update(cx, |picker, cx| picker.set_open(*open, cx));
@@ -304,24 +309,7 @@ impl SeatView {
             .items_center()
             .px(px(spacing::MD))
             .py(px(spacing::SM))
-            .child(self.composer.clone())
-            .when(
-                self.composer_error.is_some()
-                    && self.pending_sent_draft.is_some()
-                    && self.active_run().is_none()
-                    && !self.composer_sending
-                    && !super::unknown_run_blocks_send(&self.current_run),
-                |composer| {
-                    composer.child(
-                        Button::new("seat-chat-retry")
-                            .debug_selector(|| "seat-chat-retry".to_owned())
-                            .label("Retry")
-                            .small()
-                            .ghost()
-                            .on_click(cx.listener(|view, _, _, cx| view.send_message(cx))),
-                    )
-                },
-            );
+            .child(self.composer.clone());
         if empty_hull {
             self.render_empty_hull(composer, cx)
         } else {

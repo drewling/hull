@@ -93,7 +93,6 @@ impl NewWorkRecordingFixture {
                     max_width: COMPOSER_MAX_WIDTH,
                     show_routine: true,
                     show_schedule: false,
-                    retry_button: false,
                     show_model_chip: true,
                     provider_sign_in: false,
                     reserve_model_status_line: true,

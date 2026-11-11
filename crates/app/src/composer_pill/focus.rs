@@ -169,6 +169,15 @@ impl Composer {
         if !presentation.send_disabled {
             order.push(handles.send.clone());
         }
+        if status.retry_button
+            && (status.error.is_some()
+                || self
+                    .dictation
+                    .as_ref()
+                    .is_some_and(|dictation| dictation.read(cx).message().is_some()))
+        {
+            order.push(handles.retry.clone());
+        }
         if examples_visible && examples_interactive {
             order.extend(
                 handles
