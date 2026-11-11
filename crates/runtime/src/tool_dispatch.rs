@@ -31,6 +31,10 @@ fn not_dispatched(
 
 impl Runtime {
     #[expect(
+        clippy::too_many_arguments,
+        reason = "One dispatch needs its execution context, call, round, cancellation, and optional search context."
+    )]
+    #[expect(
         clippy::too_many_lines,
         reason = "One linear validate-then-dispatch path."
     )]

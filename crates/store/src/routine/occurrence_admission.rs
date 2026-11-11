@@ -158,6 +158,10 @@ impl Store {
     /// # Errors
     /// Returns an error if validation, caller ID uniqueness, revision checks, or any transactional
     /// write fails. All writes are rolled back together on failure.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The occurrence, task, obligation, wake, and pinned input commit as one atomic run-now operation."
+    )]
     pub fn run_routine_now(
         &self,
         input: RunRoutineNowInput,

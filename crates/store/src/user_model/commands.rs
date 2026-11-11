@@ -415,6 +415,10 @@ impl super::super::Store {
         clippy::needless_pass_by_value,
         reason = "User-model replacement is submitted as one owned Store command."
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Replacement validates its state, evidence, lineage, and permissions before one atomic commit."
+    )]
     pub fn replace_user_model(
         &self,
         input: ReplaceUserModelInput,

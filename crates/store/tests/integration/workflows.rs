@@ -179,6 +179,10 @@ fn foreign_scope_and_owner_rejections_leave_no_work_events() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The workflow proves a blocked obligation prevents run admission through the public Store API."
+)]
 fn blocker_gates_run_admission() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(database(&directory)).unwrap();

@@ -1,6 +1,10 @@
 use super::*;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The lifecycle test verifies bootstrap, evidence recording, deduplication, and reopen persistence together."
+)]
 fn public_store_bootstraps_records_and_deduplicates_across_reopen() {
     let mut fixture = fixture();
     let initial = fixture
