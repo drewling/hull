@@ -9,7 +9,7 @@ use crate::runtime_data::RuntimeHostData;
 use footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 
 #[cfg(feature = "offscreen-capture")]
-mod capture;
+pub(crate) mod capture;
 pub(crate) mod footer;
 mod rendering;
 mod requests;

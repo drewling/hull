@@ -6,7 +6,7 @@ use hull_core::{
 use hull_runtime::DecisionReadContext;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Scenario {
+pub(crate) enum Scenario {
     Rows,
     Loading,
     Empty,
@@ -17,19 +17,6 @@ pub(super) enum Scenario {
 }
 
 impl Scenario {
-    pub(super) fn from_env() -> Option<Self> {
-        match std::env::var("HULL_AWAY_CAPTURE").as_deref() {
-            Ok("rows") => Some(Self::Rows),
-            Ok("loading") => Some(Self::Loading),
-            Ok("empty") => Some(Self::Empty),
-            Ok("none") => Some(Self::None),
-            Ok("failed") => Some(Self::Failed),
-            Ok("partial") => Some(Self::Partial),
-            Ok("long") => Some(Self::Long),
-            _ => None,
-        }
-    }
-
     pub(super) const fn has_interval(self) -> bool {
         !matches!(self, Self::Loading | Self::None | Self::Failed)
     }
@@ -145,11 +132,7 @@ fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
 }
 
 impl AwayView {
-    /// Seeds the view from `HULL_AWAY_CAPTURE`; true when a scenario is active.
-    pub(crate) fn seed_capture(&mut self) -> bool {
-        let Some(scenario) = Scenario::from_env() else {
-            return false;
-        };
+    pub(crate) fn seed_capture(&mut self, scenario: Scenario) -> bool {
         let Some(fixture) = Fixture::new(scenario) else {
             return false;
         };

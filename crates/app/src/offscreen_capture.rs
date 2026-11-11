@@ -25,7 +25,25 @@ pub struct OffscreenCapture {
     steps: Vec<Step>,
     out: PathBuf,
     pub size: Size<Pixels>,
+    pub scenario: CaptureScenario,
 }
+
+#[derive(Clone, Copy)]
+pub(crate) enum ProjectHomeState {
+    Loading,
+    Error,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CaptureScenario {
+    pub project_home: Option<ProjectHomeState>,
+    pub project_open_busy: bool,
+    pub away: Option<crate::away::capture::Scenario>,
+    pub user_model_error: bool,
+    pub user_model_update_error: bool,
+}
+
+impl gpui::Global for CaptureScenario {}
 
 enum Step {
     Key(Keystroke),
@@ -57,7 +75,36 @@ impl OffscreenCapture {
         let steps = parse_scenario(&text)?;
         std::fs::create_dir_all(&out)
             .map_err(|error| format!("cannot create {}: {error}", out.display()))?;
-        Ok(Some(Self { steps, out, size }))
+        let project_home = match std::env::var("HULL_CAPTURE_PROJECT_HOME_STATE").as_deref() {
+            Ok("loading") => Some(ProjectHomeState::Loading),
+            Ok("error") => Some(ProjectHomeState::Error),
+            _ => None,
+        };
+        let scenario = CaptureScenario {
+            project_home,
+            project_open_busy: std::env::var("HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE")
+                .is_ok_and(|value| value == "1"),
+            away: match std::env::var("HULL_AWAY_CAPTURE").as_deref() {
+                Ok("rows") => Some(crate::away::capture::Scenario::Rows),
+                Ok("loading") => Some(crate::away::capture::Scenario::Loading),
+                Ok("empty") => Some(crate::away::capture::Scenario::Empty),
+                Ok("none") => Some(crate::away::capture::Scenario::None),
+                Ok("failed") => Some(crate::away::capture::Scenario::Failed),
+                Ok("partial") => Some(crate::away::capture::Scenario::Partial),
+                Ok("long") => Some(crate::away::capture::Scenario::Long),
+                _ => None,
+            },
+            user_model_error: std::env::var_os("HULL_USER_MODEL_CAPTURE_ERROR")
+                .is_some_and(|value| value == "1"),
+            user_model_update_error: std::env::var_os("HULL_USER_MODEL_CAPTURE_UPDATE_ERROR")
+                .is_some_and(|value| value == "1"),
+        };
+        Ok(Some(Self {
+            steps,
+            out,
+            size,
+            scenario,
+        }))
     }
 
     /// Plays the scenario on `window`, then quits. Exits 1 on the first failed step.
