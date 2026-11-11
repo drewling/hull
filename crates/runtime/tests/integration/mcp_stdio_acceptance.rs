@@ -582,7 +582,7 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
 }
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "The project-isolation acceptance journey verifies cross-call routing, per-registration process counts, and teardown together."
 )]

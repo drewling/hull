@@ -357,7 +357,10 @@ impl NewWorkComposer {
         Self::build(data, shell, window, cx, false)
     }
 
-    #[allow(clippy::too_many_lines)] // Keeps composer entity, event subscription, and initial state setup together.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Keeps composer entity, event subscription, and initial state setup together."
+    )]
     fn build(
         data: RuntimeProjectData,
         shell: gpui::WeakEntity<AppShell>,

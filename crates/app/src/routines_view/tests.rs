@@ -150,7 +150,7 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Covers the real Runtime-backed routine list pagination path."
 )]
@@ -267,7 +267,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises the first routine's mounted authoring and Store persistence path on a fresh Store."
 )]
@@ -359,7 +359,7 @@ fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::Test
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises the real mounted Routines edit conflict through refresh and draft review."
 )]
