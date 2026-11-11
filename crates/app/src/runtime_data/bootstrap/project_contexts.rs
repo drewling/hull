@@ -427,7 +427,7 @@ pub(super) async fn canonical_project_root(root: PathBuf) -> Result<PathBuf, Roo
 mod tests {
     use super::*;
     use hull_core::CommandId;
-    use hull_runtime::{RuntimeCommand, Store};
+    use hull_runtime::{Runtime, Store};
 
     #[test]
     fn context_unavailable_uses_plain_project_language() {
@@ -462,12 +462,12 @@ mod tests {
         )
         .unwrap();
         runtime
-            .submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
+            .create_project(
+                CommandId::new(),
                 project,
-                name: "Moved project".to_owned(),
-                root: project_root.clone(),
-            })
+                "Moved project".to_owned(),
+                project_root.clone(),
+            )
             .await
             .unwrap();
         std::fs::remove_dir(&project_root).unwrap();
@@ -518,12 +518,12 @@ mod tests {
                 ProjectId::new()
             };
             runtime
-                .submit(RuntimeCommand::CreateProject {
-                    command_id: CommandId::new(),
+                .create_project(
+                    CommandId::new(),
                     project,
-                    name: format!("Project {index}"),
-                    root: root.clone(),
-                })
+                    format!("Project {index}"),
+                    root.clone(),
+                )
                 .await
                 .unwrap();
         }
