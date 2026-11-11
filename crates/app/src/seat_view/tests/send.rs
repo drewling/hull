@@ -256,7 +256,10 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
             let data = view.project_seat.as_ref().unwrap().0.clone();
             let seat = view.target.seat;
             let picker = view.model_picker.as_ref().unwrap();
-            picker.update(cx, |picker, cx| picker.set_target(data, Some(seat), cx));
+            picker.update(cx, |picker, cx| {
+                picker.set_target(data.clone(), None, cx);
+                picker.set_target(data, Some(seat), cx);
+            });
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
             });
@@ -268,6 +271,10 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
             view.send_message(cx);
 
             assert_eq!(view.editor.read(cx).value(), "keep this draft");
+            assert_eq!(
+                view.composer_error.as_deref(),
+                Some("Waiting for the model to load.")
+            );
             assert!(!view.composer_sending);
             assert!(view.message_task.is_none());
         });

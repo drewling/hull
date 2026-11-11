@@ -5,7 +5,6 @@
 //! active work and open questions. Its loading/error capture states are injected only by the
 //! offscreen-capture app and are not Runtime-backed failures.
 
-#[path = "capture_seed/root_preflight.rs"]
 mod root_preflight;
 
 use hull_core::{

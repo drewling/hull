@@ -257,7 +257,6 @@ fn replay_presence(
 }
 
 #[cfg(test)]
-#[path = "away_return_tests.rs"]
 mod return_tests;
 
 #[cfg(test)]

@@ -26,7 +26,7 @@ generation_counter 12
 legacy 5
 mod_rs 0
 model_literals 0
-path_attr 23
+path_attr 0
 process_code 3
 runtime_reexports_store 1
 schema_tables 34

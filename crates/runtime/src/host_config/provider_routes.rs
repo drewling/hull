@@ -1,7 +1,6 @@
 //! Host-owned provider route configuration loaded from the private Runtime data directory.
 
 mod route_config;
-#[path = "runtime_open.rs"]
 mod runtime_open;
 pub(crate) use route_config::valid_endpoint;
 use route_config::{
@@ -577,5 +576,4 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()>
 mod tests;
 
 #[cfg(test)]
-#[path = "../host_config_acceptance.rs"]
 mod acceptance;
