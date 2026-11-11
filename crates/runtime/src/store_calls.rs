@@ -106,14 +106,16 @@ where
     T: Send + 'static,
     F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
 {
-    let store = store_handle
-        .lock()
-        .map_err(|_| RuntimeError::StoreWorkerFailed)?
-        .as_ref()
-        .cloned()
-        .ok_or(RuntimeError::ShuttingDown)?;
     completion_handles
-        .spawn_blocking(&tasks, move || operation(store))?
+        .spawn_blocking(&tasks, move || {
+            let store = store_handle
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .as_ref()
+                .cloned()
+                .ok_or(RuntimeError::ShuttingDown)?;
+            operation(store)
+        })?
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?
 }
