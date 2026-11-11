@@ -53,7 +53,8 @@ impl DecisionsView {
         self.loop_stop_retry.links.remove(&decision);
         self.loop_stop_retry.lookup = Some(cx.spawn(async move |this, cx| {
             let link = data.load_loop_stop_retry(projects, project, decision).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.state.selected != Some(decision) {
                     return;
                 }
@@ -61,7 +62,8 @@ impl DecisionsView {
                     this.loop_stop_retry.links.insert(decision, link);
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         }));
     }
 
@@ -109,7 +111,8 @@ impl DecisionsView {
         let data = self.data.clone();
         retry.submission = Some(cx.spawn(async move |this, cx| {
             let result = data.retry_loop_stop(request).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 let retry = &mut this.loop_stop_retry;
                 retry.in_flight = None;
                 match result {
@@ -123,7 +126,8 @@ impl DecisionsView {
                     }
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         }));
         cx.notify();
     }

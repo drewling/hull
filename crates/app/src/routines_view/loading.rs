@@ -120,7 +120,8 @@ impl RoutinesView {
                 gate.0.store(true, std::sync::atomic::Ordering::Release);
                 gate.1.notified().await;
             }
-            let _ = this.update(cx, |view, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |view, cx| {
                 if view.state.apply(outcome) {
                     view.load_task = None;
                     let selection = view.selection;
@@ -180,7 +181,8 @@ impl RoutinesView {
                     }
                     cx.notify();
                 }
-            });
+            })
+            .ok();
         }));
         cx.notify();
     }
@@ -195,11 +197,13 @@ impl RoutinesView {
 
         cx.spawn(async move |this, cx| {
             let outcome = data.load_routines(selection, request, offset).await;
-            let _ = this.update(cx, |view, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |view, cx| {
                 if view.state.apply_more(outcome) {
                     cx.notify();
                 }
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -246,7 +250,8 @@ impl RoutinesView {
         let data = self.data.clone();
         self.declared_result_task = Some(cx.spawn(async move |this, cx| {
             let result = data.work_snapshot(last_run.task).await;
-            let _ = this.update(cx, |view, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |view, cx| {
                 let Some(detail) = view.declared_result.as_mut() else {
                     return;
                 };
@@ -259,7 +264,8 @@ impl RoutinesView {
                 detail.load = DeclaredResultLoad::Loaded(result.map(Box::new));
                 view.declared_result_task = None;
                 cx.notify();
-            });
+            })
+            .ok();
         }));
         cx.notify();
     }

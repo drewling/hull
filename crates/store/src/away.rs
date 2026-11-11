@@ -13,7 +13,6 @@ use crate::{
 // The previous bounded scan admitted any single event up to its 32 MiB total byte ceiling.
 // Keep that compatibility bound while streaming an otherwise unbounded journal.
 const MAX_PRESENCE_EVENT_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
-const MAX_AWAY_BLOCKER_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 
 impl Store {
     /// Returns the current app-wide presence policy reconstructed from the durable owner journal.
@@ -160,7 +159,7 @@ fn snapshot_blockers(
         [],
         |row| row.get(0),
     )?;
-    let snapshot_byte_limit = i64::try_from(MAX_AWAY_BLOCKER_SNAPSHOT_BYTES)
+    let snapshot_byte_limit = i64::try_from(MAX_PRESENCE_EVENT_PAYLOAD_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     if snapshot_bytes > snapshot_byte_limit {
         return Err(StoreError::LimitExceeded);

@@ -96,10 +96,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     let command_id = CommandId::new();
     let run = RunId::new();
     let message_id = MessageId::new();
-    let route_source = SourceRevision::new(
-        ProjectRelativePath::new("routes/ask-user-generate.toml").unwrap(),
-        ContentHash::sha256(b"Ask User Generate route revision"),
-    );
     let generate = || RuntimeCommand::Generate {
         command_id,
         run,
@@ -107,7 +103,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         scope: Scope::new(project, None, None).unwrap(),
         owner,
         route: route_id.clone(),
-        route_source: route_source.clone(),
         messages: vec![Message::new(
             message_id,
             Role::User,
@@ -186,7 +181,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
             wake: wake.clone(),
             generate_command_id: CommandId::new(),
             route: Some(route_id),
-            route_source: Some(route_source),
             effort: None,
             max_output_tokens: Some(64),
         })
@@ -284,10 +278,6 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         })
         .await
         .unwrap();
-    let route_source = SourceRevision::new(
-        ProjectRelativePath::new("routes/ask-user-queue-less.toml").unwrap(),
-        ContentHash::sha256(b"queue-less ask_user route"),
-    );
     runtime
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
@@ -296,7 +286,6 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             route: route_id.clone(),
-            route_source: route_source.clone(),
             messages: vec![message],
             effort: None,
             max_output_tokens: Some(64),
@@ -354,7 +343,6 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
             wake: wake.clone(),
             generate_command_id: CommandId::new(),
             route: Some(route_id),
-            route_source: Some(route_source),
             effort: None,
             max_output_tokens: Some(64),
         })

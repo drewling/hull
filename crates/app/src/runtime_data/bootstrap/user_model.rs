@@ -300,7 +300,6 @@ async fn execute_user_model_update(
             run: RunId::new(),
             owner: seat,
             route: request.route.route,
-            route_source: request.route.route_source,
         })
         .await
         .map_err(|_| "The user model could not be rebuilt. Refresh and retry.".to_owned());

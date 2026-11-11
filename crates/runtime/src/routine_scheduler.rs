@@ -334,10 +334,6 @@ mod tests {
                     content_hash: hull_core::ContentHash::sha256(b"input"),
                     media_type: None,
                 },
-                source_revision: hull_core::SourceRevision::new(
-                    hull_core::ProjectRelativePath::new("work/source.md").unwrap(),
-                    hull_core::ContentHash::sha256(b"source"),
-                ),
             },
             recurrence: Recurrence::Weekly {
                 weekdays: vec![jiff::civil::Weekday::Sunday],

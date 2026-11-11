@@ -1,6 +1,6 @@
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
-    RunId, Scope, SeatId, SourceRevision, TaskId,
+    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope,
+    SeatId, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -254,10 +254,6 @@ fn file_generate_command_parts(identity: FileCommandIdentity) -> RuntimeCommand 
         scope: Scope::new(project, None, None).unwrap(),
         owner,
         route,
-        route_source: SourceRevision::new(
-            ProjectRelativePath::new("routes/qa.toml").unwrap(),
-            ContentHash::sha256(b"qa route revision"),
-        ),
         messages: vec![Message::new(
             message_id,
             Role::User,

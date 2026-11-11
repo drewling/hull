@@ -32,10 +32,8 @@ pub(crate) fn install(data_dir: Option<&Path>) {
     let Some(log_path) = data_dir.map(|directory| directory.join(LOG_FILE)) else {
         return;
     };
-    let default_hook = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         append_panic_record(&log_path, info);
-        default_hook(info);
     }));
 }
 
@@ -59,6 +57,8 @@ fn append_panic_record(log_path: &Path, info: &PanicHookInfo<'_>) {
     let record = format!(
         "\n--- Hull panic at unix time {timestamp} ---\nmessage: {message}\nlocation: {location}\nbacktrace:\n{backtrace}\n"
     );
+    // The default hook prints the unsanitized payload; reporting IO failures could panic again.
+    io::stderr().lock().write_all(record.as_bytes()).ok();
 
     if let Some(parent) = log_path.parent()
         && !parent.as_os_str().is_empty()
@@ -69,7 +69,8 @@ fn append_panic_record(log_path: &Path, info: &PanicHookInfo<'_>) {
     let Ok(mut file) = open_private_log(log_path) else {
         return;
     };
-    let _ = file.write_all(record.as_bytes());
+    // Panic-hook diagnostics must not recurse when their destination fails.
+    file.write_all(record.as_bytes()).ok();
 }
 
 #[cfg(unix)]
@@ -109,14 +110,6 @@ fn open_private_log(log_path: &Path) -> io::Result<fs::File> {
     }
 
     Ok(file)
-}
-
-#[cfg(not(unix))]
-fn open_private_log(_log_path: &Path) -> io::Result<fs::File> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "owner-only panic logs are not supported on this platform",
-    ))
 }
 
 fn panic_message(info: &PanicHookInfo<'_>) -> String {
@@ -173,6 +166,34 @@ mod tests {
             sanitize_message(&message).chars().count(),
             MAX_MESSAGE_CHARS
         );
+    }
+
+    #[test]
+    fn panic_hook_redacts_stderr_when_the_log_destination_is_unavailable() {
+        const CHILD_DIRECTORY: &str = "HULL_PANIC_LOG_TEST_DIRECTORY";
+        if let Some(directory) = std::env::var_os(CHILD_DIRECTORY) {
+            super::install(Some(std::path::Path::new(&directory)));
+            assert!(std::panic::catch_unwind(|| panic!("token=private-panic-value")).is_err());
+            return;
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::create_dir(directory.path().join(super::LOG_FILE)).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "panic_log::tests::panic_hook_redacts_stderr_when_the_log_destination_is_unavailable",
+                "--nocapture",
+            ])
+            .env(CHILD_DIRECTORY, directory.path())
+            .output()
+            .unwrap();
+
+        assert!(output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("[redacted sensitive panic message]"));
+        assert!(!stderr.contains("private-panic-value"));
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("private-panic-value"));
     }
 
     #[cfg(unix)]
