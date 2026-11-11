@@ -43,27 +43,18 @@ pub(crate) fn hull_spinner_inked(
     canvas(
         |_, _, _| (),
         move |bounds, (), window, cx| {
-            if high_contrast {
+            let static_opacity = if high_contrast {
+                Some(1.0)
+            } else if cx.reduce_motion() {
+                Some(REDUCED_MOTION_OPACITY)
+            } else {
+                None
+            };
+            if let Some(opacity) = static_opacity {
                 crate::hull_spinner_grid::paint(
                     bounds,
                     crate::hull_spinner_grid::LoaderFrame {
-                        trail: [1.0; 4],
-                        mover: None,
-                    },
-                    crate::hull_spinner_grid::LoaderStyle {
-                        cell_size,
-                        mover_opacity: 1.0,
-                        color: static_ink,
-                    },
-                    window,
-                );
-                return;
-            }
-            if cx.reduce_motion() {
-                crate::hull_spinner_grid::paint(
-                    bounds,
-                    crate::hull_spinner_grid::LoaderFrame {
-                        trail: [REDUCED_MOTION_OPACITY; 4],
+                        trail: [opacity; 4],
                         mover: None,
                     },
                     crate::hull_spinner_grid::LoaderStyle {
