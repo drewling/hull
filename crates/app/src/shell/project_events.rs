@@ -162,10 +162,6 @@ fn home_projection_covers_page(
         && outcome.active_work.as_ref().is_ok_and(|snapshot| {
             snapshot.project == project && snapshot.work_cursor >= page_cursor
         })
-        && outcome
-            .needs_you
-            .as_ref()
-            .is_ok_and(|page| page.high_water >= page_cursor)
 }
 
 impl AppShell {

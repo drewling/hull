@@ -242,7 +242,7 @@ async fn assert_review_url_activation(
 }
 
 #[tokio::test]
-async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_water() {
+async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("w3b.sqlite3");
     let (runtime, store) = make_runtime(&directory, &database);
@@ -290,11 +290,10 @@ async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_wate
         .unwrap();
     assert_eq!(first_page.decisions.len(), 1);
     assert_eq!(first_page.decisions[0].request.id, first.id);
-    let cursor = first_page
-        .next
+    let after_id = first_page
+        .next_after_id
         .expect("second authorized decision has a next page");
 
-    // A new decision after page one must not enter this existing cursor chain.
     let third_time = at(3);
     let (third, _) = Box::pin(create_and_route_to_user(
         &store, project, requester, third_time,
@@ -304,41 +303,25 @@ async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_wate
         .decision_inbox_page(
             &context,
             hull_store::DecisionInboxFilter::WaitingOnYou,
-            Some(cursor.clone()),
+            Some(after_id),
             10,
         )
         .await
         .unwrap();
-    assert_eq!(second_page.high_water, first_page.high_water);
     assert_eq!(
         second_page
             .decisions
             .iter()
             .map(|snapshot| snapshot.request.id)
             .collect::<Vec<_>>(),
-        vec![second.id]
+        vec![second.id, third.id]
     );
     assert!(
         !second_page
             .decisions
             .iter()
-            .any(|snapshot| snapshot.request.id == third.id || snapshot.request.id == foreign.id)
+            .any(|snapshot| snapshot.request.id == foreign.id)
     );
-
-    // Notification DTO serialization is a metadata-only projection, not decision content.
-    let notifications = runtime
-        .decision_outbox_page(&context, None, 100)
-        .await
-        .unwrap();
-    assert!(
-        notifications
-            .notifications
-            .iter()
-            .any(|notice| notice.decision == first.id)
-    );
-    let serialized = serde_json::to_string(&notifications.notifications).unwrap();
-    assert!(!serialized.contains("Which safe option should be used?"));
-    assert!(!serialized.contains("keep"));
 
     assert!(matches!(
         runtime

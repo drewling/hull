@@ -4,7 +4,7 @@ use hull_store::{CreateWorkInput, NewRun, Store};
 use tempfile::TempDir;
 
 #[test]
-fn declared_work_cancellation_is_durable_after_reopen() {
+fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn std::error::Error>> {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("declared-cancellation.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -62,4 +62,5 @@ fn declared_work_cancellation_is_durable_after_reopen() {
     assert_eq!(cancellation.source_run, run);
     assert_eq!(cancellation.source_attempt, attempt);
     assert!(cancellation.current);
+    Ok(())
 }

@@ -112,7 +112,7 @@ fn portable_definition_schema_reset_preserves_old_mirror() {
 }
 
 #[test]
-fn schema_78_database_is_preserved_and_reported_on_open() {
+fn schema_79_database_is_preserved_and_reported_on_open() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -127,12 +127,12 @@ fn schema_78_database_is_preserved_and_reported_on_open() {
         .unwrap();
     drop(store);
     let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.pragma_update(None, "user_version", 78).unwrap();
+    connection.pragma_update(None, "user_version", 79).unwrap();
     drop(connection);
 
     let reopened = Store::open(&path).unwrap();
-    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v78.bak"));
-    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v78.bak")).unwrap();
+    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v79.bak"));
+    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v79.bak")).unwrap();
     let name: String = backup
         .query_row(
             "SELECT name FROM projects WHERE id=?1",
@@ -166,11 +166,11 @@ fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
              PRAGMA ignore_check_constraints = OFF;",
         )
         .unwrap();
-    connection.pragma_update(None, "user_version", 75).unwrap();
+    connection.pragma_update(None, "user_version", 77).unwrap();
     drop(connection);
 
     let reopened = Store::open(&path).unwrap();
-    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v75.bak"));
+    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v77.bak"));
     assert!(
         reopened
             .project_list_snapshot(0, 10)
@@ -179,7 +179,7 @@ fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
             .projects
             .is_empty()
     );
-    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v75.bak")).unwrap();
+    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v77.bak")).unwrap();
     let preserved: String = backup
         .query_row(
             "SELECT name FROM projects WHERE id = ?1",
