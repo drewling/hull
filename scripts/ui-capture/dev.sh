@@ -37,7 +37,13 @@ shot)
     DATA=$(mktemp -d "${TMPDIR:-/tmp}/hull-shot.XXXXXX")
     set -- --data-dir "$DATA"
   fi
-  HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN="$BIN" "$HERE/capture.sh" "$OUT" "$THEME" "$SIZE" "$SCEN" -- "$@"
+  ENV_ARGS=()
+  for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_AWAY_CAPTURE HULL_USER_MODEL_CAPTURE_ERROR HULL_USER_MODEL_CAPTURE_UPDATE_ERROR HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
+    if [[ ${!name+x} ]]; then
+      ENV_ARGS+=("$name=${!name}")
+    fi
+  done
+  HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN="$BIN" "$HERE/capture.sh" "$OUT" "$THEME" "$SIZE" "$SCEN" "${ENV_ARGS[@]}" -- "$@"
   ls "$OUT"/*.png
   ;;
 *)

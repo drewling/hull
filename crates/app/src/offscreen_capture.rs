@@ -9,6 +9,9 @@
 
 use std::{io::Write as _, path::PathBuf, time::Duration};
 
+pub(crate) mod away;
+pub(crate) mod voice;
+
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, KeyUpEvent, Keystroke, Modifiers,
     MouseMoveEvent, Pixels, PlatformInput, Size, Window, point, px, size,
@@ -38,7 +41,7 @@ pub(crate) enum ProjectHomeState {
 pub(crate) struct CaptureScenario {
     pub project_home: Option<ProjectHomeState>,
     pub project_open_busy: bool,
-    pub away: Option<crate::away::capture::Scenario>,
+    pub away: Option<away::Scenario>,
     pub user_model_error: bool,
     pub user_model_update_error: bool,
     pub voice: Option<crate::voice_controls::VoiceControlState>,
@@ -57,7 +60,7 @@ enum Step {
 
 impl OffscreenCapture {
     /// Reads the capture configuration, or `None` when `HULL_OFFSCREEN_SCENARIO` is unset.
-    pub fn from_env(voice_fixture: bool) -> Result<Option<Self>, String> {
+    pub fn from_env() -> Result<Option<Self>, String> {
         let Some(scenario) = std::env::var_os("HULL_OFFSCREEN_SCENARIO") else {
             return Ok(None);
         };
@@ -88,29 +91,25 @@ impl OffscreenCapture {
             project_open_busy: std::env::var("HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE")
                 .is_ok_and(|value| value == "1"),
             away: match std::env::var("HULL_AWAY_CAPTURE").as_deref() {
-                Ok("rows") => Some(crate::away::capture::Scenario::Rows),
-                Ok("loading") => Some(crate::away::capture::Scenario::Loading),
-                Ok("empty") => Some(crate::away::capture::Scenario::Empty),
-                Ok("none") => Some(crate::away::capture::Scenario::None),
-                Ok("failed") => Some(crate::away::capture::Scenario::Failed),
-                Ok("partial") => Some(crate::away::capture::Scenario::Partial),
-                Ok("long") => Some(crate::away::capture::Scenario::Long),
+                Ok("rows") => Some(away::Scenario::Rows),
+                Ok("loading") => Some(away::Scenario::Loading),
+                Ok("empty") => Some(away::Scenario::Empty),
+                Ok("none") => Some(away::Scenario::None),
+                Ok("failed") => Some(away::Scenario::Failed),
+                Ok("partial") => Some(away::Scenario::Partial),
+                Ok("long") => Some(away::Scenario::Long),
                 _ => None,
             },
             user_model_error: std::env::var_os("HULL_USER_MODEL_CAPTURE_ERROR")
                 .is_some_and(|value| value == "1"),
             user_model_update_error: std::env::var_os("HULL_USER_MODEL_CAPTURE_UPDATE_ERROR")
                 .is_some_and(|value| value == "1"),
-            voice: voice_fixture
-                .then(|| match std::env::var("HULL_VOICE_CAPTURE").as_deref() {
-                    Ok("ready") => Some(crate::voice_controls::VoiceControlState::Ready),
-                    Ok("recording") => Some(crate::voice_controls::VoiceControlState::Recording),
-                    Ok("transcribing") => {
-                        Some(crate::voice_controls::VoiceControlState::Transcribing)
-                    }
-                    _ => None,
-                })
-                .flatten(),
+            voice: match std::env::var("HULL_VOICE_CAPTURE").as_deref() {
+                Ok("ready") => Some(crate::voice_controls::VoiceControlState::Ready),
+                Ok("recording") => Some(crate::voice_controls::VoiceControlState::Recording),
+                Ok("transcribing") => Some(crate::voice_controls::VoiceControlState::Transcribing),
+                _ => None,
+            },
             voice_elapsed_seconds: std::env::var("HULL_VOICE_CAPTURE_ELAPSED_SECONDS")
                 .ok()
                 .and_then(|value| value.parse().ok())

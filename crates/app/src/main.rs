@@ -1,8 +1,6 @@
 mod about;
 mod assets;
 mod away;
-#[cfg(any(test, feature = "offscreen-capture"))]
-pub(crate) mod capture_fixtures;
 mod components;
 mod composer_pill;
 mod decisions;
@@ -87,18 +85,17 @@ fn main() {
     #[cfg(feature = "offscreen-capture")]
     let capture_run = launch.fixture.is_some() || launch.data_dir.is_some();
     #[cfg(feature = "offscreen-capture")]
-    let mut offscreen =
-        match offscreen_capture::OffscreenCapture::from_env(launch.fixture.is_some()) {
-            Ok(Some(_)) if !capture_run => {
-                eprintln!("offscreen capture needs --capture-fixture or a scratch --data-dir");
-                std::process::exit(2);
-            }
-            Ok(offscreen) => offscreen,
-            Err(error) => {
-                eprintln!("{error}");
-                std::process::exit(2);
-            }
-        };
+    let mut offscreen = match offscreen_capture::OffscreenCapture::from_env() {
+        Ok(Some(_)) if !capture_run => {
+            eprintln!("offscreen capture needs --capture-fixture or a scratch --data-dir");
+            std::process::exit(2);
+        }
+        Ok(offscreen) => offscreen,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
     #[cfg(debug_assertions)]
     let appearance_overrides = theme::AppearanceOverrides {
         appearance: match std::env::var("HULL_APPEARANCE").as_deref() {

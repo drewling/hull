@@ -1,4 +1,4 @@
-use super::{AwayView, Returned};
+use crate::away::{AwayView, Returned};
 use hull_core::{
     ArtifactRef, AwayInterval, AwayIntervalEnd, AwayIntervalId, AwayPolicyRevision, BriefingItem,
     BriefingKind, ContentHash, EventCursor, EventId, ProjectId, ProjectRelativePath, Timestamp,
@@ -152,7 +152,7 @@ impl AwayView {
     }
 
     /// The failed scenario recovers to rows on Retry.
-    pub(super) fn retry_capture(&mut self) -> bool {
+    pub(crate) fn retry_capture(&mut self) -> bool {
         let Some((scenario, project, interval)) = &mut self.capture else {
             return false;
         };
@@ -167,7 +167,7 @@ impl AwayView {
         true
     }
 
-    pub(super) fn capture_long_reference(&self) -> bool {
+    pub(crate) fn capture_long_reference(&self) -> bool {
         self.capture
             .as_ref()
             .is_some_and(|(scenario, ..)| scenario.has_long_reference())
