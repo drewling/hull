@@ -341,14 +341,12 @@ impl Runtime {
         &self,
         context: &RunContext,
         attempt: AttemptId,
-        status: &str,
+        text: String,
     ) -> Result<(), RuntimeError> {
         let message = Message::new(
             MessageId::new(),
             Role::System,
-            vec![ContentBlock::Text {
-                text: format!("hull_hook.UserPromptSubmitComplete: {status}"),
-            }],
+            vec![ContentBlock::Text { text }],
         );
         self.persist_transcript(context.run, attempt, message)
             .await?;
