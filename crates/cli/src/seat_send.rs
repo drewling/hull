@@ -2,8 +2,8 @@
 
 use super::{
     CliError, CommandId, ContentBlock, Message, MessageId, Path, PathBuf, ProjectId,
-    ProviderEffort, ProviderRequestDefaults, ROSTER_LIMIT, Role, RunId, Runtime, RuntimeCommand,
-    Scope, SeatId, SeatModelRoute, SeatModelTarget, TaskId, parse_id, undo,
+    ProviderEffort, ProviderRequestDefaults, ROSTER_LIMIT, Role, RunId, Runtime, Scope, SeatId,
+    SeatModelRoute, SeatModelTarget, TaskId, parse_id, undo,
 };
 use serde_json::{Value, json};
 use std::env;
@@ -168,21 +168,20 @@ pub(super) async fn send(
         .write_task_execution_input_artifact(project, task, vec![message.clone()])
         .await?;
     if let Err(error) = runtime
-        .submit(RuntimeCommand::CreateTaskWithInput {
-            command_id: command,
+        .create_task_with_input(
+            command,
             project,
             task,
-            title: text
-                .lines()
+            text.lines()
                 .next()
                 .unwrap_or("CLI request")
                 .chars()
                 .take(160)
                 .collect(),
-            queue_item: None,
-            owner: seat_id,
+            None,
+            seat_id,
             input,
-        })
+        )
         .await
     {
         return Err(CliError(format!(
@@ -193,17 +192,18 @@ pub(super) async fn send(
     let generate_command = CommandId::new();
     if explicit_route_override {
         runtime
-            .submit(RuntimeCommand::Generate {
-                command_id: generate_command,
-                run,
-                task,
-                scope,
-                owner: seat_id,
-                route,
-                messages: vec![message],
-                max_output_tokens,
+            .generate(
+                generate_command,
+                seat_id,
+                hull_runtime::SeatMessageExecution {
+                    run,
+                    work: Some((scope, task)),
+                    route,
+                    max_output_tokens,
+                },
+                vec![message],
                 effort,
-            })
+            )
             .await
             .map_err(|error| generation_cli_error(error, task, seat_id))?;
     } else {

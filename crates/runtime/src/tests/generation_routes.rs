@@ -1,17 +1,4 @@
 use super::*;
-use crate::is_route_fallback_error;
-
-#[test]
-fn max_tokens_failure_is_eligible_for_effect_free_route_fallback() {
-    assert!(is_route_fallback_error(&RuntimeError::Provider(
-        ProviderError::MaxTokens {
-            max_output_tokens: 256,
-        }
-    )));
-    assert!(!is_route_fallback_error(&RuntimeError::Provider(
-        ProviderError::ContextWindowExceeded
-    )));
-}
 
 #[tokio::test]
 async fn provider_failure_is_persisted_without_a_transcript() {
@@ -28,17 +15,18 @@ async fn provider_failure_is_persisted_without_a_transcript() {
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
     let result = runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run,
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("scripted-route"),
-            messages: Vec::new(),
-            effort: None,
-            max_output_tokens: Some(16),
-        })
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(16),
+            },
+            Vec::new(),
+            None,
+        )
         .await;
     assert!(matches!(
         result,
@@ -88,17 +76,18 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
     let result = runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run,
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("scripted-route"),
-            messages: Vec::new(),
-            effort: None,
-            max_output_tokens: Some(16),
-        })
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(16),
+            },
+            Vec::new(),
+            None,
+        )
         .await;
     assert!(matches!(
         result,
@@ -154,17 +143,18 @@ async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation
     create_project_and_task(&runtime, project, seat, task).await;
     let before = runtime.snapshot(project).await.unwrap().cursor;
     let result = runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("not-configured"),
-            messages: Vec::new(),
-            effort: None,
-            max_output_tokens: Some(16),
-        })
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from("not-configured"),
+                max_output_tokens: Some(16),
+            },
+            Vec::new(),
+            None,
+        )
         .await;
     assert!(matches!(result, Err(RuntimeError::UnknownRoute)));
     assert_eq!(provider.request_count(), 0);
@@ -195,17 +185,18 @@ async fn generation_records_the_resolved_route_and_model() {
 
     let run = RunId::new();
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run,
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("scripted-route"),
-            messages: Vec::new(),
-            effort: None,
-            max_output_tokens: Some(16),
-        })
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(16),
+            },
+            Vec::new(),
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(provider.request_count(), 1);
@@ -240,17 +231,18 @@ async fn usage_rows_store_the_uncached_input_the_provider_reported_whatever_the_
     create_project_and_task(&runtime, project, seat, task).await;
     drop(
         runtime
-            .submit(RuntimeCommand::Generate {
-                command_id: CommandId::new(),
-                run: RunId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                owner: seat,
-                route: RouteId::from("scripted-route"),
-                messages: Vec::new(),
-                effort: None,
-                max_output_tokens: Some(16),
-            })
+            .generate(
+                CommandId::new(),
+                seat,
+                crate::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    route: RouteId::from("scripted-route"),
+                    max_output_tokens: Some(16),
+                },
+                Vec::new(),
+                None,
+            )
             .await,
     );
     let totals = runtime

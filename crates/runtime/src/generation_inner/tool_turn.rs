@@ -20,7 +20,6 @@ pub(super) struct ToolTurnInput<'a> {
 
 pub(super) struct ToolTurnState<'a> {
     pub(super) transcript_sequence: &'a mut u64,
-    pub(super) committed_turn: &'a mut bool,
     pub(super) compaction_history: &'a mut Vec<Message>,
     pub(super) conversation: &'a mut Vec<Message>,
     pub(super) completed_work_landing: &'a mut bool,
@@ -29,7 +28,6 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) final_text: &'a mut String,
     pub(super) protected_context: &'a mut Vec<Message>,
     pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
-    pub(super) tool_dispatched: &'a mut bool,
 }
 
 #[expect(
@@ -54,7 +52,6 @@ pub(super) async fn run(
     } = input;
     let ToolTurnState {
         transcript_sequence,
-        committed_turn,
         compaction_history,
         conversation,
         completed_work_landing,
@@ -63,7 +60,6 @@ pub(super) async fn run(
         final_text,
         protected_context,
         turn_loop,
-        tool_dispatched,
     } = state;
 
     if tool_dispatch == ToolDispatchMode::Disabled {
@@ -81,7 +77,6 @@ pub(super) async fn run(
     runtime
         .persist_transcript(run, attempt, assistant_message.clone())
         .await?;
-    *committed_turn = true;
     compaction_history.push(assistant_message.clone());
     conversation.push(assistant_message);
     let unrequested_tool_calls = turn.unrequested_tool_calls;
@@ -135,7 +130,6 @@ pub(super) async fn run(
             } else {
                 None
             };
-            *tool_dispatched = true;
             match runtime
                 .dispatch_tool(
                     crate::ToolExecutionContext {
@@ -169,7 +163,6 @@ pub(super) async fn run(
         runtime
             .persist_transcript(run, attempt, result_message.clone())
             .await?;
-        *committed_turn = true;
         compaction_history.push(result_message.clone());
         conversation.push(result_message);
         if completion_landing_already_pending {

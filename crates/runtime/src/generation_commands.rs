@@ -25,7 +25,7 @@ impl Runtime {
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
     ) -> Result<(), RuntimeError> {
-        self.generate(
+        self.generate_operation(
             CommandId::new(),
             run,
             Some((scope, task)),
@@ -34,7 +34,6 @@ impl Runtime {
             messages,
             max_output_tokens,
             effort,
-            None,
             None,
             ToolDispatchMode::Enabled,
             None,
@@ -47,11 +46,49 @@ impl Runtime {
         .map(|_| ())
     }
 
+    /// Generates a work turn using an explicitly selected route.
+    ///
+    /// # Errors
+    /// Returns an error if admission, provider execution, or finalization fails.
+    pub async fn generate(
+        &self,
+        command_id: CommandId,
+        owner: SeatId,
+        execution: crate::SeatMessageExecution,
+        messages: Vec<Message>,
+        effort: Option<ProviderEffort>,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let work = execution
+            .work
+            .ok_or(RuntimeError::InvalidWorkExecutionInput)?;
+        self.generate_operation(
+            command_id,
+            execution.run,
+            Some(work),
+            owner,
+            execution.route,
+            messages,
+            execution.max_output_tokens,
+            effort,
+            None,
+            ToolDispatchMode::Enabled,
+            None,
+            None,
+            false,
+            None,
+            false,
+        )
+        .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "Generation admission carries the run, routing, message, and execution context."
     )]
-    pub(super) async fn generate(
+    pub(super) async fn generate_operation(
         &self,
         command_id: CommandId,
         run: RunId,
@@ -61,7 +98,6 @@ impl Runtime {
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
-        route_plan: Option<Vec<RouteId>>,
         wake_admission: Option<WakeGenerateAdmission>,
         tool_dispatch: ToolDispatchMode,
         rewrite_pin: Option<super::UserModelRewriteDispatchPin>,
@@ -81,7 +117,6 @@ impl Runtime {
             effort,
             decision_retry: None,
             retry_interrupted: false,
-            route_plan,
             wake_admission,
             tool_dispatch,
             rewrite_pin,
@@ -101,7 +136,7 @@ impl Runtime {
         use_seat_model_selection: bool,
     ) -> Result<(), RuntimeError> {
         let execution = input.execution;
-        self.generate(
+        self.generate_operation(
             input.command_id,
             execution.run,
             execution.work,
@@ -109,7 +144,6 @@ impl Runtime {
             execution.route,
             vec![input.message],
             execution.max_output_tokens,
-            None,
             None,
             None,
             ToolDispatchMode::Enabled,
