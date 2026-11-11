@@ -60,12 +60,12 @@ impl DecisionsView {
         let route = self.inbox_key_route_at_focus(named_action, focus, event, &key);
         match route {
             InboxKeyRoute::AnswerManual => {
-                self.answer_manual_draft(cx);
+                self.answer_manual_draft(window, cx);
                 window.prevent_default();
                 true
             }
             InboxKeyRoute::AnswerChoice => {
-                self.answer_selected_choice(cx);
+                self.answer_selected_choice(window, cx);
                 window.prevent_default();
                 true
             }

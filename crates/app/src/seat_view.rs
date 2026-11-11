@@ -193,7 +193,13 @@ impl SeatView {
             crate::transcript::TranscriptView::new(transcript_data, target, transcript_seat, cx)
         });
         let todo_view = cx.new(|cx| {
-            crate::seat_todo_view::SeatTodoView::new(data.clone(), target, seat.attention, cx)
+            crate::seat_todo_view::SeatTodoView::new(
+                data.clone(),
+                target,
+                seat.attention,
+                window,
+                cx,
+            )
         });
         let editor = cx.new(|cx| {
             let mut editor = TextareaState::new(window, cx)
@@ -302,26 +308,26 @@ impl SeatView {
     pub(crate) fn set_target(
         &mut self,
         data: RuntimeProjectData,
-        target: SeatViewTarget,
         seat: RuntimeSeatView,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let transcript_data = data.clone();
-        let transcript_seat = seat.clone();
+        let target = SeatViewTarget {
+            project: data.project(),
+            seat: seat.seat,
+        };
         self.transcript.update(cx, |transcript, cx| {
-            transcript.set_target(transcript_data, target, &transcript_seat, cx);
+            transcript.set_target(data.clone(), target, &seat, cx);
         });
         self.todo_view.update(cx, |todo_view, cx| {
-            todo_view.set_target(data.clone(), target, seat.attention, cx);
+            todo_view.set_target(data.clone(), &seat, window, cx);
         });
         let target_changed = self.target != target;
         let refresh_provider_recovery = target_changed
-            || (!self.provider_recovery_busy
-                && self
-                    .provider_recovery
-                    .as_ref()
-                    .is_some_and(|recovery| recovery.blocks_send));
+            || self
+                .provider_recovery
+                .as_ref()
+                .is_some_and(|recovery| recovery.blocks_send);
         if target_changed {
             if let Some(dictation) = self.dictation(cx) {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
@@ -353,15 +359,9 @@ impl SeatView {
             }) {
                 self.stop_requested_for = None;
             }
-            if self
-                .stop_error
-                .as_ref()
-                .is_some_and(|(error_target, run, _)| {
-                    *error_target != target || Some(*run) != *current_run
-                })
-            {
-                self.stop_error = None;
-            }
+            self.stop_error = self.stop_error.take().filter(|(error_target, run, _)| {
+                *error_target == target && Some(*run) == *current_run
+            });
         }
         self.seat = seat;
         if refresh_provider_recovery && !self.provider_recovery_busy {
@@ -425,13 +425,14 @@ impl SeatView {
         &mut self,
         target: SeatViewTarget,
         plan: Result<hull_core::TodoPlan, crate::runtime_data::ProjectLoadError>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.target != target {
             return;
         }
         self.todo_view.update(cx, |todo_view, cx| {
-            todo_view.apply_projection(target, plan, cx);
+            todo_view.apply_projection(target, plan, window, cx);
         });
     }
 

@@ -15,7 +15,7 @@ use hull_core::ModelScope;
 use super::UserModelView;
 use super::interaction::{
     UserModelActivity, choice_count_label, choice_word, forget_scope_copy, model_controls_enabled,
-    model_controls_status, schedule_list_focus_restore,
+    model_controls_status,
 };
 use crate::components::{empty_state_without_icon, error_state, loading_state, page_title};
 use crate::theme::{
@@ -61,9 +61,6 @@ pub(super) fn setting_row(
 
 impl Render for UserModelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(focus) = self.pending_list_focus_restore.take() {
-            schedule_list_focus_restore(focus, window, cx);
-        }
         let theme = cx.hull_theme();
         let notice = self.notice.as_ref().map(|_| {
             div()
