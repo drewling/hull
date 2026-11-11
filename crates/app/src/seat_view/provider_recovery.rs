@@ -11,6 +11,7 @@ use crate::runtime_data::RuntimeHostData;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Action {
+    OpenSettings,
     Connect {
         route_id: RouteId,
         provider_name: &'static str,
@@ -27,6 +28,7 @@ pub(super) enum Action {
 impl Action {
     pub(super) fn provider_name(&self) -> &'static str {
         match self {
+            Self::OpenSettings => "provider",
             Self::Connect { provider_name, .. }
             | Self::UseRoute { provider_name, .. }
             | Self::Refresh { provider_name, .. } => provider_name,
@@ -35,6 +37,7 @@ impl Action {
 }
 
 pub(super) enum OperationResult {
+    OpenSettings,
     Connected(Result<ProviderConnectOutcome, String>),
     Selected(Result<ProviderRouteSelectionOutcome, String>),
     Refreshed(Result<(), String>),
@@ -43,6 +46,7 @@ pub(super) enum OperationResult {
 pub(super) async fn perform_action(data: RuntimeHostData, action: Action) -> OperationResult {
     let request_id = CommandId::new();
     match action {
+        Action::OpenSettings => OperationResult::OpenSettings,
         Action::Connect { route_id, .. } => {
             let result = data.connect_provider(route_id).await.map_err(|error| {
                 report_operation_failure(request_id, "connect", &error);
@@ -138,10 +142,8 @@ pub(super) fn from_status(
             } else if options.is_empty() {
                 (
                     "Add a provider in Settings to start work.".to_owned(),
-                    "Refresh settings".to_owned(),
-                    vec![Action::Refresh {
-                        provider_name: "provider",
-                    }],
+                    "Open Settings".to_owned(),
+                    vec![Action::OpenSettings],
                 )
             } else {
                 (
@@ -517,15 +519,12 @@ mod tests {
     }
 
     #[test]
-    fn missing_route_without_profiles_can_refresh_settings() {
+    fn missing_route_without_profiles_offers_settings() {
         let feedback = from_status(&ProviderRecoveryStatus::NoRoute, &[], None)
             .expect("missing route has recovery guidance");
 
-        assert_eq!(feedback.action_label, "Refresh settings");
-        assert!(matches!(
-            feedback.actions.as_slice(),
-            [Action::Refresh { .. }]
-        ));
+        assert_eq!(feedback.action_label, "Open Settings");
+        assert_eq!(feedback.actions, vec![Action::OpenSettings]);
         assert!(feedback.blocks_send);
     }
 
