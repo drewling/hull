@@ -7,15 +7,6 @@ use hull_providers::{ProviderEffort, RouteId};
 
 /// Commands implemented by the Runtime facade.
 pub enum RuntimeCommand {
-    CreateTaskWithInput {
-        command_id: CommandId,
-        project: ProjectId,
-        task: TaskId,
-        title: String,
-        queue_item: Option<QueueItemId>,
-        owner: SeatId,
-        input: ArtifactRef,
-    },
     CompleteWorkWithEvidence {
         command_id: CommandId,
         project: ProjectId,

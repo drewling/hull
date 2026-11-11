@@ -47,15 +47,15 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTaskWithInput {
-            command_id: CommandId::new(),
+        .create_task_with_input(
+            CommandId::new(),
             project,
             task,
-            title: "inspect the large output and finish".into(),
-            queue_item: None,
-            owner: seat,
-            input: source_input,
-        })
+            "inspect the large output and finish".into(),
+            None,
+            seat,
+            source_input,
+        )
         .await
         .unwrap();
     let source_id = source_message.id();
@@ -132,15 +132,15 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .await
         .unwrap();
     reopened
-        .submit(RuntimeCommand::CreateTaskWithInput {
-            command_id: CommandId::new(),
+        .create_task_with_input(
+            CommandId::new(),
             project,
-            task: followup_task,
-            title: "continue after summary restart".into(),
-            queue_item: None,
-            owner: seat,
-            input: followup_input,
-        })
+            followup_task,
+            "continue after summary restart".into(),
+            None,
+            seat,
+            followup_input,
+        )
         .await
         .unwrap();
     reopened
