@@ -491,14 +491,14 @@ async fn create_project_and_task(
         .unwrap();
     create_test_seat(runtime, project, seat).await;
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "generate".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
+            "generate".into(),
+            QueueItemId::new(),
+            seat,
+        )
         .await
         .unwrap();
 }

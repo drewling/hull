@@ -236,14 +236,14 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "Use the inert add tool".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
+            "Use the inert add tool".into(),
+            QueueItemId::new(),
+            seat,
+        )
         .await
         .unwrap();
     runtime

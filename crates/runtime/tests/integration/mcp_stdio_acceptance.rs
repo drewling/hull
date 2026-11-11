@@ -173,14 +173,14 @@ async fn create_project_and_task(runtime: &Runtime, project: ProjectId) -> (Task
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "exercise MCP through Runtime".into(),
-            queue_item: QueueItemId::new(),
+            "exercise MCP through Runtime".into(),
+            QueueItemId::new(),
             owner,
-        })
+        )
         .await
         .unwrap();
     (task, owner)
@@ -200,14 +200,14 @@ async fn create_task_for_project(runtime: &Runtime, project: ProjectId) -> (Task
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "exercise MCP session reuse".into(),
-            queue_item: QueueItemId::new(),
+            "exercise MCP session reuse".into(),
+            QueueItemId::new(),
             owner,
-        })
+        )
         .await
         .unwrap();
     (task, owner)

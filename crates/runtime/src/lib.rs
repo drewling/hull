@@ -588,8 +588,7 @@ impl Runtime {
     pub async fn submit(&self, command: RuntimeCommand) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         match command {
-            command @ (RuntimeCommand::CreateTask { .. }
-            | RuntimeCommand::CreateTaskWithInput { .. }) => {
+            command @ RuntimeCommand::CreateTaskWithInput { .. } => {
                 self.submit_store_command(command).await.map(|_| ())
             }
             RuntimeCommand::CreateDecision(input) => {

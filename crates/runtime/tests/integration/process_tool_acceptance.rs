@@ -238,14 +238,14 @@ async fn harness(
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "run authorized process tool".into(),
-            queue_item: QueueItemId::new(),
+            "run authorized process tool".into(),
+            QueueItemId::new(),
             owner,
-        })
+        )
         .await
         .unwrap();
     Harness {

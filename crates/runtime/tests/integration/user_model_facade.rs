@@ -66,14 +66,14 @@ async fn create_rewrite_task(
         .unwrap();
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "Rebuild the user model".into(),
-            queue_item: QueueItemId::new(),
+            "Rebuild the user model".into(),
+            QueueItemId::new(),
             owner,
-        })
+        )
         .await
         .unwrap();
     (project, owner, task)
