@@ -28,6 +28,7 @@ pub(super) struct GenerationActivation {
     pub(super) has_tools: bool,
     pub(super) route: Route,
     pub(super) provider: ProviderRegistration,
+    pub(super) fallbacks: std::vec::IntoIter<(Route, ProviderRegistration)>,
     pub(super) admission_receipt: CommitReceipt,
     pub(super) context: RunContext,
     pub(super) transcript_history: Vec<Message>,
@@ -75,6 +76,7 @@ pub(super) async fn activate_prepared(
         route,
         has_tools,
         provider,
+        fallbacks,
         ..
     } = prepared_routes;
     let GenerateAdmission {
@@ -146,6 +148,7 @@ pub(super) async fn activate_prepared(
         has_tools,
         route,
         provider,
+        fallbacks,
         admission_receipt,
         context,
         transcript_history,
