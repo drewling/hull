@@ -282,41 +282,6 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
         .unwrap();
 }
 
-struct BlockingSeatProvider {
-    started: Arc<Notify>,
-    cancelled_streams: Arc<AtomicUsize>,
-}
-
-struct ActiveStreamDrop {
-    cancelled_streams: Arc<AtomicUsize>,
-}
-
-impl Drop for ActiveStreamDrop {
-    fn drop(&mut self) {
-        self.cancelled_streams.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-impl Provider for BlockingSeatProvider {
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let started = self.started.clone();
-        let cancelled_streams = self.cancelled_streams.clone();
-        Box::pin(async move {
-            let response = stream::once(async move {
-                let _stream_drop = ActiveStreamDrop { cancelled_streams };
-                started.notify_one();
-                std::future::pending::<()>().await;
-                Ok(ProviderEvent::Completed)
-            });
-            Ok(Box::pin(response) as ProviderStream)
-        })
-    }
-}
-
 fn seat_stop_test_route() -> Route {
     Route::new(
         RouteId::from("seat-stop-test-route"),
@@ -342,7 +307,8 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
     let seat_id = hull_core::SeatId::new();
     let task = hull_core::TaskId::new();
     let provider_started = Arc::new(Notify::new());
-    let cancelled_streams = Arc::new(AtomicUsize::new(0));
+    let provider_release = Arc::new(Notify::new());
+    let provider_stream_dropped = Arc::new(Notify::new());
     let store = Store::open(&database).unwrap();
     let runtime = Runtime::new(
         store,
@@ -351,10 +317,11 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         vec![ProviderRegistration {
             id: ProviderId::from("seat-stop-test-provider"),
             name: "seat-stop-fixture".into(),
-            adapter: Arc::new(BlockingSeatProvider {
-                started: provider_started.clone(),
-                cancelled_streams: cancelled_streams.clone(),
-            }),
+            adapter: Arc::new(
+                ScriptedProvider::new(vec![text_turn("In-flight reply")])
+                    .with_gate(provider_started.clone(), provider_release)
+                    .with_gate_drop_observation(provider_stream_dropped.clone()),
+            ),
         }],
     )
     .unwrap();
@@ -435,21 +402,31 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         project,
         "Seat stop test",
     );
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
+    let (_harness, window) = test_cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| SeatView::new(data, None, target, seat, window, cx));
         SeatViewFocusHarness { view }
     });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
     window.update(|window, cx| window.draw(cx).clear(cx));
     let stop_bounds = window
         .debug_bounds("seat-view-stop-run")
         .expect("an active seat run exposes its Stop control");
     window.simulate_click(stop_bounds.center(), Modifiers::default());
-    window
-        .condition(&view, |_, _| cancelled_streams.load(Ordering::SeqCst) == 1)
-        .await;
-
-    assert!(tokio_runtime.block_on(initial_generate).unwrap().is_err());
+    let stopped_generation = tokio_runtime
+        .block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), initial_generate).await
+        })
+        .expect("stopping the seat cancels its pending provider stream")
+        .unwrap();
+    assert!(stopped_generation.is_err());
+    tokio_runtime
+        .block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                provider_stream_dropped.notified(),
+            )
+            .await
+        })
+        .expect("Stop drops the exact provider stream held at its gate");
     let stopped = tokio_runtime
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap();
