@@ -198,7 +198,7 @@ impl Store {
             }
             if let Some(before_id) = before_id {
                 let exists: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM events WHERE event_id=?1 AND project_id=?2 AND json_extract(payload,'$.event.kind') IN ('decision_created','decision_route_advanced','decision_answered','decision_cancelled') AND json_extract(payload,'$.event.data.snapshot.request.id')=?3)",
+                    "SELECT EXISTS(SELECT 1 FROM events WHERE event_id=?1 AND project_id=?2 AND decision_id=?3)",
                     params![before_id.to_string(), project.to_string(), decision.to_string()],
                     |row| row.get(0),
                 )?;
@@ -212,8 +212,7 @@ impl Store {
                 let mut statement = transaction.prepare(
                     "SELECT payload FROM events
                      WHERE project_id=?1 AND (?2 IS NULL OR cursor<(SELECT cursor FROM events WHERE event_id=?2))
-                       AND json_extract(payload,'$.event.kind') IN ('decision_created','decision_route_advanced','decision_answered','decision_cancelled')
-                       AND json_extract(payload,'$.event.data.snapshot.request.id')=?3
+                       AND decision_id=?3
                      ORDER BY cursor DESC LIMIT ?4",
                 )?;
                 let rows = statement.query_map(

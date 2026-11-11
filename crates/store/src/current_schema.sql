@@ -14,6 +14,7 @@ CREATE TABLE events(
     cursor INTEGER PRIMARY KEY AUTOINCREMENT,
     event_id TEXT NOT NULL UNIQUE,
     project_id TEXT REFERENCES projects(id),
+    decision_id TEXT,
     payload TEXT NOT NULL,
     CHECK(COALESCE(
         (project_id IS NULL AND json_type(payload,'$.scope')='object' AND json(json_extract(payload,'$.scope'))='{"kind":"owner_global"}')
@@ -366,8 +367,8 @@ CREATE TABLE work_outcomes(
 CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
 CREATE INDEX decisions_by_project_cursor ON decisions(project_id,updated_cursor,decision_id);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
-CREATE INDEX decision_events_by_project ON events(project_id,json_extract(payload,'$.event.data.snapshot.request.id'),cursor)
-    WHERE json_extract(payload,'$.event.kind') IN ('decision_created','decision_route_advanced','decision_answered','decision_cancelled');
+CREATE INDEX decision_events_by_project ON events(project_id,decision_id,cursor)
+    WHERE decision_id IS NOT NULL;
 CREATE UNIQUE INDEX one_pending_queue_item_per_task ON queue_items(task_id) WHERE state='pending';
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
 CREATE INDEX project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);
