@@ -34,6 +34,10 @@ pub(crate) fn start_test_host(root: std::path::PathBuf) -> Result<super::Runtime
     )
 }
 
+pub(crate) fn shutdown_test_host(host: &mut super::RuntimeHost) {
+    host.shutdown_and_join();
+}
+
 pub(crate) async fn test_shell_environment(
     root: &std::path::Path,
 ) -> hull_runtime::ShellEnvironment {
