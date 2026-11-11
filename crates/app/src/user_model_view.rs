@@ -135,9 +135,8 @@ impl UserModelView {
         };
         view.reload(cx);
         #[cfg(feature = "offscreen-capture")]
-        if cx
-            .try_global::<crate::offscreen_capture::CaptureScenario>()
-            .is_some_and(|scenario| scenario.user_model_error)
+        if let Some(scenario) = cx.try_global::<crate::offscreen_capture::CaptureScenario>()
+            && scenario.user_model_error
         {
             view.load_task = None;
             view.loading = false;
