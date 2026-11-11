@@ -109,16 +109,22 @@ pub(super) fn hull_chat_row(
 /// path into the Inbox shares one handler.
 pub(super) fn inbox_row(active: bool, count: InboxCountState, cx: &gpui::App) -> impl IntoElement {
     let theme = cx.hull_theme();
-    let unknown = count == InboxCountState::Failed;
-    let trailing = if unknown {
-        Some(("Unknown".to_owned(), theme.status_waiting))
-    } else {
-        match count {
-            InboxCountState::Ready(count) if count > 0 => {
-                Some((count.to_string(), theme.text_muted))
-            }
-            _ => None,
-        }
+    let (trailing, color, label) = match count {
+        InboxCountState::Ready(count) => (
+            count.to_string(),
+            theme.text_muted,
+            format!("Inbox, {count} waiting"),
+        ),
+        InboxCountState::Loading => (
+            "…".to_owned(),
+            theme.text_muted,
+            "Inbox, loading count".to_owned(),
+        ),
+        InboxCountState::Failed => (
+            "Unknown".to_owned(),
+            theme.status_waiting,
+            "Inbox, count unknown".to_owned(),
+        ),
     };
     HullRow::new("sidebar-inbox")
         .selected(active)
@@ -128,11 +134,7 @@ pub(super) fn inbox_row(active: bool, count: InboxCountState, cx: &gpui::App) ->
         .px(px(SIDEBAR_ROW_PAD_X))
         .py_0()
         .text_size(px(BODY_SIZE))
-        .accessibility_label(if unknown {
-            "Inbox, count unknown"
-        } else {
-            "Inbox"
-        })
+        .accessibility_label(label)
         .on_click(|_, window, cx| {
             window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
         })
@@ -143,9 +145,12 @@ pub(super) fn inbox_row(active: bool, count: InboxCountState, cx: &gpui::App) ->
                 .child(nav_icon(IconName::Inbox, theme.text_muted))
                 .child("Inbox")
                 .child(div().flex_1())
-                .when_some(trailing, |row, (text, color)| {
-                    row.child(div().text_size(px(META_SIZE)).text_color(color).child(text))
-                }),
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(color)
+                        .child(trailing),
+                ),
         )
 }
 

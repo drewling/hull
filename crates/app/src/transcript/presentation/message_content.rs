@@ -103,6 +103,7 @@ fn closing_fence(line: &str, marker: u8, opening_length: usize) -> bool {
 }
 
 pub(super) struct TranscriptRenderContext<'a> {
+    pub(super) message_sequence: u64,
     pub(super) cx: &'a gpui::App,
     pub(super) weak: &'a gpui::WeakEntity<TranscriptView>,
     pub(super) copied_target: Option<TranscriptCopyTarget>,
@@ -201,7 +202,11 @@ fn render_code_block(
     let id = format!("transcript-code-copy-{suffix}-{code_index}");
     let copy_action = crate::components::copy_button(
         id,
-        code_copy_accessibility_label(role, code_index),
+        format!(
+            "Copy code block {} from {role}, message {}",
+            code_index + 1,
+            context.message_sequence
+        ),
         code.text.clone(),
         copied,
         {
@@ -281,7 +286,11 @@ fn render_code_viewport(
             .track_focus(focus)
             .tab_stop(true)
             .role(gpui::Role::Group)
-            .aria_label(code_region_accessibility_label(role, code_index))
+            .aria_label(format!(
+                "{}, message {}",
+                code_region_accessibility_label(role, code_index),
+                context.message_sequence
+            ))
             .aria_description("Use Left and Right Arrow keys to scroll this code block.")
             .border_1()
             .border_color(border_color)
@@ -344,10 +353,6 @@ fn next_code_scroll_offset(
 
 pub(super) fn message_copy_accessibility_label(role: &str, sequence: u64) -> String {
     format!("Copy message {sequence} from {role}")
-}
-
-fn code_copy_accessibility_label(role: &str, code_index: usize) -> String {
-    format!("Copy code block {} from {role}", code_index + 1)
 }
 
 pub(super) fn render_provisional(text: &str, cx: &gpui::App) -> gpui::Div {

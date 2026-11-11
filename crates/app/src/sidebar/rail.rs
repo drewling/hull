@@ -13,8 +13,18 @@ use crate::theme::{
     SIDEBAR_RAIL_BUTTON, SIDEBAR_RAIL_WIDTH,
 };
 
-pub(super) fn inbox_button(active: bool, cx: &gpui::App) -> impl IntoElement {
+pub(super) fn inbox_button(
+    active: bool,
+    count: super::InboxCountState,
+    cx: &gpui::App,
+) -> impl IntoElement {
     let theme = cx.hull_theme();
+    let count = match count {
+        super::InboxCountState::Ready(count) => count.to_string(),
+        super::InboxCountState::Loading => "…".to_owned(),
+        super::InboxCountState::Failed => "?".to_owned(),
+    };
+    let label = format!("Inbox, {count} waiting");
     div()
         .h(px(SEAT_ROW_HEIGHT))
         .w(px(SIDEBAR_RAIL_WIDTH))
@@ -30,13 +40,15 @@ pub(super) fn inbox_button(active: bool, cx: &gpui::App) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .accessibility_label("Inbox")
-                .tooltip("Inbox")
+                .accessibility_label(label.clone())
+                .tooltip(label)
+                .gap_1()
                 .child(
                     Icon::new(IconName::Inbox)
                         .size(px(16.))
                         .text_color(theme.text_muted),
                 )
+                .child(div().text_size(px(META_SIZE)).child(count))
                 .on_click(|_, window, cx| {
                     window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
                 }),

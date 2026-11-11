@@ -21,7 +21,7 @@ Empty state: "Start a conversation with Hull." centred, composer directly under 
 |---|---|
 | Loading / load error | Real header, sending disabled; on error "Retry loading", editor disabled. |
 | Sending | Stop replaces Send in the same slot; user bubble and muted "Waiting for a reply…". |
-| Streaming | Provisional text in primary colour, no cursor block. Follows the tail until the user scrolls up, then "Follow latest". Typing stays live, Send disabled. |
+| Streaming | Provisional text in primary colour, no cursor block. Follows the tail until the user scrolls up, then "Follow latest". Typing stays live, Send disabled. Stop keeps received text with "Run stopped". |
 | Reply | Durable answer replaces provisional text; Copy beneath (shows "Copied" for 1.5 s); inactive completion marks sidebar unread. |
 | Error | Draft kept, error plus plain Retry. |
 | Copy | User turn: muted Copy icon right. Assistant: after completion only. Code block: header with language and Copy icon, tooltip "Copy". |

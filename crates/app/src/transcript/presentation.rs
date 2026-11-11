@@ -334,6 +334,7 @@ impl TranscriptView {
                 chat_column().h_full().child(
                     list(self.list.clone(), move |index, window, cx| {
                         let render_context = TranscriptRenderContext {
+                            message_sequence: (index + 1) as u64,
                             cx,
                             weak: &weak,
                             copied_target,

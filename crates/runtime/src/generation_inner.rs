@@ -583,7 +583,7 @@ impl Runtime {
                 }
             }
 
-            if completed && !was_cancelled {
+            if (completed && !was_cancelled) || (was_cancelled && !final_text.is_empty()) {
                 let message = Message::new(
                     MessageId::new(),
                     Role::Assistant,

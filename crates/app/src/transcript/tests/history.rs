@@ -106,7 +106,9 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
     let first = RunId::new();
     let second = RunId::new();
     let prompt = "Repeated question";
-    write_host_turn(&store, first, prompt, "First answer", RunState::Completed);
+    let first_answer = "First answer\n```rust\nlet first = 1;\n```";
+    let second_answer = "Second answer\n```rust\nlet second = 2;\n```";
+    write_host_turn(&store, first, prompt, first_answer, RunState::Completed);
     let (data, _executor) = host_data(&store, root.path());
     let target = SeatViewTarget {
         project: None,
@@ -118,7 +120,7 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
     window
         .condition(&view, |view, _| view.rows.len() == 2)
         .await;
-    write_host_turn(&store, second, prompt, "Second answer", RunState::Completed);
+    write_host_turn(&store, second, prompt, second_answer, RunState::Completed);
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.attach_started_run(completed_host_run(second), None, cx)
@@ -129,6 +131,13 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
         .await;
     window.update(|window, cx| {
         assert_visible_messages(window, cx, 2, 2);
+        let code_labels = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter_map(|snapshot| snapshot.label().map(str::to_owned))
+            .filter(|label| label.starts_with("Copy code block"))
+            .collect::<Vec<_>>();
+        assert_eq!(code_labels.len(), 2);
+        assert_ne!(code_labels.first(), code_labels.last());
         let view = view.read(cx);
         let rows = view
             .rows
@@ -142,9 +151,9 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
             rows,
             vec![
                 (first, "Repeated question".into()),
-                (first, "First answer".into()),
+                (first, first_answer.into()),
                 (second, "Repeated question".into()),
-                (second, "Second answer".into())
+                (second, second_answer.into())
             ]
         );
     });

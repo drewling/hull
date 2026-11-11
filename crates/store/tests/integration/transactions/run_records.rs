@@ -51,3 +51,51 @@ fn transcript_messages_survive_reopen_in_order() {
     assert_eq!(records[1].sequence, 1);
     assert_eq!(records[1].message, summary);
 }
+
+#[test]
+fn cancelled_attempt_keeps_received_text_but_rejects_new_tool_calls() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, _, context) = create_run(&store, project, owner);
+    let run = context.id;
+    store.begin_run(&context).unwrap();
+    store
+        .finish_run(
+            CommandId::new(),
+            run,
+            hull_core::RunState::Cancelled,
+            owner,
+            None,
+        )
+        .unwrap();
+    let text = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::Assistant,
+        vec![hull_core::ContentBlock::Text {
+            text: "received before Stop".to_owned(),
+        }],
+    );
+    store
+        .append_transcript(run, hull_core::AttemptId::FIRST, text.clone())
+        .unwrap();
+    let call = hull_core::ToolCall::new(
+        hull_core::ToolCallId::new(),
+        "fixture_tool",
+        serde_json::json!({}),
+    )
+    .unwrap();
+    let proposal = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::Assistant,
+        vec![hull_core::ContentBlock::ToolCall(call)],
+    );
+    assert!(matches!(
+        store.append_transcript(run, hull_core::AttemptId::FIRST, proposal),
+        Err(hull_store::StoreError::InvalidTransition)
+    ));
+    let records = store.transcripts_for_run(run).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].message, text);
+}

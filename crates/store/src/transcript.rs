@@ -8,7 +8,8 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 impl Store {
     /// Appends a message to a run attempt and emits its transcript event atomically.
     /// Ordinary messages require a running attempt. A covered-up-to summary may also be appended
-    /// to a completed attempt for manual compaction. Tool results may arrive after cancellation.
+    /// to a completed attempt for manual compaction. Received assistant text and tool results may
+    /// arrive after cancellation.
     /// Store assigns the next sequence and event identity.
     ///
     /// # Errors
@@ -28,12 +29,18 @@ impl Store {
                 &record,
                 attempt,
                 message.covered_up_to().is_some(),
-                message.role() == Role::Tool
-                    && !message.content().is_empty()
-                    && message
-                        .content()
-                        .iter()
-                        .all(|block| matches!(block, ContentBlock::ToolResult(_))),
+                !message.content().is_empty()
+                    && match message.role() {
+                        Role::Tool => message
+                            .content()
+                            .iter()
+                            .all(|block| matches!(block, ContentBlock::ToolResult(_))),
+                        Role::Assistant => message
+                            .content()
+                            .iter()
+                            .all(|block| matches!(block, ContentBlock::Text { .. })),
+                        _ => false,
+                    },
             )?;
             insert_transcript(&transaction, &record.context, attempt, message)?;
             transaction.commit()?;
@@ -126,7 +133,7 @@ fn validate_transcript_attempt(
     record: &RunRecord,
     attempt: AttemptId,
     is_compaction_summary: bool,
-    is_tool_result: bool,
+    is_received_content: bool,
 ) -> Result<(), StoreError> {
     if attempt > record.attempt {
         return Err(StoreError::AttemptNotFound);
@@ -134,7 +141,7 @@ fn validate_transcript_attempt(
     let allowed = match record.state {
         RunState::Running => attempt == record.attempt,
         RunState::Completed => is_compaction_summary && attempt == record.attempt,
-        RunState::Cancelled => is_tool_result && attempt == record.attempt,
+        RunState::Cancelled => is_received_content && attempt == record.attempt,
         _ => false,
     };
     if allowed {

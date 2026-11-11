@@ -193,7 +193,11 @@ impl Render for Sidebar {
             .child(chat);
         if narrow {
             sidebar = sidebar
-                .child(rail::inbox_button(props.active == Active::Inbox, cx))
+                .child(rail::inbox_button(
+                    props.active == Active::Inbox,
+                    props.inbox,
+                    cx,
+                ))
                 .child(rail::seat_list(&props, focus.roster, &weak));
         } else {
             sidebar = sidebar

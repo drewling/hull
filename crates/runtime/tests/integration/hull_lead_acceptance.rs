@@ -422,10 +422,14 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
     let first_runtime = runtime.clone();
     let first_input = input(first);
     let mut admitted = runtime.subscribe_run_admitted();
+    let mut provisional = runtime.subscribe_provisional();
     let generation = tokio::spawn(async move { first_runtime.send_to_seat(first_input).await });
     let event = admitted.recv().await.unwrap();
     assert_eq!(event.run, first);
     started.notified().await;
+    let partial = provisional.recv().await.unwrap();
+    assert_eq!(partial.run, first);
+    assert_eq!(partial.text, "first");
     let second = RunId::new();
     let hull_runtime::SeatMessageDelivery::Queued {
         started,
@@ -442,6 +446,26 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
     // Admission is published only after active registration, so cancellation can act immediately.
     assert!(runtime.cancel_seat_message(first).await.unwrap());
     assert!(generation.await.unwrap().is_err());
+    let history = runtime
+        .transcript_content_page(None, first, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(history.blocks.iter().any(|block| {
+        block.message.role() == Role::Assistant
+            && block.message.content().iter().any(|content| {
+                matches!(content,
+                ContentBlock::Text { text } if text == "first")
+            })
+    }));
+    assert_eq!(
+        runtime
+            .run_record(None, first)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        hull_core::RunState::Cancelled
+    );
     assert!(runtime.run_record(None, second).await.unwrap().is_none());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_eq!(provider.request_count(), 1);
