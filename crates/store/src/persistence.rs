@@ -263,7 +263,7 @@ fn provision_hull_lead(transaction: &Transaction<'_>) -> Result<(), StoreError> 
         "INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,NULL,'Hull','lead',?2) ON CONFLICT(id) DO NOTHING",
         rusqlite::params![
             hull_core::SeatId::HULL_LEAD.to_string(),
-            hull_core::Timestamp::now().as_utc().to_string(),
+            hull_core::Timestamp::now().to_string(),
         ],
     )?;
     let existing: (Option<String>, String) = transaction.query_row(

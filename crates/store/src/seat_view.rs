@@ -90,7 +90,7 @@ fn current_event_cursor(
 }
 
 pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
-    timestamp.as_utc().to_string()
+    timestamp.to_string()
 }
 
 fn project_seat_view(

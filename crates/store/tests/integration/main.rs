@@ -236,3 +236,48 @@ mod transaction_replay;
 mod transactions;
 mod user_model;
 mod workflows;
+
+#[test]
+fn pending_messages_keep_chronological_order_across_fractional_precision_and_reopen() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "Message order",
+            std::path::Path::new("/project"),
+        )
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .unwrap();
+    for (text, timestamp) in [
+        ("later", "2026-11-11T00:00:00.1Z"),
+        ("earlier", "2026-11-11T00:00:00Z"),
+        ("between", "2026-11-11T00:00:00.000000001Z"),
+    ] {
+        let message = hull_store::PendingMessage {
+            id: hull_core::MessageId::new(),
+            seat,
+            work: None,
+            from_seat: seat,
+            text: text.into(),
+            created_at: hull_core::Timestamp::from_utc(timestamp.parse().unwrap()),
+        };
+        store.insert_pending_message(&message, None).unwrap();
+    }
+    drop(store);
+    let reopened = Store::open(&path).unwrap();
+    let messages = reopened.pending_messages(Some(project)).unwrap();
+    assert_eq!(
+        messages
+            .iter()
+            .map(|message| message.text.as_str())
+            .collect::<Vec<_>>(),
+        ["earlier", "between", "later"]
+    );
+}

@@ -138,7 +138,7 @@ fn admit_wake(
             params![
                 wake.wake.to_string(),
                 project.to_string(),
-                Timestamp::now().as_utc().to_string(),
+                Timestamp::now().to_string(),
             ],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )

@@ -30,7 +30,7 @@ fn load_inbox_candidates(
                 hull_core::DecisionUrgency::Urgent => 0,
                 hull_core::DecisionUrgency::Normal => 1,
             }),
-            Some(after.created_at.as_utc().to_string()),
+            Some(after.created_at.to_string()),
             Some(after.decision.to_string()),
         )
     });

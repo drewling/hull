@@ -110,7 +110,7 @@ impl Store {
                 params![
                     command_id.to_string(),
                     user_text,
-                    Timestamp::now().as_utc().to_string(),
+                    Timestamp::now().to_string(),
                 ],
             )?;
             Ok(HostConversationTurn {
@@ -145,7 +145,7 @@ impl Store {
                     command_id.to_string(),
                     user_text,
                     failure,
-                    Timestamp::now().as_utc().to_string(),
+                    Timestamp::now().to_string(),
                 ],
             )?;
             Ok(HostConversationTurn {

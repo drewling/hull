@@ -795,7 +795,7 @@ fn routine_project_optional(
 }
 
 fn timestamp_text(timestamp: Timestamp) -> String {
-    timestamp.as_utc().to_string()
+    timestamp.to_string()
 }
 
 #[cfg(test)]
