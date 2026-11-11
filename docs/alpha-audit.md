@@ -116,11 +116,6 @@ Format for each item: **ID**, severity, kind, effort. Then the source findings i
 
 Do these first. Most are small, and several stop real damage now.
 
-**P0-19 Reference captures for the UX bar**, low, doc, S
-- Evidence: GOAL.md names Claude Code desktop, ChatGPT desktop and t3code as the UX bar, but `docs/design/references/` holds only Mobbin captures. Tracked in issue 3007.
-- How: add captured references for the three apps and point `ia.md` at them.
-- Depends on: none.
-
 ### Phase 1: delete dead, reversed and test-only code
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
