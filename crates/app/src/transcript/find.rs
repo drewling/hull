@@ -374,11 +374,11 @@ fn find_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
                 if expected.next() != Some(&folded) {
                     continue 'start;
                 }
-            }
-            if expected.len() == 0 {
-                previous_end = start + offset + character.len_utf8();
-                matches.push(start..previous_end);
-                continue 'start;
+                if expected.len() == 0 {
+                    previous_end = start + offset + character.len_utf8();
+                    matches.push(start..previous_end);
+                    continue 'start;
+                }
             }
         }
     }
@@ -411,6 +411,18 @@ mod tests {
         );
         assert!(find_ranges(text, "").is_empty());
         assert_eq!(find_ranges("aaaa", "aa"), vec![0..2, 2..4]);
+    }
+
+    #[test]
+    fn find_matches_a_prefix_of_unicode_lowercase_expansion() {
+        let text = "before İ after";
+        let start = text.find('İ').unwrap();
+        assert_eq!(find_ranges(text, "i"), vec![start..start + 'İ'.len_utf8()]);
+        assert_eq!(
+            find_ranges(text, "i\u{307}"),
+            vec![start..start + 'İ'.len_utf8()]
+        );
+        assert!(find_ranges(text, "ix").is_empty());
     }
 
     #[gpui::test]

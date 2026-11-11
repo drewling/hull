@@ -4,3 +4,5 @@
 
 - Reuse Hull's existing shared Cargo targets and configured sccache; never clear the wrapper or create cold per-item targets without a diagnosed incompatibility.
 - Never edit another worker's assigned worktree; coordinate a separate integration worktree first.
+- Case-insensitive Find must handle Unicode lowercase expansions while retaining original byte ranges.
+- Inspect the staged file list and exclude unrelated in-progress tests before committing.
