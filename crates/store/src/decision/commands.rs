@@ -422,7 +422,6 @@ impl Store {
                 None
             };
             cancel_decision_snapshot(&mut snapshot)?;
-            let revision = snapshot.request.revision;
             let cursor = crate::append_event(
                 &transaction,
                 &snapshot.request.scope,

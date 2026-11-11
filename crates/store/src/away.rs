@@ -130,7 +130,8 @@ pub(super) fn load_presence(
     let Some(id) = requested else {
         return Ok((policy, None));
     };
-    let data: Option<(String, i64, i64, Option<String>, Option<i64>, Option<i64>)> = transaction.query_row(
+    type IntervalRow = (String, i64, i64, Option<String>, Option<i64>, Option<i64>);
+    let data: Option<IntervalRow> = transaction.query_row(
         "SELECT started_at,start_cursor,start_revision,ended_at,end_cursor,end_revision FROM away_intervals WHERE id=?1",
         [id.to_string()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
     ).optional()?;

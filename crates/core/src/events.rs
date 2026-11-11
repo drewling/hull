@@ -1,7 +1,7 @@
 use crate::{
-    ArtifactRef, AttemptId, AwayPolicyEvent, DecisionAnswer, DecisionId, DecisionRequest,
-    EventCursor, EventId, Message, ProjectId, ProjectRelativePath, QueueItemId, RoutineDefinition,
-    RoutineId, RoutineRevision, RunId, Scope, SeatId, TaskId, Timestamp, TodoPlan, UserModelChange,
+    ArtifactRef, AttemptId, AwayPolicyEvent, DecisionAnswer, DecisionRequest, EventCursor, EventId,
+    Message, ProjectId, ProjectRelativePath, QueueItemId, RoutineDefinition, RoutineId,
+    RoutineRevision, RunId, Scope, SeatId, TaskId, Timestamp, TodoPlan, UserModelChange,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
