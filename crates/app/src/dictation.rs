@@ -227,7 +227,8 @@ impl Dictation {
 
     pub(crate) fn begin(&mut self, cx: &mut Context<Self>) {
         // A screenshot fixture shows a simulated state; it must never open the microphone.
-        if capture_fixture_state().is_some() || self.control_state(cx) != VoiceControlState::Ready {
+        if capture_fixture_state(cx).is_some() || self.control_state(cx) != VoiceControlState::Ready
+        {
             return;
         }
         if self.model_missing {

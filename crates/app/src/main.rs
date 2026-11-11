@@ -84,25 +84,36 @@ fn main() {
         .or_else(|| launch::owner_data_dir().ok());
     panic_log::install(panic_data_dir.as_deref());
     init_diagnostics();
-    // Fixture runs and scratch --data-dir runs (validated never to overlap owner data) are
-    // capture runs, so HULL_APPEARANCE can grade dark mode on the release binary.
-    #[cfg(any(test, feature = "offscreen-capture"))]
-    let capture_run = launch.fixture.is_some() || launch.data_dir.is_some();
-    #[cfg(not(any(test, feature = "offscreen-capture")))]
-    let capture_run = launch.data_dir.is_some();
-    theme::set_capture_mode(capture_run);
     #[cfg(feature = "offscreen-capture")]
-    let mut offscreen = match offscreen_capture::OffscreenCapture::from_env() {
-        Ok(Some(_)) if !capture_run => {
-            eprintln!("offscreen capture needs --capture-fixture or a scratch --data-dir");
-            std::process::exit(2);
-        }
-        Ok(offscreen) => offscreen,
-        Err(error) => {
-            eprintln!("{error}");
-            std::process::exit(2);
-        }
+    let capture_run = launch.fixture.is_some() || launch.data_dir.is_some();
+    #[cfg(feature = "offscreen-capture")]
+    let mut offscreen =
+        match offscreen_capture::OffscreenCapture::from_env(launch.fixture.is_some()) {
+            Ok(Some(_)) if !capture_run => {
+                eprintln!("offscreen capture needs --capture-fixture or a scratch --data-dir");
+                std::process::exit(2);
+            }
+            Ok(offscreen) => offscreen,
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(2);
+            }
+        };
+    #[cfg(debug_assertions)]
+    let appearance_overrides = theme::AppearanceOverrides {
+        appearance: match std::env::var("HULL_APPEARANCE").as_deref() {
+            Ok("dark") => Some(gpui::WindowAppearance::Dark),
+            Ok("light") => Some(gpui::WindowAppearance::Light),
+            _ => None,
+        },
+        increase_contrast: match std::env::var("HULL_INCREASE_CONTRAST").as_deref() {
+            Ok("1") => Some(true),
+            Ok("0") => Some(false),
+            _ => None,
+        },
     };
+    #[cfg(not(debug_assertions))]
+    let appearance_overrides = theme::AppearanceOverrides::default();
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
@@ -111,13 +122,15 @@ fn main() {
             install_app_commands(cx);
             cx.set_global(QuitWarningState::default());
             cx.set_global(voice_preferences::VoicePreferences::default());
+            cx.set_global(appearance_overrides);
             #[cfg(feature = "offscreen-capture")]
             if let Some(capture) = &offscreen {
+                cx.set_global(capture.scenario.appearance);
                 cx.set_global(capture.scenario);
             }
             theme::Theme::set_active(
-                theme::effective_appearance(cx.window_appearance()),
-                shell::current_increase_contrast(),
+                theme::effective_appearance(cx.window_appearance(), cx),
+                shell::current_increase_contrast(cx),
                 cx,
             );
             #[cfg_attr(not(feature = "offscreen-capture"), allow(unused_mut))]
