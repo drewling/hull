@@ -95,13 +95,9 @@ async fn saving_a_correction_preserves_navigation_and_reopened_editor_focus(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().expect("correction focus directory");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("correction.sqlite")).expect("correction store"),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("correction runtime");
+    let store = Store::open(root.path().join("correction.sqlite")).expect("correction store");
+    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
+        .expect("correction runtime");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -111,8 +107,8 @@ async fn saving_a_correction_preserves_navigation_and_reopened_editor_focus(
         .block_on(runtime.create_project(
             CommandId::new(),
             project,
-            "Correction focus",
-            root.path(),
+            "Correction focus".into(),
+            root.path().to_path_buf(),
         ))
         .expect("correction project");
     let scope = ModelScope::Project(project);
@@ -134,7 +130,7 @@ async fn saving_a_correction_preserves_navigation_and_reopened_editor_focus(
         project,
         "Correction focus",
     );
-    let answer = test_support::create_routed_question(&data);
+    let answer = test_support::create_routed_question(&data, &store);
     executor
         .block_on(data.answer_decision(answer))
         .expect("learn answer");
