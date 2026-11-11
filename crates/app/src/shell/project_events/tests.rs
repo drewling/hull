@@ -768,6 +768,76 @@ fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui:
 }
 
 #[gpui::test]
+async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Results retry");
+    let data = runtime_data(runtime.clone(), &executor, project, "Results retry");
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    window.update(|window, cx| {
+        let shell_entity = harness.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
+            shell.destination = super::super::AppDestination::ProjectHome;
+            let mut home = crate::project_home::ProjectHomeModel::new(
+                ProjectSelection::new(project, CommandId::new()),
+                "Results retry",
+            );
+            home.completed_work = crate::project_home::ProjectHomeSection::Failed(
+                crate::runtime_data::ProjectLoadError::Busy,
+            );
+            shell.project_home = Some(home);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert_eq!(
+            snapshots
+                .iter()
+                .filter(|snapshot| snapshot.label() == Some("Couldn't load completed results"))
+                .count(),
+            1
+        );
+        assert!(!snapshots.iter().any(|snapshot| snapshot.label()
+            == Some("Couldn't load this project")
+            || snapshot.label() == Some("Results could not be loaded")));
+        assert!(
+            snapshots
+                .iter()
+                .any(|snapshot| snapshot.role() == Some(gpui::Role::Button)
+                    && snapshot.label() == Some("Retry"))
+        );
+    });
+    let retry = window
+        .debug_bounds("retry-completed-results")
+        .expect("Retry is visible");
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    window
+        .condition(&shell, |shell, _| {
+            shell.project_home.as_ref().is_some_and(|home| {
+                matches!(
+                    home.completed_work,
+                    crate::project_home::ProjectHomeSection::Ready(_)
+                )
+            })
+        })
+        .await;
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     test_cx: &mut gpui::TestAppContext,
 ) {

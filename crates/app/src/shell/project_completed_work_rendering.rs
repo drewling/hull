@@ -1,4 +1,4 @@
-use super::project_home_rendering::{project_home_error_section, project_home_raised_group};
+use super::project_home_rendering::{project_home_raised_group, project_home_section};
 use super::{AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, spacing};
 use crate::components::section_heading;
 use crate::theme::ActiveHullTheme as _;
@@ -26,18 +26,41 @@ pub(super) fn project_home_completed_work(
             return completed_work_status(status, focus, window, cx).into_any_element();
         }
         ProjectHomeSection::Failed(_) => {
-            return div()
-                .child(project_home_error_section("Completed results", shell, cx))
-                .child(completed_work_status(
-                    model.acceptance_notice.as_ref().map_or_else(
-                        || "Results could not be loaded".to_owned(),
-                        |notice| format!("{notice}. Results could not be loaded"),
-                    ),
-                    focus,
-                    window,
+            let theme = cx.hull_theme();
+            let weak = shell.clone();
+            let status = model.acceptance_notice.as_ref().map_or_else(
+                || "Couldn't load completed results".to_owned(),
+                |notice| format!("{notice}. Couldn't load completed results"),
+            );
+            return project_home_section(
+                "Completed results",
+                project_home_raised_group(
+                    h_flex()
+                        .items_center()
+                        .gap(px(spacing::SM))
+                        .px(px(spacing::MD))
+                        .py(px(spacing::SM))
+                        .child(
+                            div()
+                                .text_color(theme.status_error)
+                                .child(completed_work_status(status, focus, window, cx)),
+                        )
+                        .child(
+                            Button::new("retry-completed-results")
+                                .debug_selector(|| "retry-completed-results".to_owned())
+                                .label("Retry")
+                                .small()
+                                .ghost()
+                                .on_click(move |_, _, cx| {
+                                    // The view may have been closed before the click.
+                                    weak.update(cx, AppShell::request_project_home_load).ok();
+                                }),
+                        ),
                     cx,
-                ))
-                .into_any_element();
+                ),
+                cx,
+            )
+            .into_any_element();
         }
         ProjectHomeSection::Ready(items) => items,
     };
