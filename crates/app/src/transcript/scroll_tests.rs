@@ -368,6 +368,7 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
         let mut view = TranscriptView::new(data, target, "Hull".into(), cx);
         view.request_generation += 1;
         view.load_task = None;
+        view.history_task = None;
         seed_loaded_transcript(&mut view, current_run, older_run, task);
         view
     });

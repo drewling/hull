@@ -295,7 +295,6 @@ impl TranscriptView {
         let rows = self.rows.clone();
         let loaded_runs = self.loaded_runs.clone();
         let hook_call_ids = transcript_hook_call_ids(&rows);
-        let provisional_text = self.provisional_text.clone();
         let weak = weak.clone();
         let copied_target = self.copied_target;
         let code_scroll_controls = self.code_scroll_controls.clone();
@@ -311,6 +310,7 @@ impl TranscriptView {
             .w_full()
             .flex()
             .flex_col()
+            .items_center()
             .justify_center()
             .child(
                 chat_column().h_full().child(
@@ -331,7 +331,13 @@ impl TranscriptView {
                         rows.get(index).map_or_else(
                             || div().into_any(),
                             |row| {
-                                let outcome = transcript_run_outcome(&rows, &loaded_runs, index);
+                                let outcome = transcript_run_outcome(&rows, &loaded_runs, index)
+                                    .map(|label| {
+                                        gpui::Text::new(
+                                            format!("transcript-outcome-{}", row.run).into(),
+                                            label.into(),
+                                        )
+                                    });
                                 let message = row.message().and_then(|message| {
                                     transcript_message_for_display(message, &hook_call_ids)
                                 });
@@ -380,14 +386,9 @@ impl TranscriptView {
                     .h_full(),
                 ),
             );
-        if !provisional_text.is_empty() {
-            content = content.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .child(render_provisional(&provisional_text, cx)),
-            );
+        if !self.provisional_text.is_empty() {
+            content =
+                content.child(chat_column().child(render_provisional(&self.provisional_text, cx)));
         }
         content
     }

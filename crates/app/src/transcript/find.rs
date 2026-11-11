@@ -432,6 +432,7 @@ mod tests {
             let mut view = TranscriptView::new(data, target, "Hull".into(), cx);
             view.request_generation += 1;
             view.load_task = None;
+            view.history_task = None;
             view.error = None;
             view.run = Some(run);
             view.rows = vec![
