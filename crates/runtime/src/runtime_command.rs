@@ -88,8 +88,4 @@ pub enum RuntimeCommand {
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
     },
-    Cancel {
-        command_id: CommandId,
-        run: RunId,
-    },
 }

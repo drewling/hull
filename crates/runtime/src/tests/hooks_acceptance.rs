@@ -221,13 +221,7 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
     })
     .await
     .expect("PreToolUse hook should start before cancellation");
-    runtime
-        .submit(RuntimeCommand::Cancel {
-            command_id: CommandId::new(),
-            run,
-        })
-        .await
-        .unwrap();
+    runtime.cancel(CommandId::new(), run).await.unwrap();
     assert!(generation.await.unwrap().is_err());
 
     assert_eq!(provider.request_count(), 1);
@@ -362,13 +356,7 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
     })
     .await
     .expect("Stop hook should start before cancellation");
-    runtime
-        .submit(RuntimeCommand::Cancel {
-            command_id: CommandId::new(),
-            run,
-        })
-        .await
-        .unwrap();
+    runtime.cancel(CommandId::new(), run).await.unwrap();
     let result = generation.await.unwrap();
 
     assert!(result.is_err());
