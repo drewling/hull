@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, CommandId, Deserialize, DomainEvent, EventCursor,
-    OptionalExtension, ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError, TaskId,
-    Timestamp, Transaction, TransactionBehavior, append_event, params, parse_id,
+    Actor, ArtifactRef, CommandId, Deserialize, DomainEvent, EventCursor, OptionalExtension,
+    ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
+    TransactionBehavior, append_event, params, parse_id,
 };
 use hull_core::{
     ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatView, SeatViewSnapshot,
@@ -193,7 +193,7 @@ fn create_native_assistant(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
-    command_id: CommandId,
+    _command_id: CommandId,
 ) -> Result<SeatId, StoreError> {
     let mut statement = transaction.prepare("SELECT name FROM seats WHERE project_id=?1")?;
     let existing_names = statement
@@ -231,9 +231,6 @@ fn create_native_assistant(
     append_event(
         transaction,
         &scope,
-        AggregateId::Seat(seat),
-        1,
-        command_id,
         Actor::User,
         DomainEvent::SeatCreated {
             seat,

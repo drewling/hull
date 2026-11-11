@@ -5,11 +5,11 @@ use hull_core::{
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState,
     DecisionUrgency, EventCursor, MissionId, ProjectId, ProjectRelativePath, QueueItemId, RunId,
-    RunState, RunStopReason, Scope, SeatId, SourceRevision, TaskId, Timestamp, WakeId,
+    RunState, RunStopReason, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
-    CancelDecisionInput, CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput,
-    DecisionInboxFilter, StopRunWithDecisionInput, Store, StoreError,
+    CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput, DecisionInboxFilter,
+    StopRunWithDecisionInput, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -268,7 +268,6 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     let owner = SeatId::new();
     let (run, attempt) = start_attempt(&store, project, owner);
     let input = max_turns_stop_input(project, owner, run, attempt);
-    let command_id = input.command_id;
 
     let mut mismatched_scope = input.clone();
     mismatched_scope.decision.scope = Scope::new(project, Some(MissionId::new()), None).unwrap();
@@ -286,7 +285,6 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     assert_eq!(link.run, run);
     assert_eq!(link.attempt, attempt);
     assert_eq!(link.reason, RunStopReason::MaxTurns);
-    assert_eq!(link.command_id, command_id);
     assert!(
         store
             .interrupted_run_for_decision(project, DecisionId::new())
@@ -357,10 +355,6 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
 
     let command = CommandId::new();
     let run = RunId::new();
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("route.toml").unwrap(),
-        ContentHash::sha256(b"route source"),
-    );
     let initial_user_turn = hull_core::Message::new(
         hull_core::MessageId::new(),
         hull_core::Role::User,
@@ -378,7 +372,6 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
                 route_id: "route".to_owned(),
                 model: "model".to_owned(),
             },
-            &[source],
             hull_store::GenerateAdmissionOptions {
                 selection: None,
                 wake: None,

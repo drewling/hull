@@ -4,7 +4,8 @@ use crate::testing::{
 };
 use futures_util::stream;
 use hull_core::{
-    ContentHash, MessageId, ProjectRelativePath, ProviderCallId, Role, ToolOutcome, ToolSchema,
+    ContentHash, MessageId, ProjectRelativePath, ProviderCallId, Role, SourceRevision, ToolOutcome,
+    ToolSchema,
 };
 use hull_providers::{ProviderFuture, ProviderId, RouteId};
 use std::sync::{
@@ -29,7 +30,10 @@ mod routine_cancellation;
 mod tool_effects;
 mod work_outcome;
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The regression covers a failed route change and the next generation together."
+)]
 #[tokio::test]
 async fn failed_pending_route_keeps_the_current_route_available_for_next_generation() {
     let root = tempfile::tempdir().unwrap();
@@ -104,9 +108,8 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
         .await
         .expect("the active generation should start");
 
-    let pending_target = SeatModelTarget::Explicit(
-        SeatModelRoute::new(pending_route.as_str(), initial_source).unwrap(),
-    );
+    let pending_target =
+        SeatModelTarget::Explicit(SeatModelRoute::new(pending_route.as_str()).unwrap());
     let pending = runtime
         .request_seat_model_change(CommandId::new(), project, seat, 0, pending_target.clone())
         .await
@@ -124,6 +127,14 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
+
+    runtime
+        .inner
+        .route_registry
+        .write()
+        .unwrap()
+        .routes
+        .remove(&pending_route);
 
     release.notify_one();
     active_generation.await.unwrap().unwrap();
@@ -463,13 +474,13 @@ fn test_route_and_provider(adapter: Arc<dyn Provider>) -> (Route, ProviderRegist
 
 async fn create_test_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "fixture seat".into(),
-            role: "worker".into(),
-        })
+            "fixture seat".into(),
+            "worker".into(),
+        )
         .await
         .unwrap();
 }
@@ -481,30 +492,34 @@ async fn create_project_and_task(
     task: TaskId,
 ) {
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "fixture".into(),
-            root: std::env::temp_dir(),
-        })
+            "fixture".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     create_test_seat(runtime, project, seat).await;
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "generate".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
+            "generate".into(),
+            QueueItemId::new(),
+            seat,
+        )
         .await
         .unwrap();
 }
 
-#[allow(clippy::too_many_arguments)]
-fn generate_command(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The test generation needs the runtime, run, task, scope, owner, message, and route."
+)]
+async fn generate_command(
+    runtime: &Runtime,
     command_id: CommandId,
     run: RunId,
     task: TaskId,
@@ -513,26 +528,25 @@ fn generate_command(
     message_id: MessageId,
     message: &str,
     max_output_tokens: Option<u32>,
-) -> RuntimeCommand {
-    RuntimeCommand::Generate {
-        command_id,
-        run,
-        task,
-        scope,
-        owner,
-        route: RouteId::from("scripted-route"),
-        route_source: SourceRevision::new(
-            ProjectRelativePath::new("route.toml").unwrap(),
-            ContentHash::sha256(b"route"),
-        ),
-        messages: vec![Message::new(
-            message_id,
-            Role::User,
-            vec![ContentBlock::Text {
-                text: message.to_owned(),
-            }],
-        )],
-        effort: None,
-        max_output_tokens,
-    }
+) -> Result<(), RuntimeError> {
+    runtime
+        .generate(
+            command_id,
+            owner,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((scope, task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens,
+            },
+            vec![Message::new(
+                message_id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: message.to_owned(),
+                }],
+            )],
+            None,
+        )
+        .await
 }

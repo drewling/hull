@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, AggregateId, CommandId, DomainEvent, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, RunId,
-    Scope, SeatId, Timestamp, TodoItem, TodoPlan, TodoPlanContent, TodoPlanError,
+    Actor, CommandId, DomainEvent, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, RunId, Scope, SeatId,
+    TodoItem, TodoPlan, TodoPlanContent, TodoPlanError,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -135,27 +135,20 @@ impl Store {
             let cursor = crate::append_event(
                 &transaction,
                 &scope,
-                AggregateId::SeatTodoPlan(input.seat),
-                revision,
-                input.command_id,
                 input.actor,
                 DomainEvent::SeatTodoPlanReplaced { plan: plan.clone() },
             )?;
             transaction.execute(
-                "INSERT INTO seat_todo_plans(project_id,seat_id,revision,items_json,updated_at,event_cursor)
-                 VALUES(?1,?2,?3,?4,?5,?6)
-                 ON CONFLICT(project_id,seat_id) DO UPDATE SET
-                   revision=excluded.revision,
-                   items_json=excluded.items_json,
-                   updated_at=excluded.updated_at,
-                   event_cursor=excluded.event_cursor",
+                "UPDATE seats SET todo_revision=?3,todo_items_json=?4
+                 WHERE project_id=?1 AND id=?2",
                 params![
                     input.project.to_string(),
                     input.seat.to_string(),
-                    i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    i64::try_from(revision).map_err(|source| StoreError::caused(
+                        StoreError::MalformedRecord,
+                        source
+                    ))?,
                     serde_json::to_string(&plan.items)?,
-                    Timestamp::now().to_string(),
-                    i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
             let receipt = CommitReceipt {
@@ -174,7 +167,7 @@ fn load_plan(
 ) -> Result<TodoPlan, StoreError> {
     let row: Option<(i64, String)> = transaction
         .query_row(
-            "SELECT revision,items_json FROM seat_todo_plans WHERE project_id=?1 AND seat_id=?2",
+            "SELECT todo_revision,todo_items_json FROM seats WHERE project_id=?1 AND id=?2",
             params![project.to_string(), seat.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )

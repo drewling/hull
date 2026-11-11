@@ -1,7 +1,10 @@
 use super::*;
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The regression checks compaction, saved summary, and transcript preservation together."
+)]
 async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -17,22 +20,22 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "manual-compaction".into(),
-            root: root.path().to_path_buf(),
-        })
+            "manual-compaction".into(),
+            root.path().to_path_buf(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
+            "Builder".into(),
+            "assistant".into(),
+        )
         .await
         .unwrap();
     let authored_input = runtime
@@ -59,15 +62,15 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTaskWithInput {
-            command_id: CommandId::new(),
+        .create_task_with_input(
+            CommandId::new(),
             project,
             task,
-            title: "finish the migration plan".into(),
-            queue_item: None,
-            owner: seat,
-            input: authored_input,
-        })
+            "finish the migration plan".into(),
+            None,
+            seat,
+            authored_input,
+        )
         .await
         .unwrap();
 
@@ -271,21 +274,18 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         }],
     );
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("instructions.md").unwrap(),
-                ContentHash::sha256(b"instructions"),
-            ),
-            messages: vec![request],
-            effort: None,
-            max_output_tokens: Some(32),
-        })
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(32),
+            },
+            vec![request],
+            None,
+        )
         .await
         .unwrap();
     let requests = observed_requests.lock().unwrap().clone();
@@ -386,21 +386,18 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         }],
     );
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("instructions.md").unwrap(),
-                ContentHash::sha256(b"instructions"),
-            ),
-            messages: vec![after_clear],
-            effort: None,
-            max_output_tokens: Some(32),
-        })
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(32),
+            },
+            vec![after_clear],
+            None,
+        )
         .await
         .unwrap();
     let requests = observed_requests.lock().unwrap().clone();

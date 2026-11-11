@@ -1,26 +1,34 @@
 //! Seat-send requests and slash-command message expansion for the CLI.
 
 use super::{
-    CliError, CommandId, ContentBlock, ContentHash, Message, MessageId, Path, PathBuf, ProjectId,
-    ProjectRelativePath, ProviderEffort, ProviderRequestDefaults, ROSTER_LIMIT, Role, RunId,
-    Runtime, RuntimeCommand, Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision,
-    TaskId, parse_id, undo,
+    CliError, CommandId, ContentBlock, Message, MessageId, Path, PathBuf, ProjectId,
+    ProviderEffort, ProviderRequestDefaults, ROSTER_LIMIT, Role, RunId, Runtime, Scope, SeatId,
+    SeatModelRoute, SeatModelTarget, TaskId, parse_id, undo,
 };
 use serde_json::{Value, json};
 use std::env;
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Slash-command handling and route preflight precede durable task creation and generation."
+)]
 pub(super) async fn send(
     runtime: &Runtime,
     project: ProjectId,
     artifact_root: &Path,
-    seat_id: &str,
-    text: &str,
-    route_id: Option<&str>,
-    source_path: Option<&Path>,
-    effort_override: Option<ProviderEffort>,
-    max_output_tokens_override: Option<u32>,
+    command: &super::CliCommand,
 ) -> Result<Value, CliError> {
+    let super::CliCommand::SeatSend {
+        seat: seat_id,
+        text,
+        route,
+        effort: effort_override,
+        max_output_tokens: max_output_tokens_override,
+    } = command
+    else {
+        return Err(CliError("expected a seat-send command".into()));
+    };
+    let route_id = route.as_deref();
     if text.trim().is_empty() {
         return Err(CliError(
             "seat message must not be empty; no task was created".into(),
@@ -69,7 +77,7 @@ pub(super) async fn send(
         .find(|seat| seat.seat == seat_id)
         .ok_or_else(|| CliError("seat was not found in this project".into()))?;
     let command = CommandId::new();
-    let explicit_route_override = route_id.is_some() || source_path.is_some();
+    let explicit_route_override = route_id.is_some();
     let operation_name = if compact.is_some() { "compact" } else { "send" };
     let route_config = if explicit_route_override || compact.is_some() {
         let data_dir = artifact_root
@@ -106,45 +114,11 @@ pub(super) async fn send(
         defaults,
         explicit_route_override,
         compact.is_some(),
-        effort_override,
-        max_output_tokens_override,
+        *effort_override,
+        *max_output_tokens_override,
     );
-    let explicit_source_revision = if explicit_route_override {
-        let config = route_config.as_ref().ok_or_else(|| {
-            CliError("explicit route override requires provider route configuration".into())
-        })?;
-        Some(if let Some(source_path) = source_path.as_ref() {
-            let source = tokio::fs::read(source_path).await.map_err(|error| {
-                CliError(format!(
-                    "read route source {}: {error}",
-                    source_path.display()
-                ))
-            })?;
-            let source_relative = source_path
-                .to_str()
-                .ok_or_else(|| CliError("route source path must be UTF-8".into()))?;
-            SourceRevision::new(
-                ProjectRelativePath::new(source_relative)
-                    .map_err(|error| CliError(error.to_string()))?,
-                ContentHash::sha256(&source),
-            )
-        } else {
-            config.route_source.clone().ok_or_else(|| {
-                CliError(format!(
-                    "{operation_name} needs a default route source in provider-routes.json or --source FILE"
-                ))
-            })?
-        })
-    } else {
-        None
-    };
     if compact.is_none() {
         if explicit_route_override {
-            if explicit_source_revision.is_none() {
-                return Err(CliError(
-                    "explicit route override did not resolve a source revision".into(),
-                ));
-            }
             let registered = runtime
                 .is_route_registered(&route)
                 .map_err(|error| CliError(format!("route preflight failed: {error}")))?;
@@ -194,21 +168,20 @@ pub(super) async fn send(
         .write_task_execution_input_artifact(project, task, vec![message.clone()])
         .await?;
     if let Err(error) = runtime
-        .submit(RuntimeCommand::CreateTaskWithInput {
-            command_id: command,
+        .create_task_with_input(
+            command,
             project,
             task,
-            title: text
-                .lines()
+            text.lines()
                 .next()
                 .unwrap_or("CLI request")
                 .chars()
                 .take(160)
                 .collect(),
-            queue_item: None,
-            owner: seat_id,
+            None,
+            seat_id,
             input,
-        })
+        )
         .await
     {
         return Err(CliError(format!(
@@ -218,22 +191,19 @@ pub(super) async fn send(
     let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
     let generate_command = CommandId::new();
     if explicit_route_override {
-        let source_revision = explicit_source_revision.ok_or_else(|| {
-            CliError("explicit route override did not resolve a source revision".into())
-        })?;
         runtime
-            .submit(RuntimeCommand::Generate {
-                command_id: generate_command,
-                run,
-                task,
-                scope,
-                owner: seat_id,
-                route,
-                route_source: source_revision,
-                messages: vec![message],
-                max_output_tokens,
+            .generate(
+                generate_command,
+                seat_id,
+                hull_runtime::SeatMessageExecution {
+                    run,
+                    work: Some((scope, task)),
+                    route,
+                    max_output_tokens,
+                },
+                vec![message],
                 effort,
-            })
+            )
             .await
             .map_err(|error| generation_cli_error(error, task, seat_id))?;
     } else {
@@ -272,20 +242,11 @@ async fn select_model(
 
     let seat = parse_id::<SeatId>(seat_id, "seat")?;
     let selection = runtime.seat_model_selection(project, seat).await?;
-    let source_revision = selection
-        .route_settings
-        .as_ref()
-        .and_then(|settings| settings.route_source.clone())
-        .ok_or_else(|| {
-            CliError("provider route settings are unavailable; no model change was made".into())
-        })?;
-    let target = SeatModelTarget::Explicit(
-        SeatModelRoute::new(route_id, source_revision).map_err(|error| {
-            CliError(format!(
-                "invalid configured route ID: {error}; no model change was made"
-            ))
-        })?,
-    );
+    let target = SeatModelTarget::Explicit(SeatModelRoute::new(route_id).map_err(|error| {
+        CliError(format!(
+            "invalid configured route ID: {error}; no model change was made"
+        ))
+    })?);
 
     let updated_selection = runtime
         .request_seat_model_change(
@@ -313,8 +274,7 @@ async fn select_model(
 
 fn generation_cli_error(error: hull_runtime::RuntimeError, task: TaskId, seat: SeatId) -> CliError {
     match error {
-        hull_runtime::RuntimeError::SeatModelRouteUnavailable
-        | hull_runtime::RuntimeError::ProviderRouteSettingsChanged => CliError(format!(
+        hull_runtime::RuntimeError::SeatModelRouteUnavailable => CliError(format!(
             "task {task} was created with the full request saved. Its route changed or became unavailable before generation admission, so no provider request was sent. Correct the route, then resubmit the message with `seat {seat} send`."
         )),
         hull_runtime::RuntimeError::ProviderRoutePreflight(

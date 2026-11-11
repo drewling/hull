@@ -1,9 +1,8 @@
 use super::{
-    Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, EventCursor,
-    MAX_PROJECT_ROSTER_LIMIT, OptionalExtension, PodRecord, ProjectId, ProjectRecord,
-    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, Scope, SeatId, SeatRecord, Store,
-    StoreError, Timestamp, TransactionBehavior, append_event, params, parse_id, parse_timestamp,
-    validate_project_exists,
+    Actor, CommandId, CommitReceipt, DomainEvent, EventCursor, MAX_PROJECT_ROSTER_LIMIT,
+    OptionalExtension, PodRecord, ProjectId, ProjectRecord, ProjectRoster, ProjectSeatCursor,
+    ProjectSeatPage, Scope, SeatId, SeatRecord, Store, StoreError, Timestamp, TransactionBehavior,
+    append_event, params, parse_id, parse_timestamp, validate_project_exists,
 };
 use std::path::PathBuf;
 
@@ -16,7 +15,7 @@ impl Store {
     /// role is invalid, or persistence fails.
     pub fn create_seat(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
         name: &str,
@@ -63,9 +62,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Seat(seat),
-                1,
-                command_id,
                 Actor::User,
                 DomainEvent::SeatCreated {
                     seat,

@@ -49,9 +49,7 @@ pub enum RuntimeError {
     ToolActivityAlreadyObserved,
     #[error("requested provider route is not configured")]
     UnknownRoute,
-    #[error("provider route settings changed before generation admission")]
-    ProviderRouteSettingsChanged,
-    #[error("the saved seat model route is unavailable or no longer matches host configuration")]
+    #[error("the saved seat model route is unavailable")]
     SeatModelRouteUnavailable,
     #[error("ordered provider route set is empty, duplicated, or exceeds the attempt bound")]
     InvalidRouteSet,
@@ -71,8 +69,6 @@ pub enum RuntimeError {
     UnknownTool,
     #[error("tool call arguments do not match the registered schema")]
     InvalidToolArguments,
-    #[error("runtime command reached the wrong dispatcher")]
-    InvalidCommandDispatch,
     #[error("configured pre-dispatch hook failed ({0}); the provider or tool was not dispatched")]
     HookFailed(String),
     #[error("provider exceeded the Runtime tool-round limit")]

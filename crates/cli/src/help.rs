@@ -1,6 +1,6 @@
 //! Local slash-help dispatch. Discovery never expands or executes a command.
 
-use super::{CliError, CommandId, Path, ProjectId, Runtime, RuntimeCommand, SeatId};
+use super::{CliError, CommandId, Path, ProjectId, Runtime, SeatId};
 use hull_runtime::commands::{CommandKind, CommandRegistry, CommandScope};
 use serde_json::{Value, json};
 use std::{env, fs};
@@ -42,12 +42,7 @@ pub async fn open_help_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), 
         Ok(_) => {}
         Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => {
             runtime
-                .submit(RuntimeCommand::CreateProject {
-                    command_id: CommandId::new(),
-                    project,
-                    name: "My workspace".into(),
-                    root,
-                })
+                .create_project(CommandId::new(), project, "My workspace".into(), root)
                 .await?;
         }
         Err(error) => return Err(error.into()),
@@ -143,21 +138,23 @@ fn project_help(registry: &CommandRegistry, project: ProjectId, seat: Option<Sea
     for entry in registry.entries() {
         use std::fmt::Write as _;
         let (availability, note) = availability(entry.kind, &entry.name, seat.is_some());
-        let _ = writeln!(
+        // Formatting into a String cannot fail.
+        let _format_result = writeln!(
             answer,
             "/{} [{availability}]: {}. {note}",
             entry.name, entry.description
         );
         if let Some(source) = &entry.source {
-            let _ = writeln!(answer, "  Source: {}", source.display());
+            let _format_result = writeln!(answer, "  Source: {}", source.display());
         }
         for source in &entry.shadowed_sources {
-            let _ = writeln!(answer, "  Shadowed source: {}", source.display());
+            let _format_result = writeln!(answer, "  Shadowed source: {}", source.display());
         }
     }
     for diagnostic in registry.diagnostics() {
         use std::fmt::Write as _;
-        let _ = writeln!(
+        // Formatting into a String cannot fail.
+        let _format_result = writeln!(
             answer,
             "Warning ({}): {}",
             diagnostic.source.display(),

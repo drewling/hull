@@ -67,15 +67,23 @@ impl Runtime {
                     self.persist_transcript(context.run, attempt, diagnostic.clone())
                         .await?;
                     transcript.push(diagnostic);
-                    self.persist_hook_completion(context, attempt, "failed")
-                        .await?;
+                    self.persist_hook_completion(
+                        context,
+                        attempt,
+                        "hull_hook.UserPromptSubmitComplete: failed".into(),
+                    )
+                    .await?;
                     return Err(RuntimeError::HookFailed(failure));
                 }
             }
         }
         let status = if veto.is_some() { "vetoed" } else { "accepted" };
-        self.persist_hook_completion(context, attempt, status)
-            .await?;
+        self.persist_hook_completion(
+            context,
+            attempt,
+            format!("hull_hook.UserPromptSubmitComplete: {status}"),
+        )
+        .await?;
         let decision = match veto {
             Some(reason) => hooks::BeforeDispatchDecision::Veto { reason },
             None => hooks::BeforeDispatchDecision::Continue {
@@ -102,11 +110,13 @@ impl Runtime {
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut visible_messages = Vec::new();
         for diagnostic in config.diagnostics {
-            self.persist_hook_diagnostic(
+            self.persist_hook_text(
                 context,
                 attempt,
-                diagnostic.source,
-                diagnostic.message,
+                format!(
+                    "Hook diagnostic from {}: {}",
+                    diagnostic.source, diagnostic.message
+                ),
                 &mut visible_messages,
             )
             .await?;
@@ -157,11 +167,10 @@ impl Runtime {
                 }
                 Ok(None) => {}
                 Err(reason) => {
-                    self.persist_hook_diagnostic(
+                    self.persist_hook_text(
                         context,
                         attempt,
-                        handler.source,
-                        reason,
+                        format!("Hook diagnostic from {}: {reason}", handler.source),
                         &mut visible_messages,
                     )
                     .await?;
@@ -182,11 +191,13 @@ impl Runtime {
         let config = self.load_hook_config(paths, cancellation.clone()).await?;
         let mut visible_messages = Vec::new();
         for diagnostic in config.diagnostics {
-            self.persist_hook_diagnostic(
+            self.persist_hook_text(
                 context,
                 attempt,
-                diagnostic.source,
-                diagnostic.message,
+                format!(
+                    "Hook diagnostic from {}: {}",
+                    diagnostic.source, diagnostic.message
+                ),
                 &mut visible_messages,
             )
             .await?;
@@ -215,11 +226,10 @@ impl Runtime {
                     continuation.get_or_insert(reason);
                 }
                 Err(reason) => {
-                    self.persist_hook_diagnostic(
+                    self.persist_hook_text(
                         context,
                         attempt,
-                        handler.source,
-                        reason,
+                        format!("Hook diagnostic from {}: {reason}", handler.source),
                         &mut visible_messages,
                     )
                     .await?;
@@ -228,11 +238,10 @@ impl Runtime {
         }
         if let Some(reason) = continuation {
             if cancellation.is_cancelled() {
-                self.persist_hook_diagnostic(
+                self.persist_hook_text(
                     context,
                     attempt,
-                    "Stop hook",
-                    "continuation was not admitted because the run was cancelled",
+                    "Hook diagnostic from Stop hook: continuation was not admitted because the run was cancelled".into(),
                     &mut visible_messages,
                 )
                 .await?;
@@ -244,25 +253,24 @@ impl Runtime {
         }
     }
 
-    pub(crate) async fn persist_hook_diagnostic(
+    pub(crate) async fn persist_hook_text(
         &self,
         context: &RunContext,
         attempt: AttemptId,
-        source: &'static str,
-        reason: &'static str,
+        text: String,
         visible_messages: &mut Vec<Message>,
     ) -> Result<(), RuntimeError> {
-        let message = hook_diagnostic_message(source, reason);
+        let message = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text { text }],
+        );
         self.persist_transcript(context.run, attempt, message.clone())
             .await?;
         visible_messages.push(message);
         Ok(())
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "Hook invocation, completion, and cancellation checks share one lifecycle."
-    )]
     pub(crate) async fn run_session_start_hooks(
         &self,
         paths: hooks::HookConfigPaths,
@@ -274,34 +282,26 @@ impl Runtime {
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
         for diagnostic in config.diagnostics {
-            let message = Message::new(
-                MessageId::new(),
-                Role::System,
-                vec![ContentBlock::Text {
-                    text: format!(
-                        "Hook configuration diagnostic from {}: {}",
-                        diagnostic.source, diagnostic.message
-                    ),
-                }],
-            );
-            self.persist_transcript(context.run, attempt, message.clone())
-                .await?;
-            transcript.push(message);
+            self.persist_hook_text(
+                context,
+                attempt,
+                format!(
+                    "Hook configuration diagnostic from {}: {}",
+                    diagnostic.source, diagnostic.message
+                ),
+                &mut transcript,
+            )
+            .await?;
         }
 
-        let applicable = config
-            .handlers
-            .into_iter()
-            .filter(|handler| {
-                handler.event == hooks::HookEvent::SessionStart
-                    && handler
-                        .matcher
-                        .as_deref()
-                        .is_none_or(|configured| configured == matcher)
-            })
-            .collect::<Vec<_>>();
-        let handler_count = applicable.len();
-        for handler in applicable {
+        let mut handler_count = 0;
+        for handler in config.handlers {
+            if handler.event != hooks::HookEvent::SessionStart
+                || handler.matcher.as_deref().unwrap_or(matcher) != matcher
+            {
+                continue;
+            }
+            handler_count += 1;
             let (messages, _, context_result) = self
                 .execute_hook_handler_with_output(
                     HookExecutionSpec {
@@ -316,49 +316,26 @@ impl Runtime {
                 )
                 .await?;
             transcript.extend(messages);
-            let (additional_context, output_diagnostic) = match context_result {
-                Ok(context) => (context, None),
-                Err(message) => (None, Some(message)),
+            let text = match context_result {
+                Ok(context) => {
+                    context.map(|text| format!("{}{text}", hooks::SESSION_START_CONTEXT_LABEL))
+                }
+                Err(message) => Some(format!(
+                    "SessionStart hook output from {}: {message}",
+                    handler.source
+                )),
             };
-
-            if let Some(message) = output_diagnostic {
-                let diagnostic = Message::new(
-                    MessageId::new(),
-                    Role::System,
-                    vec![ContentBlock::Text {
-                        text: format!(
-                            "SessionStart hook output from {}: {message}",
-                            handler.source
-                        ),
-                    }],
-                );
-                self.persist_transcript(context.run, attempt, diagnostic.clone())
+            if let Some(text) = text {
+                self.persist_hook_text(context, attempt, text, &mut transcript)
                     .await?;
-                transcript.push(diagnostic);
-            }
-
-            if let Some(additional_context) = additional_context {
-                let message = Message::new(
-                    MessageId::new(),
-                    Role::System,
-                    vec![ContentBlock::Text {
-                        text: format!("{}{additional_context}", hooks::SESSION_START_CONTEXT_LABEL),
-                    }],
-                );
-                self.persist_transcript(context.run, attempt, message.clone())
-                    .await?;
-                transcript.push(message);
             }
         }
-        let completion = Message::new(
-            MessageId::new(),
-            Role::System,
-            vec![ContentBlock::Text {
-                text: format!("hull_hook.SessionStartComplete: {handler_count} handler(s)"),
-            }],
-        );
-        self.persist_transcript(context.run, attempt, completion)
-            .await?;
+        self.persist_hook_completion(
+            context,
+            attempt,
+            format!("hull_hook.SessionStartComplete: {handler_count} handler(s)"),
+        )
+        .await?;
         Ok(transcript)
     }
 }

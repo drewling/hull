@@ -1,11 +1,9 @@
 use super::{CliError, ROSTER_LIMIT, parse_id};
 use hull_core::{
     Actor, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId, RunState, Scope,
-    SeatId, SeatViewSnapshot, SourceRevision, TaskId,
+    SeatId, SeatViewSnapshot, TaskId,
 };
-use hull_runtime::ProviderEffort;
-use hull_runtime::{CreateWorkInput, QueueItemState};
-use hull_runtime::{Runtime, RuntimeCommand};
+use hull_runtime::{CreateWorkInput, ProviderEffort, QueueItemState, Runtime};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
@@ -50,18 +48,16 @@ pub(super) async fn work_create(
     let task = TaskId::new();
     let obligation = QueueItemId::new();
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: CreateWorkInput {
-                command_id: hull_core::CommandId::new(),
-                task,
-                scope,
-                title: title.clone(),
-                outcome: prompt.to_owned(),
-                done_condition: "The requested work is complete and verified.".into(),
-                first_obligation: obligation,
-                owner: seat,
-                source_revision: None,
-            },
+        .create_work(CreateWorkInput {
+            command_id: hull_core::CommandId::new(),
+            task,
+            scope,
+            title: title.clone(),
+            outcome: prompt.to_owned(),
+            done_condition: "The requested work is complete and verified.".into(),
+            first_obligation: obligation,
+            owner: seat,
+            source_revision: None,
         })
         .await?;
     let start_result = if let Some(route) = start_route {
@@ -261,29 +257,29 @@ async fn start_created_work(
         .write_work_execution_input_artifact(project, task, vec![message.clone()])
         .await?;
     runtime
-        .submit(RuntimeCommand::SetWorkExecutionInput {
-            command_id: hull_core::CommandId::new(),
+        .set_work_execution_input(
+            hull_core::CommandId::new(),
             project,
             task,
-            actor: Actor::User,
-            expected_revision: 0,
+            Actor::User,
+            0,
             input,
-        })
+        )
         .await?;
     let run = RunId::new();
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: hull_core::CommandId::new(),
-            run,
-            task,
-            scope,
-            owner: seat,
-            route: route.route,
-            route_source: route.source,
-            messages: vec![message],
-            max_output_tokens: route.max_output_tokens,
-            effort: route.effort,
-        })
+        .generate(
+            hull_core::CommandId::new(),
+            seat,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((scope, task)),
+                route: route.route,
+                max_output_tokens: route.max_output_tokens,
+            },
+            vec![message],
+            route.effort,
+        )
         .await
         .map_err(|error| {
             CliError(format!(
@@ -348,15 +344,15 @@ async fn complete_created_work(
         .write_work_evidence_artifact(project, run, &message)
         .await?;
     runtime
-        .submit(RuntimeCommand::CompleteWorkWithEvidence {
-            command_id: hull_core::CommandId::new(),
+        .complete_work_with_evidence(
+            hull_core::CommandId::new(),
             project,
             task,
-            item: obligation,
-            expected_work_revision: snapshot.revision,
+            obligation,
+            snapshot.revision,
             seat,
-            evidence: vec![evidence],
-        })
+            vec![evidence],
+        )
         .await
         .map_err(|error| {
             CliError(format!(
@@ -384,7 +380,6 @@ fn work_obligations_status(obligations: &[hull_runtime::WorkObligationRecord]) -
 
 struct CliWorkRoute {
     route: hull_runtime::RouteId,
-    source: SourceRevision,
     effort: Option<ProviderEffort>,
     max_output_tokens: Option<u32>,
 }
@@ -404,9 +399,6 @@ async fn configured_work_route(data_dir: &Path) -> Result<Option<CliWorkRoute>, 
     if !summary.has_credential_metadata {
         return Ok(None);
     }
-    let Some(source) = config.route_source else {
-        return Ok(None);
-    };
     let defaults = config
         .request_defaults
         .iter()
@@ -415,7 +407,6 @@ async fn configured_work_route(data_dir: &Path) -> Result<Option<CliWorkRoute>, 
         .unwrap_or_default();
     Ok(Some(CliWorkRoute {
         route,
-        source,
         effort: defaults.effort,
         max_output_tokens: defaults.max_output_tokens,
     }))

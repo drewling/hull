@@ -33,16 +33,11 @@ async fn send(
     root: &Path,
     seat: SeatId,
     message: &str,
-    with_route_source: bool,
+    with_route_override: bool,
 ) -> Result<serde_json::Value, String> {
     let mut arguments = vec!["seat".to_owned(), seat.to_string(), "send".to_owned()];
-    if with_route_source {
-        arguments.extend([
-            "--route".to_owned(),
-            "cli-test-route".to_owned(),
-            "--source".to_owned(),
-            "Cargo.toml".to_owned(),
-        ]);
+    if with_route_override {
+        arguments.extend(["--route".to_owned(), "cli-test-route".to_owned()]);
     }
     arguments.push(message.to_owned());
     arguments.push("--json".to_owned());
@@ -66,22 +61,22 @@ async fn cli_compact_runs_the_normal_compaction_command() {
     let seat = SeatId::new();
     let runtime = compact_runtime(&data_dir, &provider);
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Compact CLI acceptance".into(),
-            root: directory.path().to_path_buf(),
-        })
+            "Compact CLI acceptance".into(),
+            directory.path().to_path_buf(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        })
+            "Builder".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     send(

@@ -240,7 +240,7 @@ async fn complete_sign_in_rejects_a_response_without_inference_scope() {
     let state = query.get("state").unwrap().clone();
     let token_task = tokio::spawn(async move {
         let (mut stream, _) = token_listener.accept().await.unwrap();
-        let _ = read_request(&mut stream).await;
+        let _test_result = read_request(&mut stream).await;
         write_response(
             &mut stream,
             r#"{"access_token":"scope-test-access","refresh_token":"scope-test-refresh","expires_in":3600,"token_type":"Bearer","scope":"user:profile"}"#,
@@ -554,7 +554,11 @@ async fn valid_access_token_preserves_keychain_access_denial_without_exposing_de
         .user_agent(HULL_USER_AGENT)
         .build()
         .unwrap();
-    let sessions = AnthropicOAuthSessionManager::with_parts(client, store, Endpoints::production());
+    let sessions = AnthropicOAuthSessionManager::with_parts(
+        client,
+        store,
+        Endpoints::production().expect("production endpoints"),
+    );
 
     let Err(error) = sessions.valid_access_token(&reference).await else {
         panic!("Keychain denial must reach the caller");
