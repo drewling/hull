@@ -607,8 +607,8 @@ mod tests {
         std::fs::write(temp.path().join("roles/builder.md"), "Build carefully\r\n").unwrap();
         let second = discover_project_definition(temp.path()).unwrap();
         assert_ne!(
-            first.references.values().next().unwrap().hash,
-            second.references.values().next().unwrap().hash
+            first.references.values().next().unwrap(),
+            second.references.values().next().unwrap()
         );
     }
 
@@ -683,7 +683,7 @@ mod tests {
         std::fs::write(temp.path().join(path.as_str()), "Changed instructions").unwrap();
 
         assert!(matches!(
-            read_pinned_source(&validated.root, path, &source.hash),
+            read_pinned_source(&validated.root, path, source),
             Err(ProjectDefinitionError::SourceChanged)
         ));
     }
