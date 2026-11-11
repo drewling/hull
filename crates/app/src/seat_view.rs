@@ -1,5 +1,6 @@
 //! Composed seat detail surface, independent of shell navigation.
 
+mod idle;
 mod lifecycle;
 mod presentation;
 mod provider_recovery;
@@ -98,6 +99,8 @@ pub(crate) struct SeatView {
     message_task: Option<Task<()>>,
     admission_task: Option<Task<()>>,
     run_state_task: Option<Task<()>>,
+    idle_task: Option<Task<()>>,
+    idle_released: bool,
     stream_run: Option<RunId>,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
@@ -315,6 +318,8 @@ impl SeatView {
             message_task: None,
             admission_task: None,
             run_state_task: None,
+            idle_task: None,
+            idle_released: false,
             stream_run: None,
             transcript,
             todo_view,
@@ -341,6 +346,11 @@ impl SeatView {
             unread: false,
         };
         view.observe_admissions(cx);
+        cx.observe_global::<crate::idle_preferences::IdlePreferences>(|view, cx| {
+            view.idle_task = None;
+            view.schedule_idle_release(cx);
+        })
+        .detach();
         view.refresh_run_state(cx);
         view
     }
@@ -386,6 +396,8 @@ impl SeatView {
         });
         let target_changed = self.target != target;
         if target_changed {
+            self.idle_task = None;
+            self.idle_released = false;
             if let Some(dictation) = self.dictation(cx) {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
             }
@@ -465,6 +477,9 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) {
         if self.target != target {
+            return;
+        }
+        if self.idle_released {
             return;
         }
         self.transcript.update(cx, |transcript, cx| {

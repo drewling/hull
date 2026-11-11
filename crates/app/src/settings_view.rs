@@ -22,6 +22,7 @@ use crate::{
 };
 use std::collections::HashMap;
 
+mod idle;
 mod navigation;
 mod providers;
 
@@ -48,6 +49,8 @@ pub(crate) struct SettingsView {
 
 impl SettingsView {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe_global::<crate::idle_preferences::IdlePreferences>(|_, cx| cx.notify())
+            .detach();
         let window_handle = window.window_handle();
         let filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter by action or key"));
@@ -425,6 +428,7 @@ impl Render for SettingsView {
                         cx,
                     ))
                     .child(render_voice_section(cx))
+                    .child(idle::render(cx))
                     .when(keymap.customized(), |page| {
                         page.child(render_restore_defaults(cx))
                     })

@@ -63,6 +63,120 @@ fn seed_loaded_transcript(
     view.list.reset(view.rows.len());
 }
 
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Checks actual saved history before release and after wake with one provider request"
+)]
+async fn idle_release_drops_buffers_and_reloads_saved_history_without_rerunning(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use hull_core::{CommandId, ContentHash, ProjectId, ProjectRelativePath, SourceRevision};
+    use hull_runtime::{
+        DeliverSeatMessageInput, ProviderId, ProviderRegistration, Route, RouteId, Runtime,
+        SeatMessageExecution, ShutdownMode, Store,
+        testing::{ScriptedProvider, text_turn},
+    };
+    use std::sync::Arc;
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let directory = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("saved reply")]));
+    let route = RouteId::from("idle-route");
+    let provider_id = ProviderId::from("scripted");
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "Scripted".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    executor
+        .block_on(runtime.send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: target.seat,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "remember this".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route,
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("routes.json").unwrap(),
+                    ContentHash::sha256(b"route"),
+                ),
+                max_output_tokens: None,
+            },
+        }))
+        .unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        ProjectId::new(),
+        "Fixture",
+        directory.path().to_owned(),
+    );
+    let (view, window) = test_cx
+        .add_window_view(|_, cx| TranscriptView::new(data.host_data(), target, "Hull".into(), cx));
+    window
+        .condition(&view, |view, _| {
+            view.rows
+                .iter()
+                .any(|row| message_text(row.message()) == "saved reply")
+        })
+        .await;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            assert!(!view.rows.is_empty());
+            assert!(!view.run_descriptors.is_empty());
+            view.release_idle(cx);
+            assert_eq!(view.rows.capacity(), 0);
+            assert_eq!(view.loaded_runs.capacity(), 0);
+            assert_eq!(view.run_descriptors.capacity(), 0);
+            assert_eq!(view.provisional_text.capacity(), 0);
+            assert!(view.load_task.is_none());
+            assert!(view.stream_task.is_none());
+            assert!(view.tool_activity_task.is_none());
+            view.refresh_from_durable_event(cx);
+        })
+    });
+    window
+        .condition(&view, |view, _| {
+            view.rows
+                .iter()
+                .any(|row| message_text(row.message()) == "saved reply")
+        })
+        .await;
+    assert_eq!(provider.request_count(), 1);
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
 fn compaction_summary_row(run: RunId, sequence: u64, text: &str) -> TranscriptRow {
     TranscriptRow {
         run,

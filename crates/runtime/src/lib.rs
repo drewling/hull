@@ -350,6 +350,11 @@ enum ToolDispatchMode {
 
 impl Drop for ActiveRunGuard {
     fn drop(&mut self) {
+        self.inner
+            .project_file_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .finish_run(self.run);
         self.provider_stopped.store(true, Ordering::Release);
         self.provider_stopped_notify.notify_waiters();
         self.generation_finished.store(true, Ordering::Release);

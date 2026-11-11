@@ -30,6 +30,13 @@ pub(super) struct ReadReceipt {
 }
 
 impl ReadLedger {
+    pub(super) fn finish_run(&mut self, run: RunId) {
+        self.receipts.retain(|key, _| key.2 != run);
+        self.insertion_order.retain(|key| key.2 != run);
+        self.receipts.shrink_to_fit();
+        self.insertion_order.shrink_to_fit();
+    }
+
     fn record(&mut self, key: ReadReceiptKey, receipt: ReadReceipt) {
         if let Some(index) = self.insertion_order.iter().position(|saved| saved == &key) {
             self.insertion_order.remove(index);
@@ -721,6 +728,48 @@ mod tests {
         let mut edited = String::new();
         output.read_to_string(&mut edited).ok()?;
         Some((edited, count))
+    }
+
+    #[test]
+    fn finished_run_releases_read_receipts_without_touching_other_runs() {
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let finished = RunId::new();
+        let running = RunId::new();
+        let mut ledger = ReadLedger::default();
+        for run in [finished, running] {
+            ledger.record(
+                (project, seat, run, 1, "notes.txt".to_owned()),
+                ReadReceipt {
+                    hash: ContentHash::sha256(b"content"),
+                    page_range: None,
+                },
+            );
+        }
+        ledger.finish_run(finished);
+        assert_eq!(ledger.receipts.len(), 1);
+        assert_eq!(ledger.insertion_order.len(), 1);
+        assert!(
+            ledger
+                .take_for_edit(project, seat, running, 2, "notes.txt")
+                .is_some()
+        );
+        ledger.finish_run(running);
+        assert_eq!(ledger.receipts.capacity(), 0);
+        assert_eq!(ledger.insertion_order.capacity(), 0);
+        let next_run = RunId::new();
+        ledger.record(
+            (project, seat, next_run, 1, "notes.txt".to_owned()),
+            ReadReceipt {
+                hash: ContentHash::sha256(b"new content"),
+                page_range: None,
+            },
+        );
+        assert!(
+            ledger
+                .take_for_edit(project, seat, next_run, 2, "notes.txt")
+                .is_some()
+        );
     }
 
     #[test]

@@ -58,6 +58,7 @@ impl SeatView {
                         ));
                     }
                     this.current_run = state;
+                    this.schedule_idle_release(cx);
                     cx.notify();
                 }
             });
@@ -106,8 +107,10 @@ impl SeatView {
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         self.active = active;
         if active {
+            self.wake_idle(cx);
             self.unread = false;
         }
+        self.schedule_idle_release(cx);
         cx.notify();
     }
 
@@ -126,6 +129,7 @@ impl SeatView {
         }
         let run = started.run;
         let target = self.target;
+        self.wake_idle(cx);
         self.run_state_task = None;
         self.stream_run = Some(run);
         self.current_run = ViewAvailability::Available(Some(run));

@@ -156,9 +156,16 @@ async fn provider_failure_keeps_draft_visible_until_explicit_send(
     clippy::too_many_lines,
     reason = "Exercises external admission and completion on the same mounted host view"
 )]
-async fn hidden_project_free_hull_reply_preserves_unsent_draft(test_cx: &mut gpui::TestAppContext) {
+async fn hidden_idle_hull_wakes_for_work_and_releases_again_without_losing_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
+    test_cx.set_global(crate::idle_preferences::IdlePreferences {
+        after: Duration::from_secs(60),
+        error: None,
+    });
+    let clock = test_cx.executor();
     let directory = TempDir::new().unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -231,6 +238,16 @@ async fn hidden_project_free_hull_reply_preserves_unsent_draft(test_cx: &mut gpu
         Some("unsent draft")
     );
     window.update(|_, cx| view.update(cx, |view, cx| view.set_active(false, cx)));
+    window
+        .condition(&view, |view, _| view.idle_task.is_some())
+        .await;
+    window.run_until_parked();
+    clock.advance_clock(Duration::from_secs(59));
+    window.run_until_parked();
+    window.update(|_, cx| assert!(!view.read(cx).idle_released));
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).idle_released));
     let run = RunId::new();
     let sending_runtime = runtime.clone();
     let send = executor.spawn(async move {
@@ -261,6 +278,9 @@ async fn hidden_project_free_hull_reply_preserves_unsent_draft(test_cx: &mut gpu
     window
         .condition(&view, |view, _| view.stream_run == Some(run))
         .await;
+    clock.advance_clock(Duration::from_secs(120));
+    window.run_until_parked();
+    window.update(|_, cx| assert!(!view.read(cx).idle_released));
     executor
         .block_on(async { tokio::time::timeout(Duration::from_secs(5), started.notified()).await })
         .unwrap();
@@ -282,11 +302,22 @@ async fn hidden_project_free_hull_reply_preserves_unsent_draft(test_cx: &mut gpu
             .state,
         RunState::Completed
     );
+    window
+        .condition(&view, |view, _| view.idle_task.is_some())
+        .await;
+    test_cx.update_global::<crate::idle_preferences::IdlePreferences, _>(|preferences, _| {
+        preferences.after = Duration::from_secs(15);
+    });
+    window.run_until_parked();
+    clock.advance_clock(Duration::from_secs(15));
+    window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).idle_released));
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             assert_eq!(view.editor.read(cx).value(), "unsent draft");
             assert!(view.has_unread());
             view.set_active(true, cx);
+            assert!(!view.idle_released);
             assert!(!view.has_unread());
             assert_eq!(view.editor.read(cx).value(), "unsent draft");
         });

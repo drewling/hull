@@ -15,6 +15,7 @@ mod focus_trap;
 mod format;
 mod hull_row;
 mod hull_spinner;
+mod idle_preferences;
 mod keymap;
 mod launch;
 mod list_nav;
@@ -110,6 +111,7 @@ fn main() {
             install_app_commands(cx);
             cx.set_global(QuitWarningState::default());
             cx.set_global(voice_preferences::VoicePreferences::default());
+            cx.set_global(idle_preferences::IdlePreferences::default());
             theme::Theme::set_active(
                 theme::effective_appearance(cx.window_appearance()),
                 shell::current_increase_contrast(),
