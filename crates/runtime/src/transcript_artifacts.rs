@@ -53,14 +53,12 @@ impl Runtime {
                 }
                 history.extend(transcripts.into_iter().map(|transcript| transcript.message));
             }
-            let hook_call_ids = crate::hook_runtime::hook_audit_call_ids(&history);
             Ok(unique_messages_by_id(
                 history
                     .into_iter()
                     .filter(|message| {
                         message.role() != hull_core::Role::System
                             || message.covered_up_to().is_some()
-                            || crate::hook_runtime::is_hook_audit_message(message, &hook_call_ids)
                     })
                     .filter(|message| !crate::prompt_context::is_instruction_warning(message))
                     .collect(),
@@ -200,8 +198,11 @@ pub(crate) fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), Runt
             .map_err(artifact_write_cause)?;
         Ok(())
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
+    if result.is_err()
+        && let Err(error) = fs::remove_file(temporary)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(kind = ?error.kind(), "could not remove temporary transcript artifact");
     }
     result
 }

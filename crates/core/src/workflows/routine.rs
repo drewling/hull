@@ -1,5 +1,5 @@
 use super::{NominalScheduledOccurrenceKey, RoutineId, RoutineRevision};
-use crate::{ArtifactRef, Scope, SeatId, SourceRevision, Timestamp};
+use crate::{ArtifactRef, Scope, SeatId, Timestamp};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 
@@ -22,7 +22,6 @@ pub struct PinnedRoutineWork {
     pub outcome: String,
     pub done_condition: String,
     pub payload: ArtifactRef,
-    pub source_revision: SourceRevision,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -303,9 +302,10 @@ mod tests {
         assert!(pause.validate().is_ok());
 
         let invalid = PausedRange {
-            resumed_at: Some(Timestamp::from_utc(
-                pause.paused_at.as_utc() - chrono::Duration::seconds(1),
-            )),
+            resumed_at: Some(
+                Timestamp::from_utc(pause.paused_at.as_utc() - jiff::SignedDuration::from_secs(1))
+                    .unwrap(),
+            ),
             ..pause
         };
         assert_eq!(invalid.validate(), Err(RoutineError::InvalidPausedRange));
@@ -337,10 +337,6 @@ mod tests {
                     content_hash: crate::ContentHash::sha256(b"plan"),
                     media_type: Some("text/markdown".to_owned()),
                 },
-                source_revision: SourceRevision::new(
-                    crate::ProjectRelativePath::new("plans/weekly.md").unwrap(),
-                    crate::ContentHash::sha256(b"plan"),
-                ),
             },
             recurrence: Recurrence::Weekly {
                 weekdays: vec![
@@ -398,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn routine_keeps_independent_work_pins_and_validates_next_due_identity() {
+    fn routine_validates_next_due_identity() {
         let routine_id = RoutineId::new();
         let path = crate::ProjectRelativePath::new("plans/daily.md").unwrap();
         let payload_hash = crate::ContentHash::sha256(b"payload");
@@ -416,10 +412,6 @@ mod tests {
                     content_hash: payload_hash.clone(),
                     media_type: Some("text/markdown".to_owned()),
                 },
-                source_revision: SourceRevision::new(
-                    crate::ProjectRelativePath::new("sources/brief.md").unwrap(),
-                    crate::ContentHash::sha256(b"different source"),
-                ),
             },
             recurrence: Recurrence::OneOff {
                 at: Timestamp::now(),

@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use hull_core::{CommandId, DomainEvent, EventCursor, JournalScope, ProjectId, Scope, SeatId};
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -43,6 +45,38 @@ fn project_events_survive_reopening_with_tagged_scope() {
         &events.events[0].event,
         DomainEvent::ProjectCreated { .. }
     ));
+}
+
+#[test]
+fn schema_78_database_is_preserved_and_reported_on_open() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let store = Store::open(&path).unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "Preserved seat schema",
+            std::path::Path::new("/project"),
+        )
+        .unwrap();
+    drop(store);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.pragma_update(None, "user_version", 78).unwrap();
+    drop(connection);
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v78.bak"));
+    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v78.bak")).unwrap();
+    let name: String = backup
+        .query_row(
+            "SELECT name FROM projects WHERE id=?1",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(name, "Preserved seat schema");
 }
 
 #[test]
@@ -104,11 +138,11 @@ fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
 fn previous_backup_is_never_overwritten_by_another_reset() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");
-    let backup = directory.path().join("hull.sqlite3.v76.bak");
+    let backup = directory.path().join("hull.sqlite3.v77.bak");
     let store = Store::open(&path).unwrap();
     drop(store);
     let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.pragma_update(None, "user_version", 76).unwrap();
+    connection.pragma_update(None, "user_version", 77).unwrap();
     drop(connection);
     std::fs::write(&backup, b"existing backup").unwrap();
 
@@ -118,7 +152,7 @@ fn previous_backup_is_never_overwritten_by_another_reset() {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 76);
+    assert_eq!(version, 77);
 }
 
 #[test]
@@ -236,3 +270,48 @@ mod transaction_replay;
 mod transactions;
 mod user_model;
 mod workflows;
+
+#[test]
+fn pending_messages_keep_chronological_order_across_fractional_precision_and_reopen() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "Message order",
+            std::path::Path::new("/project"),
+        )
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .unwrap();
+    for (text, timestamp) in [
+        ("later", "2026-11-11T00:00:00.1Z"),
+        ("earlier", "2026-11-11T00:00:00Z"),
+        ("between", "2026-11-11T00:00:00.000000001Z"),
+    ] {
+        let message = hull_store::PendingMessage {
+            id: hull_core::MessageId::new(),
+            seat,
+            work: None,
+            from_seat: seat,
+            text: text.into(),
+            created_at: hull_core::Timestamp::from_utc(timestamp.parse().unwrap()).unwrap(),
+        };
+        store.insert_pending_message(&message, None).unwrap();
+    }
+    drop(store);
+    let reopened = Store::open(&path).unwrap();
+    let messages = reopened.pending_messages(Some(project)).unwrap();
+    assert_eq!(
+        messages
+            .iter()
+            .map(|message| message.text.as_str())
+            .collect::<Vec<_>>(),
+        ["earlier", "between", "later"]
+    );
+}

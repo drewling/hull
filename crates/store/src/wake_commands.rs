@@ -24,9 +24,9 @@ impl Store {
     ///
     /// Returns [`StoreError::WakeNotEligible`] for a missing/terminal wake,
     /// [`StoreError::RevisionConflict`] for a stale retry revision, or a database error.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
-        reason = "Keep the wake retry inputs together with the direct seat identity."
+        reason = "Deferral atomically validates wake ownership and revision before recording retry state."
     )]
     pub fn defer_wake(
         &self,
@@ -78,7 +78,7 @@ impl Store {
                 params![
                     wake.to_string(),
                     project.to_string(),
-                    next_attempt_at.as_utc().to_rfc3339(),
+                    next_attempt_at.to_string(),
                     wake_failure_text(failure),
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     i64::try_from(expected_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
@@ -98,9 +98,9 @@ impl Store {
     ///
     /// Returns [`StoreError::RevisionConflict`] for a stale wake revision,
     /// [`StoreError::WakeNotEligible`] for a missing or non-pending wake, or a database/record error.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
-        reason = "Keep the wake stop inputs together with the direct seat identity."
+        reason = "Stopping atomically validates wake ownership and revision while preserving its history."
     )]
     pub fn stop_wake(
         &self,

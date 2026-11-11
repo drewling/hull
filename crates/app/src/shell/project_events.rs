@@ -1,6 +1,6 @@
 use super::*;
 use gpui::SystemNotification;
-use hull_core::{DomainEvent, EventCursor, RunState, ViewAvailability};
+use hull_core::{DomainEvent, EventCursor, RunState};
 
 struct ProjectEventProjection<'a> {
     project: ProjectId,
@@ -148,7 +148,7 @@ fn home_projection_covers_page(
     outcome.selection.project() == project
         && outcome.seat_view.as_ref().is_ok_and(|snapshot| {
             snapshot.project == project
-                && snapshot.availability == ViewAvailability::Available(())
+                && snapshot.availability == Ok(())
                 && snapshot.cursor >= page_cursor
         })
         && outcome
@@ -214,11 +214,12 @@ impl AppShell {
         let project_name = data.project_name().to_owned();
         let event_generation = self.project_event_generation;
         let task = cx.spawn(async move |this, cx| {
-            if ensure_project_context {
-                let _ = data.ensure_project_context().await;
+            if ensure_project_context && data.ensure_project_context().await.is_err() {
+                tracing::warn!("Could not open project context before loading its home");
             }
             let outcome = data.load_project_home(selection).await;
-            let _ = this.update(cx, |shell, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |shell, cx| {
                 let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
                 let snapshot_cursor = seat_snapshot
                     .as_ref()
@@ -273,7 +274,8 @@ impl AppShell {
                     let cursor = shell.project_event_progress.resume_cursor(cursor);
                     shell.start_project_event_consumer(data, cursor, event_generation, cx);
                 }
-            });
+            })
+            .ok();
         });
         self.project_home_task = Some(task);
         cx.notify();
@@ -362,12 +364,14 @@ impl AppShell {
                     break 'consumer;
                 }
             }
-            let _ = this.update(cx, |shell, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |shell, cx| {
                 if shell.project_event_generation == generation {
                     shell.project_event_task = None;
                     cx.notify();
                 }
-            });
+            })
+            .ok();
         }));
     }
 
@@ -406,7 +410,8 @@ impl AppShell {
         let destination_generation = self.destination_generation;
         self.mission_usage_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_mission_usage(mission).await;
-            let _ = this.update(cx, |shell, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |shell, cx| {
                 let is_current = shell.destination_generation == destination_generation
                     && shell.destination.scope().is_some_and(|current| {
                         current.project() == project
@@ -425,7 +430,8 @@ impl AppShell {
                 if applied {
                     cx.notify();
                 }
-            });
+            })
+            .ok();
         }));
         cx.notify();
     }

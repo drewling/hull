@@ -40,9 +40,10 @@ impl Runtime {
         update: HostConversationStreamUpdate,
     ) {
         // No receiver is normal before a caller subscribes or after it disconnects.
-        let _ = self
-            .inner
-            .host_conversation_provisional
-            .send(HostConversationStreamEvent { command_id, update });
+        drop(
+            self.inner
+                .host_conversation_provisional
+                .send(HostConversationStreamEvent { command_id, update }),
+        );
     }
 }

@@ -1,36 +1,22 @@
 use super::StoreError;
 use hull_core::{
-    Actor, AggregateId, CommandId, DomainEvent, EventCursor, EventEnvelope, EventId, JournalScope,
-    ProjectId, Scope, SeatId, Timestamp,
+    Actor, DomainEvent, EventCursor, EventEnvelope, EventId, JournalScope, ProjectId, Scope,
+    SeatId, Timestamp,
 };
 use rusqlite::{Transaction, params};
 
 pub(super) fn append_event(
     transaction: &Transaction<'_>,
     scope: &Scope,
-    aggregate: AggregateId,
-    aggregate_version: u64,
-    command_id: CommandId,
     actor: Actor,
     event: DomainEvent,
 ) -> Result<EventCursor, StoreError> {
-    append_event_with_scope(
-        transaction,
-        JournalScope::Project(*scope),
-        aggregate,
-        aggregate_version,
-        command_id,
-        actor,
-        event,
-    )
+    append_event_with_scope(transaction, JournalScope::Project(*scope), actor, event)
 }
 
 pub(super) fn append_event_with_scope(
     transaction: &Transaction<'_>,
     scope: JournalScope,
-    aggregate: AggregateId,
-    aggregate_version: u64,
-    command_id: CommandId,
     actor: Actor,
     event: DomainEvent,
 ) -> Result<EventCursor, StoreError> {
@@ -38,12 +24,7 @@ pub(super) fn append_event_with_scope(
     let event = EventEnvelope {
         id: event_id,
         cursor: EventCursor::ZERO,
-        schema_version: 1,
         scope,
-        aggregate,
-        aggregate_version,
-        correlation: command_id,
-        causation: None,
         actor,
         occurred_at: Timestamp::now(),
         event,

@@ -21,13 +21,11 @@ use research::{
     inbox_question_result_for_tool_result, render_inbox_question_details,
     render_research_result_details, research_result_from_content, result_details_button,
 };
+#[cfg(test)]
 pub(super) use tool_calls::decode_provider_tool_name;
 use tool_calls::render_tool_call_row;
 #[cfg(test)]
-pub(super) use tool_calls::{
-    hook_tool_result_details_text, tool_call_card_name, tool_file_card_details, tool_name_display,
-    tool_result_details_text,
-};
+pub(super) use tool_calls::{tool_file_card_details, tool_name_display, tool_result_details_text};
 
 pub(super) const MAX_HOOK_TOOL_RESULT_CHARS: usize = 1_200;
 pub(super) const MAX_FETCH_PREVIEW_CHARS: usize = 1_200;
@@ -292,7 +290,6 @@ impl TranscriptView {
 
     fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
         let rows = self.rows.clone();
-        let hook_call_ids = transcript_hook_call_ids(&rows);
         let provisional_text = self.provisional_text.clone();
         let weak = weak.clone();
         let copied_target = self.copied_target;
@@ -327,7 +324,7 @@ impl TranscriptView {
                             || div().into_any(),
                             |row| {
                                 let Some(display_message) =
-                                    transcript_message_for_display(row.message(), &hook_call_ids)
+                                    transcript_message_for_display(row.message())
                                 else {
                                     return div().w_full().h(px(0.)).min_h_0().into_any();
                                 };
@@ -543,7 +540,9 @@ fn render_plain_message_row(
         {
             let weak = weak.clone();
             move |_, cx| {
-                let _ = weak.update(cx, |this, cx| this.show_copied(message_target, cx));
+                // The view or window may already be closed.
+                weak.update(cx, |this, cx| this.show_copied(message_target, cx))
+                    .ok();
             }
         },
         cx,
@@ -617,7 +616,8 @@ fn render_compaction_summary_row(
         .on_click({
             let weak = render_context.weak.clone();
             move |event, window, cx| {
-                let _ = weak.update(cx, |this, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |this, cx| {
                     if event.click_count() == 0 {
                         return;
                     }
@@ -637,7 +637,8 @@ fn render_compaction_summary_row(
                         });
                     }
                     cx.notify();
-                });
+                })
+                .ok();
             }
         });
     if let Some(control) = summary_control {
@@ -877,10 +878,13 @@ pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static 
         return None;
     }
     let text = message_text(message);
-    if message.role() == Role::System
+    if message.role() == Role::HookNote
         && let Some(summary) = hook_diagnostic_summary(&text)
     {
         return Some(("Hook", summary));
+    }
+    if message.role() == Role::HookNote {
+        return Some(("Hook", text));
     }
     if message.role() == Role::Tool
         && let [ContentBlock::ToolResult(result)] = message.content()
@@ -888,9 +892,6 @@ pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static 
         && let Some(summary) = pre_tool_use_error_summary(code, message)
     {
         return Some(("Hook", summary.to_owned()));
-    }
-    if hook_event_summary(message.role(), &text).is_some() {
-        return None;
     }
     if message.role() == Role::Tool
         && let Some(summary) = file_tool_result_summary(&text)
@@ -1117,7 +1118,8 @@ pub(super) fn compaction_summary_scroll_handoff(
 
 fn notify_transcript_after_scroll(window: &mut Window, weak: gpui::WeakEntity<TranscriptView>) {
     window.on_next_frame(move |_, cx| {
-        let _ = weak.update(cx, |_, cx| cx.notify());
+        // The view or window may already be closed.
+        weak.update(cx, |_, cx| cx.notify()).ok();
     });
 }
 
@@ -1149,7 +1151,8 @@ fn scroll_compaction_summary_viewport(
     scroll.set_offset(point(current.x, next_y));
     window.prevent_default();
     cx.stop_propagation();
-    let _ = weak.update(cx, |_, cx| cx.notify());
+    // The view or window may already be closed.
+    weak.update(cx, |_, cx| cx.notify()).ok();
 }
 
 pub(super) fn next_compaction_summary_scroll_offset(
@@ -1179,69 +1182,6 @@ pub(super) fn next_compaction_summary_scroll_offset(
     } else {
         next
     })
-}
-
-pub(super) fn hook_event_summary(role: Role, text: &str) -> Option<String> {
-    if role == Role::System
-        && let Some(summary) = hook_diagnostic_summary(text)
-    {
-        return Some(summary);
-    }
-    if role == Role::Assistant
-        && let Some(name) = text.strip_prefix("Tool call: ")
-        && let Some(name) = decode_provider_tool_name(name)
-        && let Some(event) = name.strip_prefix("hull_hook.")
-    {
-        return Some(event.to_owned());
-    }
-    if role == Role::Tool
-        && let Some(rest) = text.strip_prefix("Tool error: exit_status: ")
-        && let Some((status, _)) = rest.split_once('\n')
-    {
-        // Hook process output, which the Tool denied row already explains.
-        let code = status
-            .strip_prefix("Some(")
-            .and_then(|s| s.strip_suffix(')'));
-        return Some(match code {
-            Some(code) => format!("Exited with code {code}"),
-            None => "Ended without an exit code".to_owned(),
-        });
-    }
-    if role != Role::System {
-        return None;
-    }
-
-    if let Some(detail) = text.strip_prefix("Hook diagnostic from ")
-        && let Some((_, detail)) = detail.split_once(": ")
-        && let Some((event, command)) = detail.split_once(" hook '")
-    {
-        let end = command
-            .rfind("' failed")
-            .or_else(|| command.rfind("' timed out"))?;
-        let action = if event == "PreToolUse" {
-            "Blocked"
-        } else {
-            "Failed"
-        };
-        return Some(format!("{action}: {}", &command[..end]));
-    }
-
-    for (prefix, event) in [
-        ("hull_hook.UserPromptSubmitComplete:", "UserPromptSubmit"),
-        ("hull_hook.SessionStartComplete:", "SessionStart"),
-    ] {
-        if let Some(status) = text.strip_prefix(prefix).map(str::trim) {
-            let action = match status {
-                "vetoed" => "Blocked",
-                "failed" | "unknown" => "Failed",
-                _ => "Completed",
-            };
-            return Some(format!("{action}: {event}"));
-        }
-    }
-
-    text.strip_prefix("hull_hook.PreCompactContext:")
-        .map(|_| "Context prepared: PreCompact".to_owned())
 }
 
 pub(super) fn hook_diagnostic_summary(text: &str) -> Option<String> {

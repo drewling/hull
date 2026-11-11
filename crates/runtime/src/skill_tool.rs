@@ -72,15 +72,17 @@ pub(super) fn list(
     if page.entries.is_empty() {
         text.push_str("No skills found.\n");
     }
+    // Formatting into a String cannot fail.
     for entry in page.entries {
         let scope = match entry.scope {
             SkillScope::Project => "project",
             SkillScope::User => "user",
         };
-        let _ = writeln!(text, "- {} [{scope}]: {}", entry.name, entry.description);
+        let _format_result = writeln!(text, "- {} [{scope}]: {}", entry.name, entry.description);
     }
     if page.omitted > 0 {
-        let _ = writeln!(text, "[{} more skills omitted]", page.omitted);
+        // Formatting into a String cannot fail.
+        let _format_result = writeln!(text, "[{} more skills omitted]", page.omitted);
     }
     if page.discovery_incomplete {
         text.push_str(
@@ -251,7 +253,7 @@ mod tests {
         let cancellation_for_task = cancellation.clone();
         let task = tokio::spawn(async move {
             dispatch(cancellation_for_task, async move {
-                let _ = worker_started_tx.send(());
+                let _test_result = worker_started_tx.send(());
                 future::pending::<Result<ToolOutcome, crate::RuntimeError>>().await
             })
             .await
@@ -287,7 +289,7 @@ mod tests {
             dispatch(
                 cancellation_for_dispatch,
                 runtime_for_work.blocking_call(move || {
-                    let _ = started_tx.send(());
+                    let _test_result = started_tx.send(());
                     release_rx
                         .blocking_recv()
                         .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
@@ -319,7 +321,7 @@ mod tests {
             !shutdown.is_finished(),
             "shutdown must wait for the tracked blocking worker"
         );
-        let _ = release_tx.send(());
+        let _test_result = release_tx.send(());
         shutdown
             .await
             .expect("shutdown task should finish")

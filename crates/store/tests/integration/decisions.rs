@@ -1,14 +1,13 @@
 use hull_core::{
-    Actor, ArtifactRef, BlockedWorkContext, BlockedWorkItem, CommandId, ContentHash,
-    DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
-    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, EventCursor,
-    ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Scope, SeatId, TaskId, Timestamp,
-    WakeId,
+    Actor, ArtifactRef, CommandId, ContentHash, DecisionAnswer, DecisionHopState, DecisionId,
+    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+    DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
+    DecisionState, DecisionUrgency, DecisionValue, EventCursor, ProjectId, ProjectRelativePath,
+    QueueItemId, ReviewLink, Scope, SeatId, TaskId, Timestamp,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
-    CreateWorkInput, DecisionInboxAfter, DecisionInboxFilter, DecisionNotificationEligibility,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
+    DecisionInboxAfter, DecisionInboxFilter, DecisionNotificationEligibility,
     DecisionNotificationKind, Store, StoreError,
 };
 use tempfile::TempDir;
@@ -90,7 +89,7 @@ fn request(
     task: TaskId,
     item: QueueItemId,
 ) -> DecisionRequest {
-    let now = Timestamp::from_utc(chrono::Utc::now());
+    let now = Timestamp::now();
     DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,
@@ -132,6 +131,58 @@ fn request(
         proposal: None,
         review_links: Vec::new(),
     }
+}
+
+#[test]
+fn decision_history_paginates_without_accepting_another_decisions_cursor() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    let first = request(project, requester, task, item);
+    let second = request(project, requester, task, item);
+    let first_id = first.id;
+    let second_id = second.id;
+    for request in [first, second] {
+        store
+            .create_decision(CreateDecisionInput {
+                command_id: CommandId::new(),
+                actor: Actor::Seat(requester),
+                owner,
+                request,
+            })
+            .unwrap();
+    }
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision: first_id,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::User,
+            owner: None,
+            user_override_reason: Some("Owner unavailable".to_owned()),
+        })
+        .unwrap();
+    let first_page = store
+        .decision_history_page(Actor::User, &[project], project, first_id, None, 1)
+        .unwrap();
+    let second_history = store
+        .decision_history_page(Actor::User, &[project], project, second_id, None, 10)
+        .unwrap();
+    assert_eq!(second_history.events.len(), 1);
+    let cursor = first_page.next.unwrap();
+    let mut forged = cursor.clone();
+    forged.after = Some(second_history.events[0].cursor);
+    assert!(matches!(
+        store.decision_history_page(Actor::User, &[project], project, first_id, Some(forged), 1),
+        Err(StoreError::InvalidDecisionCursor)
+    ));
+    let next = store
+        .decision_history_page(Actor::User, &[project], project, first_id, Some(cursor), 1)
+        .unwrap();
+    assert_eq!(next.events.len(), 1);
+    assert!(matches!(
+        next.events[0].event,
+        hull_core::DomainEvent::DecisionRouteAdvanced { .. }
+    ));
+    assert!(next.next.is_none());
 }
 
 #[test]
@@ -468,10 +519,8 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
     assert_eq!(after.events.len(), before.events.len());
 }
 
-mod resolve_block;
-
 #[test]
-fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
+fn route_override_reason_is_preserved_in_event_history() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     let request = request(project, requester, task, item);
     let decision = request.id;
@@ -493,16 +542,6 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
             user_override_reason: Some("Urgent owner unavailable".to_owned()),
         })
         .unwrap();
-    let cancel = CancelDecisionInput {
-        command_id: CommandId::new(),
-        decision,
-        expected_revision: DecisionRevision::new(2).unwrap(),
-        actor: Actor::User,
-        owner: None,
-        reason: "Request withdrawn".to_owned(),
-        continuation_wake: None,
-    };
-    store.cancel_decision(cancel).unwrap();
     let history = store
         .decision_history_page(Actor::User, &[project], project, decision, None, 10)
         .unwrap();
@@ -512,11 +551,6 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
             user_override_reason: Some(reason),
             ..
         } if reason == "Urgent owner unavailable"
-    )));
-    assert!(history.events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::DecisionCancelled { reason, .. }
-            if reason == "Request withdrawn"
     )));
 }
 

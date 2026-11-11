@@ -1,16 +1,13 @@
 use super::*;
 use futures_util::stream;
 use gpui::{Modifiers, Render, div};
-use hull_core::{
-    ContentHash, ProjectRelativePath, QueueItemId, RunId, RunState, Scope, SourceRevision,
-    ViewAvailability,
-};
+use hull_core::{QueueItemId, RunId, RunState, Scope, ViewError};
 use hull_runtime::Store;
 use hull_runtime::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
     ProviderStream, Route, RouteId,
 };
-use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{ProviderRegistration, Runtime, ShutdownMode};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},

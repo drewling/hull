@@ -1,7 +1,10 @@
 use super::*;
 
 #[gpui::test]
-#[allow(clippy::too_many_lines)] // Covers typing, seat isolation, relaunch, and the failed history path together.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Covers typing, seat isolation, relaunch, and the failed history path together."
+)]
 async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -32,11 +35,11 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
         "Draft proof",
         directory.path().to_path_buf(),
     );
-    let mut seat = seat_view_with_route(ViewAvailability::Available(None));
+    let mut seat = seat_view_with_route(Ok(None));
     seat.project = project;
     seat.seat = seat_id;
     // Enable the latest-run history lookup for the seat.
-    seat.current_run = ViewAvailability::Available(None);
+    seat.current_run = Ok(None);
     let preferences_path = directory.path().join("preferences.json");
     assert!(!preferences_path.exists());
     // This local preview prefix persists through real typing without requesting seat control.
@@ -107,7 +110,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     drop(tokio_runtime);
     // Dropping the test executor makes the reopened transcript page read fail predictably.
     let mut reopened_seat = seat.clone();
-    reopened_seat.current_run = ViewAvailability::Available(Some(RunId::new()));
+    reopened_seat.current_run = Ok(Some(RunId::new()));
     let (reopened_view, reopened_window) = test_cx.add_window_view(|window, cx| {
         SeatView::new_with_draft_preferences_path(
             data.clone(),
@@ -159,7 +162,7 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
         "Draft errors",
         directory.path().to_path_buf(),
     );
-    let mut seat = seat_view_with_route(ViewAvailability::Available(None));
+    let mut seat = seat_view_with_route(Ok(None));
     seat.project = project;
     seat.seat = seat_id;
     let preferences_path = directory.path().join("preferences.json");
@@ -216,7 +219,7 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "This verifies that scratch stores with shared IDs do not share composer drafts."
 )]
@@ -266,7 +269,7 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
         "Scratch two",
         second_data_dir.clone(),
     );
-    let mut seat = seat_view_with_route(ViewAvailability::Available(None));
+    let mut seat = seat_view_with_route(Ok(None));
     seat.project = project;
     seat.seat = seat_id;
     let preferences_path = root.path().join("shared-preferences/preferences.json");
@@ -332,18 +335,18 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
         .unwrap();
 }
 
-fn seat_view_with_route(route: ViewAvailability<Option<String>>) -> RuntimeSeatView {
+fn seat_view_with_route(route: Result<Option<String>, ViewError>) -> RuntimeSeatView {
     use hull_core::{ExecutionState, LastActivity, SeatAttention, UsageSubject, UsageTotals};
     let seat = hull_core::SeatId::new();
     RuntimeSeatView {
         project: hull_core::ProjectId::new(),
         seat,
-        pod: ViewAvailability::Unknown,
+        pod: Err(ViewError::Unknown),
         display_name: "Seat".into(),
         execution: ExecutionState::Idle,
         attention: SeatAttention::None,
-        current_task: ViewAvailability::Available(None),
-        current_run: ViewAvailability::Available(None),
+        current_task: Ok(None),
+        current_run: Ok(None),
         route_label: route,
         last_activity: LastActivity::Unknown,
         usage: UsageTotals::empty(UsageSubject::Seat(seat)),

@@ -22,9 +22,7 @@ pub(super) fn selected_seat_position(
     previously_selected.and_then(|id| seats.iter().position(|seat| seat.seat == id))
 }
 
-pub(super) fn project_creation_from_root(
-    root: std::path::PathBuf,
-) -> (RuntimeCommand, (ProjectId, String)) {
+pub(super) fn project_creation_from_root(root: &std::path::Path) -> (ProjectId, String) {
     let name = root
         .file_name()
         .and_then(|name| name.to_str())
@@ -32,15 +30,7 @@ pub(super) fn project_creation_from_root(
         .unwrap_or("Project")
         .to_owned();
     let project = ProjectId::new();
-    (
-        RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: name.clone(),
-            root,
-        },
-        (project, name),
-    )
+    (project, name)
 }
 
 pub(super) fn set_keyboard_navigation_active(roster: &mut RosterUiState, active: bool) {

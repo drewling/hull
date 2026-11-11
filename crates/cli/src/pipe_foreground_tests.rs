@@ -6,7 +6,7 @@ use hull_core::{
 };
 use hull_runtime::{
     HostProviderRouteSettings, HostProviderRoutes, Provider, ProviderId, ProviderRegistration,
-    Route, RouteId, Runtime, RuntimeCommand, ShutdownMode, Store,
+    Route, RouteId, Runtime, ShutdownMode, Store,
     testing::{ScriptedProvider, text_turn},
 };
 use tokio::time::Duration;
@@ -70,22 +70,22 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
         route_summaries: Vec::new(),
     };
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Foreground routine wake test".into(),
-            root: directory.to_path_buf(),
-        })
+            "Foreground routine wake test".into(),
+            directory.to_path_buf(),
+        )
         .await
         .expect("create project");
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Worker".into(),
-            role: "worker".into(),
-        })
+            "Worker".into(),
+            "worker".into(),
+        )
         .await
         .expect("create seat");
 
@@ -124,8 +124,7 @@ async fn create_due_routine(
                 work: PinnedRoutineWork {
                     outcome: "Reply with hi".into(),
                     done_condition: "A short reply is recorded".into(),
-                    payload: authored.payload,
-                    source_revision: authored.source_revision,
+                    payload: authored,
                 },
                 recurrence: Recurrence::OneOff { at: scheduled_at },
                 enabled: true,
@@ -154,7 +153,8 @@ async fn routine_wakes_idle_seat() {
     let directory = tempfile::tempdir().expect("temporary foreground data directory");
     let fixture = foreground_fixture(directory.path()).await;
     let now = fixture.runtime.scheduler_now().expect("read Runtime time");
-    let scheduled_at = Timestamp::from_utc(now.as_utc() - chrono::Duration::seconds(1));
+    let scheduled_at =
+        Timestamp::from_utc(now.as_utc() - jiff::SignedDuration::from_secs(1)).unwrap();
     create_due_routine(
         &fixture.runtime,
         fixture.project,
@@ -216,8 +216,8 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick
         .scheduler_now()
         .expect("read Runtime time")
         .as_utc()
-        + chrono::Duration::seconds(1);
-    let scheduled_at = Timestamp::from_utc(scheduled_at);
+        + jiff::SignedDuration::from_secs(1);
+    let scheduled_at = Timestamp::from_utc(scheduled_at).unwrap();
     create_due_routine(
         &fixture.runtime,
         fixture.project,

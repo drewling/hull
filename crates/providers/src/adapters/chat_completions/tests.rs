@@ -103,7 +103,21 @@ fn request(endpoint: &str, keyed: bool, tools: Vec<ToolSchema>) -> ProviderReque
             text: "hi".to_owned(),
         }],
     );
-    ProviderRequest::new(route, vec![message], tools, Some(64))
+    ProviderRequest::new(
+        route,
+        vec![
+            Message::new(
+                MessageId::new(),
+                Role::HookNote,
+                vec![ContentBlock::Text {
+                    text: "hook note must not reach provider".to_owned(),
+                }],
+            ),
+            message,
+        ],
+        tools,
+        Some(64),
+    )
 }
 
 async fn run(
@@ -124,7 +138,9 @@ async fn run(
         .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .expect("stream succeeds");
-    (events, received.recv().expect("captured request"))
+    let raw = received.recv().expect("captured request");
+    assert!(!raw.contains("hook note must not reach provider"));
+    (events, raw)
 }
 
 #[tokio::test]

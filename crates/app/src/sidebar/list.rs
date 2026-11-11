@@ -117,7 +117,8 @@ impl Sidebar {
                     .ghost()
                     .disabled(loading || props.command_busy)
                     .on_click(move |_, _, cx| {
-                        let _ = more.update(cx, Self::load_more);
+                        // The view or window may already be closed.
+                        more.update(cx, Self::load_more).ok();
                     }),
             );
         }
@@ -152,7 +153,8 @@ impl Sidebar {
                     .small()
                     .ghost()
                     .on_click(move |_, _, cx| {
-                        let _ = retry.update(cx, Self::retry);
+                        // The view or window may already be closed.
+                        retry.update(cx, Self::retry).ok();
                     }),
             )
     }

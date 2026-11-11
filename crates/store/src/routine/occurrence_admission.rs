@@ -3,10 +3,10 @@ use super::occurrence_input::{
     validate_scheduled_occurrence_input,
 };
 use super::{
-    Actor, AdmitScheduledOccurrenceInput, AggregateId, DomainEvent, RunRoutineNowInput, Store,
-    StoreError, Timestamp, TransactionBehavior, append_event, load_routine,
-    occurrence_disposition_label, routine_project, routine_task_title, timestamp_text,
-    validate_routine_definition, validate_scope_parents, validate_seat_membership,
+    Actor, AdmitScheduledOccurrenceInput, DomainEvent, RunRoutineNowInput, Store, StoreError,
+    Timestamp, TransactionBehavior, append_event, load_routine, occurrence_disposition_label,
+    routine_project, routine_task_title, timestamp_text, validate_routine_definition,
+    validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{CommandId, Occurrence, OccurrenceDisposition, RoutineDefinition};
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -49,7 +49,7 @@ fn persist_routine_work(
             scope.slice().map(|id| id.to_string()),
             work.outcome,
             work.done_condition,
-            serde_json::to_string(&Some(work.source_revision.clone()))?,
+            serde_json::to_string(&Option::<hull_core::SourceRevision>::None)?,
         ],
     )?;
     transaction.execute(
@@ -76,7 +76,7 @@ fn append_routine_work_events(
     definition: &RoutineDefinition,
     occurrence: &Occurrence,
     title: &str,
-    command_id: CommandId,
+    _command_id: CommandId,
     actor: Actor,
 ) -> Result<(), StoreError> {
     let task = occurrence.task.ok_or(StoreError::InvalidRoutine)?;
@@ -89,9 +89,6 @@ fn append_routine_work_events(
     append_event(
         transaction,
         scope,
-        AggregateId::Task(task),
-        1,
-        command_id,
         actor,
         DomainEvent::TaskCreated {
             task,
@@ -101,9 +98,6 @@ fn append_routine_work_events(
     append_event(
         transaction,
         scope,
-        AggregateId::QueueItem(obligation),
-        1,
-        command_id,
         actor,
         DomainEvent::QueueItemCreated {
             task,
@@ -114,23 +108,17 @@ fn append_routine_work_events(
     append_event(
         transaction,
         scope,
-        AggregateId::Task(task),
-        2,
-        command_id,
         actor,
         DomainEvent::WorkIntentRecorded {
             task,
             outcome: work.outcome.clone(),
             done_condition: work.done_condition.clone(),
-            source_revision: Some(work.source_revision.clone()),
+            source_revision: None,
         },
     )?;
     append_event(
         transaction,
         scope,
-        AggregateId::Task(task),
-        3,
-        command_id,
         actor,
         DomainEvent::WorkExecutionInputPinned {
             task,
@@ -141,9 +129,6 @@ fn append_routine_work_events(
     append_event(
         transaction,
         scope,
-        AggregateId::Task(task),
-        4,
-        command_id,
         actor,
         DomainEvent::WakeRequested { wake, task },
     )?;
@@ -158,7 +143,10 @@ impl Store {
     /// # Errors
     /// Returns an error if validation, caller ID uniqueness, revision checks, or any transactional
     /// write fails. All writes are rolled back together on failure.
-    #[allow(clippy::too_many_lines)] // The Immediate transaction is intentionally kept as one atomic unit.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The occurrence, task, obligation, wake, and pinned input commit as one atomic run-now operation."
+    )]
     pub fn run_routine_now(
         &self,
         input: RunRoutineNowInput,
@@ -244,7 +232,10 @@ impl Store {
     /// # Errors
     /// Returns an error if the due/revision CAS is stale, the occurrence is not a resolved scheduled
     /// run, an active occurrence already exists, or any linked write fails. All writes roll back.
-    #[allow(clippy::too_many_lines)] // Due CAS, linked work, and history share one Immediate transaction.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Due CAS, linked work, and history share one immediate transaction."
+    )]
     #[expect(
         clippy::needless_pass_by_value,
         reason = "Occurrence admission is a one-shot owned Store command committed atomically."

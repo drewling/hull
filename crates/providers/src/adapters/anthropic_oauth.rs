@@ -99,12 +99,11 @@ struct Endpoints {
 }
 
 impl Endpoints {
-    fn production() -> Self {
-        Self {
-            // Fixed, checked-in URL literals, not user configuration. Invalid literals are programmer errors.
-            authorization: Url::parse(AUTHORIZATION_URL).expect("valid authorization endpoint"),
-            token: Url::parse(TOKEN_URL).expect("valid token endpoint"),
-        }
+    fn production() -> Result<Self, OAuthError> {
+        Ok(Self {
+            authorization: Url::parse(AUTHORIZATION_URL).map_err(OAuthError::with_source)?,
+            token: Url::parse(TOKEN_URL).map_err(OAuthError::with_source)?,
+        })
     }
 }
 
@@ -115,7 +114,6 @@ pub struct AnthropicOAuthSessionManager {
     endpoints: Endpoints,
     lock_root: PathBuf,
     #[cfg(test)]
-    #[allow(dead_code)] // Retains the test TempDir for the manager's lifetime.
     test_lock_root: Option<Arc<tempfile::TempDir>>,
 }
 
@@ -155,7 +153,7 @@ impl AnthropicOAuthSessionManager {
         Ok(Self {
             client,
             store,
-            endpoints: Endpoints::production(),
+            endpoints: Endpoints::production()?,
             lock_root: lock_root.into(),
             #[cfg(test)]
             test_lock_root: None,
@@ -586,12 +584,13 @@ fn parse_claude_code_credentials(json: &[u8]) -> Option<StoredTokens> {
     let text = |key: &str| oauth.get(key)?.as_str().map(str::to_owned);
     let expires_at = match oauth.get("expiresAt")? {
         serde_json::Value::Number(milliseconds) => milliseconds.as_u64()? / 1000,
-        serde_json::Value::String(timestamp) => u64::try_from(
-            chrono::DateTime::parse_from_rfc3339(timestamp)
-                .ok()?
-                .timestamp(),
-        )
-        .ok()?,
+        serde_json::Value::String(timestamp) => {
+            let timestamp = timestamp.parse::<jiff::Timestamp>().ok()?;
+            if timestamp < jiff::Timestamp::UNIX_EPOCH {
+                return None;
+            }
+            u64::try_from(timestamp.as_second()).ok()?
+        }
         _ => return None,
     };
     let scopes = match oauth.get("scopes") {

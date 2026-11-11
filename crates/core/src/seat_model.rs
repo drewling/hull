@@ -1,12 +1,10 @@
-use crate::{ProjectId, SeatId, SourceRevision};
+use crate::{ProjectId, SeatId};
 use serde::{Deserialize, Serialize};
 
-/// A configured provider route selected for one seat, pinned to the host configuration that
-/// resolved it. The pin is retained even when the configuration later changes or disappears.
+/// A configured provider route selected for one seat.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatModelRoute {
     pub route_id: String,
-    pub source_revision: SourceRevision,
 }
 
 impl SeatModelRoute {
@@ -15,10 +13,7 @@ impl SeatModelRoute {
     /// # Errors
     /// Returns [`InvalidSeatModelRoute`] when the identifier is blank, exceeds
     /// [`MAX_SEAT_MODEL_ROUTE_ID_BYTES`], or contains a control character.
-    pub fn new(
-        route_id: impl Into<String>,
-        source_revision: SourceRevision,
-    ) -> Result<Self, InvalidSeatModelRoute> {
+    pub fn new(route_id: impl Into<String>) -> Result<Self, InvalidSeatModelRoute> {
         let route_id = route_id.into();
         if route_id.trim().is_empty()
             || route_id.len() > MAX_SEAT_MODEL_ROUTE_ID_BYTES
@@ -26,10 +21,7 @@ impl SeatModelRoute {
         {
             return Err(InvalidSeatModelRoute);
         }
-        Ok(Self {
-            route_id,
-            source_revision,
-        })
+        Ok(Self { route_id })
     }
 }
 
