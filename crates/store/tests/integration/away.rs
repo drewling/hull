@@ -1,7 +1,7 @@
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId,
-    ContentHash, PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, RunId, RunState, Scope,
-    SeatId, SetPresenceInput, TaskId,
+    Actor, ArtifactRef, AttemptId, AwayBriefingInput, AwayIntervalId, AwayPolicy,
+    AwayPolicyRevision, BriefingKind, CommandId, ContentHash, PresenceMode, ProjectId,
+    ProjectRelativePath, QueueItemId, RunId, RunState, Scope, SeatId, SetPresenceInput, TaskId,
 };
 use hull_store::{CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -167,6 +167,72 @@ fn public_store_presence_is_revisioned_and_durable() {
     let saved = reopened.latest_returned_away_interval().unwrap().unwrap();
     assert_eq!(saved.start_cursor, start_cursor);
     assert_eq!(saved.ended.unwrap().end_cursor, end_cursor);
+    assert!(matches!(
+        reopened.set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::new(3).unwrap(),
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        }),
+        Err(StoreError::AwayPolicyConflict)
+    ));
+}
+
+#[test]
+fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("away-blocker.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let project = create_project(&store, "Blocked project");
+    let owner = SeatId::new();
+    create_seat(&store, project, owner);
+    let (task, item) = create_work(&store, project, owner);
+    let blocked = store
+        .set_obligation_blocked(
+            CommandId::new(),
+            task,
+            item,
+            1,
+            owner,
+            Some("waiting".into()),
+        )
+        .unwrap()
+        .last_cursor
+        .unwrap();
+    let interval = AwayIntervalId::new();
+    for (expected_revision, mode) in [(1, PresenceMode::Away), (2, PresenceMode::Present)] {
+        store
+            .set_presence(SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::new(expected_revision).unwrap(),
+                mode,
+                interval: Some(interval),
+            })
+            .unwrap();
+    }
+    store
+        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
+        .unwrap();
+    drop(store);
+
+    let reopened = Store::open(&path).unwrap();
+    let briefing = reopened
+        .away_briefing(AwayBriefingInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+        })
+        .unwrap();
+    assert!(
+        briefing
+            .items
+            .iter()
+            .any(|entry| entry.kind == BriefingKind::Waiting
+                && entry.task == Some(task)
+                && entry.cursor == blocked)
+    );
 }
 
 #[test]
