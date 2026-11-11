@@ -1,7 +1,7 @@
 app_env_read 28
 app_key_down 34
 app_store_types 111
-clippy:allow_attributes 136
+clippy:allow_attributes 135
 clippy:allow_attributes_without_reason 58
 clippy:disallowed_methods 51
 clippy:expect_used 31
@@ -16,7 +16,7 @@ clippy:unwrap_used 269
 command_id_new 216
 const_max 105
 dead_pub_fn 5
-docs_md_lines 1954
+docs_md_lines 1949
 docs_unlisted_md 0
 fake_provider 17
 files_over_600 42
