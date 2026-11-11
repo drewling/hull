@@ -4,7 +4,8 @@ use crate::testing::{
 };
 use futures_util::stream;
 use hull_core::{
-    ContentHash, MessageId, ProjectRelativePath, ProviderCallId, Role, ToolOutcome, ToolSchema,
+    ContentHash, MessageId, ProjectRelativePath, ProviderCallId, Role, SourceRevision, ToolOutcome,
+    ToolSchema,
 };
 use hull_providers::{ProviderFuture, ProviderId, RouteId};
 use std::sync::{
@@ -107,9 +108,8 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
         .await
         .expect("the active generation should start");
 
-    let pending_target = SeatModelTarget::Explicit(
-        SeatModelRoute::new(pending_route.as_str(), initial_source).unwrap(),
-    );
+    let pending_target =
+        SeatModelTarget::Explicit(SeatModelRoute::new(pending_route.as_str()).unwrap());
     let pending = runtime
         .request_seat_model_change(CommandId::new(), project, seat, 0, pending_target.clone())
         .await
@@ -127,6 +127,14 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
+
+    runtime
+        .inner
+        .route_registry
+        .write()
+        .unwrap()
+        .routes
+        .remove(&pending_route);
 
     release.notify_one();
     active_generation.await.unwrap().unwrap();
@@ -527,10 +535,6 @@ fn generate_command(
         scope,
         owner,
         route: RouteId::from("scripted-route"),
-        route_source: SourceRevision::new(
-            ProjectRelativePath::new("route.toml").unwrap(),
-            ContentHash::sha256(b"route"),
-        ),
         messages: vec![Message::new(
             message_id,
             Role::User,

@@ -1,5 +1,3 @@
-use std::fmt::Write as _;
-
 use super::bounded_process::{ProcessRunConfig, run_bounded_process_with_output};
 use super::{
     AttemptId, CancellationToken, ContentBlock, ContentHash, Message, MessageId, PathBuf,
@@ -85,10 +83,12 @@ fn hook_failure_detail(
         handler.event.as_str()
     );
     if let Some(stderr) = stderr {
-        let _ = write!(detail, "; stderr: {stderr}");
+        detail.push_str("; stderr: ");
+        detail.push_str(&stderr);
     }
     if parse_error != "hook process did not exit successfully" {
-        let _ = write!(detail, "; {parse_error}");
+        detail.push_str("; ");
+        detail.push_str(parse_error);
     }
     detail
 }

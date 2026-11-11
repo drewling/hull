@@ -10,7 +10,7 @@ impl HullConversationView {
     ) {
         let controller = self.controller.clone();
         let weak = cx.entity().downgrade();
-        let _ = self.stream_task.replace(cx.spawn(async move |this, cx| {
+        drop(self.stream_task.replace(cx.spawn(async move |this, cx| {
             let mut backoff = Duration::from_secs(1);
             let mut receiver_closed = false;
             loop {
@@ -60,7 +60,7 @@ impl HullConversationView {
                     }
                 }
             }
-        }));
+        })));
     }
 
     pub(super) fn apply_stream_event(

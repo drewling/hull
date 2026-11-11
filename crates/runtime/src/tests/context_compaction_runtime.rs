@@ -404,10 +404,6 @@ async fn generate_with_compaction_fixture_for_run(
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"route"),
-            ),
             messages: vec![Message::new(
                 MessageId::new(),
                 Role::User,

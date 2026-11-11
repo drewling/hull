@@ -87,8 +87,11 @@ dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
 mod_module_files = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+let_underscore_must_use = "deny"
 # Promoted when their count reaches 0:
-# unwrap_used, expect_used, panic, indexing_slicing, let_underscore_must_use,
+# panic, indexing_slicing,
 # let_underscore_future, allow_attributes_without_reason, disallowed_methods
 allow_attributes = "deny"
 

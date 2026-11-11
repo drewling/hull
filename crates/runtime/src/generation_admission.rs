@@ -3,7 +3,7 @@ use crate::{
     generation_payload::{self, GenerateInnerInput},
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
 };
-use hull_core::{ContentBlock, Message, MessageId, Role, RunState, RunTarget, SourceRevision};
+use hull_core::{ContentBlock, Message, MessageId, Role, RunState, RunTarget};
 use hull_store::{CommitReceipt, ProjectLeadState};
 
 const OPERATOR_INSTRUCTIONS: &str = "You are Hull's project operator and staffing agent, represented by the project's designated Lead seat. Use project.list_seats and project.list_active_work to inspect the current roster and active work before deciding whether another seat is useful. The active-work view reports work state, not worker output or proof of completion; do not infer a result from an item disappearing. Delegate work to a seat with send_message; the seat replies with a message, and you report only what it actually reported or what you observed. When useful, create and instruct a seat with a clear role and bounded outcome first. Repair actionable project problems with the existing tools, stay within the current project's boundaries, and report evidence honestly. Do not claim or attempt second-process Store access or app-restart support; those capabilities are not available in this single-host setup.";
@@ -63,8 +63,6 @@ struct FirstAdmissionInput {
     route_id: String,
     model: String,
     target: RunTarget,
-    route_source: crate::SourceRevision,
-    portable_instruction_source: Option<SourceRevision>,
     owner: hull_core::SeatId,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
     seat_model_admission: Option<hull_store::SeatModelAdmission>,
@@ -97,7 +95,6 @@ async fn add_portable_instructions(
                     }],
                 ),
             );
-            input.portable_instruction_source = Some(source);
             Ok(())
         }
         Ok(None) => Ok(()),
@@ -128,7 +125,6 @@ pub(super) async fn prepare(
         .prepare_generation_routes(RoutePreparationInput {
             project: input.project(),
             route_id: &input.route_id,
-            route_source: &input.route_source,
             route_plan: route_plan.as_deref(),
             tool_dispatch: input.tool_dispatch,
             route_registry: route_registry.as_ref(),
@@ -191,7 +187,6 @@ async fn prepare_seat_model_selection(
         Err(error) => return Err(error),
     };
     input.route_id = hull_providers::RouteId::from(route.route_id.as_str());
-    input.route_source = route.source_revision.clone();
     input.seat_model_admission = Some(hull_store::SeatModelAdmission {
         expected_revision: selection.revision,
         route,
@@ -277,8 +272,6 @@ async fn prepare_first_admission(
         route_id: routes.route.id.as_str().to_owned(),
         model: routes.route.model.clone(),
         target: input.target(),
-        route_source: input.route_source.clone(),
-        portable_instruction_source: input.portable_instruction_source.clone(),
         owner: input.owner,
         wake_admission,
         seat_model_admission: input.seat_model_admission.clone(),
@@ -305,23 +298,11 @@ fn admit_first_generate(
         route_id,
         model,
         target,
-        route_source,
-        portable_instruction_source,
         owner,
         wake_admission,
         seat_model_admission,
         initial_user_turn,
     } = input;
-    let mut sources = vec![route_source];
-    if let Some(source) = portable_instruction_source {
-        sources.push(source);
-    }
-    if let Some(wake) = &wake_admission {
-        sources.push(crate::SourceRevision::new(
-            wake.input.path.clone(),
-            wake.input.content_hash.clone(),
-        ));
-    }
     store.admit_generate(
         command_id,
         &hull_store::NewRun {
@@ -331,7 +312,6 @@ fn admit_first_generate(
             route_id,
             model,
         },
-        &sources,
         hull_store::GenerateAdmissionOptions {
             selection: seat_model_admission.as_ref(),
             wake: wake_admission.as_ref(),

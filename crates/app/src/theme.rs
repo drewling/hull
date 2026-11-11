@@ -372,7 +372,9 @@ static CAPTURE_MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 /// Marks this process as a capture run (`--capture-fixture` or a scratch `--data-dir`).
 /// Call once at launch.
 pub fn set_capture_mode(enabled: bool) {
-    let _ = CAPTURE_MODE.set(enabled);
+    if CAPTURE_MODE.set(enabled).is_err() {
+        tracing::warn!("Capture mode was already initialized");
+    }
 }
 
 /// Whether `HULL_APPEARANCE` and `HULL_INCREASE_CONTRAST` apply: debug builds and

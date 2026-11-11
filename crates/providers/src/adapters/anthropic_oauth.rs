@@ -99,12 +99,11 @@ struct Endpoints {
 }
 
 impl Endpoints {
-    fn production() -> Self {
-        Self {
-            // Fixed, checked-in URL literals, not user configuration. Invalid literals are programmer errors.
-            authorization: Url::parse(AUTHORIZATION_URL).expect("valid authorization endpoint"),
-            token: Url::parse(TOKEN_URL).expect("valid token endpoint"),
-        }
+    fn production() -> Result<Self, OAuthError> {
+        Ok(Self {
+            authorization: Url::parse(AUTHORIZATION_URL).map_err(OAuthError::with_source)?,
+            token: Url::parse(TOKEN_URL).map_err(OAuthError::with_source)?,
+        })
     }
 }
 
@@ -154,7 +153,7 @@ impl AnthropicOAuthSessionManager {
         Ok(Self {
             client,
             store,
-            endpoints: Endpoints::production(),
+            endpoints: Endpoints::production()?,
             lock_root: lock_root.into(),
             #[cfg(test)]
             test_lock_root: None,

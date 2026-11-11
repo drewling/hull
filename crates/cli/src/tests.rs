@@ -22,7 +22,6 @@ async fn empty_cli_seat_send_creates_no_task() {
         seat: seat.to_string(),
         text: " \n\t ".into(),
         route: None,
-        source: None,
         effort: None,
         max_output_tokens: None,
     };
@@ -82,7 +81,6 @@ async fn cli_compact_requires_a_target_seat_and_does_not_create_a_task() {
         seat: "not-a-seat-id".into(),
         text: "/compact Preserve the unresolved migration decision".into(),
         route: None,
-        source: None,
         effort: None,
         max_output_tokens: None,
     };
@@ -139,7 +137,6 @@ async fn compact_without_a_default_route_reports_the_compact_requirement() {
         seat: seat.to_string(),
         text: "/compact".into(),
         route: None,
-        source: None,
         effort: None,
         max_output_tokens: None,
     };
@@ -411,7 +408,6 @@ async fn seat_send_error(
         seat: seat.to_owned(),
         text: input.to_owned(),
         route: None,
-        source: None,
         effort: None,
         max_output_tokens: None,
     };
