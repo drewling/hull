@@ -525,7 +525,7 @@ async fn accept_completed_task(
     assert_eq!(completed.state, hull_store::TaskState::Completed);
     assert!(matches!(
         runtime.accept_task(task, Actor::Seat(seat)).await,
-        Err(RuntimeError::Store(StoreError::WorkAcceptanceNotAuthorized))
+        Err(RuntimeError::Store(StoreError::WorkNotAuthorized))
     ));
     assert_eq!(
         runtime

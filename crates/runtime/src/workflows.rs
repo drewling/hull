@@ -137,7 +137,7 @@ impl Runtime {
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, RuntimeError> {
         if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS {
-            return Err(StoreError::WorkEvidenceLimitExceeded.into());
+            return Err(StoreError::LimitExceeded.into());
         }
         self.verify_work_artifacts(project_hint, task, evidence.clone())
             .await?;

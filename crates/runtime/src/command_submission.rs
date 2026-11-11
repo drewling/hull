@@ -393,9 +393,7 @@ impl Runtime {
         input: ArtifactRef,
     ) -> Result<CommitReceipt, RuntimeError> {
         if actor != Actor::User {
-            return Err(RuntimeError::Store(
-                StoreError::WorkExecutionInputNotAuthorized,
-            ));
+            return Err(RuntimeError::Store(StoreError::WorkNotAuthorized));
         }
         let artifact_root = self.inner.artifact_root.clone();
         let artifact = input.clone();

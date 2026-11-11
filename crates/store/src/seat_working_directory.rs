@@ -1,13 +1,11 @@
 use super::{
-    Actor, AggregateId, AttemptId, CommandId, DomainEvent, ProjectId, ProjectRelativePath, RunId,
-    Scope, SeatId, SeatWorkingDirectory, Store, StoreError, TransactionBehavior, append_event,
-    next_aggregate_version,
+    Actor, AttemptId, CommandId, DomainEvent, ProjectId, ProjectRelativePath, RunId, Scope, SeatId,
+    SeatWorkingDirectory, Store, StoreError, TransactionBehavior, append_event,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 struct WorkingDirectoryChange {
-    command_id: CommandId,
     project: ProjectId,
     seat: SeatId,
     expected_revision: u64,
@@ -69,7 +67,6 @@ impl Store {
             set_working_directory_in_transaction(
                 transaction,
                 WorkingDirectoryChange {
-                    command_id: input.command_id,
                     project,
                     seat,
                     expected_revision: input.expected_revision,
@@ -129,13 +126,10 @@ fn set_working_directory_in_transaction(
     };
     let scope = Scope::new(change.project, None, None)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let aggregate_version = next_aggregate_version(&transaction, "seat", &change.seat.to_string())?;
+
     append_event(
         &transaction,
         &scope,
-        AggregateId::Seat(change.seat),
-        aggregate_version,
-        change.command_id,
         change.actor,
         DomainEvent::SeatWorkingDirectoryChanged {
             seat: change.seat,
@@ -264,8 +258,8 @@ mod tests {
         let event_json: String = store
             .with_connection(|connection| {
                 Ok(connection.query_row(
-                    "SELECT payload FROM events WHERE project_id=?1 AND json_extract(payload,'$.correlation')=?2",
-                    params![project.to_string(), input.command_id.to_string()],
+                    "SELECT payload FROM events WHERE project_id=?1 AND json_extract(payload,'$.event.kind')='seat_working_directory_changed' AND json_extract(payload,'$.event.data.seat')=?2",
+                    params![project.to_string(), seat.to_string()],
                     |row| row.get(0),
                 )?)
             })

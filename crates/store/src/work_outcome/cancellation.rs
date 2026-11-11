@@ -1,13 +1,11 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
-    RunId, SeatId, Store, StoreError, TaskId, Timestamp, append_event, increment_work_revision,
-    next_aggregate_version, parse_id, timestamp_text, validate_evidence_obligation,
-    validate_run_attempt_owner, work_scope,
+    Actor, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId, RunId, SeatId,
+    Store, StoreError, TaskId, Timestamp, append_event, increment_work_revision, parse_id,
+    timestamp_text, validate_evidence_obligation, validate_run_attempt_owner, work_scope,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 struct WorkCancellationDeclaration {
-    command_id: CommandId,
     task: TaskId,
     run: RunId,
     attempt: AttemptId,
@@ -31,7 +29,7 @@ impl Store {
     #[allow(clippy::too_many_arguments)]
     pub fn declare_work_cancelled(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         task: TaskId,
         run: RunId,
         attempt: AttemptId,
@@ -41,7 +39,6 @@ impl Store {
     ) -> Result<CommitReceipt, StoreError> {
         super::validate_result(&reason, &evidence)?;
         let declaration = WorkCancellationDeclaration {
-            command_id,
             task,
             run,
             attempt,
@@ -150,9 +147,6 @@ fn persist_declaration(
     let cursor = append_event(
         transaction,
         scope,
-        AggregateId::Task(declaration.task),
-        next_aggregate_version(transaction, "task", &declaration.task.to_string())?,
-        declaration.command_id,
         Actor::Seat(declaration.owner),
         DomainEvent::WorkCancellationDeclared {
             task: declaration.task,

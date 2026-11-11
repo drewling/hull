@@ -2,8 +2,8 @@ use crate::{
     Runtime, RuntimeCommand, ShutdownMode, ToolExecutionContext, ToolFuture, ToolRegistration,
 };
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId,
-    Scope, SeatId, TaskId, ToolSchema,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope,
+    SeatId, TaskId, ToolSchema,
 };
 use hull_core::{ToolCall, ToolOutcome};
 use hull_providers::CredentialRef;

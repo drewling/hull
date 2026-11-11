@@ -1,9 +1,9 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent,
-    MAX_PROJECT_ROSTER_LIMIT, MAX_WORK_OUTCOME_EVIDENCE_REFS, ProjectId, Scope, SeatId, Store,
-    StoreError, TaskId, Timestamp, WorkEvidenceRecord, WorkSnapshot, append_event,
-    increment_work_revision, next_aggregate_version, parse_id, timestamp_text,
-    validate_evidence_obligation, validate_work_not_cancelled, work_scope, work_snapshot,
+    Actor, ArtifactRef, CommandId, CommitReceipt, DomainEvent, MAX_PROJECT_ROSTER_LIMIT,
+    MAX_WORK_OUTCOME_EVIDENCE_REFS, ProjectId, Scope, SeatId, Store, StoreError, TaskId, Timestamp,
+    WorkEvidenceRecord, WorkSnapshot, append_event, increment_work_revision, parse_id,
+    timestamp_text, validate_evidence_obligation, validate_work_not_cancelled, work_scope,
+    work_snapshot,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -14,7 +14,7 @@ impl Store {
     /// Returns an error when a non-user actor attempts acceptance or the task is incomplete.
     pub fn accept_task(&self, task: TaskId, actor: Actor) -> Result<(), StoreError> {
         if actor != Actor::User {
-            return Err(StoreError::WorkAcceptanceNotAuthorized);
+            return Err(StoreError::WorkNotAuthorized);
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -53,7 +53,7 @@ impl Store {
     )]
     pub fn set_task_blocked(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         task: TaskId,
         owner: SeatId,
         reason: Option<String>,
@@ -99,8 +99,6 @@ impl Store {
                     "UPDATE tasks SET blocked_reason=?2 WHERE id=?1 AND state='pending'",
                     params![task.to_string(), reason],
                 )?;
-                let aggregate_version =
-                    next_aggregate_version(&transaction, "task", &task.to_string())?;
                 let event = match reason {
                     Some(ref reason) => DomainEvent::TaskBlocked {
                         task,
@@ -108,15 +106,7 @@ impl Store {
                     },
                     None => DomainEvent::TaskUnblocked { task },
                 };
-                let cursor = append_event(
-                    &transaction,
-                    &scope,
-                    AggregateId::Task(task),
-                    aggregate_version,
-                    command_id,
-                    Actor::Seat(owner),
-                    event,
-                )?;
+                let cursor = append_event(&transaction, &scope, Actor::Seat(owner), event)?;
                 last_cursor = Some(cursor);
             }
             let receipt = CommitReceipt { last_cursor };
@@ -136,7 +126,7 @@ impl Store {
     )]
     pub fn complete_work_with_evidence(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         task: TaskId,
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
@@ -145,7 +135,7 @@ impl Store {
             return Err(StoreError::WorkEvidenceMismatch);
         }
         if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS {
-            return Err(StoreError::WorkEvidenceLimitExceeded);
+            return Err(StoreError::LimitExceeded);
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -156,7 +146,7 @@ impl Store {
                 &transaction, task, MAX_WORK_OUTCOME_EVIDENCE_REFS,
             )?;
             if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS - records.len() {
-                return Err(StoreError::WorkEvidenceLimitExceeded);
+                return Err(StoreError::LimitExceeded);
             }
             for artifact in &evidence {
                 if records.iter().any(|record| record.artifact == *artifact) {
@@ -170,11 +160,11 @@ impl Store {
                 });
             }
             if records.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS {
-                return Err(StoreError::WorkEvidenceLimitExceeded);
+                return Err(StoreError::LimitExceeded);
             }
             let evidence_json = serde_json::to_string(&records)?;
             if evidence_json.len() > work_snapshot::MAX_WORK_EVIDENCE_BYTES {
-                return Err(StoreError::WorkEvidenceLimitExceeded);
+                return Err(StoreError::LimitExceeded);
             }
             transaction.execute(
                 "UPDATE tasks SET evidence_json=?2 WHERE id=?1",
@@ -191,9 +181,6 @@ impl Store {
             let close_cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Task(task),
-                next_aggregate_version(&transaction, "task", &task.to_string())?,
-                command_id,
                 Actor::Seat(owner),
                 DomainEvent::TaskCompleted { task },
             )?;
@@ -238,7 +225,7 @@ impl Store {
     /// the expected revision is stale, or persistence fails.
     pub fn set_work_execution_input(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         task: TaskId,
         actor: Actor,
@@ -246,7 +233,7 @@ impl Store {
         artifact: ArtifactRef,
     ) -> Result<CommitReceipt, StoreError> {
         if actor != Actor::User {
-            return Err(StoreError::WorkExecutionInputNotAuthorized);
+            return Err(StoreError::WorkNotAuthorized);
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -295,9 +282,6 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                AggregateId::Task(task),
-                next_aggregate_version(&transaction, "task", &task.to_string())?,
-                command_id,
                 actor,
                 DomainEvent::WorkExecutionInputPinned {
                     task,
