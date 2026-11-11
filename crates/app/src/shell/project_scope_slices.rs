@@ -75,9 +75,11 @@ pub(super) fn project_scope_slices(
                         }),
                 )
                 .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |shell, cx| {
+                    // The view or window may already be closed.
+                    weak.update(cx, |shell, cx| {
                         shell.open_project_scope(slice_scope, cx);
-                    });
+                    })
+                    .ok();
                 });
             let row = h_flex()
                 .id(format!("project-scope-slice-row-{}", slice.id))

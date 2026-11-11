@@ -90,7 +90,7 @@ mod tests {
         if gate.released.load(Ordering::Acquire) {
             return true;
         }
-        let _ = gate.entered.send(());
+        let _test_result = gate.entered.send(());
         if gate.resume.recv().is_err() {
             return false;
         }
@@ -173,7 +173,7 @@ mod tests {
         // writer's IMMEDIATE transaction. Commit the running row before allowing it to retry.
         let reached_busy_handler = entered_rx.recv_timeout(Duration::from_secs(5)).is_ok();
         let commit = transaction.commit();
-        let _ = resume_tx.send(());
+        let _test_result = resume_tx.send(());
         start.join().unwrap().unwrap();
         commit.unwrap();
         assert!(

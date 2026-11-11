@@ -176,7 +176,9 @@ impl PipeRunLock {
 
 impl Drop for PipeRunLock {
     fn drop(&mut self) {
-        let _ = unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        if unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) } == -1 {
+            tracing::warn!(error = %std::io::Error::last_os_error(), "could not unlock pipe-mode run");
+        }
     }
 }
 

@@ -13,7 +13,7 @@ async fn stop_during_routine_payload_verification_prevents_store_submission() {
     let (verification_started_tx, verification_started_rx) = oneshot::channel();
     let (resume_verification_tx, resume_verification_rx) = oneshot::channel();
     let verification = async move {
-        let _ = verification_started_tx.send(());
+        let _test_result = verification_started_tx.send(());
         resume_verification_rx.await.unwrap();
         Ok(())
     };

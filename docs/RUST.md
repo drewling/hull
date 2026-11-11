@@ -33,12 +33,12 @@ Each rule names its check. "ratchet" means a `scripts/check` count that may only
 
 ## Panics and ignored results
 - No `unwrap`, `expect`, `panic!`, or indexing that can panic in production. Tests may.
-  Check: `clippy:unwrap_used|expect_used|panic|indexing_slicing` ratchet; deny at 0.
+  Check: `unwrap_used|expect_used` deny; `clippy:panic|indexing_slicing` ratchet.
 - Never `let _ =` on a `Result` or future. Use `.log_err()` (one 15-line `ResultExt` per crate that
   needs it), `if let Err(error) = ... { tracing::warn!(...) }`, or `.ok()` with a comment for a
   gpui `update` on a released entity. Best-effort process kills go through one
   `kill_group_best_effort` that ignores ESRCH and warns on anything else.
-  Check: `clippy:let_underscore_must_use|let_underscore_future` ratchet.
+  Check: `let_underscore_must_use` deny; `clippy:let_underscore_future` ratchet.
 - Suppress a lint only with `#[expect(lint, reason = "...")]`. Check: `clippy:allow_attributes`,
   `allow_attributes_without_reason` ratchet.
 
