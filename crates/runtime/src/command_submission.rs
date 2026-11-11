@@ -287,24 +287,6 @@ impl Runtime {
                 })
                 .await
             }
-            RuntimeCommand::SetWorkExecutionInput {
-                command_id,
-                project,
-                task,
-                actor,
-                expected_revision,
-                input,
-            } => {
-                self.set_work_execution_input(
-                    command_id,
-                    project,
-                    task,
-                    actor,
-                    expected_revision,
-                    input,
-                )
-                .await
-            }
             _ => Err(RuntimeError::InvalidCommandDispatch),
         }
     }
@@ -344,7 +326,11 @@ impl Runtime {
         Ok(receipt)
     }
 
-    async fn set_work_execution_input(
+    /// Pins a validated execution input to a work item.
+    ///
+    /// # Errors
+    /// Returns an error if the actor, input, or work revision is invalid.
+    pub async fn set_work_execution_input(
         &self,
         command_id: CommandId,
         project: ProjectId,
@@ -352,7 +338,8 @@ impl Runtime {
         actor: Actor,
         expected_revision: u64,
         input: ArtifactRef,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         if actor != Actor::User {
             return Err(RuntimeError::Store(
                 StoreError::WorkExecutionInputNotAuthorized,
@@ -374,7 +361,9 @@ impl Runtime {
                 input,
             )
         })
-        .await
+        .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
     }
 
     /// Creates a project rooted at an existing directory.

@@ -124,14 +124,7 @@ async fn seed_project_work(
     };
     write_artifact(artifact_root, &artifact, &bytes);
     runtime
-        .submit(RuntimeCommand::SetWorkExecutionInput {
-            command_id: CommandId::new(),
-            project,
-            task,
-            actor: Actor::User,
-            expected_revision: 0,
-            input: artifact,
-        })
+        .set_work_execution_input(CommandId::new(), project, task, Actor::User, 0, artifact)
         .await
         .unwrap();
     work_input

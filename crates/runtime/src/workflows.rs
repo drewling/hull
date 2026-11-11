@@ -46,7 +46,7 @@ impl Runtime {
     }
 
     /// Writes a deterministic, content-addressed artifact containing the user's authored messages.
-    /// The caller pins the returned reference with `SetWorkExecutionInput` before dispatch.
+    /// The caller pins the returned reference with `set_work_execution_input` before dispatch.
     ///
     /// # Errors
     /// Returns an error if the task is not in the project or the artifact cannot be written.
