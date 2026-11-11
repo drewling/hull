@@ -1,5 +1,3 @@
-use std::fmt::Write as _;
-
 use super::{
     MAX_INDEX_BYTES, MAX_SKILL_LIST_ENTRIES, SkillDiagnosticKind, SkillListEntry, SkillListPage,
     SkillRegistry,
@@ -63,10 +61,9 @@ impl SkillRegistry {
             index.push_str(&line);
         }
         if omitted > 0 {
-            let _ = writeln!(
-                index,
-                "- {omitted} additional skills omitted from this index."
-            );
+            index.push_str(&format!(
+                "- {omitted} additional skills omitted from this index.\n"
+            ));
         }
         let mut diagnostics_omitted = 0;
         let mut wrote_diagnostic_heading = false;

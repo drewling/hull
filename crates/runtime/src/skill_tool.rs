@@ -1,4 +1,4 @@
-use std::{fmt::Write as _, future::Future};
+use std::future::Future;
 
 use hull_core::{ContentBlock, ToolOutcome};
 use tokio_util::sync::CancellationToken;
@@ -77,10 +77,13 @@ pub(super) fn list(
             SkillScope::Project => "project",
             SkillScope::User => "user",
         };
-        let _ = writeln!(text, "- {} [{scope}]: {}", entry.name, entry.description);
+        text.push_str(&format!(
+            "- {} [{scope}]: {}\n",
+            entry.name, entry.description
+        ));
     }
     if page.omitted > 0 {
-        let _ = writeln!(text, "[{} more skills omitted]", page.omitted);
+        text.push_str(&format!("[{} more skills omitted]\n", page.omitted));
     }
     if page.discovery_incomplete {
         text.push_str(
