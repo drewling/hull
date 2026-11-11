@@ -45,11 +45,13 @@ Reference files are `references/mobbin/NN-name.webp`; the README there indexes t
 
 ## Desktop references
 
-Native window captures from 2026-11-10, stored losslessly in `references/desktop/`. Read the visible state, not just the app name.
+Native window captures stored losslessly in `references/desktop/`. Claude Code and t3code were captured on 2026-11-10; ChatGPT on 2026-11-11. Read the visible state, not just the app name.
 
 - [Claude Code desktop home](references/desktop/01-claude-code-home.webp): new-session environment chooser and composer, with a sign-in-again gate. Use for composer placement and empty-state hierarchy, not conversation or tool-result design. No message was sent or session imported.
 - [t3code conversation](references/desktop/02-t3code-conversation.webp): existing running thread, activity rows, delegation cards, composer, thread sidebar and workspace details. Captured read-only; the Hull project text is inside t3code, not the Hull app.
-- ChatGPT desktop: no capture. Computer use denied access to the installed `com.openai.codex` app. Neither capture substitutes for ChatGPT, and Claude's sign-in-gated home does not supply a conversation reference.
+- [ChatGPT desktop home](references/desktop/03-chatgpt-home.webp): native new-work surface with a centred composer, model and voice controls, and secondary project/file actions. The left sidebar is cropped to exclude unrelated private history. The existing unsent draft was not changed or sent. Use for empty-state hierarchy and composer density, not conversation or tool-result design.
+
+These are learn-only visual references, not authority or feature requirements. Claude's sign-in-gated home and ChatGPT's home do not supply conversation references; use t3code and the Mobbin chat captures for those states.
 
 ## Cut
 
