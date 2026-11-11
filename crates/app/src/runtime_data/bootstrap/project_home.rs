@@ -107,19 +107,6 @@ impl RuntimeProjectData {
     }
 
     pub async fn retry_project_root_recovery(&self) -> ProjectRootRecoveryOutcome {
-        #[cfg(test)]
-        {
-            let gate = self
-                .root_recovery_test_gate
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some((started, release)) = gate {
-                let _ = started.send(());
-                let _ = release.await;
-            }
-        }
-
         let Some(guard) = self.tracker.begin_operation() else {
             return ProjectRootRecoveryOutcome::CouldNotCheck;
         };
@@ -148,24 +135,6 @@ impl RuntimeProjectData {
                 let _guard = guard;
                 runtime
                     .restore_default_project_lead(project)
-                    .await
-                    .map_err(ProjectLoadError::from)
-            })
-            .await
-            .map_err(super::map_join_error)?
-    }
-
-    #[cfg(test)]
-    async fn revoke_default_project_lead_for_test(
-        &self,
-        seat: hull_core::SeatId,
-    ) -> Result<(), ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        self.executor
-            .spawn(async move {
-                runtime
-                    .revoke_project_lead(project, seat)
                     .await
                     .map_err(ProjectLoadError::from)
             })
@@ -449,7 +418,7 @@ mod tests {
         assert_eq!(reconciled.folder_issue, None);
         assert_eq!(data.project_contexts.opened().await.len(), 2);
 
-        host.shutdown_and_join();
+        crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
     }
 
     #[tokio::test]
@@ -487,7 +456,7 @@ mod tests {
 
         assert_eq!(outcome.folder_issue, None);
         assert_eq!(outcome.recovery_issue, None);
-        host.shutdown_and_join();
+        crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
     }
 
     #[test]
@@ -526,8 +495,11 @@ mod tests {
             Vec::<hull_core::DecisionSnapshot>::new()
         );
 
-        block_on_without_tokio(data.revoke_default_project_lead_for_test(original_lead))
-            .expect("lead revocation succeeds");
+        block_on_without_tokio(
+            data.runtime
+                .revoke_project_lead(data.project(), original_lead),
+        )
+        .expect("lead revocation succeeds");
         let revoked = block_on_without_tokio(data.load_project_home(selection));
         assert_eq!(
             revoked.lead_designation.unwrap().state,
@@ -546,7 +518,7 @@ mod tests {
         let retained_seats = restored.seat_view.unwrap().seats;
         assert!(retained_seats.iter().any(|seat| seat.seat == original_lead));
         assert!(retained_seats.iter().any(|seat| seat.seat == restored_lead));
-        host.shutdown_and_join();
+        crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
         let _ = fs::remove_dir_all(root);
     }
 }

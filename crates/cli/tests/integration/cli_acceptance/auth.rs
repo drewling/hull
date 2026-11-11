@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn auth_status_fails_instead_of_reporting_signed_out_when_credential_metadata_is_unreadable() {
     let scratch = TempDir::new().unwrap();
+    let keychain_suffix = keychain_service_suffix(scratch.path());
     let data_dir = scratch.path().join("hull-data");
     hull_runtime::initialize_host_provider_routes(&data_dir).unwrap();
     fs::write(data_dir.join("provider-auth.json"), b"not json").unwrap();
@@ -10,6 +11,7 @@ fn auth_status_fails_instead_of_reporting_signed_out_when_credential_metadata_is
     let output = Command::new(env!("CARGO_BIN_EXE_hull"))
         .args(["auth", "status", "--json"])
         .env("HULL_DATA_DIR", &data_dir)
+        .env("HULL_KEYCHAIN_SERVICE_SUFFIX", &keychain_suffix)
         .env("HOME", scratch.path().join("home"))
         .output()
         .unwrap();
@@ -24,6 +26,7 @@ fn auth_status_fails_instead_of_reporting_signed_out_when_credential_metadata_is
 #[test]
 fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
     let scratch = TempDir::new().unwrap();
+    let keychain_suffix = keychain_service_suffix(scratch.path());
     let data_dir = scratch.path().join("hull-data");
     hull_runtime::initialize_host_provider_routes(&data_dir).unwrap();
     fs::write(
@@ -42,7 +45,7 @@ fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
         let output = Command::new(env!("CARGO_BIN_EXE_hull"))
             .args(args)
             .env("HULL_DATA_DIR", &data_dir)
-            .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+            .env("HULL_KEYCHAIN_SERVICE_SUFFIX", &keychain_suffix)
             .env("HOME", scratch.path().join("home"))
             .output()
             .unwrap();
@@ -56,7 +59,7 @@ fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
     let status = Command::new(env!("CARGO_BIN_EXE_hull"))
         .args(["auth", "status", "--json"])
         .env("HULL_DATA_DIR", &data_dir)
-        .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+        .env("HULL_KEYCHAIN_SERVICE_SUFFIX", &keychain_suffix)
         .env("HOME", scratch.path().join("home"))
         .output()
         .unwrap();
@@ -80,7 +83,7 @@ fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
     let checked = Command::new(env!("CARGO_BIN_EXE_hull"))
         .args(["auth", "status", "--check", "--json"])
         .env("HULL_DATA_DIR", &data_dir)
-        .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+        .env("HULL_KEYCHAIN_SERVICE_SUFFIX", &keychain_suffix)
         .env("HOME", scratch.path().join("home"))
         .output()
         .unwrap();

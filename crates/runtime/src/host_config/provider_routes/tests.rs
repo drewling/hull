@@ -8,6 +8,8 @@ use hull_core::{CommandId, ProjectId};
 use hull_providers::ProviderEffort;
 use std::{fs, time::Duration};
 
+mod openrouter_tool_dispatch;
+
 #[tokio::test]
 async fn project_context_registration_and_startup_preserve_file_errors() {
     let directory = tempfile::tempdir().unwrap();

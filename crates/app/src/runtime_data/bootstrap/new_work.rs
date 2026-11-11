@@ -347,17 +347,7 @@ impl NewWorkComposer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(data, shell, window, cx, true)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new_closed_for_test(
-        data: RuntimeProjectData,
-        shell: gpui::WeakEntity<AppShell>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self::build(data, shell, window, cx, false)
+        Self::build(data, shell, window, cx)
     }
 
     #[allow(clippy::too_many_lines)] // Keeps composer entity, event subscription, and initial state setup together.
@@ -366,7 +356,6 @@ impl NewWorkComposer {
         shell: gpui::WeakEntity<AppShell>,
         window: &mut Window,
         cx: &mut Context<Self>,
-        load_projects: bool,
     ) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Describe the work…"));
         let subscription = cx.subscribe(
@@ -444,15 +433,13 @@ impl NewWorkComposer {
             submit_attempted: false,
             drafts: BTreeMap::new(),
         };
-        if load_projects {
-            composer.select_project(
-                composer.data.project(),
-                composer.data.project_name().to_owned(),
-                window,
-                cx,
-            );
-            composer.load_projects(cx);
-        }
+        composer.select_project(
+            composer.data.project(),
+            composer.data.project_name().to_owned(),
+            window,
+            cx,
+        );
+        composer.load_projects(cx);
         composer
     }
 
@@ -1006,12 +993,12 @@ mod tests {
         ] {
             std::fs::write(model.join(name), b"fake").expect("model file");
         }
-        let data = RuntimeProjectData::for_test_with_data_dir(
+        let data = crate::runtime_data::bootstrap::test_support::runtime_project_data_with_data_dir(
             runtime,
             executor.handle().clone(),
             project,
             "Focus test",
-            root.path().to_path_buf(),
+            Some(root.path().to_path_buf()),
         );
         (root, executor, data)
     }
@@ -1038,8 +1025,7 @@ mod tests {
             });
             let shell_ref = shell.downgrade();
             let composer = cx.new(|cx| {
-                let mut composer =
-                    NewWorkComposer::new_closed_for_test(data.clone(), shell_ref, window, cx);
+                let mut composer = NewWorkComposer::new(data.clone(), shell_ref, window, cx);
                 composer.open = true;
                 composer.focus_editor(window, cx);
                 composer
@@ -1175,12 +1161,12 @@ mod tests {
             vec![],
         )
         .expect("voice keyboard test runtime");
-        let data = RuntimeProjectData::for_test_with_data_dir(
+        let data = crate::runtime_data::bootstrap::test_support::runtime_project_data_with_data_dir(
             runtime,
             executor.handle().clone(),
             project,
             "Keyboard preview test",
-            root.path().to_path_buf(),
+            Some(root.path().to_path_buf()),
         );
         let (harness, window) = close_test_harness(test_cx, &data);
         let composer = window.update(|_, cx| harness.read(cx).composer.clone());

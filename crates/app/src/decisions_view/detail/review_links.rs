@@ -551,7 +551,7 @@ mod review_link_display_tests {
                 root: root.path().to_owned(),
             }))
             .expect("test project");
-        let data = RuntimeProjectData::for_test(
+        let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
             runtime,
             executor.handle().clone(),
             project,

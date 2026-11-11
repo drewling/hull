@@ -59,7 +59,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let mut setup_host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
         let project = super::super::test_support::create_host_project(&setup_host).project();
-        setup_host.shutdown_and_join();
+        crate::runtime_data::bootstrap::shutdown_and_join(&mut setup_host);
         drop(setup_host);
         let seat = SeatId::new();
         let store = Store::open(root.join("hull.sqlite")).unwrap();
@@ -135,7 +135,7 @@ mod tests {
         assert_eq!(transcript.len(), 1);
         assert_eq!(transcript[0].run, run);
 
-        host.shutdown_and_join();
+        crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
         drop(host);
         let _ = fs::remove_dir_all(root);
     }

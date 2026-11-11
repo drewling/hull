@@ -8,4 +8,3 @@ mod process_tool_acceptance;
 mod project_roster_acceptance;
 mod seat_view_facade;
 mod user_model_facade;
-mod user_model_learning;

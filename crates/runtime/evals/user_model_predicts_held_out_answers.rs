@@ -1,21 +1,14 @@
-//! Slice 06 M6a held-out dataset mechanics only.
+//! Held-out user-model answer dataset mechanics only.
 //!
 //! The local owner dataset is never checked into the repository. Set
-//! `HULL_SLICE06_EVAL_DATASET` to an authorized local `holdout.jsonl` and
-//! `HULL_SLICE06_EVAL_HOLDOUT_START` to its frozen RFC 3339 boundary to run
+//! `HULL_USER_MODEL_EVAL_DATASET` to an authorized local `holdout.jsonl` and
+//! `HULL_USER_MODEL_EVAL_HOLDOUT_START` to its frozen RFC 3339 boundary to run
 //! structural validation and emit aggregate counts. This checks rows against
 //! the declared boundary; it does not select the chronological split or prove
 //! D7 acceptance. Production proposal APIs and the accepted labeler call are
 //! not available yet, so no accuracy or baseline score is computed.
 //!
-//! The local-data test is ignored in routine test runs. Invoke it explicitly,
-//! and only after the holdout split is frozen, with:
-//!
-//! ```text
-//! HULL_SLICE06_EVAL_DATASET=/path/to/authorized/holdout.jsonl \
-//! HULL_SLICE06_EVAL_HOLDOUT_START="${FROZEN_HOLDOUT_START:?set from frozen manifest}" \
-//! cargo test -p hull-runtime --test integration -- --ignored --exact user_model_learning::local_owner_holdout_dataset_emits_aggregates_only_when_configured
-//! ```
+//! The local-data test is ignored and kept outside the crate's integration-test target.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -25,7 +18,7 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
-const HOLDOUT_START_ENV: &str = "HULL_SLICE06_EVAL_HOLDOUT_START";
+const HOLDOUT_START_ENV: &str = "HULL_USER_MODEL_EVAL_HOLDOUT_START";
 const MIN_HOLDOUT_ITEMS: usize = 50;
 
 #[derive(Debug, Deserialize)]
@@ -149,7 +142,7 @@ fn load_jsonl(path: &Path) -> Result<Vec<HoldoutRecord>, &'static str> {
 
 fn aggregate_summary(aggregate: &Aggregate) -> String {
     format!(
-        "SLICE06_HELDOUT_MECHANICS candidates={} labelled={} skipped_unlabelled={} labelled_groups={} labelled_items={} minimum_50_labelled_items_met={} source_families={} policy_lineages={} accuracy=NOT_RUN",
+        "USER_MODEL_HELDOUT_MECHANICS candidates={} labelled={} skipped_unlabelled={} labelled_groups={} labelled_items={} minimum_50_labelled_items_met={} source_families={} policy_lineages={} accuracy=NOT_RUN",
         aggregate.candidates,
         aggregate.labelled_records,
         aggregate.skipped_unlabelled,
@@ -164,9 +157,9 @@ fn aggregate_summary(aggregate: &Aggregate) -> String {
 #[test]
 #[ignore = "private holdout validation must be explicitly invoked after the split is frozen"]
 fn local_owner_holdout_dataset_emits_aggregates_only_when_configured() {
-    let Some(path) = std::env::var_os("HULL_SLICE06_EVAL_DATASET") else {
+    let Some(path) = std::env::var_os("HULL_USER_MODEL_EVAL_DATASET") else {
         eprintln!(
-            "SKIP: HULL_SLICE06_EVAL_DATASET is unset; local-only held-out evaluation data was not read"
+            "SKIP: HULL_USER_MODEL_EVAL_DATASET is unset; local-only held-out evaluation data was not read"
         );
         return;
     };

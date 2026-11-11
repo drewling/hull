@@ -37,7 +37,7 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
             root: root.path().to_owned(),
         }))
         .expect("test project");
-    let data = RuntimeProjectData::for_test(
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
         runtime.clone(),
         executor.handle().clone(),
         project,
@@ -235,7 +235,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
             root: root.path().to_owned(),
         }))
         .expect("test project");
-    let data = RuntimeProjectData::for_test(
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
         runtime,
         executor.handle().clone(),
         project,

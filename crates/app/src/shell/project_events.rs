@@ -300,13 +300,17 @@ impl AppShell {
                     }
                     continue 'consumer;
                 };
-                let Ok((mut subscription, page)) = data.next_project_event_page(subscription).await
-                else {
-                    if data.wait_for_project_event_retry().await.is_err() {
-                        break 'consumer;
-                    }
-                    continue 'consumer;
-                };
+                let (mut subscription, page) =
+                    match data.next_project_event_page(subscription).await {
+                        Ok(page) => page,
+                        Err(_) => {
+                            tracing::warn!(%project, "Project event page read failed; retrying");
+                            if data.wait_for_project_event_retry().await.is_err() {
+                                break 'consumer;
+                            }
+                            continue 'consumer;
+                        }
+                    };
                 if !valid_project_event_page(&page, project, subscription.cursor()) {
                     break 'consumer;
                 }
@@ -331,15 +335,11 @@ impl AppShell {
                     home: &home_outcome,
                     page: &page,
                 };
-                #[cfg(test)]
-                data.wait_event_projection_barrier_for_test().await;
                 let applied = cx.update_window(window_handle, |_, window, app| {
                     this.update(app, |shell, cx| {
                         shell.apply_project_event_snapshot(&projection, window, cx)
                     })
                 });
-                #[cfg(test)]
-                data.report_event_apply_for_test(matches!(applied, Ok(Ok(true))));
                 if !matches!(applied, Ok(Ok(true))) {
                     break 'consumer;
                 }

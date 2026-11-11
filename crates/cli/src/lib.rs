@@ -143,8 +143,6 @@ pub fn is_undo_request(text: &str) -> bool {
 
 mod headless_keychain;
 mod pipe;
-#[cfg(test)]
-mod pipe_foreground_tests;
 mod seat_send;
 pub use headless_keychain::{HeadlessKeychainGuard, suppress_keychain_prompts};
 #[cfg(test)]

@@ -22,7 +22,7 @@ use keyboard::{
 use keyboard::{InboxKeyContext, inbox_key_action, voice_capture_blocks_key};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
@@ -440,64 +440,22 @@ impl DecisionsView {
         {
             self.reconcile_decision(&snapshot, cx);
         }
-        self.confirmation = None;
-        self.confirmation_focus = ConfirmationFocusState::Idle;
+        let confirmation = self.confirmation.take();
+        let changed_confirmation = confirmation.as_ref().is_some_and(|input| {
+            self.state
+                .rows
+                .iter()
+                .find(|row| row.request.id == input.answer.decision)
+                .is_none_or(|row| changed_projects.contains(&row.request.scope.project()))
+        });
+        if changed_confirmation {
+            self.confirmation_focus = ConfirmationFocusState::Idle;
+        } else {
+            self.confirmation = confirmation;
+        }
         let (completion, receiver) = oneshot::channel();
         self.reload_with_completion(false, Some(completion), cx);
         receiver
-    }
-
-    #[cfg(test)]
-    pub(crate) fn contains_decision_for_test(&self, decision: hull_core::DecisionId) -> bool {
-        self.state.rows.iter().any(|row| row.request.id == decision)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn prepare_confirmation_for_test(
-        &mut self,
-        decision: hull_core::DecisionId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(request) = self
-            .state
-            .rows
-            .iter()
-            .find(|row| row.request.id == decision)
-            .map(|row| row.request.clone())
-        else {
-            return false;
-        };
-        let Some(option) = request.response_options.first() else {
-            return false;
-        };
-        self.confirmation = Some(hull_runtime::AnswerDecisionInput {
-            answer: hull_core::DecisionAnswer {
-                decision,
-                expected_revision: request.revision,
-                command: hull_core::CommandId::new(),
-                actor: hull_core::Actor::User,
-                origin: hull_core::AnswerOrigin::Manual,
-                selected_option: option.id,
-                payload: hull_core::DecisionResponsePayload::Choose {
-                    value: hull_core::DecisionValue::Text(option.label.clone()),
-                },
-                proposal: None,
-                note: None,
-            },
-            owner: None,
-            continuation_wake: None,
-        });
-        self.confirmation_focus = ConfirmationFocusState::Active;
-        self.confirmation_cancel_focus.focus(window, cx);
-        true
-    }
-
-    #[cfg(test)]
-    pub(crate) fn confirmation_decision_for_test(&self) -> Option<hull_core::DecisionId> {
-        self.confirmation
-            .as_ref()
-            .map(|answer| answer.answer.decision)
     }
 
     fn snooze_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {

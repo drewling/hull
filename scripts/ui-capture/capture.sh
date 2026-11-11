@@ -31,12 +31,15 @@ while (($#)); do
   shift
 done
 BIN=${HULL_APP_BIN:-$HOME/.hull-target-dev/release/hull-app}
+LABEL="hull.capture.$$"
+JOB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/hull-capture.XXXXXX")
+trap 'launchctl remove "$LABEL" 2>/dev/null || true; rmdir "$JOB_DIR"' EXIT
 
 if [[ $HAS_ENV_ARGS == 1 ]]; then
   for arg in "${ENV_ARGS[@]}"; do
     case "$arg" in
-      HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=*)
-        echo "capture.sh: HULL_DISABLE_OPENAI_SIWC_KEYCHAIN is fixed for capture runs" >&2
+      HULL_KEYCHAIN_SERVICE_SUFFIX=*)
+        echo "capture.sh: HULL_KEYCHAIN_SERVICE_SUFFIX is fixed for capture runs" >&2
         exit 2
         ;;
     esac
@@ -61,7 +64,7 @@ mkdir -p "$OUT"
 cp "$SCEN" "$OUT/scenario.scn"
 SCEN=$(cd "$OUT" && pwd)/scenario.scn
 APP_ENV_ARGS=("HULL_APPEARANCE=$THEME" "HULL_OFFSCREEN_SCENARIO=$SCEN" "HULL_OFFSCREEN_OUT=$OUT"
-  "HULL_OFFSCREEN_SIZE=$SIZE" "HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1")
+  "HULL_OFFSCREEN_SIZE=$SIZE" "HULL_KEYCHAIN_SERVICE_SUFFIX=capture-${JOB_DIR##*/}")
 if [[ $HAS_ENV_ARGS == 1 ]]; then
   APP_ENV_ARGS+=("${ENV_ARGS[@]}")
 fi
@@ -71,8 +74,8 @@ if [[ $HAS_APP_ARGS == 1 ]]; then
 fi
 # Run the app as a launchd job. Started from an agent's terminal tree it is sent SIGTERM at launch
 # (exit 143, empty app.log); a launchd job is outside that tree. Removing the job kills it.
-LABEL="hull.capture.$$"
-trap 'launchctl remove "$LABEL" 2>/dev/null || true' EXIT
+# Run the app as a launchd job. Started from an agent's terminal tree it is sent SIGTERM at launch
+# (exit 143, empty app.log); a launchd job is outside that tree. Removing the job kills it.
 launchctl submit -l "$LABEL" -o "$OUT/app.out" -e "$OUT/app.log" -- /usr/bin/env "${APP_ENV_ARGS[@]}"
 job_state() { launchctl list | awk -v label="$LABEL" '$3 == label { print $1, $2 }'; }
 for _ in $(seq $((${HULL_CAPTURE_TIMEOUT:-300} * 5))); do

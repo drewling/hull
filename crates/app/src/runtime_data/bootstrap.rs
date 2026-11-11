@@ -37,16 +37,13 @@ use read_admission::ReadAdmission;
 pub(super) use read_admission::{ReadGuard, ReadTracker};
 pub use runtime_host::RuntimeHost;
 pub(crate) use runtime_host::RuntimeHostGlobal;
-use std::{
-    collections::HashMap,
-    future::Future,
-    path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
-};
+#[cfg(test)]
+pub(crate) use runtime_host::test_support::shutdown_and_join;
+use std::{collections::HashMap, future::Future, sync::Arc};
 pub(crate) use todo::TodoPlanLoadState;
 use tokio::{
     runtime::Handle,
-    sync::{Notify, broadcast, oneshot},
+    sync::{broadcast, oneshot},
     task::{JoinError, JoinSet},
 };
 use tokio_util::sync::CancellationToken;
@@ -81,28 +78,12 @@ pub(crate) enum SeatMessageResult {
     Cleared,
 }
 
-#[cfg(test)]
-type EventProjectionBarrier = Arc<Mutex<Option<(mpsc::Sender<()>, Arc<Notify>)>>>;
-
-#[cfg(test)]
-type RootRecoveryTestGate = Arc<Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>>;
-
 #[derive(Clone)]
 pub struct RuntimeHostData {
     runtime: Runtime,
     project_contexts: Arc<ProjectRuntimeContexts>,
     executor: Handle,
     tracker: Arc<ReadTracker>,
-    #[cfg(test)]
-    event_page_wait_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
-    #[cfg(test)]
-    event_subscribed_cursor: Arc<Mutex<Option<mpsc::Sender<EventCursor>>>>,
-    #[cfg(test)]
-    fail_next_event_page: Arc<std::sync::atomic::AtomicBool>,
-    #[cfg(test)]
-    event_projection_barrier: EventProjectionBarrier,
-    #[cfg(test)]
-    event_apply_result: Arc<Mutex<Option<mpsc::Sender<bool>>>>,
     route_settings: HostProviderRouteSettings,
 }
 
@@ -112,8 +93,6 @@ pub struct RuntimeProjectData {
     host: RuntimeHostData,
     project: ProjectId,
     project_name: String,
-    #[cfg(test)]
-    root_recovery_test_gate: RootRecoveryTestGate,
 }
 
 impl std::ops::Deref for RuntimeProjectData {
@@ -121,13 +100,6 @@ impl std::ops::Deref for RuntimeProjectData {
 
     fn deref(&self) -> &Self::Target {
         &self.host
-    }
-}
-
-#[cfg(test)]
-impl std::ops::DerefMut for RuntimeProjectData {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.host
     }
 }
 
@@ -143,51 +115,6 @@ use prompt_commands::{expand_registered_prompt_command, is_prompt_command, messa
 use provider_routes::ResolvedStartRoute;
 
 impl RuntimeProjectData {
-    #[cfg(test)]
-    pub(crate) fn for_test(
-        runtime: Runtime,
-        executor: Handle,
-        project: ProjectId,
-        project_name: impl Into<String>,
-    ) -> Self {
-        Self {
-            host: RuntimeHostData::for_test(
-                runtime,
-                executor,
-                project,
-                HostProviderRouteSettings::default(),
-            ),
-            project,
-            project_name: project_name.into(),
-            root_recovery_test_gate: Arc::new(Mutex::new(None)),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn for_test_with_data_dir(
-        runtime: Runtime,
-        executor: Handle,
-        project: ProjectId,
-        project_name: impl Into<String>,
-        data_dir: PathBuf,
-    ) -> Self {
-        let route_settings = HostProviderRouteSettings::default();
-        let mut host =
-            RuntimeHostData::for_test(runtime.clone(), executor, project, route_settings.clone());
-        host.project_contexts = Arc::new(ProjectRuntimeContexts::new(
-            data_dir,
-            Some(project),
-            runtime,
-            route_settings,
-        ));
-        Self {
-            host,
-            project,
-            project_name: project_name.into(),
-            root_recovery_test_gate: Arc::new(Mutex::new(None)),
-        }
-    }
-
     pub fn project(&self) -> ProjectId {
         self.project
     }
@@ -199,40 +126,15 @@ impl RuntimeProjectData {
     pub fn project_name(&self) -> &str {
         &self.project_name
     }
+}
 
+impl RuntimeHostData {
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
         self.project_contexts.data_dir()
     }
 
     pub(crate) fn executor(&self) -> Handle {
         self.executor.clone()
-    }
-}
-
-impl RuntimeHostData {
-    #[cfg(test)]
-    pub(crate) fn for_test(
-        runtime: Runtime,
-        executor: Handle,
-        project: ProjectId,
-        route_settings: HostProviderRouteSettings,
-    ) -> Self {
-        Self {
-            project_contexts: Arc::new(ProjectRuntimeContexts::for_test(
-                project,
-                runtime.clone(),
-                route_settings.clone(),
-            )),
-            runtime,
-            executor,
-            route_settings,
-            event_page_wait_started: Arc::new(Mutex::new(None)),
-            event_subscribed_cursor: Arc::new(Mutex::new(None)),
-            fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            event_projection_barrier: Arc::new(Mutex::new(None)),
-            event_apply_result: Arc::new(Mutex::new(None)),
-            tracker: Arc::new(ReadTracker::new()),
-        }
     }
 }
 
@@ -523,8 +425,6 @@ impl RuntimeHostData {
             host: self.clone(),
             project,
             project_name: project_name.into(),
-            #[cfg(test)]
-            root_recovery_test_gate: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -631,11 +531,6 @@ impl RuntimeHostData {
 }
 
 impl RuntimeProjectData {
-    #[cfg(test)]
-    async fn start_work(&self, plan: WorkStartPlan) -> Result<StartedRun, String> {
-        self.start_work_with_progress(plan, None).await
-    }
-
     pub(in crate::runtime_data::bootstrap) async fn start_work_with_progress(
         &self,
         plan: WorkStartPlan,
@@ -893,6 +788,3 @@ fn map_join_error(error: JoinError) -> ProjectLoadError {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod app_tool_flow;

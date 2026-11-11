@@ -41,7 +41,7 @@ fn missing_route_credentials_reject_start_before_creating_a_seat() {
     let result = fixture.executor.block_on(
         fixture
             .data
-            .start_work(fixture.plan("Say only: Started reply")),
+            .start_work_with_progress(fixture.plan("Say only: Started reply"), None),
     );
     assert!(matches!(
         result,
@@ -222,7 +222,7 @@ fn new_work_start_shows_safe_message_after_runtime_shutdown() {
     let Err(error) = fixture.executor.block_on(
         fixture
             .data
-            .start_work(fixture.plan("Say only: Started reply")),
+            .start_work_with_progress(fixture.plan("Say only: Started reply"), None),
     ) else {
         panic!("a stopped Runtime cannot start New Work");
     };
@@ -261,7 +261,7 @@ fn archive_after_project_selection_shows_unarchive_recovery_instead_of_retry() {
     let Err(error) = fixture.executor.block_on(
         fixture
             .data
-            .start_work(fixture.plan("Say only: Started reply")),
+            .start_work_with_progress(fixture.plan("Say only: Started reply"), None),
     ) else {
         panic!("archived projects must reject new work");
     };

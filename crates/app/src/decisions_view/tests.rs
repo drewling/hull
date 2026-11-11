@@ -1,5 +1,11 @@
 use super::*;
 
+pub(crate) fn contains_visible_decision(view: &DecisionsView, decision: DecisionId) -> bool {
+    view.state
+        .visible_rows()
+        .any(|row| row.request.id == decision)
+}
+
 #[test]
 fn scoped_inbox_queries_use_only_the_authorized_project() {
     let first = ProjectId::new();

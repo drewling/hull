@@ -9,6 +9,9 @@ use std::{
 };
 use tokio::sync::{Notify, RwLock};
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProjectRecoveryIssue {
     MissingRoot,
@@ -60,7 +63,7 @@ pub(super) struct ProjectRuntimeContext {
 
 /// Runtime/tool contexts opened by this App host, keyed to their project identity.
 pub(super) struct ProjectRuntimeContexts {
-    data_dir: Option<PathBuf>,
+    data_dir: PathBuf,
     startup_project: Option<ProjectId>,
     route_settings: HostProviderRouteSettings,
     root_runtime: Runtime,
@@ -93,37 +96,8 @@ impl ProjectRuntimeContexts {
             );
         }
         Self {
-            data_dir: Some(data_dir),
+            data_dir,
             startup_project,
-            route_settings,
-            root_runtime: runtime,
-            contexts: RwLock::new(contexts),
-            archived_projects: RwLock::new(HashSet::new()),
-            recovery_issues: RwLock::new(HashMap::new()),
-            changed: Notify::new(),
-            closed: AtomicBool::new(false),
-            discovery_offset: AtomicUsize::new(0),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn for_test(
-        startup_project: ProjectId,
-        runtime: Runtime,
-        route_settings: HostProviderRouteSettings,
-    ) -> Self {
-        let mut contexts = HashMap::new();
-        contexts.insert(
-            startup_project,
-            ProjectRuntimeContext {
-                project: startup_project,
-                runtime: runtime.clone(),
-                route_settings: route_settings.clone(),
-            },
-        );
-        Self {
-            data_dir: None,
-            startup_project: Some(startup_project),
             route_settings,
             root_runtime: runtime,
             contexts: RwLock::new(contexts),
@@ -136,7 +110,7 @@ impl ProjectRuntimeContexts {
     }
 
     pub fn data_dir(&self) -> Option<&std::path::Path> {
-        self.data_dir.as_deref()
+        (!self.data_dir.as_os_str().is_empty()).then_some(self.data_dir.as_path())
     }
 
     pub fn is_startup_project(&self, project: ProjectId) -> bool {
@@ -520,8 +494,8 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let contexts = ProjectRuntimeContexts::for_test(
-            startup_project,
+        let contexts = test_support::without_data_dir(
+            Some(startup_project),
             runtime.clone(),
             HostProviderRouteSettings::default(),
         );

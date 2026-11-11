@@ -342,8 +342,12 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
         .into_iter()
         .next()
         .unwrap();
-    let data =
-        RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Scroll test");
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Scroll test",
+    );
     // Keep the constructor from starting a history request. Enable only synthetic loaded history.
     let target = SeatViewTarget {
         project: ProjectId::new(),

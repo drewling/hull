@@ -43,7 +43,6 @@ fn project_event_executor_bridge_waits_and_retries_without_tokio_context() {
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
 }
-
 #[test]
 fn unacknowledged_project_event_replays_from_last_ack_after_reconnect() {
     let fixture = ComposerStartFixture::new();
@@ -91,7 +90,7 @@ fn unacknowledged_project_event_replays_from_last_ack_after_reconnect() {
 
 #[test]
 fn dropping_project_event_wait_releases_runtime_read_admission() {
-    let mut fixture = ComposerStartFixture::new();
+    let fixture = ComposerStartFixture::new();
     let cursor = fixture
         .executor
         .block_on(
@@ -102,27 +101,21 @@ fn dropping_project_event_wait_releases_runtime_read_admission() {
         .unwrap()
         .next_cursor;
     let subscription = fixture.data.subscribe_project_events(cursor).unwrap();
-    let (wait_started, waiting) = std::sync::mpsc::channel();
-    fixture.data.signal_event_page_wait_for_test(wait_started);
-    {
-        let mut wait = Box::pin(fixture.data.next_project_event_page(subscription));
-        let mut context = Context::from_waker(Waker::noop());
-        assert!(matches!(wait.as_mut().poll(&mut context), Poll::Pending));
-        waiting
-            .recv_timeout(Duration::from_secs(2))
-            .expect("Runtime worker reached the caught-up page wait before cancellation");
-    }
+    let wait = fixture.data.next_project_event_page(subscription);
+    assert!(
+        fixture
+            .executor
+            .block_on(tokio::time::timeout(Duration::from_millis(20), wait))
+            .is_err()
+    );
 
     fixture
         .executor
-        .block_on(async {
-            tokio::time::timeout(
-                Duration::from_secs(2),
-                fixture.data.tracker.close_and_drain(),
-            )
-            .await
-        })
-        .expect("dropping the GPUI-side wait cancels its Runtime worker and releases admission");
+        .block_on(tokio::time::timeout(
+            Duration::from_secs(2),
+            fixture.data.tracker.close_and_drain(),
+        ))
+        .expect("dropping the event wait releases Runtime read admission");
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
@@ -131,7 +124,7 @@ fn dropping_project_event_wait_releases_runtime_read_admission() {
 
 #[test]
 fn project_home_load_continues_while_project_events_are_idle() {
-    let mut fixture = ComposerStartFixture::new();
+    let fixture = ComposerStartFixture::new();
     let cursor = fixture
         .executor
         .block_on(
@@ -142,25 +135,23 @@ fn project_home_load_continues_while_project_events_are_idle() {
         .unwrap()
         .next_cursor;
     let subscription = fixture.data.subscribe_project_events(cursor).unwrap();
-    let (wait_started, waiting) = std::sync::mpsc::channel();
-    fixture.data.signal_event_page_wait_for_test(wait_started);
-    let mut wait = Box::pin(fixture.data.next_project_event_page(subscription));
-    let mut context = Context::from_waker(Waker::noop());
-    assert!(matches!(wait.as_mut().poll(&mut context), Poll::Pending));
-    waiting
-        .recv_timeout(Duration::from_secs(2))
-        .expect("Runtime worker is parked in next_page at the caught-up cursor");
-
     let selection = ProjectSelection::new(fixture.project, CommandId::new());
-    let outcome = block_on_without_tokio(fixture.data.load_project_home(selection));
+    let (page, outcome) = fixture.executor.block_on(async {
+        tokio::join!(
+            tokio::time::timeout(
+                Duration::from_millis(20),
+                fixture.data.next_project_event_page(subscription),
+            ),
+            fixture.data.load_project_home(selection),
+        )
+    });
+    assert!(
+        page.is_err(),
+        "no new event is available at the current cursor"
+    );
     assert_eq!(outcome.selection, selection);
     assert!(!matches!(outcome.seat_view, Err(ProjectLoadError::Busy)));
 
-    drop(wait);
-
-    fixture
-        .executor
-        .block_on(async { fixture.data.tracker.close_and_drain().await });
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))

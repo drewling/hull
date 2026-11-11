@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 mod fixtures;
 mod model_selection_tests;
+mod seat_tool_dispatch;
 
 pub(crate) use self::fixtures::block_on_without_tokio;
 

@@ -268,8 +268,6 @@ impl Runtime {
                 active_public_operations: AtomicUsize::new(0),
                 admission_gate: Mutex::new(()),
                 shell_tasks: Arc::new(shell::ShellTasks::default()),
-                #[cfg(test)]
-                wake_before_admission_hook: Mutex::new(None),
             }),
         })
     }

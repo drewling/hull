@@ -51,8 +51,12 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
         .into_iter()
         .next()
         .expect("seat");
-    let data =
-        RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Activity");
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Activity",
+    );
     let target = SeatViewTarget {
         project,
         seat: seat_id,

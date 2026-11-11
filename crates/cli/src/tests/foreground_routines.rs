@@ -1,5 +1,6 @@
 use std::{collections::HashMap, fs, path::Path, sync::Arc};
 
+use super::super::{CliError, ROSTER_LIMIT, json_error, parse_id, send, transcript};
 use hull_core::{
     CommandId, ContentHash, MissedRunPolicy, ProjectId, ProjectRelativePath, Recurrence, Scope,
     SeatId, SourceRevision, Timestamp, WakeId,
@@ -165,7 +166,7 @@ async fn routine_wakes_idle_seat() {
     .await;
 
     let mut retry_after = HashMap::new();
-    super::pipe::process_foreground_tick(
+    super::super::pipe::process_foreground_tick(
         &fixture.runtime,
         fixture.project,
         &fixture.host_routes,
@@ -201,7 +202,7 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick
     let mut retry_after = HashMap::new();
 
     assert!(
-        !super::pipe::process_foreground_tick(
+        !super::super::pipe::process_foreground_tick(
             &fixture.runtime,
             fixture.project,
             &fixture.host_routes,
@@ -229,7 +230,7 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick
     tokio::time::sleep(Duration::from_millis(1_100)).await;
 
     assert!(
-        super::pipe::process_foreground_tick(
+        super::super::pipe::process_foreground_tick(
             &fixture.runtime,
             fixture.project,
             &fixture.host_routes,
@@ -262,7 +263,7 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick
 #[tokio::test]
 async fn foreground_shutdown_signal_stops_the_wait_loop() {
     let keep_running =
-        super::pipe::wait_for_foreground_tick_or_shutdown(std::future::ready(Ok(())))
+        super::super::pipe::wait_for_foreground_tick_or_shutdown(std::future::ready(Ok(())))
             .await
             .expect("shutdown signal is handled");
     assert!(

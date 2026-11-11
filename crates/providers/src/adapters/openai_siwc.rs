@@ -31,10 +31,6 @@ const IDENTITY_SCOPES: &str =
 const KEYCHAIN_SERVICE: &str = "com.hull.desktop.openai-siwc";
 const HOST_ID_ACCOUNT: &str = "ext-agent-host-id";
 
-fn siwc_keychain_disabled() -> bool {
-    std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_some()
-}
-
 /// Result of signing out. A failed remote revoke still clears local tokens.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevocationOutcome {
@@ -53,9 +49,6 @@ pub struct KeychainOpenAiSiwcStore {
 
 impl KeychainOpenAiSiwcStore {
     fn new() -> Result<Self, OAuthError> {
-        if siwc_keychain_disabled() {
-            return Err(OAuthError::Other);
-        }
         Ok(Self {
             keychain: KeychainService::open(KEYCHAIN_SERVICE)?,
         })
@@ -68,11 +61,7 @@ impl KeychainOpenAiSiwcStore {
         }
     }
 
-    /// Recheck at the operation boundary so an existing manager cannot bypass the flag.
     fn keychain(&self) -> Result<&KeychainService, OAuthError> {
-        if siwc_keychain_disabled() {
-            return Err(OAuthError::Other);
-        }
         Ok(&self.keychain)
     }
 
@@ -122,9 +111,6 @@ struct ManagerInner {
     endpoints: Endpoints,
     host_id_lock: AsyncMutex<()>,
     lock_root: PathBuf,
-    #[cfg(test)]
-    #[allow(dead_code)] // Retains the test TempDir for the manager's lifetime.
-    test_lock_root: Option<Arc<tempfile::TempDir>>,
 }
 
 fn profile_lock(reference: &CredentialRef) -> Arc<ProfileLock> {
@@ -166,9 +152,6 @@ impl OpenAiSiwcSessionManager {
     /// # Errors
     /// Returns an error when the Keychain store or HTTP client cannot be initialized.
     pub fn new_with_lock_root(lock_root: impl Into<PathBuf>) -> Result<Self, OAuthError> {
-        if siwc_keychain_disabled() {
-            return Err(OAuthError::Other);
-        }
         let store = KeychainOpenAiSiwcStore::new()?;
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -183,8 +166,6 @@ impl OpenAiSiwcSessionManager {
                 endpoints: Endpoints::production(),
                 host_id_lock: AsyncMutex::new(()),
                 lock_root: lock_root.into(),
-                #[cfg(test)]
-                test_lock_root: None,
             }),
         })
     }

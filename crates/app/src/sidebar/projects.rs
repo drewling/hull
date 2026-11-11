@@ -5,7 +5,7 @@ use hull_runtime::ProjectListItem;
 use super::{Sidebar, SidebarEvent};
 use crate::runtime_data::{ProjectListSnapshotLoadOutcome, ProjectLoadError, RuntimeHostData};
 
-pub(crate) const PROJECT_PAGE_SIZE: usize = if cfg!(test) { 2 } else { 500 };
+pub(crate) const PROJECT_PAGE_SIZE: usize = 500;
 const PROJECT_LIST_RELOAD_ATTEMPTS: usize = 4;
 
 pub(crate) struct ProjectListWindow {
@@ -343,7 +343,7 @@ mod tests {
             .expect("executor starts");
         let selected = ProjectId::new();
         let runtime = runtime_with_projects(root.path(), selected, PROJECT_PAGE_SIZE);
-        let data = RuntimeProjectData::for_test(
+        let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
             runtime.clone(),
             executor.handle().clone(),
             selected,

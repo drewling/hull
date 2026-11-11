@@ -40,7 +40,7 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
             root: root.path().to_owned(),
         }))
         .expect("test project");
-    let data = RuntimeProjectData::for_test(
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
         runtime,
         executor.handle().clone(),
         project,
@@ -179,6 +179,12 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
         });
         window.draw(cx).clear(cx);
     });
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let _ = view.refresh_external_projects(&[ProjectId::new()], cx);
+        });
+    });
+    assert!(window.update(|_, cx| view.read(cx).confirmation.is_some()));
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.refresh_external(&[unrelated_decision], window, cx);
@@ -256,7 +262,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
             root: root.path().to_owned(),
         }))
         .expect("test project");
-    let data = RuntimeProjectData::for_test(
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
         runtime,
         executor.handle().clone(),
         project,

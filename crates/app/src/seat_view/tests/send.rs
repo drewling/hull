@@ -40,7 +40,7 @@ fn send_test_fixture(
         .unwrap()
         .seats
         .remove(0);
-    let data = RuntimeProjectData::for_test(
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
         runtime.clone(),
         executor.handle().clone(),
         project,
@@ -432,7 +432,7 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         project,
         seat: seat_id,
     };
-    let data = RuntimeProjectData::for_test(
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
         runtime.clone(),
         tokio_runtime.handle().clone(),
         project,

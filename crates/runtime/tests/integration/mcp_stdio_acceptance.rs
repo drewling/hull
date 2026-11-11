@@ -157,7 +157,7 @@ async fn create_project_and_task(runtime: &Runtime, project: ProjectId) -> (Task
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
             project,
-            name: "F5a3 public acceptance".into(),
+            name: "MCP stdio public tools".into(),
             root: std::env::temp_dir(),
         })
         .await
@@ -223,7 +223,7 @@ fn generate_command(project: ProjectId, task: TaskId, owner: SeatId) -> RuntimeC
         route: RouteId::from(ROUTE),
         route_source: SourceRevision::new(
             ProjectRelativePath::new("routes/qa.toml").unwrap(),
-            ContentHash::sha256(b"f5a3 route revision"),
+            ContentHash::sha256(b"MCP stdio route revision"),
         ),
         messages: vec![Message::new(
             MessageId::new(),

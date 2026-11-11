@@ -1,4 +1,4 @@
-use super::{RuntimeHost, RuntimeProjectData, WorkStartPlan};
+use super::super::{RuntimeHost, RuntimeProjectData, WorkStartPlan};
 use futures_util::stream;
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
@@ -62,7 +62,7 @@ impl RuntimeTool for AppToolFlowWebSearch {
     }
 }
 
-fn app_tool_flow_web_search() -> ToolRegistration {
+fn fixture_web_search_tool() -> ToolRegistration {
     let schema = json!({
         "type": "object",
         "properties": {"query": {"type": "string"}},
@@ -294,7 +294,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
     let store = Store::open(temp.path().join("store.sqlite")).unwrap();
     let mut tools = host_tool_registrations(project, &project_root, &data_dir);
     tools.retain(|tool| tool.schema().name != "web_search");
-    tools.push(app_tool_flow_web_search());
+    tools.push(fixture_web_search_tool());
     let runtime = Runtime::new_with_tools(
         store.clone(),
         temp.path().join("artifacts"),
@@ -317,7 +317,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         .await
         .unwrap();
 
-    let mut data = RuntimeProjectData::for_test(
+    let mut data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
         runtime.clone(),
         tokio::runtime::Handle::current(),
         project,
@@ -346,30 +346,33 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
     let task = TaskId::new();
     let run = RunId::new();
     let started = data
-        .start_work(WorkStartPlan {
-            create: CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Use the app tool flow".into(),
-                outcome: "Read, update, search, list, run, and finish the plan".into(),
-                done_condition: "The file is updated and both plan items are complete".into(),
-                first_obligation: QueueItemId::new(),
-                owner: candidate_seat,
-                source_revision: None,
+        .start_work_with_progress(
+            WorkStartPlan {
+                create: CreateWorkInput {
+                    command_id: CommandId::new(),
+                    task,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    title: "Use the app tool flow".into(),
+                    outcome: "Read, update, search, list, run, and finish the plan".into(),
+                    done_condition: "The file is updated and both plan items are complete".into(),
+                    first_obligation: QueueItemId::new(),
+                    owner: candidate_seat,
+                    source_revision: None,
+                },
+                seat_request_id: CommandId::new(),
+                explicit_seat: None,
+                authored_message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Complete the saved plan using the project tools.".into(),
+                    }],
+                ),
+                pin_command: CommandId::new(),
+                run,
             },
-            seat_request_id: CommandId::new(),
-            explicit_seat: None,
-            authored_message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Complete the saved plan using the project tools.".into(),
-                }],
-            ),
-            pin_command: CommandId::new(),
-            run,
-        })
+            None,
+        )
         .await
         .unwrap();
     started.completion.await.unwrap().unwrap();
@@ -544,7 +547,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
             .unwrap();
     }
 
-    let mut data = RuntimeProjectData::for_test(
+    let mut data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
         runtime.clone(),
         tokio::runtime::Handle::current(),
         project,
@@ -598,7 +601,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
     };
 
     let mut started_a = data
-        .start_work(make_plan(seat_a, "Run the long shell fixture"))
+        .start_work_with_progress(make_plan(seat_a, "Run the long shell fixture"), None)
         .await
         .unwrap();
     let activity = started_a
@@ -619,7 +622,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
     tokio::time::sleep(std::time::Duration::from_secs(5)).await;
 
     let started_b = data
-        .start_work(make_plan(seat_b, "Start independent work"))
+        .start_work_with_progress(make_plan(seat_b, "Start independent work"), None)
         .await
         .unwrap_or_else(|error| {
             panic!("seat B must start while seat A's shell tool is active: {error}")
@@ -728,19 +731,22 @@ fn app_runtime_host_hook_veto_child_process() {
     runtime.block_on(async {
         let positive = mode == "positive";
         let started = data
-            .start_work(app_hook_work_plan(
-                project,
-                if positive {
-                    "Verify loopback provider control"
-                } else {
-                    "Verify App hook veto"
-                },
-                if positive {
-                    "Reach the local loopback control endpoint."
-                } else {
-                    "Do not send this prompt to the provider."
-                },
-            ))
+            .start_work_with_progress(
+                app_hook_work_plan(
+                    project,
+                    if positive {
+                        "Verify loopback provider control"
+                    } else {
+                        "Verify App hook veto"
+                    },
+                    if positive {
+                        "Reach the local loopback control endpoint."
+                    } else {
+                        "Do not send this prompt to the provider."
+                    },
+                ),
+                None,
+            )
             .await
             .unwrap();
         let run = started.run;
@@ -758,7 +764,7 @@ fn app_runtime_host_hook_veto_child_process() {
             assert!(transcript_dump.contains("hull_hook.UserPromptSubmitComplete: vetoed"));
         }
     });
-    host.shutdown_and_join();
+    crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
 }
 
 fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStartPlan {
@@ -798,7 +804,7 @@ fn run_app_hook_child(
         .args([
             "--ignored",
             "--exact",
-            "runtime_data::bootstrap::app_tool_flow::app_runtime_host_hook_veto_child_process",
+            "runtime_data::bootstrap::tests::seat_tool_dispatch::app_runtime_host_hook_veto_child_process",
             "--nocapture",
         ])
         .env("HULL_APP_HOOK_CHILD_MODE", mode)

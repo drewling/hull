@@ -2,6 +2,8 @@ use super::*;
 use hull_core::{DomainEvent, EventCursor};
 use hull_runtime::{CompactContextInput, RuntimeCommand, ShutdownMode};
 
+mod foreground_routines;
+
 #[tokio::test]
 async fn empty_cli_seat_send_creates_no_task() {
     let directory = tempfile::tempdir().unwrap();

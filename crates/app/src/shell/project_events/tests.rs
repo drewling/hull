@@ -10,10 +10,7 @@ use hull_core::{
     Timestamp,
 };
 use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
-use std::{
-    sync::mpsc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 #[test]
 fn notification_tag_names_the_project_and_decision_to_open() {
@@ -25,7 +22,6 @@ fn notification_tag_names_the_project_and_decision_to_open() {
     );
     assert_eq!(super::parse_decision_notification_tag("other"), None);
 }
-
 struct EventConsumerHarness {
     shell: gpui::Entity<super::super::AppShell>,
 }
@@ -239,45 +235,6 @@ fn shell_harness_view(
     }
 }
 
-fn receive_with_window<T>(receiver: &mpsc::Receiver<T>, mut pump: impl FnMut()) -> T {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        pump();
-        match receiver.recv_timeout(
-            Duration::from_millis(10).min(deadline.saturating_duration_since(Instant::now())),
-        ) {
-            Ok(value) => return value,
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                panic!("AppShell event consumer channel closed before reporting")
-            }
-        }
-        assert!(
-            Instant::now() < deadline,
-            "AppShell event consumer did not report in time"
-        );
-    }
-}
-
-fn wait_for_inbox_decision(
-    executor: &tokio::runtime::Runtime,
-    mut contains_decision: impl FnMut() -> bool,
-) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if contains_decision() {
-            return;
-        }
-        executor.block_on(async {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        });
-        assert!(
-            Instant::now() < deadline,
-            "mounted Inbox did not load the decision refreshed by AppShell within 5 seconds"
-        );
-    }
-}
-
 fn pump_runtime_window(executor: &tokio::runtime::Runtime, window: &mut gpui::VisualTestContext) {
     executor.block_on(async {
         for _ in 0..16 {
@@ -311,19 +268,32 @@ fn wait_for_inbox_count(
     }
 }
 
-fn mounted_inbox_contains(
+fn wait_for_mounted_inbox_decision(
+    executor: &tokio::runtime::Runtime,
     window: &mut gpui::VisualTestContext,
     harness: &gpui::Entity<EventConsumerHarness>,
     decision: DecisionId,
-) -> bool {
-    window.update(|_, cx| {
-        let shell_entity = harness.read(cx).shell.clone();
-        let shell = shell_entity.read(cx);
-        shell
-            .inbox
-            .as_ref()
-            .is_some_and(|inbox| inbox.read(cx).contains_decision_for_test(decision))
-    })
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        pump_runtime_window(executor, window);
+        let contains_decision = window.update(|_, cx| {
+            let shell = harness.read(cx).shell.read(cx);
+            shell.inbox.as_ref().is_some_and(|inbox| {
+                crate::decisions_view::tests::contains_visible_decision(inbox.read(cx), decision)
+            })
+        });
+        if contains_decision {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "second decision did not appear in the mounted Inbox"
+        );
+        executor.block_on(async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        });
+    }
 }
 
 fn runtime_and_executor(root: &std::path::Path) -> (tokio::runtime::Runtime, Runtime) {
@@ -347,7 +317,7 @@ fn runtime_data(
     project: ProjectId,
     name: &str,
 ) -> crate::runtime_data::RuntimeProjectData {
-    crate::runtime_data::RuntimeProjectData::for_test(
+    crate::runtime_data::bootstrap::test_support::runtime_project_data(
         runtime,
         executor.handle().clone(),
         project,
@@ -431,20 +401,16 @@ fn decision_event_resolves_only_its_project_and_decision_ids() {
 }
 
 #[gpui::test]
-fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_confirmation(
-    test_cx: &mut gpui::TestAppContext,
-) {
+fn app_shell_decision_event_refreshes_mounted_inbox(test_cx: &mut gpui::TestAppContext) {
     let root = tempfile::tempdir().expect("test data directory");
     let (executor, runtime) = runtime_and_executor(root.path());
     let (project, _) = open_test_project(&executor, &runtime, root.path(), "Inbox events");
-    let first_decision = create_routed_decision(&executor, &runtime, project, "First question");
+    create_routed_decision(&executor, &runtime, project, "First question");
     let last_ack = executor
         .block_on(runtime.events_after(project, EventCursor::ZERO))
         .expect("initial Inbox event cursor loads")
         .next_cursor;
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox events");
-    let (applied_tx, applied_rx) = mpsc::channel();
-    data.observe_event_apply_for_test(applied_tx);
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
 
@@ -464,32 +430,27 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
         });
     });
 
-    wait_for_inbox_decision(&executor, || {
-        pump_runtime_window(&executor, window);
-        mounted_inbox_contains(window, &harness, first_decision)
-    });
-    window.update(|window, cx| {
-        let shell_entity = harness.read(cx).shell.clone();
-        shell_entity.update(cx, |shell, cx| {
-            let inbox = shell.inbox.as_ref().expect("Inbox is mounted");
-            inbox.update(cx, |inbox, cx| {
-                assert!(inbox.prepare_confirmation_for_test(first_decision, window, cx));
-            });
-        });
-    });
+    wait_for_inbox_count(
+        &executor,
+        window,
+        &harness,
+        crate::decisions::InboxCountState::Ready(1),
+        "initial decision event did not refresh the Inbox count",
+    );
 
     let second_decision = create_routed_decision(&executor, &runtime, project, "Second question");
     let expected_cursor = executor
         .block_on(runtime.events_after(project, last_ack))
         .expect("new decision event page loads")
         .next_cursor;
-    assert!(receive_with_window(&applied_rx, || pump_runtime_window(
-        &executor, window
-    )));
-    wait_for_inbox_decision(&executor, || {
-        pump_runtime_window(&executor, window);
-        mounted_inbox_contains(window, &harness, second_decision)
-    });
+    wait_for_inbox_count(
+        &executor,
+        window,
+        &harness,
+        crate::decisions::InboxCountState::Ready(2),
+        "second decision event did not refresh the Inbox count",
+    );
+    wait_for_mounted_inbox_decision(&executor, window, &harness, second_decision);
 
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -507,14 +468,10 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
                 .resume_cursor(EventCursor::ZERO),
             expected_cursor
         );
-        let inbox = shell
-            .inbox
-            .as_ref()
-            .expect("Inbox remains mounted")
-            .read(cx);
-        assert!(inbox.contains_decision_for_test(first_decision));
-        assert!(inbox.contains_decision_for_test(second_decision));
-        assert_eq!(inbox.confirmation_decision_for_test(), Some(first_decision));
+        assert!(
+            shell.inbox.is_some(),
+            "Inbox remains mounted after the event"
+        );
     });
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -523,6 +480,154 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("Runtime drains after Inbox event refresh");
+}
+
+struct FailedEventPageLog(std::sync::Arc<tokio::sync::Notify>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for FailedEventPageLog {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if event.metadata().target() == "hull_app::shell::project_events"
+            && *event.metadata().level() == tracing::Level::WARN
+        {
+            self.0.notify_one();
+        }
+    }
+}
+
+#[gpui::test]
+fn app_shell_retries_failed_event_page_from_last_acknowledged_cursor(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let root = tempfile::tempdir().expect("test data directory");
+    let (executor, runtime) = runtime_and_executor(root.path());
+    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Retry event page");
+    create_routed_decision(&executor, &runtime, project, "First question");
+    let last_ack = executor
+        .block_on(runtime.events_after(project, EventCursor::ZERO))
+        .expect("initial event cursor loads")
+        .next_cursor;
+    let data = runtime_data(runtime.clone(), &executor, project, "Retry event page");
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+
+    window.update(|window, cx| {
+        let shell_entity = harness.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data.clone());
+            shell.project_event_generation = 11;
+            shell.destination = super::super::AppDestination::Inbox;
+            shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
+                ProjectSelection::new(project, CommandId::new()),
+                "Retry event page",
+            ));
+            shell.initialize_inbox(window, cx);
+            shell.project_event_progress.seed(last_ack);
+            shell.start_project_event_consumer(data.clone(), last_ack, 11, cx);
+        });
+    });
+    wait_for_inbox_count(
+        &executor,
+        window,
+        &harness,
+        crate::decisions::InboxCountState::Ready(1),
+        "initial decision did not load into the Inbox",
+    );
+
+    window.update(|_, cx| {
+        let shell_entity = harness.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, _| shell.reset_project_event_consumer());
+    });
+    pump_runtime_window(&executor, window);
+    let second_decision = create_routed_decision(&executor, &runtime, project, "Second question");
+    let expected_cursor = executor
+        .block_on(runtime.events_after(project, last_ack))
+        .expect("second decision event is persisted")
+        .next_cursor;
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite"))
+        .expect("test database can inject a transient decode failure");
+    let (event_row, original_payload): (i64, String) = database
+        .query_row(
+            "SELECT cursor, payload FROM events WHERE project_id=?1 AND cursor>?2 ORDER BY cursor LIMIT 1",
+            rusqlite::params![project.to_string(), last_ack.get()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("second event payload is available for the transient failure");
+    let invalid_payload =
+        format!("{{\"scope\":{{\"kind\":\"project\",\"id\":{{\"project\":\"{project}\"}}}}}}");
+    database
+        .execute(
+            "UPDATE events SET payload=?1 WHERE cursor=?2",
+            rusqlite::params![invalid_payload, event_row],
+        )
+        .expect("event payload becomes valid JSON with an invalid envelope");
+
+    use tracing_subscriber::prelude::*;
+    let failed_read = std::sync::Arc::new(tokio::sync::Notify::new());
+    let subscriber = tracing_subscriber::registry().with(FailedEventPageLog(failed_read.clone()));
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    window.update(|_, cx| {
+        let shell_entity = harness.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            let generation = shell.project_event_generation;
+            shell.start_project_event_consumer(data.clone(), last_ack, generation, cx);
+        });
+    });
+    let failure_observed = failed_read.notified();
+    tokio::pin!(failure_observed);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        pump_runtime_window(&executor, window);
+        if futures_util::FutureExt::now_or_never(failure_observed.as_mut()).is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "consumer never reported the failed page read"
+        );
+        std::thread::yield_now();
+    }
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(
+            shell
+                .project_event_progress
+                .resume_cursor(EventCursor::ZERO),
+            last_ack,
+            "failed page reads must not acknowledge or skip the event"
+        );
+    });
+
+    database
+        .execute(
+            "UPDATE events SET payload=?1 WHERE cursor=?2",
+            rusqlite::params![original_payload, event_row],
+        )
+        .expect("the persisted event is repaired for the consumer retry");
+    wait_for_inbox_count(
+        &executor,
+        window,
+        &harness,
+        crate::decisions::InboxCountState::Ready(2),
+        "consumer did not resubscribe and apply the repaired event page",
+    );
+    wait_for_mounted_inbox_decision(&executor, window, &harness, second_decision);
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(
+            shell
+                .project_event_progress
+                .resume_cursor(EventCursor::ZERO),
+            expected_cursor,
+            "successful replay advances from the last acknowledged cursor"
+        );
+    });
+    window.update(|_, cx| {
+        let shell_entity = harness.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, _| shell.reset_project_event_consumer());
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .expect("Runtime drains after event page recovery");
 }
 
 #[gpui::test]
@@ -643,96 +748,4 @@ fn stale_event_projection_is_skipped_without_blocking_page_ack() {
     progress.acknowledge(page);
     assert_eq!(progress.applied_cursor(), Some(newer_projection));
     assert_eq!(progress.resume_cursor(EventCursor::ZERO), page);
-}
-
-#[gpui::test]
-fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui::TestAppContext) {
-    let root = tempfile::tempdir().expect("test data directory");
-    let (executor, runtime) = runtime_and_executor(root.path());
-    let (project, last_ack) = open_test_project(&executor, &runtime, root.path(), "Replay");
-    let data = runtime_data(runtime.clone(), &executor, project, "Replay");
-    let (subscribed_tx, subscribed_rx) = mpsc::channel();
-    let (applied_tx, applied_rx) = mpsc::channel();
-    data.observe_event_subscriptions_for_test(subscribed_tx);
-    data.observe_event_apply_for_test(applied_tx);
-    data.fail_next_event_page_for_test();
-    test_cx.update(crate::theme::init_test_app);
-    let (harness, window) = test_cx.add_window_view(shell_harness_view);
-
-    window.update(|_, cx| {
-        let shell = harness.read(cx).shell.clone();
-        shell.update(cx, |shell, cx| {
-            shell.runtime_data = Some(data.clone());
-            shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
-                ProjectSelection::new(project, CommandId::new()),
-                "Replay",
-            ));
-            shell.project_event_progress.seed(last_ack);
-            shell.start_project_event_consumer(data.clone(), last_ack, 0, cx);
-        });
-    });
-    assert_eq!(
-        receive_with_window(&subscribed_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        }),
-        last_ack
-    );
-    assert_eq!(
-        receive_with_window(&subscribed_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        }),
-        last_ack,
-        "page-read failure retries from the last acknowledged cursor"
-    );
-    executor
-        .block_on(runtime.submit(RuntimeCommand::RenameProject {
-            command_id: CommandId::new(),
-            project,
-            name: "Changed after consumer start".into(),
-        }))
-        .expect("project event is committed");
-    let expected_page_cursor = executor
-        .block_on(runtime.events_after(project, last_ack))
-        .expect("changed journal page loads")
-        .next_cursor;
-
-    assert!(receive_with_window(&applied_rx, || {
-        executor.block_on(tokio::task::yield_now());
-        window.run_until_parked();
-    }));
-    assert_eq!(
-        receive_with_window(&subscribed_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        }),
-        expected_page_cursor
-    );
-    window.update(|_, cx| {
-        let shell = harness.read(cx).shell.clone();
-        shell.update(cx, |shell, _| {
-            assert_eq!(
-                shell
-                    .project_event_progress
-                    .resume_cursor(EventCursor::ZERO),
-                expected_page_cursor
-            );
-            assert_eq!(
-                shell.project_event_progress.applied_cursor(),
-                Some(expected_page_cursor)
-            );
-            assert_eq!(
-                shell
-                    .project_home
-                    .as_ref()
-                    .map(crate::project_home::ProjectHomeModel::project_name),
-                Some("Changed after consumer start")
-            );
-            shell.reset_project_event_consumer();
-        });
-    });
-    executor
-        .block_on(runtime.shutdown(ShutdownMode::Drain))
-        .expect("Runtime drains after consumer cancellation");
 }

@@ -67,7 +67,7 @@ mod tests {
                 vec![],
             )
             .expect("test Runtime");
-            let data = RuntimeProjectData::for_test(
+            let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
                 runtime,
                 executor.handle().clone(),
                 ProjectId::new(),

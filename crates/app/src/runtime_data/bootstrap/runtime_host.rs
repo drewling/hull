@@ -4,10 +4,11 @@ use super::{
     RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
 };
 use gpui::Global;
-#[cfg(test)]
-use std::sync::Mutex;
 use std::{fs, path::Path, thread};
 use uuid::Uuid;
+
+#[cfg(test)]
+mod test_support;
 
 pub struct RuntimeHost {
     data: RuntimeHostData,
@@ -86,16 +87,6 @@ impl RuntimeHost {
                     project_contexts: project_contexts.clone(),
                     executor: tokio.handle().clone(),
                     tracker: tracker.clone(),
-                    #[cfg(test)]
-                    event_page_wait_started: Arc::new(Mutex::new(None)),
-                    #[cfg(test)]
-                    event_subscribed_cursor: Arc::new(Mutex::new(None)),
-                    #[cfg(test)]
-                    fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                    #[cfg(test)]
-                    event_projection_barrier: Arc::new(Mutex::new(None)),
-                    #[cfg(test)]
-                    event_apply_result: Arc::new(Mutex::new(None)),
                     route_settings,
                 };
                 let wake_consumer = tokio.spawn(super::wake_consumer::run(
@@ -145,24 +136,6 @@ impl RuntimeHost {
         self.selected_project
             .as_ref()
             .map(|(project, name)| self.data.for_project(*project, name.clone()))
-    }
-
-    pub(crate) fn hull_conversation_controller(&self) -> super::super::HullConversationController {
-        super::super::HullConversationController::from_host(
-            self.data.runtime.clone(),
-            self.data.executor.clone(),
-            self.data.tracker.clone(),
-        )
-    }
-
-    #[cfg(test)]
-    pub(super) fn shutdown_and_join(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
-        }
-        if let Some(driver) = self.driver.take() {
-            let _ = driver.join();
-        }
     }
 }
 

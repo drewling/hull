@@ -88,7 +88,7 @@ If the folder has `.hull/project.json`, Hull reads it: version 1, a project `id`
 
 ## Where Hull keeps things
 
-The data directory is `~/Library/Application Support/Hull`. The `hull` CLI uses `HULL_DATA_DIR` to pick another; the app does not read it, so for an app launched with `--data-dir PATH` set `HULL_DATA_DIR=PATH` for the CLI. `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN` (any value) turns off the ChatGPT sign-in Keychain adapter. During development the CLI also reads `OPENROUTER_API_KEY`, `EXA_API_KEY` and `TAVILY_API_KEY` from a repository `.env`; real environment values win.
+The data directory is `~/Library/Application Support/Hull`. The `hull` CLI uses `HULL_DATA_DIR` to pick another; the app does not read it, so for an app launched with `--data-dir PATH` set `HULL_DATA_DIR=PATH` for the CLI. Set `HULL_KEYCHAIN_SERVICE_SUFFIX` to namespace every Hull Keychain service when you need an isolated sign-in profile. During development the CLI also reads `OPENROUTER_API_KEY`, `EXA_API_KEY` and `TAVILY_API_KEY` from a repository `.env`; real environment values win.
 
 ## The hull CLI
 

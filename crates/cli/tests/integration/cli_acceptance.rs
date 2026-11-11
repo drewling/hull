@@ -16,6 +16,7 @@ use tempfile::TempDir;
 #[test]
 fn unusable_data_directory_prints_one_plain_error_and_exits_nonzero() {
     let root = TempDir::new().unwrap();
+    let keychain_suffix = keychain_service_suffix(root.path());
     let data_dir = root.path().join("not-a-directory");
     fs::write(&data_dir, "file").unwrap();
 
@@ -27,7 +28,7 @@ fn unusable_data_directory_prints_one_plain_error_and_exits_nonzero() {
         let output = Command::new(env!("CARGO_BIN_EXE_hull"))
             .args(args)
             .env("HULL_DATA_DIR", &data_dir)
-            .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+            .env("HULL_KEYCHAIN_SERVICE_SUFFIX", &keychain_suffix)
             .output()
             .unwrap();
 
@@ -38,6 +39,16 @@ fn unusable_data_directory_prints_one_plain_error_and_exits_nonzero() {
             "hull: Hull could not create its data folder, so set HULL_DATA_DIR to a writable folder.\n"
         );
     }
+}
+
+fn keychain_service_suffix(scratch_dir: &Path) -> String {
+    format!(
+        "cli-acceptance-{}",
+        scratch_dir
+            .file_name()
+            .expect("temporary directory has a basename")
+            .to_string_lossy()
+    )
 }
 
 fn route() -> Route {

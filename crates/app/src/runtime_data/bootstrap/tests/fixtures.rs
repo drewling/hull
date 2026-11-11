@@ -171,7 +171,7 @@ impl ComposerStartFixture {
             .set_initial_host_provider_route_settings(route_settings.clone())
             .unwrap();
         let data = RuntimeProjectData {
-            host: super::super::RuntimeHostData::for_test(
+            host: crate::runtime_data::bootstrap::test_support::runtime_host_data(
                 runtime.clone(),
                 executor.handle().clone(),
                 project,
@@ -179,7 +179,6 @@ impl ComposerStartFixture {
             ),
             project,
             project_name: "Start proof".into(),
-            root_recovery_test_gate: Arc::new(std::sync::Mutex::new(None)),
         };
         Self {
             executor,

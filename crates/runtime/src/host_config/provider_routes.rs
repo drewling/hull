@@ -234,11 +234,9 @@ pub struct OAuthRouteProfile {
 pub fn load_host_provider_routes(
     data_dir: &Path,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
-    load_host_provider_routes_with_siwc_policy(
-        data_dir,
-        std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_none(),
-        |lock_root| OpenAiSiwcSessionManager::new_with_lock_root(lock_root.to_path_buf()),
-    )
+    load_host_provider_routes_with_siwc_policy(data_dir, true, |lock_root| {
+        OpenAiSiwcSessionManager::new_with_lock_root(lock_root.to_path_buf())
+    })
 }
 
 #[allow(
@@ -571,6 +569,3 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()>
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod acceptance;

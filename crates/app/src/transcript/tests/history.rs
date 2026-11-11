@@ -65,7 +65,12 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
         project,
         seat: SeatId::HULL_LEAD,
     };
-    let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Test",
+    );
     let (view, window) = test_cx
         .add_window_view(move |window, cx| TranscriptView::new(data, target, &seat, window, cx));
     for _ in 0..10_000 {

@@ -47,8 +47,12 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         .into_iter()
         .next()
         .unwrap();
-    let data =
-        RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Copy test");
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Copy test",
+    );
     // A mismatched target prevents unrelated asynchronous transcript loads in this UI fixture.
     let target = SeatViewTarget {
         project: ProjectId::new(),

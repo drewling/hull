@@ -5,7 +5,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use keyring_core::{Entry, api::CredentialStore};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-use std::{error::Error as StdError, fmt, sync::Arc};
+use std::{error::Error as StdError, ffi::OsString, fmt, sync::Arc};
 use thiserror::Error;
 
 /// A redacted sign-in failure. Diagnostics stay in the source chain, never in the message.
@@ -79,11 +79,13 @@ pub(super) fn pkce_challenge(verifier: &str) -> String {
 #[derive(Clone)]
 pub(super) struct KeychainService {
     store: Arc<CredentialStore>,
-    service: &'static str,
+    service: String,
 }
 
 impl KeychainService {
     pub(super) fn open(service: &'static str) -> Result<Self, OAuthError> {
+        let service =
+            namespaced_service(service, std::env::var_os("HULL_KEYCHAIN_SERVICE_SUFFIX"))?;
         #[cfg(target_os = "macos")]
         {
             let store: Arc<CredentialStore> = apple_native_keyring_store::keychain::Store::new()
@@ -99,7 +101,10 @@ impl KeychainService {
 
     #[cfg(test)]
     pub(super) fn with_store(store: Arc<CredentialStore>, service: &'static str) -> Self {
-        Self { store, service }
+        Self {
+            store,
+            service: service.to_owned(),
+        }
     }
 
     fn entry(&self, account: &str) -> Result<Entry, OAuthError> {
@@ -143,3 +148,17 @@ impl KeychainService {
         self.set(account, &value)
     }
 }
+
+fn namespaced_service(service: &str, suffix: Option<OsString>) -> Result<String, OAuthError> {
+    let Some(suffix) = suffix else {
+        return Ok(service.to_owned());
+    };
+    let suffix = suffix.into_string().map_err(|_| OAuthError::Other)?;
+    if suffix.trim().is_empty() {
+        return Err(OAuthError::Other);
+    }
+    Ok(format!("{service}.{suffix}"))
+}
+
+#[cfg(test)]
+mod tests;

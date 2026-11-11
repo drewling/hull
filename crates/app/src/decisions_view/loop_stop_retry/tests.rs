@@ -22,8 +22,12 @@ fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(cx: &mut gpui
     let (snapshot, _) = crate::decisions::test_support::fixture();
     let decision = snapshot.request.id;
     let project = snapshot.request.scope.project();
-    let data =
-        RuntimeProjectData::for_test(runtime.clone(), executor.handle().clone(), project, "Retry");
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Retry",
+    );
     let (view, window) = cx.add_window_view(move |window, cx| {
         DecisionsView::new(
             data,

@@ -13,12 +13,12 @@ struct RunningHull {
 }
 
 impl RunningHull {
-    fn start(data_dir: &Path) -> Self {
+    fn start(data_dir: &Path, keychain_suffix: &str) -> Self {
         let output = tempfile::tempfile().expect("scratch file for hull run output");
         let child = Command::new(env!("CARGO_BIN_EXE_hull"))
             .arg("run")
             .env("HULL_DATA_DIR", data_dir)
-            .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+            .env("HULL_KEYCHAIN_SERVICE_SUFFIX", keychain_suffix)
             .stdout(output.try_clone().expect("share output file"))
             .stderr(output.try_clone().expect("share output file"))
             .spawn()
@@ -78,6 +78,7 @@ impl Drop for RunningHull {
 #[tokio::test]
 async fn headless_run_reopens_the_store_and_keeps_seats_after_process_kill() {
     let data_dir = TempDir::new().expect("scratch CLI data directory");
+    let keychain_suffix = keychain_service_suffix(data_dir.path());
     let (runtime, project) = cli::open_runtime(data_dir.path())
         .await
         .expect("open scratch Runtime");
@@ -97,18 +98,18 @@ async fn headless_run_reopens_the_store_and_keeps_seats_after_process_kill() {
         .await
         .expect("close setup Runtime");
 
-    let mut first_run = RunningHull::start(data_dir.path());
+    let mut first_run = RunningHull::start(data_dir.path(), &keychain_suffix);
     first_run.wait_until_store_is_owned(data_dir.path());
     first_run.kill();
 
-    let mut restarted_run = RunningHull::start(data_dir.path());
+    let mut restarted_run = RunningHull::start(data_dir.path(), &keychain_suffix);
     restarted_run.wait_until_store_is_owned(data_dir.path());
     restarted_run.kill();
 
     let seats = Command::new(env!("CARGO_BIN_EXE_hull"))
         .args(["seats", "--json"])
         .env("HULL_DATA_DIR", data_dir.path())
-        .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+        .env("HULL_KEYCHAIN_SERVICE_SUFFIX", &keychain_suffix)
         .output()
         .expect("list seats after restarting hull run");
     assert!(

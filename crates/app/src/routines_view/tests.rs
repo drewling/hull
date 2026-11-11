@@ -232,7 +232,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
             .expect("routine is created");
     }
 
-    let data = crate::runtime_data::RuntimeProjectData::for_test(
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
         runtime.clone(),
         executor.handle().clone(),
         project,
@@ -314,7 +314,7 @@ fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::Test
         }))
         .expect("test seat");
 
-    let data = crate::runtime_data::RuntimeProjectData::for_test(
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
         runtime.clone(),
         executor.handle().clone(),
         project,
@@ -459,7 +459,7 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
         }))
         .expect("another surface updates the routine");
 
-    let data = crate::runtime_data::RuntimeProjectData::for_test(
+    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
         runtime.clone(),
         executor.handle().clone(),
         project,
