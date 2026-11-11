@@ -69,7 +69,6 @@ pub struct CancelDecisionInput {
     pub actor: Actor,
     pub owner: Option<SeatId>,
     pub reason: String,
-    #[serde(default)]
     pub continuation_wake: Option<hull_core::WakeId>,
 }
 

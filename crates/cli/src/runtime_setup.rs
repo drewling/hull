@@ -85,6 +85,9 @@ async fn open_runtime_inner(
             }
             Err(error) => return Err(CliError(format!("open Hull Runtime: {error}"))),
         };
+    if let Some(backup) = &opened.data_reset {
+        eprintln!("Hull started with fresh data. Old data is kept in the data folder as {backup}.");
+    }
     let runtime = opened.runtime;
     match runtime.project_roster(project, 1).await {
         Ok(_) => {}
