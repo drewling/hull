@@ -3665,6 +3665,7 @@ dependencies = [
  "ignore",
  "jiff",
  "libc",
+ "notify",
  "reqwest",
  "rusqlite",
  "security-framework",

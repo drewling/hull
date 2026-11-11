@@ -17,8 +17,10 @@ fn fixture() -> PathBuf {
 }
 
 fn temp_root() -> PathBuf {
-    let path = std::env::temp_dir().join(format!("hull-mcp-test-{}", ProjectId::new()));
-    fs::create_dir_all(&path).unwrap();
+    // macOS temporary-directory paths can exceed the Unix socket address limit.
+    let path = PathBuf::from("/tmp").join(format!("hull-mcp-test-{}", ProjectId::new()));
+    let created = fs::create_dir_all(&path);
+    assert!(created.is_ok(), "create MCP scratch directory: {created:?}");
     path
 }
 
@@ -105,7 +107,8 @@ async fn stdio_connects_and_invokes_one_tool() {
     let call_log = root.join("calls.jsonl");
     let exit_marker = root.join("server-exited");
     let exit_socket_path = root.join("exit.sock");
-    let exit_socket = tokio::net::UnixDatagram::bind(&exit_socket_path).unwrap();
+    let exit_socket =
+        tokio::net::UnixDatagram::bind(&exit_socket_path).expect("bind server exit signal");
     let server = StdioServer {
         program: PathBuf::from("python3"),
         arguments: vec![fixture().into_os_string(), "stdio".into()],

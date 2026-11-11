@@ -207,7 +207,7 @@ async fn todo_store_calls_share_bounded_workers_and_drain_after_cancellation() {
         Store::open(root.path().join("store.sqlite")).unwrap(),
     )));
     let workers = Arc::new(crate::store_workers::StoreWorkerPool::new(1));
-    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let first_workers = workers.clone();
     let first_store = store.clone();
@@ -222,16 +222,14 @@ async fn todo_store_calls_share_bounded_workers_and_drain_after_cancellation() {
                     .map_err(|_| RuntimeError::StoreWorkerFailed)?;
                 release_rx
                     .recv()
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-                Ok(())
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)
             },
         )
         .await
     });
-    tokio::task::spawn_blocking(move || started_rx.recv())
+    started_rx
         .await
-        .unwrap()
-        .unwrap();
+        .expect("first Store call reaches its worker");
 
     let second_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let second_started_in_worker = second_started.clone();

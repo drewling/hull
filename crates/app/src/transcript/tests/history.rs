@@ -4,7 +4,8 @@ use hull_core::{CommandId, ProjectId, RunTarget, SeatId};
 use hull_runtime::{NewRun, Runtime, RuntimeCommand, Store};
 
 #[gpui::test]
-fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppContext) {
+async fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("history.sqlite")).unwrap();
@@ -32,7 +33,8 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
         )
         .unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let executor = tokio::runtime::Builder::new_current_thread()
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .unwrap();
@@ -68,13 +70,19 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
     let (view, window) = test_cx
         .add_window_view(move |window, cx| TranscriptView::new(data, target, &seat, window, cx));
-    for _ in 0..10_000 {
-        window.run_until_parked();
-        if window.update(|_, cx| !view.read(cx).rows.is_empty() || view.read(cx).error.is_some()) {
-            break;
-        }
-        executor.block_on(async { tokio::task::yield_now().await });
-    }
+    crate::notification_test_support::wait_for_view(
+        window,
+        &view,
+        std::time::Duration::from_secs(5),
+        |view, _| {
+            if !view.rows.is_empty() || view.error.is_some() {
+                Ok(())
+            } else {
+                Err("transcript history is still loading".into())
+            }
+        },
+    )
+    .await;
     window.update(|_, cx| {
         let view = view.read(cx);
         assert!(view.error.is_none(), "history load failed: {:?}", view.error);

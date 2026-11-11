@@ -220,10 +220,7 @@ async fn cross_host_redirect_is_not_followed_or_forwarded_credentials_and_prompt
     assert!(original_request.contains("x-api-key: test-key"));
     assert!(original_request.contains("private prompt marker"));
     assert!(matches!(error, ProviderError::Protocol));
-    TcpStream::connect(target_address)
-        .expect("connect target fixture shutdown")
-        .write_all(&[0])
-        .expect("stop target fixture");
+    drop(TcpStream::connect(target_address).expect("close target fixture connection"));
     target_server.join().expect("target fixture joined");
     assert!(
         forwarded_receiver.try_recv().is_err(),

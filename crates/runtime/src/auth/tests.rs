@@ -81,6 +81,17 @@ async fn cancelling_logout_waiter_does_not_skip_metadata_cleanup() {
     )
     .unwrap();
 
+    use notify::Watcher as _;
+
+    let (changed_tx, mut changed_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut watcher = notify::recommended_watcher(move |event| {
+        drop(changed_tx.send(event));
+    })
+    .expect("create metadata change watcher");
+    watcher
+        .watch(directory.path(), notify::RecursiveMode::NonRecursive)
+        .expect("observe metadata before logout starts");
+
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let (finish_tx, finish_rx) = tokio::sync::oneshot::channel();
     let task = spawn_logout_operation(
@@ -100,15 +111,16 @@ async fn cancelling_logout_waiter_does_not_skip_metadata_cleanup() {
     let _ = finish_tx.send(());
 
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        loop {
-            if credential_for_async(directory.path(), AuthProvider::Anthropic, "route-a")
+        while credential_for_async(directory.path(), AuthProvider::Anthropic, "route-a")
+            .await
+            .expect("read credential metadata")
+            .is_some()
+        {
+            changed_rx
+                .recv()
                 .await
-                .unwrap()
-                .is_none()
-            {
-                break;
-            }
-            tokio::task::yield_now().await;
+                .expect("metadata watcher remains open")
+                .expect("metadata watch succeeds");
         }
     })
     .await

@@ -18,6 +18,21 @@ fn test_controller() -> (
     (root, executor, controller)
 }
 
+async fn await_chat_task(
+    task: gpui::Task<()>,
+    window: &mut gpui::VisualTestContext,
+    failure: &str,
+) {
+    let timer = window.executor().timer(std::time::Duration::from_secs(5));
+    assert!(
+        matches!(
+            futures_util::future::select(Box::pin(task), Box::pin(timer)).await,
+            futures_util::future::Either::Left(_)
+        ),
+        "{failure}"
+    );
+}
+
 #[gpui::test]
 async fn draft_typed_during_startup_load_survives_runtime_restart(
     test_cx: &mut gpui::TestAppContext,
@@ -67,17 +82,7 @@ async fn draft_typed_during_startup_load_survives_runtime_restart(
         view.update(cx, |view, _| view.load_task.take())
             .expect("startup load is in progress")
     });
-    assert!(
-        matches!(
-            futures_util::future::select(
-                Box::pin(startup),
-                Box::pin(window.executor().timer(std::time::Duration::from_secs(5)))
-            )
-            .await,
-            futures_util::future::Either::Left(_)
-        ),
-        "conversation startup load did not finish"
-    );
+    await_chat_task(startup, window, "conversation startup load did not finish").await;
 
     let composer_value = window.update(|_, cx| {
         let view = host.read(cx).view.read(cx);
@@ -90,17 +95,7 @@ async fn draft_typed_during_startup_load_survives_runtime_restart(
         view.update(cx, |view, _| view.draft_save_task.take())
             .expect("startup starts saving the edited draft")
     });
-    assert!(
-        matches!(
-            futures_util::future::select(
-                Box::pin(save),
-                Box::pin(window.executor().timer(std::time::Duration::from_secs(5)))
-            )
-            .await,
-            futures_util::future::Either::Left(_)
-        ),
-        "startup draft edit was not persisted"
-    );
+    await_chat_task(save, window, "startup draft edit was not persisted").await;
     let saved = executor
         .block_on(controller.load_draft())
         .expect("draft can be read before Runtime restart");

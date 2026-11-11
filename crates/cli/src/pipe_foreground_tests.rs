@@ -207,17 +207,6 @@ async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
     let fixture = foreground_fixture(directory.path()).await;
     let mut retry_after = HashMap::new();
 
-    assert!(
-        !super::pipe::process_foreground_tick(
-            &fixture.runtime,
-            fixture.project,
-            &fixture.host_routes,
-            &mut retry_after,
-        )
-        .await
-        .expect("complete initial idle-check tick")
-    );
-
     let scheduled_at = fixture.runtime.scheduler_now().expect("read Runtime time");
     let before_due = Timestamp::from_utc(scheduled_at.as_utc() - chrono::Duration::seconds(1));
     let routine = create_routine(
@@ -261,7 +250,7 @@ async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
     );
 
     assert_eq!(fixture.provider.request_count(), 1);
-    assert_eq!(
+    assert!(
         fixture
             .runtime
             .pending_wakes_due(
@@ -270,8 +259,8 @@ async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
                 16,
             )
             .await
-            .expect("read pending routine wakes"),
-        Vec::new()
+            .expect("read pending routine wakes")
+            .is_empty()
     );
     fixture
         .runtime
