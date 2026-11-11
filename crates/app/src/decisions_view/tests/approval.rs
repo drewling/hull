@@ -77,6 +77,8 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
             view.row_focus_handle.focus(window, cx);
         });
         window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.simulate_next_frame(cx);
     });
     assert!(window.update(|window, cx| { view.read(cx).row_focus_handle.is_focused(window) }));
 
@@ -94,7 +96,30 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
         (true, false, true),
         "plain Enter on the focused Approve row must not submit"
     );
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        let destination = cx.focus_handle();
+        let original = view.update(cx, |view, cx| {
+            let original = view.state.selected.unwrap();
+            let other = view.state.rows[1].request.id;
+            view.open_decision(Some(project), other, window, cx);
+            original
+        });
+        destination.focus(window, cx);
+        window.simulate_next_frame(cx);
+        assert!(
+            destination.is_focused(window),
+            "closed confirmation must not take focus"
+        );
+        view.update(cx, |view, cx| {
+            view.open_decision(Some(project), original, window, cx);
+            view.row_focus_handle.focus(window, cx);
+        });
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+    });
     window.run_until_parked();
     assert!(
         window.update(|window, cx| { view.read(cx).confirmation_cancel_focus.is_focused(window) })
@@ -121,7 +146,10 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
     assert_eq!(cancel_enter, (true, false, true));
 
     window.simulate_keystrokes("enter");
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+    });
     window.run_until_parked();
     window.simulate_keystrokes("tab");
     assert!(
@@ -215,6 +243,16 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
         )
     );
     assert!(window.update(|window, cx| view.read(cx).row_focus_handle.is_focused(window)));
+    window.update(|window, cx| {
+        let destination = cx.focus_handle();
+        view.update(cx, |view, cx| view.focus(window, cx));
+        destination.focus(window, cx);
+        window.simulate_next_frame(cx);
+        assert!(
+            destination.is_focused(window),
+            "deferred Inbox focus must respect navigation"
+        );
+    });
 }
 
 #[gpui::test]
@@ -383,7 +421,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
 
             view.select_answer_choice(decision, 0, window, cx);
             assert_eq!(view.state.draft, edited.0);
-            view.answer_footer(cx);
+            view.answer_footer(window, cx);
             let pending = view
                 .state
                 .pending_answer
