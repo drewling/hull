@@ -83,16 +83,14 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
     assert!(audit.contains("process_exit_2"));
     {
         let requests = observed.lock().unwrap();
-        assert!(
-            serde_json::to_string(&requests[1])
-                .unwrap()
-                .contains("PRESERVE_HOOK_GUIDANCE")
-        );
-        assert!(
-            !serde_json::to_string(&requests[2])
-                .unwrap()
-                .contains("PRESERVE_HOOK_GUIDANCE")
-        );
+        let summary_request = serde_json::to_string(&requests[1]).unwrap();
+        let continuation_request = serde_json::to_string(&requests[2]).unwrap();
+        assert!(summary_request.contains("PRESERVE_HOOK_GUIDANCE"));
+        assert!(!continuation_request.contains("PRESERVE_HOOK_GUIDANCE"));
+        assert!(!summary_request.contains("hook_note"));
+        assert!(!summary_request.contains("process_exit_2"));
+        assert!(!continuation_request.contains("hook_note"));
+        assert!(!continuation_request.contains("process_exit_2"));
     }
     let projected = crate::generation_activation::transcript_without_builtin_prompt(&history)
         .into_iter()
