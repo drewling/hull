@@ -1,3 +1,4 @@
+use crate::project_edit::record_read;
 use crate::{MAX_PROJECT_FILE_BYTES, Runtime, RuntimeError};
 use hull_core::{
     ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
@@ -31,13 +32,9 @@ impl Runtime {
                 reason: "project file read is outside the authorized project".into(),
             });
         }
-        let relative = ProjectRelativePath::new(
-            call.arguments()["path"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-        )
-        .map_err(|_| RuntimeError::InvalidToolArguments)?;
+        let relative =
+            ProjectRelativePath::new(call.arguments()["path"].as_str().unwrap_or_default())
+                .map_err(|_| RuntimeError::InvalidToolArguments)?;
         if ["offset", "max_bytes", "version"]
             .iter()
             .any(|field| call.arguments().get(field).is_some())
@@ -57,7 +54,7 @@ impl Runtime {
                 Ok(page) => page,
                 Err(error) => return Ok(error.outcome()),
             };
-            crate::project_edit::record_read(self, context.owner, &root, &relative, page.version);
+            record_read(self, context.owner, &root, &relative, page.version);
             return Ok(page.outcome);
         }
         let read_path = relative.clone();
@@ -71,18 +68,12 @@ impl Runtime {
         let text = match result {
             DefaultProjectRead::Full(text) => text,
             DefaultProjectRead::Page(page) => {
-                crate::project_edit::record_read(
-                    self,
-                    context.owner,
-                    &root,
-                    &relative,
-                    page.version,
-                );
+                record_read(self, context.owner, &root, &relative, page.version);
                 return Ok(page.outcome);
             }
             DefaultProjectRead::Failed(outcome) => return Ok(outcome),
         };
-        crate::project_edit::record_read(
+        record_read(
             self,
             context.owner,
             &root,

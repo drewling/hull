@@ -6,7 +6,7 @@ use crate::{
 };
 use hull_core::{ContentHash, ProjectId, ProjectRelativePath, ToolCall, ToolOutcome, ToolSchema};
 use hull_providers::ProviderError;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 

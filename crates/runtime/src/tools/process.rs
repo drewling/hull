@@ -60,7 +60,7 @@ impl RuntimeTool for BoundedProcess {
     fn scope(&self) -> ToolScope {
         ToolScope::Project(self.project)
     }
-    fn execute<'a>(&'a self, runtime: &'a Runtime, invocation: ToolInvocation) -> ToolFuture<'a> {
+    fn execute<'a>(&'a self, _runtime: &'a Runtime, invocation: ToolInvocation) -> ToolFuture<'a> {
         Box::pin(async move {
             let ToolInvocation {
                 context: tool_execution_context,

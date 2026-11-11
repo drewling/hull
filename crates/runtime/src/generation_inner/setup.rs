@@ -136,7 +136,7 @@ pub(super) async fn prepare_tool_schemas(
             .iter()
             .any(|((tool_project, _), registration)| {
                 (tool_project.is_none() || *tool_project == Some(project))
-                    && registration.backend.requires_project_lead().is_some()
+                    && matches!(registration.tool.scope(), crate::ToolScope::ProjectLead(_))
             })
             || runtime
                 .inner
@@ -145,7 +145,7 @@ pub(super) async fn prepare_tool_schemas(
                 .is_ok_and(|contexts| {
                     contexts.get(&project).is_some_and(|context| {
                         context.tools.values().any(|registration| {
-                            registration.backend.requires_project_lead().is_some()
+                            matches!(registration.tool.scope(), crate::ToolScope::ProjectLead(_))
                         })
                     })
                 }));
@@ -163,7 +163,8 @@ pub(super) async fn prepare_tool_schemas(
         .filter(|_| has_tools)
         .filter(|((tool_project, _), _)| tool_project.is_none() || *tool_project == Some(project))
         .filter(|(_, registration)| {
-            registration.backend.requires_project_lead().is_none() || project_lead_matches
+            !matches!(registration.tool.scope(), crate::ToolScope::ProjectLead(_))
+                || project_lead_matches
         })
         .map(|(_, registration)| registration)
         .map(|registration| registration.schema().clone())
@@ -177,7 +178,8 @@ pub(super) async fn prepare_tool_schemas(
                 .tools
                 .values()
                 .filter(|registration| {
-                    registration.backend.requires_project_lead().is_none() || project_lead_matches
+                    !matches!(registration.tool.scope(), crate::ToolScope::ProjectLead(_))
+                        || project_lead_matches
                 })
                 .map(|registration| registration.schema().clone()),
         );

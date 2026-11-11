@@ -33,11 +33,10 @@ fn replace_text(source: &str, old: &str, new: &str, replace_all: bool) -> Option
 }
 
 #[test]
-fn exact_match_takes_precedence_over_normalized_alternatives() {
-    assert_eq!(
-        replace_text("x  \ny\nx\ny", "x\ny", "z", false),
-        Some(("x  \ny\nz".into(), 1))
-    );
+fn exact_matches_reject_additional_normalized_alternatives() {
+    for replace_all in [false, true] {
+        assert!(replace_text("x  \ny\nx\ny", "x\ny", "z", replace_all).is_none());
+    }
 }
 
 #[test]

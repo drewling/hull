@@ -256,12 +256,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2b. Harness engine
 
-**P2-23 One Tool trait, one short dispatcher, and simpler read-before-edit**, high, rewrite, L
-- Merges: RT-04, RT-10, RT-M01.
-- Evidence: ToolBackend (`tools.rs:213`) has 34 variants, and `dispatch_tool` (`tool_dispatch.rs:110-870`) is a 760-line else-if chain with two allows, so adding one tool touches 7 files. Authorization (MCP project scope `:302-316`, lead-only team tools `:422-444`) lives in that chain. Read receipts are one-shot and only valid for the next round (`project_edit.rs:21-60`, page-scoped `:29,188-206`). The edit tool streams page-scoped replacements through its own line-ending engine (`:382-705`, 864 LOC).
-- How: `RuntimeTool { name, schema, scope: Host|Project|ProjectLead, execute(ctx, args) }`, with one file per tool family under `tools/`. Dispatch checks scope once, runs pre-hooks, executes, runs post-hooks and appends the result, in at most 150 LOC. MCP is an impl that carries its project. Read-before-edit becomes `HashMap<(SeatId, PathBuf), ContentHash>` set on read (a paged read records the whole-file hash) and on write. An edit fails with "file changed since you read it" when the hash differs. Edit reads the whole file under the cap, does an exact unique match with one normalized fallback, applies the dominant line ending, and writes atomically (about 250 LOC). All tools together come to about 5K LOC. Add an AGENTS rule: "a tool is one file plus one registration line".
-- Depends on: none.
-
 **P2-24 One agent loop; lib.rs back to a facade**, high, rewrite, L
 - Merges: RT-05, ARCH-14, RT-M02.
 - Evidence: `generation_inner.rs:35-902` has 31 `let mut` flags. `generate()` takes 21 positional arguments with runs of None and false, and passes a placeholder route (`generation_commands.rs:34-56`). Admission and activation are spread over about 16 files totalling about 5.2K LOC. `lib.rs` (957) holds ActiveRun, QueuedSeatMessages, RuntimeInner, the fallback predicate (`:237-245`), the submit match and constants.

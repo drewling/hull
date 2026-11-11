@@ -137,7 +137,12 @@ fn snapshot(
         return Err(invalid_data());
     }
     output.flush()?;
-    let hash = ContentHash::new(format!("{:x}", digest.finalize())).map_err(|_| invalid_data())?;
+    let mut encoded_hash = String::with_capacity(64);
+    for byte in digest.finalize() {
+        encoded_hash.push(char::from(b"0123456789abcdef"[usize::from(byte >> 4)]));
+        encoded_hash.push(char::from(b"0123456789abcdef"[usize::from(byte & 15)]));
+    }
+    let hash = ContentHash::new(encoded_hash).map_err(|_| invalid_data())?;
     let ending = if crlf > 0 && crlf >= lf - crlf && crlf >= cr - crlf {
         "\r\n"
     } else if cr > lf {

@@ -187,7 +187,7 @@ async fn a_partial_patch_retains_the_uncertain_path_and_never_installs_later_pat
     );
     assert_eq!(
         fs::read_to_string(project_root.join("other.txt")).unwrap(),
-        "second\n"
+        "second"
     );
     assert!(!project_root.join("later.txt").exists());
     assert_eq!(

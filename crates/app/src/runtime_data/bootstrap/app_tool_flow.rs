@@ -126,11 +126,9 @@ impl Provider for AppToolFlowProvider {
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let turn = self.calls.fetch_add(1, Ordering::SeqCst);
         if turn == 0 {
-            *self.requested_tools.lock().unwrap() = request
-                .tools()
-                .iter()
-                .map(|tool| tool.name.clone())
-                .collect();
+            let tools = request.tools();
+            let names = tools.iter().map(|tool| tool.name.clone()).collect();
+            *self.requested_tools.lock().unwrap() = names;
         }
         let system_text = request
             .messages()
