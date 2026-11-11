@@ -1,6 +1,11 @@
-use super::{Store, StoreError, parse_id, seat_view::timestamp_text};
-use hull_core::{ProjectId, ResponseUsage, Timestamp, UsageBy, UsageSubject, UsageTotals};
-use rusqlite::{Connection, params};
+use super::{
+    Store, StoreError, parse_id, seat_view::timestamp_text, seat_view::validate_seat_scope,
+};
+use hull_core::{
+    AttemptId, MissionId, ProjectId, ResponseUsage, RunId, SeatId, Timestamp, TokenUsage, UsageBy,
+    UsageSubject, UsageTotals,
+};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 impl Store {
     /// Writes one provider response's usage.
@@ -27,6 +32,70 @@ impl Store {
                 ],
             )?;
             Ok(())
+        })
+    }
+
+    /// Reads the newest persisted provider response for one seat.
+    ///
+    /// # Errors
+    /// Returns a database or decoding error, or when the seat does not exist.
+    pub fn latest_response_usage_for_seat(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<Option<ResponseUsage>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_seat_scope(&transaction, project, seat)?;
+            let row = transaction
+                .query_row(
+                    "SELECT run_id,attempt,mission_id,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_microusd
+                     FROM usage WHERE project_id IS ?1 AND seat_id=?2
+                     AND (input_tokens>0 OR output_tokens>0 OR cache_read_tokens>0 OR cache_write_tokens>0)
+                     ORDER BY id DESC LIMIT 1",
+                    params![project.map(|project| project.to_string()), seat.to_string()],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, i64>(4)?,
+                            row.get::<_, i64>(5)?,
+                            row.get::<_, i64>(6)?,
+                            row.get::<_, i64>(7)?,
+                            row.get::<_, Option<i64>>(8)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            transaction.commit()?;
+            row.map(
+                |(run, attempt, mission, model, input, output, cache_read, cache_write, cost)| {
+                    let attempt = u32::try_from(attempt)
+                        .ok()
+                        .and_then(AttemptId::from_number)
+                        .ok_or(StoreError::MalformedRecord)?;
+                    Ok(ResponseUsage {
+                        run: parse_id::<RunId>(&run)?,
+                        attempt,
+                        seat,
+                        project,
+                        mission: mission.as_deref().map(parse_id::<MissionId>).transpose()?,
+                        model,
+                        tokens: TokenUsage {
+                            input: from_sql(input)?,
+                            output: from_sql(output)?,
+                            cache_read: Some(from_sql(cache_read)?),
+                            cache_write: Some(from_sql(cache_write)?),
+                            cache_write_details: None,
+                        },
+                        cost_microusd: cost.map(from_sql).transpose()?,
+                    })
+                },
+            )
+            .transpose()
         })
     }
 

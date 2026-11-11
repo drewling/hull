@@ -40,15 +40,24 @@ impl TranscriptView {
         let target = self.target;
         let request_generation = self.request_generation;
         let data = self.data.clone();
+        let restore_latest_context_usage = target.project.is_none() && self.stream_task.is_none();
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
         self.history_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target).await;
+            let latest_context_usage = if restore_latest_context_usage {
+                data.load_latest_context_usage(target).await.ok().flatten()
+            } else {
+                None
+            };
             let _ = this.update(cx, |this, cx| {
                 if this.target != target || this.request_generation != request_generation {
                     return;
                 }
                 this.history_task = None;
+                if restore_latest_context_usage && this.stream_task.is_none() {
+                    this.context_usage = latest_context_usage;
+                }
                 match result {
                     Ok(descriptors) => {
                         this.apply_run_descriptors(descriptors, cx);

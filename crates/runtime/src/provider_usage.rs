@@ -4,28 +4,39 @@ use hull_providers::ProviderRateLimitWindow;
 use super::{ContextUsage, ProviderId, RouteId, Runtime, RuntimeError, calculate_usage_cost};
 
 pub(crate) fn context_usage(provider: &str, model: &str, tokens: TokenUsage) -> ContextUsage {
-    let used_tokens = tokens
-        .cache_read
-        .zip(tokens.cache_write)
-        .and_then(|(cache_read, cache_write)| {
-            tokens
-                .input
-                .checked_add(cache_read)?
-                .checked_add(cache_write)
-        })
+    // Adapters expose uncached input; only reported cache buckets add prompt tokens.
+    let prompt_tokens = tokens
+        .input
+        .checked_add(tokens.cache_read.unwrap_or_default())
+        .and_then(|input| input.checked_add(tokens.cache_write.unwrap_or_default()));
+    let last_response_tokens = prompt_tokens
+        .and_then(|prompt| prompt.checked_add(tokens.output))
         .filter(|tokens| *tokens > 0);
-    let cache_hit_percent = used_tokens.and_then(|prompt| {
-        tokens
-            .cache_read
-            .and_then(|cached| u64::try_from(u128::from(cached) * 100 / u128::from(prompt)).ok())
-    });
+    let cache_hit_percent = prompt_tokens
+        .filter(|prompt| *prompt > 0)
+        .and_then(|prompt| match (tokens.cache_read, tokens.cache_write) {
+            (Some(cached), Some(_)) => {
+                u64::try_from(u128::from(cached) * 100 / u128::from(prompt)).ok()
+            }
+            _ => None,
+        });
 
     ContextUsage {
-        used_tokens,
+        last_response_tokens,
         context_window_tokens: hull_providers::model_info_for(provider, model)
             .map(|info| info.context_window_tokens),
         cache_hit_percent,
     }
+}
+
+pub(crate) fn stored_context_usage(model: &str, tokens: TokenUsage) -> ContextUsage {
+    let mut usage = context_usage(
+        hull_providers::model_info(model).map_or("", |info| info.provider),
+        model,
+        tokens,
+    );
+    usage.cache_hit_percent = None;
+    usage
 }
 
 /// Current in-memory rate-limit view for one configured OAuth route.
@@ -60,6 +71,24 @@ pub(crate) struct ResponseSource<'a> {
 }
 
 impl Runtime {
+    /// Reads the latest persisted provider response's token footprint for one seat.
+    ///
+    /// Cache-hit rate is omitted because the usage table stores omitted cache fields as zero.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is shutting down or Store cannot read the usage row.
+    pub async fn latest_context_usage_for_seat(
+        &self,
+        project: Option<hull_core::ProjectId>,
+        seat: SeatId,
+    ) -> Result<Option<ContextUsage>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let response = self
+            .store_call(move |store| store.latest_response_usage_for_seat(project, seat))
+            .await?;
+        Ok(response.map(|response| stored_context_usage(&response.model, response.tokens)))
+    }
+
     /// Writes one provider response's usage. A failed write is logged, not fatal: usage is
     /// bookkeeping and the turn's outcome must not depend on it. `None` means the provider
     /// reported nothing, which is stored as zero tokens with an unknown cost.
@@ -160,11 +189,11 @@ impl Runtime {
 
 #[cfg(test)]
 mod tests {
-    use super::context_usage;
+    use super::{context_usage, stored_context_usage};
     use crate::TokenUsage;
 
     #[test]
-    fn context_usage_sums_reported_prompt_categories_and_uses_exact_model_capacity() {
+    fn context_usage_includes_reported_output_and_optional_cache_categories() {
         let usage = context_usage(
             "openai",
             hull_providers::DEFAULT_OPENAI_MODEL,
@@ -177,26 +206,26 @@ mod tests {
             },
         );
 
-        assert_eq!(usage.used_tokens, Some(100));
+        assert_eq!(usage.last_response_tokens, Some(120));
         assert_eq!(usage.context_window_tokens, Some(1_050_000));
         assert_eq!(usage.cache_hit_percent, Some(40));
     }
 
     #[test]
-    fn context_usage_stays_unknown_when_provider_omits_input_categories_or_model_limit() {
-        let missing_cache = context_usage(
+    fn context_usage_uses_uncached_input_when_provider_omits_cache_write() {
+        let missing_cache_write = context_usage(
             "openai",
             hull_providers::DEFAULT_OPENAI_MODEL,
             TokenUsage {
                 input: 50,
                 output: 20,
-                cache_read: None,
-                cache_write: Some(0),
+                cache_read: Some(10),
+                cache_write: None,
                 cache_write_details: None,
             },
         );
-        assert_eq!(missing_cache.used_tokens, None);
-        assert_eq!(missing_cache.cache_hit_percent, None);
+        assert_eq!(missing_cache_write.last_response_tokens, Some(80));
+        assert_eq!(missing_cache_write.cache_hit_percent, None);
 
         let unknown_model = context_usage(
             "openai",
@@ -209,7 +238,25 @@ mod tests {
                 cache_write_details: None,
             },
         );
-        assert_eq!(unknown_model.used_tokens, Some(50));
+        assert_eq!(unknown_model.last_response_tokens, Some(70));
         assert_eq!(unknown_model.context_window_tokens, None);
+    }
+
+    #[test]
+    fn stored_usage_does_not_claim_cache_rate_from_zero_filled_database_fields() {
+        let usage = stored_context_usage(
+            hull_providers::DEFAULT_OPENAI_MODEL,
+            TokenUsage {
+                input: 50,
+                output: 20,
+                cache_read: Some(0),
+                cache_write: Some(0),
+                cache_write_details: None,
+            },
+        );
+
+        assert_eq!(usage.last_response_tokens, Some(70));
+        assert_eq!(usage.context_window_tokens, Some(1_050_000));
+        assert_eq!(usage.cache_hit_percent, None);
     }
 }

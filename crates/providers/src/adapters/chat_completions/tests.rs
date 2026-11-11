@@ -165,6 +165,7 @@ async fn streams_text_and_usage_with_bearer_key() {
         (usage.input, usage.output, usage.cache_read),
         (5, 3, Some(2))
     );
+    assert_eq!(usage.cache_write, None);
     assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
 }
 

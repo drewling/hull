@@ -1,7 +1,7 @@
 use crate::{runtime_data::RuntimeHost, seat_view::SeatViewTarget};
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, Message, MessageId, Role, RunId, RunState, RunTarget,
-    SeatId,
+    AttemptId, CommandId, ContentBlock, Message, MessageId, ResponseUsage, Role, RunId, RunState,
+    RunTarget, SeatId, TokenUsage,
 };
 use hull_runtime::{NewRun, Store};
 
@@ -109,6 +109,36 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
     let first_answer = "First answer\n```rust\nlet first = 1;\n```";
     let second_answer = "Second answer\n```rust\nlet second = 2;\n```";
     write_host_turn(&store, first, prompt, first_answer, RunState::Completed);
+    store
+        .record_usage(&ResponseUsage {
+            run: first,
+            attempt: AttemptId::FIRST,
+            seat: SeatId::HULL_LEAD,
+            project: None,
+            mission: None,
+            model: "gpt-6-luna".to_owned(),
+            tokens: TokenUsage {
+                input: 100,
+                output: 20,
+                cache_read: Some(5),
+                cache_write: Some(0),
+                cache_write_details: None,
+            },
+            cost_microusd: None,
+        })
+        .unwrap();
+    store
+        .record_usage(&ResponseUsage {
+            run: first,
+            attempt: AttemptId::FIRST,
+            seat: SeatId::HULL_LEAD,
+            project: None,
+            mission: None,
+            model: "gpt-6-luna".to_owned(),
+            tokens: TokenUsage::default(),
+            cost_microusd: None,
+        })
+        .unwrap();
     let (data, _executor) = host_data(&store, root.path());
     let target = SeatViewTarget {
         project: None,
@@ -120,6 +150,16 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
     window
         .condition(&view, |view, _| view.rows.len() == 2)
         .await;
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).context_usage(),
+            Some(hull_runtime::ContextUsage {
+                last_response_tokens: Some(125),
+                context_window_tokens: Some(1_050_000),
+                cache_hit_percent: None,
+            })
+        );
+    });
     write_host_turn(&store, second, prompt, second_answer, RunState::Completed);
     window.update(|_, cx| {
         view.update(cx, |view, cx| {

@@ -64,7 +64,6 @@ pub(crate) struct ComposerPillFocusHandles {
     pub voice_stop: FocusHandle,
     pub voice_discard: FocusHandle,
     pub send: FocusHandle,
-    pub context_usage: FocusHandle,
     pub routine: FocusHandle,
     pub schedule: FocusHandle,
     pub examples: Vec<FocusHandle>,
@@ -218,22 +217,23 @@ fn presentation(
 }
 
 fn context_usage_details(usage: hull_runtime::ContextUsage) -> (Option<u64>, String) {
-    let percent = match (usage.used_tokens, usage.context_window_tokens) {
-        (Some(used), Some(capacity)) if capacity > 0 => {
-            Some((u128::from(used) * 100 / u128::from(capacity)).min(100) as u64)
+    let percent = match (usage.last_response_tokens, usage.context_window_tokens) {
+        (Some(tokens), Some(capacity)) if capacity > 0 => {
+            Some((u128::from(tokens) * 100 / u128::from(capacity)).min(100) as u64)
         }
         _ => None,
     };
-    let mut details = match (usage.used_tokens, usage.context_window_tokens) {
-        (Some(used), Some(capacity)) if capacity > 0 => format!(
-            "{used} of {capacity} context tokens used; {} remaining",
-            u64::from(capacity).saturating_sub(used)
+    let mut details = match (usage.last_response_tokens, usage.context_window_tokens) {
+        (Some(tokens), Some(capacity)) if capacity > 0 => format!(
+            "Latest response: {tokens} reported prompt and output tokens of {capacity} context tokens; not a next-request estimate"
         ),
-        (Some(used), _) => format!("{used} context tokens used; context limit unknown"),
+        (Some(tokens), _) => format!(
+            "Latest response: {tokens} reported prompt and output tokens; context limit unknown"
+        ),
         (_, Some(capacity)) if capacity > 0 => {
-            format!("Context usage unknown; context limit is {capacity} tokens")
+            format!("Latest response usage unknown; context limit is {capacity} tokens")
         }
-        _ => "Context usage unknown".to_owned(),
+        _ => "Latest response context usage unknown".to_owned(),
     };
     if let Some(cache_hit_percent) = usage.cache_hit_percent {
         details.push_str(&format!("; cache hit rate {cache_hit_percent}%"));
@@ -263,7 +263,6 @@ impl Composer {
             voice_stop: cx.focus_handle(),
             voice_discard: cx.focus_handle(),
             send: cx.focus_handle(),
-            context_usage: cx.focus_handle(),
             routine: cx.focus_handle(),
             schedule: cx.focus_handle(),
             examples: (0..NEW_WORK_EXAMPLES.len())
@@ -293,7 +292,6 @@ impl Composer {
             &focus.seat,
             &focus.model,
             &focus.voice,
-            &focus.context_usage,
             &focus.send,
             &focus.routine,
             &focus.schedule,
@@ -445,18 +443,18 @@ mod tests {
     fn context_usage_details_show_measured_fill_and_unknown_capacity_honestly() {
         assert_eq!(
             context_usage_details(hull_runtime::ContextUsage {
-                used_tokens: Some(850),
+                last_response_tokens: Some(850),
                 context_window_tokens: Some(1_000),
                 cache_hit_percent: Some(25),
             }),
             (
                 Some(85),
-                "850 of 1000 context tokens used; 150 remaining; cache hit rate 25%".to_owned()
+                "Latest response: 850 reported prompt and output tokens of 1000 context tokens; not a next-request estimate; cache hit rate 25%".to_owned()
             )
         );
         assert_eq!(
             context_usage_details(hull_runtime::ContextUsage::default()),
-            (None, "Context usage unknown".to_owned())
+            (None, "Latest response context usage unknown".to_owned())
         );
     }
 

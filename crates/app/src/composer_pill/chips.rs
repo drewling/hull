@@ -12,6 +12,7 @@ use gpui_component::{
     Disableable, Icon, IconName, Selectable, Sizable, Size,
     button::{Button, ButtonVariants},
     progress::ProgressCircle,
+    tooltip::Tooltip,
 };
 
 impl Composer {
@@ -174,19 +175,14 @@ impl Composer {
                 gpui::ParentElement::child,
             )
             .when_some(
-                self.context_usage_control(&id, window, cx),
+                self.context_usage_control(&id, cx),
                 gpui::ParentElement::child,
             )
             .child(send_button)
             .into_any_element()
     }
 
-    fn context_usage_control(
-        &self,
-        id: &impl Fn(&str) -> String,
-        window: &Window,
-        cx: &App,
-    ) -> Option<AnyElement> {
+    fn context_usage_control(&self, id: &impl Fn(&str) -> String, cx: &App) -> Option<AnyElement> {
         let usage = self.status.context_usage?;
         let (percent, details) = super::context_usage_details(usage);
         let theme = cx.hull_theme();
@@ -199,29 +195,22 @@ impl Composer {
         let ring = ProgressCircle::new(id("context-usage-ring"))
             .value(percent.unwrap_or_default() as f32)
             .color(color)
-            .with_size(Size::Medium)
-            .accessibility_label(details.clone());
-        let click_handler: Listener = Rc::new(|_, _, _| {});
-        let button = Button::new(id("context-usage"))
-            .accessibility_id(id("context-usage"))
-            .accessibility_label(details.clone())
-            .tooltip(details)
-            .icon(ring)
-            .label(label)
-            .small()
-            .ghost()
-            .tab_stop(false)
-            .on_click(|_, _, _| {})
-            .into_any_element();
+            .with_size(Size::Medium);
+        let tooltip = details.clone();
         Some(
-            Self::focusable_control(
-                button,
-                &self.focus.context_usage,
-                window,
-                &click_handler,
-                cx,
-            )
-            .into_any_element(),
+            div()
+                .id(id("context-usage"))
+                .role(gpui::Role::Status)
+                .aria_label(details)
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                .flex()
+                .items_center()
+                .gap(px(spacing::ICON_GAP))
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(ring)
+                .child(label)
+                .into_any_element(),
         )
     }
 

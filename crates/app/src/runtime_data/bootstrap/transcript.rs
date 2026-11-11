@@ -28,6 +28,27 @@ impl RuntimeHostData {
             .map_err(ProjectLoadError::from)
     }
 
+    /// Load the newest persisted response usage for this seat.
+    pub(crate) async fn load_latest_context_usage(
+        &self,
+        target: SeatViewTarget,
+    ) -> Result<Option<hull_runtime::ContextUsage>, ProjectLoadError> {
+        let Some(guard) = self.tracker.begin_when_available().await else {
+            return Err(ProjectLoadError::ExecutorStopped);
+        };
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .latest_context_usage_for_seat(target.project, target.seat)
+                    .await
+            })
+            .await
+            .map_err(map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+
     /// Load one bounded page of verified transcript content for this seat's run.
     pub(crate) async fn load_transcript_content_page(
         &self,

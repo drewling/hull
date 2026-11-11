@@ -273,11 +273,11 @@ pub struct ProvisionalOutput {
     pub context_usage: Option<ContextUsage>,
 }
 
-/// Provider-reported prompt occupancy for the latest response in a run.
+/// Provider-reported token footprint from the latest measured response.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ContextUsage {
-    /// Prompt tokens, including cache reads and writes, when every input category is known.
-    pub used_tokens: Option<u64>,
+    /// Prompt and output tokens from the latest measured response, not a next-request estimate.
+    pub last_response_tokens: Option<u64>,
     /// Published context capacity for an exact cataloged provider/model pair.
     pub context_window_tokens: Option<u32>,
     /// Cache hit percentage when the provider reported both cached-input categories.

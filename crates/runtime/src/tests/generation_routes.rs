@@ -118,9 +118,20 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
     assert_eq!(
         usage_event.context_usage,
         Some(ContextUsage {
-            used_tokens: Some(7),
+            last_response_tokens: Some(10),
             context_window_tokens: None,
             cache_hit_percent: Some(0),
+        })
+    );
+    assert_eq!(
+        runtime
+            .latest_context_usage_for_seat(Some(project), seat)
+            .await
+            .unwrap(),
+        Some(ContextUsage {
+            last_response_tokens: Some(10),
+            context_window_tokens: None,
+            cache_hit_percent: None,
         })
     );
     let events = runtime

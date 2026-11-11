@@ -64,7 +64,7 @@ pub(super) fn validate_project_seat(
     Ok(())
 }
 
-fn validate_seat_scope(
+pub(super) fn validate_seat_scope(
     transaction: &Transaction<'_>,
     project: Option<ProjectId>,
     seat: SeatId,
