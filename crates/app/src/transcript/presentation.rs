@@ -309,6 +309,7 @@ impl TranscriptView {
             .min_h_0()
             .w_full()
             .flex()
+            .flex_col()
             .justify_center()
             .child(
                 chat_column().h_full().child(

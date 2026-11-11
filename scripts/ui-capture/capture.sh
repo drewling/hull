@@ -72,8 +72,19 @@ fi
 # Run the app as a launchd job. Started from an agent's terminal tree it is sent SIGTERM at launch
 # (exit 143, empty app.log); a launchd job is outside that tree. Removing the job kills it.
 LABEL="hull.capture.$$"
-trap 'launchctl remove "$LABEL" 2>/dev/null || true' EXIT
-launchctl submit -l "$LABEL" -o "$OUT/app.out" -e "$OUT/app.log" -- /usr/bin/env "${APP_ENV_ARGS[@]}"
+PLIST=$(mktemp "${TMPDIR:-/tmp}/hull-capture.XXXXXX")
+trap 'launchctl remove "$LABEL" 2>/dev/null || true; rm -f "$PLIST"' EXIT
+# submit creates a KeepAlive job and can rerun a completed scenario before the poll sees it exit.
+python3 - "$PLIST" "$LABEL" "$OUT" "${APP_ENV_ARGS[@]}" <<'PYTHON'
+import plistlib, sys
+path, label, output, *arguments = sys.argv[1:]
+with open(path, "wb") as stream:
+    plistlib.dump({"Label": label, "ProgramArguments": ["/usr/bin/env", *arguments],
+                  "RunAtLoad": True, "KeepAlive": False,
+                  "StandardOutPath": output + "/app.out",
+                  "StandardErrorPath": output + "/app.log"}, stream)
+PYTHON
+launchctl bootstrap "gui/$(id -u)" "$PLIST"
 job_state() { launchctl list | awk -v label="$LABEL" '$3 == label { print $1, $2 }'; }
 for _ in $(seq $((${HULL_CAPTURE_TIMEOUT:-300} * 5))); do
   [[ $(job_state) == "- "* ]] && break
