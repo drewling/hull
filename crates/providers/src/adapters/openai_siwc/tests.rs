@@ -489,7 +489,7 @@ async fn complete_sign_in_rejects_wrong_state_and_client_id_before_token_exchang
 }
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One integration scenario checks valid and invalid signed-token claims against the JWKS fixture."
 )]

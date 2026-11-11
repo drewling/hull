@@ -373,7 +373,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The regression verifies delegation and project-lead binding within one Store transaction journey."
+    )]
     fn host_delegation_is_bound_to_one_pending_turn_and_current_project_lead() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("host-lead-work.sqlite3")).unwrap();

@@ -205,7 +205,10 @@ fn print_usage() {
     );
 }
 
-#[allow(clippy::too_many_lines)] // Keep one fixture's setup, population, and teardown in lifecycle order.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep one fixture's setup, population, and teardown in lifecycle order."
+)]
 async fn seed(
     root: &std::path::Path,
     fixture: CaptureFixture,
@@ -494,7 +497,7 @@ fn seed_failed_project_run(
     Ok(())
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "The capture seed creates one coherent transcript fixture through the public Store API."
 )]

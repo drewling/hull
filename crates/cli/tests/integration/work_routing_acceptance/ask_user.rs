@@ -1,7 +1,10 @@
 use super::*;
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Covers decision creation and its single continuation together."
+)]
 async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation() {
     let directory = TempDir::new().unwrap();
     let artifacts = directory.path().join("artifacts");
@@ -209,7 +212,10 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Covers the CLI answer, owner wake, and continuation together."
+)]
 async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
     let directory = TempDir::new().unwrap();
     let artifacts = directory.path().join("artifacts");

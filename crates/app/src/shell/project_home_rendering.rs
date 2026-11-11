@@ -542,7 +542,7 @@ fn needs_you_toggle_label(
     })
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Composes independent project sections into one ordered view."
 )]

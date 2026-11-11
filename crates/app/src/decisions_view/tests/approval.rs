@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises the rendered approval flow from focused-row Enter through cancellation and confirmation."
 )]
@@ -218,7 +218,7 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises the answer-choice keyboard, draft, and submission-source behavior in one flow."
 )]
