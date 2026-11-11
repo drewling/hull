@@ -95,7 +95,7 @@ fn validate_declaration(
     )?;
     let source: Option<(String, String, i64, String)> = transaction
         .query_row(
-            "SELECT task_id,source_queue_item_id,attempt,state FROM runs WHERE id=?1",
+            "SELECT task_id,source_task_id,attempt,state FROM runs WHERE id=?1",
             [declaration.run.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
@@ -155,7 +155,7 @@ fn persist_declaration(
     )?;
     let declared_at = Timestamp::now();
     transaction.execute(
-        "UPDATE tasks SET cancellation_source_item_id=?2,cancellation_source_run_id=?3,cancellation_source_attempt=?4,cancellation_revision=?5,cancellation_reason=?6,cancellation_actor_json=?7,cancellation_declared_at=?8,cancellation_evidence_json=?9 WHERE id=?1",
+        "UPDATE tasks SET cancellation_source_task_id=?2,cancellation_source_run_id=?3,cancellation_source_attempt=?4,cancellation_revision=?5,cancellation_reason=?6,cancellation_actor_json=?7,cancellation_declared_at=?8,cancellation_evidence_json=?9 WHERE id=?1",
         params![
             declaration.task.to_string(),
             declaration.item.to_string(),

@@ -62,7 +62,7 @@ fn validate_run_decision_authority(
         .task()
         .ok_or(StoreError::InvalidDecisionState)?;
     let source_item_text: Option<String> = transaction.query_row(
-        "SELECT source_queue_item_id FROM runs WHERE id=?1",
+        "SELECT source_task_id FROM runs WHERE id=?1",
         [run.to_string()],
         |row| row.get(0),
     )?;

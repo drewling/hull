@@ -250,7 +250,7 @@ impl Runtime {
                 store.work_snapshot(project, task, workflows::WORK_SNAPSHOT_LIMIT)
             })
             .await;
-        let (scope, pin, expected_source_queue_item) = match work_snapshot {
+        let (scope, pin, expected_source_task) = match work_snapshot {
             Ok(snapshot) => {
                 if snapshot.task != task || snapshot.scope.project() != project {
                     return Ok(WakeDispatchOutcome::Unavailable {
@@ -361,7 +361,7 @@ impl Runtime {
         let wake_admission = hull_store::WakeGenerateAdmission {
             wake: wake_id,
             input: pin.artifact,
-            expected_source_queue_item,
+            expected_source_task,
         };
         self.generate(
             input.generate_command_id,

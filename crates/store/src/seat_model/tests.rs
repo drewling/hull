@@ -217,7 +217,7 @@ fn create_running_test_run(store: &Store, project: ProjectId, seat: SeatId) -> h
     store
         .with_connection(|connection| {
             connection.execute(
-                "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at,source_queue_item_id)
+                "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at,source_task_id)
                  VALUES(?1,?2,?3,?4,'running','route','model','2026-01-01T00:00:00Z',?5)",
                 params![
                     run.to_string(),

@@ -449,7 +449,7 @@ pub struct RunRecord {
     pub route_id: String,
     pub model: String,
     pub error: Option<String>,
-    pub source_queue_item_id: Option<TaskId>,
+    pub source_task_id: Option<TaskId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
