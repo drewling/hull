@@ -256,6 +256,28 @@ async fn edit_streams_a_single_line_above_one_mib_after_a_paged_read() {
 }
 
 #[tokio::test]
+async fn exact_edits_reject_additional_whitespace_normalized_targets() {
+    for replace_all in [false, true] {
+        let contents = "x  \ny  \nx\ny";
+        let fixture = FileToolsFixture::new(contents, vec![
+            tool_turn("read", "project.read_file", serde_json::json!({"path":"notes.txt"})),
+            tool_turn("edit", "project.edit", serde_json::json!({"path":"notes.txt", "old_string":"x\ny", "new_string":"changed", "replace_all":replace_all})),
+            text_turn("finished"),
+        ]).await;
+        fixture.generate(fixture.seat, fixture.task).await;
+        assert!(matches!(
+            fixture.outcome("edit"),
+            ToolOutcome::Error { code, .. } if code == "edit_match_failed"
+        ));
+        assert_eq!(
+            fs::read_to_string(fixture.root.path().join("project/notes.txt")).unwrap(),
+            contents
+        );
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn normalized_edits_of_large_files_retain_authority_across_runs() {
     let prefix = "x".repeat(MAX_PROJECT_FILE_BYTES + 8191);
     let contents = format!("{prefix}前\r\nalpha  \r\nbeta\r\n後  ");

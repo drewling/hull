@@ -56,16 +56,18 @@ pub(super) fn stage(
             request.replace_all,
             cancellation,
         )?;
+        let mut normalized = normalize(&snapshot.file, cancellation)?;
+        normalized.needle = normalize_needle(&request.old).into_bytes();
+        let fallback = normalized.replace(
+            &snapshot.file,
+            replacement.as_bytes(),
+            request.replace_all,
+            cancellation,
+        )?;
         let staged = if staged.1 == 0 {
-            drop(staged);
-            let mut normalized = normalize(&snapshot.file, cancellation)?;
-            normalized.needle = normalize_needle(&request.old).into_bytes();
-            normalized.replace(
-                &snapshot.file,
-                replacement.as_bytes(),
-                request.replace_all,
-                cancellation,
-            )?
+            fallback
+        } else if fallback.1 > staged.1 {
+            (staged.0, 0)
         } else {
             staged
         };
