@@ -241,12 +241,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 - Depends on: none.
 
-**P2-33 Core types and one time library**, low, simplify, L
-- Merges: CORE-05, CORE-06, ARCH-17.
-- Evidence: `ViewAvailability<T>` has 4 states with 121 uses. chrono is a dependency of all 7 crates, and jiff of core, runtime and app.
-- How: replace ViewAvailability with Option or Result (ToolOutcome::Unknown is gone). Change Timestamp to `jiff::Timestamp` and remove chrono one crate at a time, checking with cargo-tree.
-- Depends on: none.
-
 #### 2c. Tests
 
 **P2-37 Deterministic tests instead of wall-clock polling**, medium, rewrite, L

@@ -35,6 +35,8 @@ impl Store {
                     "UPDATE tasks SET accepted_at=?2 WHERE id=?1 AND accepted_at IS NULL AND state='completed'",
                     params![task.to_string(), timestamp_text(Timestamp::now())],
                 )?;
+                let scope = work_scope(&transaction, task)?;
+                append_event(&transaction, &scope, actor, DomainEvent::TaskAccepted { task })?;
             }
             transaction.commit()?;
             Ok(())

@@ -5,12 +5,12 @@ clippy:disallowed_methods 51
 clippy:fn_params_excessive_bools 56
 clippy:indexing_slicing 172
 clippy:struct_excessive_bools 19
-clippy:too_many_arguments 151
+clippy:too_many_arguments 150
 clippy:too_many_lines 351
 command_id_new 209
 const_max 104
 dead_pub_fn 3
-docs_md_lines 1899
+docs_md_lines 1887
 docs_unlisted_md 0
 fake_provider 13
 files_over_600 41

@@ -151,6 +151,10 @@ pub(super) fn project_home_completed_work(
                         previous_shell
                             .update(cx, |shell, cx| {
                                 shell.project_completed_work_focus.focus(window, cx);
+                                if let Some(home) = shell.project_home.as_mut() {
+                                    home.acceptance_notice = None;
+                                    home.acceptance_error = None;
+                                }
                                 shell.load_completed_work_page(
                                     offset.saturating_sub(
                                         hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
@@ -179,6 +183,10 @@ pub(super) fn project_home_completed_work(
                         next_shell
                             .update(cx, |shell, cx| {
                                 shell.project_completed_work_focus.focus(window, cx);
+                                if let Some(home) = shell.project_home.as_mut() {
+                                    home.acceptance_notice = None;
+                                    home.acceptance_error = None;
+                                }
                                 shell.load_completed_work_page(
                                     offset.saturating_add(
                                         hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
@@ -197,8 +205,20 @@ pub(super) fn project_home_completed_work(
         .unwrap_or_else(|| {
             if model.accepting_work.is_some() {
                 "Accepting result…".to_owned()
+            } else if items.is_empty() {
+                "No more results".to_owned()
+            } else if items.len() == 1 {
+                format!("Showing result {}", offset.saturating_add(1))
             } else {
-                "Completed results navigation".to_owned()
+                format!(
+                    "Showing results {}–{}",
+                    offset.saturating_add(1),
+                    offset.saturating_add(
+                        items
+                            .len()
+                            .min(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE)
+                    )
+                )
             }
         });
     section = section.child(completed_work_status(status, focus, window, cx));
@@ -212,20 +232,22 @@ fn completed_work_status(
     cx: &gpui::App,
 ) -> impl IntoElement {
     let theme = cx.hull_theme();
-    div()
-        .id("completed-results-status")
-        .role(gpui::Role::Status)
-        .aria_label(status.clone())
-        .test_support()
-        .track_focus(&focus.clone().tab_stop(true))
-        .tab_stop(true)
-        .rounded(px(crate::theme::CONTROL_RADIUS))
-        .border_1()
-        .border_color(if focus.is_focused(window) {
-            theme.focus
-        } else {
-            theme.border.opacity(0.)
-        })
-        .text_size(px(META_SIZE))
-        .child(status)
+    h_flex().child(
+        div()
+            .id("completed-results-status")
+            .role(gpui::Role::Status)
+            .aria_label(status.clone())
+            .test_support()
+            .track_focus(&focus.clone().tab_stop(true))
+            .tab_stop(true)
+            .rounded(px(crate::theme::CONTROL_RADIUS))
+            .border_1()
+            .border_color(if focus.is_focused(window) {
+                theme.focus
+            } else {
+                theme.border.opacity(0.)
+            })
+            .text_size(px(META_SIZE))
+            .child(status),
+    )
 }
