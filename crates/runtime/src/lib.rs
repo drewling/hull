@@ -586,10 +586,31 @@ impl Runtime {
     ) -> Result<commands::CommandRegistry, RuntimeError> {
         let roster = self.project_roster(project, 1).await?;
         let project_root = roster.project.root;
-        let user_root = user_root.map(Path::to_path_buf);
+        Self::discover_command_registry(Some(project_root), user_root.map(Path::to_path_buf)).await
+    }
+
+    /// Discovers user-level commands and skills without granting access to a project root.
+    ///
+    /// # Errors
+    /// Returns an error if the discovery worker fails.
+    pub async fn host_command_registry(
+        &self,
+        user_root: Option<&Path>,
+    ) -> Result<commands::CommandRegistry, RuntimeError> {
+        Self::discover_command_registry(None, user_root.map(Path::to_path_buf)).await
+    }
+
+    async fn discover_command_registry(
+        project_root: Option<PathBuf>,
+        user_root: Option<PathBuf>,
+    ) -> Result<commands::CommandRegistry, RuntimeError> {
         tokio::task::spawn_blocking(move || {
-            let skills = SkillRegistry::discover(Some(&project_root), user_root.as_deref());
-            commands::CommandRegistry::discover(Some(&project_root), user_root.as_deref(), &skills)
+            let skills = SkillRegistry::discover(project_root.as_deref(), user_root.as_deref());
+            commands::CommandRegistry::discover(
+                project_root.as_deref(),
+                user_root.as_deref(),
+                &skills,
+            )
         })
         .await
         .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)

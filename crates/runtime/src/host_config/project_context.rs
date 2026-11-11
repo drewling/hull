@@ -179,7 +179,19 @@ impl Runtime {
         data_dir: &Path,
     ) -> Result<HashMap<String, ToolRegistration>, OpenHostRuntimeError> {
         let mut tools = HashMap::new();
-        for registration in crate::host_tool_registrations(project, root, data_dir) {
+        let host_skill = self.inner.tools.get(&(None, "skill".to_owned()));
+        let registrations = match host_skill.map(|tool| &tool.backend) {
+            Some(crate::ToolBackend::Skill { user_root, .. }) => {
+                crate::tools::host_tool_registrations_with_user_root(
+                    project,
+                    root,
+                    data_dir,
+                    user_root.clone(),
+                )
+            }
+            _ => crate::host_tool_registrations(project, root, data_dir),
+        };
+        for registration in registrations {
             if registration
                 .project_scope()
                 .is_some_and(|registered_project| registered_project != project)
@@ -203,10 +215,20 @@ impl Runtime {
                 ));
             }
         }
-        if tools
-            .keys()
-            .any(|name| self.inner.tools.contains_key(&(None, name.clone())))
-        {
+        if tools.iter().any(|(name, project_tool)| {
+            self.inner
+                .tools
+                .get(&(None, name.clone()))
+                .is_some_and(|host_tool| {
+                    !matches!(
+                        (&host_tool.backend, &project_tool.backend),
+                        (
+                            crate::ToolBackend::Skill { .. },
+                            crate::ToolBackend::Skill { .. }
+                        )
+                    )
+                })
+        }) {
             return Err(OpenHostRuntimeError::Runtime(
                 RuntimeError::InvalidToolRegistration,
             ));

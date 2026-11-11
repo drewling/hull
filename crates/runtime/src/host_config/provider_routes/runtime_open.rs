@@ -7,11 +7,14 @@ use super::{
 use crate::{Runtime, RuntimeError};
 use hull_core::ProjectId;
 use hull_store::Store;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// Opens the host Store and configured provider routes without selecting a project.
 ///
-/// No project identity, tools, MCP servers, or project hooks are installed. The caller must create
+/// No project identity, project tools, MCP servers, or project hooks are installed. The caller must create
 /// the data directory first. Explicit project entry uses [`Runtime::register_host_project_context`].
 ///
 /// # Errors
@@ -19,6 +22,7 @@ use std::{fs, path::Path};
 /// initialization fails.
 pub async fn open_project_free_host_runtime(
     data_dir: &Path,
+    user_root: Option<PathBuf>,
 ) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
     let store_path = data_dir.join("hull.sqlite");
     let config_data_dir = data_dir.to_path_buf();
@@ -40,7 +44,7 @@ pub async fn open_project_free_host_runtime(
             data_dir.join("artifacts"),
             host_routes.routes,
             host_routes.providers,
-            Vec::new(),
+            vec![crate::ToolRegistration::skill_with_roots(None, user_root)],
             Vec::new(),
             None,
         )
@@ -184,7 +188,7 @@ mod tests {
         fs::write(directory.path().join("provider-routes.json"), "{").unwrap();
 
         assert!(matches!(
-            open_project_free_host_runtime(directory.path()).await,
+            open_project_free_host_runtime(directory.path(), None).await,
             Err(OpenHostRuntimeError::ProviderConfig(_))
         ));
         assert!(!directory.path().join("hull.sqlite.v77.bak").exists());
@@ -257,7 +261,7 @@ mod tests {
     #[tokio::test]
     async fn project_free_host_reopens_without_creating_a_project() {
         let directory = tempfile::tempdir().unwrap();
-        let opened = open_project_free_host_runtime(directory.path())
+        let opened = open_project_free_host_runtime(directory.path(), None)
             .await
             .unwrap();
         assert_eq!(
@@ -283,7 +287,7 @@ mod tests {
         opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(opened);
 
-        let reopened = open_project_free_host_runtime(directory.path())
+        let reopened = open_project_free_host_runtime(directory.path(), None)
             .await
             .unwrap();
         assert!(
@@ -320,7 +324,9 @@ mod tests {
         fs::create_dir_all(&project_root).unwrap();
         fs::write(project_root.join(".mcp.json"), "{").unwrap();
         let project = ProjectId::new();
-        let opened = open_project_free_host_runtime(&data_dir).await.unwrap();
+        let opened = open_project_free_host_runtime(&data_dir, None)
+            .await
+            .unwrap();
         opened
             .runtime
             .create_project(
@@ -334,7 +340,9 @@ mod tests {
         opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(opened);
 
-        let reopened = open_project_free_host_runtime(&data_dir).await.unwrap();
+        let reopened = open_project_free_host_runtime(&data_dir, None)
+            .await
+            .unwrap();
         assert!(matches!(
             reopened
                 .runtime
