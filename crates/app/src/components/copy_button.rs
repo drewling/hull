@@ -5,8 +5,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
 };
 
-/// Quiet icon-only Copy button for message and code actions. The icon turns into a check while
-/// `copied` is true. `on_copy` runs after the text is on the clipboard.
+/// Quiet Copy action with brief confirmation after text reaches the clipboard.
 pub(crate) fn copy_button(
     id: String,
     accessible_label: String,
@@ -29,7 +28,12 @@ pub(crate) fn copy_button(
             })
             .text_color(theme.text_muted),
         )
-        .accessibility_label(accessible_label)
+        .when(copied, |button| button.label("Copied"))
+        .accessibility_label(if copied {
+            format!("{accessible_label}, copied")
+        } else {
+            accessible_label
+        })
         .tooltip(if copied { "Copied" } else { "Copy" })
         .on_click(move |_, window, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));

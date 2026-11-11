@@ -844,6 +844,7 @@ impl TranscriptView {
         self.copy_generation = self.copy_generation.wrapping_add(1);
         let generation = self.copy_generation;
         self.copied_target = Some(target);
+        cx.notify();
         let _ = self.copy_task.replace(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1500))

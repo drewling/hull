@@ -3,6 +3,8 @@ use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, ElementId, FocusHandle, MouseMoveEvent, ParentElement,
     RenderOnce, SharedString, StyleRefinement, Styled, Window, div, prelude::*, px,
 };
+use std::rc::Rc;
+
 use gpui_component::StyledExt;
 use gpui_component::tooltip::Tooltip;
 
@@ -118,7 +120,11 @@ impl Styled for HullRow {
 impl RenderOnce for HullRow {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.hull_theme();
+        let keyboard_activation = self.focusable || self.focus_handle.is_some();
         let mut row = theme.list_row(div().id(self.id).flex().items_start(), self.selected);
+        if self.on_click.is_some() && self.radio_checked.is_none() {
+            row = row.role(gpui::Role::Button).aria_selected(self.selected);
+        }
         if let Some(checked) = self.radio_checked {
             row = row
                 .role(gpui::Role::RadioButton)
@@ -153,7 +159,21 @@ impl RenderOnce for HullRow {
             row = row.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
         }
         if let Some(on_click) = self.on_click {
-            row = row.on_click(move |event, window, cx| on_click(event, window, cx));
+            let on_click: Rc<RowClickHandler> = Rc::from(on_click);
+            let keyboard: Rc<RowClickHandler> = Rc::clone(&on_click);
+            row = row
+                .on_click(move |event, window, cx| on_click(event, window, cx))
+                .on_key_down(move |event, window, cx| {
+                    if keyboard_activation
+                        && !event.is_held
+                        && event.keystroke.modifiers == gpui::Modifiers::default()
+                        && matches!(event.keystroke.key.as_str(), "enter" | "return" | "space")
+                    {
+                        keyboard(&ClickEvent::default(), window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
         }
         row = row.children(self.children);
         row
@@ -172,11 +192,15 @@ mod tests {
     use super::HullRow;
     use crate::theme::Theme;
     use gpui::{FocusHandle, IntoElement, Render, Rgba, WindowAppearance, div, prelude::*};
-    use std::{cell::RefCell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     struct HullRowFocusHarness {
         row: FocusHandle,
         after: FocusHandle,
+        activations: Rc<Cell<usize>>,
     }
 
     impl Render for HullRowFocusHarness {
@@ -185,10 +209,12 @@ mod tests {
             _: &mut gpui::Window,
             _: &mut gpui::Context<Self>,
         ) -> impl IntoElement {
+            let activations = self.activations.clone();
             div()
                 .child(
                     HullRow::new("focusable-hull-row")
                         .track_focus(&self.row)
+                        .on_click(move |_, _, _| activations.set(activations.get() + 1))
                         .child("Sidebar row"),
                 )
                 .child(
@@ -213,7 +239,11 @@ mod tests {
             let after = cx.focus_handle().tab_stop(true);
             *focus_stops_for_window.borrow_mut() =
                 [("Sidebar row", row.clone()), ("Next row", after.clone())].into();
-            let content = cx.new(|_| HullRowFocusHarness { row, after });
+            let content = cx.new(|_| HullRowFocusHarness {
+                row,
+                after,
+                activations: Rc::default(),
+            });
             gpui_kit::base::Root::new(content, window, cx)
         });
         window.update(|window, cx| window.draw(cx).clear(cx));
@@ -221,6 +251,28 @@ mod tests {
         window.update(|window, cx| stops[0].1.focus(window, cx));
 
         crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
+    }
+
+    #[gpui::test]
+    fn focused_row_activates_once_with_enter_or_space(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(crate::theme::init_test_app);
+        let activations = Rc::new(Cell::new(0));
+        let observed = activations.clone();
+        let (root, window) = test_cx.add_window_view(move |_, cx| HullRowFocusHarness {
+            row: cx.focus_handle(),
+            after: cx.focus_handle(),
+            activations,
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            root.read(cx).row.focus(window, cx);
+        });
+        window.simulate_keystrokes("enter");
+        assert_eq!(observed.get(), 1);
+        window.simulate_keystrokes("space");
+        assert_eq!(observed.get(), 2);
+        window.simulate_keystrokes("cmd-enter");
+        assert_eq!(observed.get(), 2);
     }
 
     #[test]

@@ -31,7 +31,7 @@ pub(super) fn hull_chat_row(
         .use_keyed_state(format!("{id}-focus"), cx, |_, cx| cx.focus_handle())
         .read(cx)
         .clone();
-    let (click, keyboard) = (weak.clone(), weak.clone());
+    let click = weak.clone();
     let unread = props.chat_unread;
     let label = if unread {
         "Hull conversation, unread response"
@@ -92,15 +92,6 @@ pub(super) fn hull_chat_row(
         .flex()
         .flex_shrink_0()
         .justify_center()
-        .on_key_down(move |event, window, cx| {
-            if !event.is_held
-                && matches!(event.keystroke.key.as_str(), "enter" | "return" | "space")
-            {
-                Sidebar::send(&keyboard, SidebarEvent::OpenHullChat, cx);
-                window.prevent_default();
-                cx.stop_propagation();
-            }
-        })
         .child(row)
         .into_any_element()
 }
@@ -127,6 +118,7 @@ pub(super) fn inbox_row(active: bool, count: InboxCountState, cx: &gpui::App) ->
         ),
     };
     HullRow::new("sidebar-inbox")
+        .focusable()
         .selected(active)
         .h(px(SIDEBAR_NAV_ROW_HEIGHT))
         .w_full()
@@ -180,6 +172,7 @@ pub(super) fn settings_row(
         "sidebar-settings"
     })
     .selected(active)
+    .focusable()
     .accessibility_label("Settings and shortcuts")
     .on_click(move |_, _, cx| Sidebar::send(&weak, SidebarEvent::OpenSettings, cx));
     if compact {
