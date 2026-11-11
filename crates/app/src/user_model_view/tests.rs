@@ -8,7 +8,7 @@ use super::interaction::{
     selected_belief_forget_evidence, toggle_belief_evidence_visibility,
     toggle_selected_belief_expansion, update_disabled_reason, update_key_action,
 };
-use gpui::{FocusHandle, IntoElement, Render, Window, div, prelude::*};
+use gpui::{FocusHandle, Focusable, IntoElement, Render, Window, div, prelude::*};
 use hull_core::{ModelDimension, ModelScope};
 use std::collections::HashSet;
 
@@ -20,35 +20,63 @@ struct UpdateKeyHarness {
     activations: usize,
 }
 
-struct ListFocusRestoreHarness {
-    list_focus: FocusHandle,
-}
-
-impl Render for ListFocusRestoreHarness {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div()
-            .track_focus(&self.list_focus)
-            .tab_stop(true)
-            .child("Beliefs")
-    }
-}
-
 #[gpui::test]
-fn deferred_focus_restoration_focuses_the_belief_list_after_a_frame(
+fn cancelling_a_correction_restores_focus_only_while_the_list_is_current(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    use crate::runtime_data::RuntimeProjectData;
+    use hull_core::{EvidenceEpisodeId, ProjectId};
+    use hull_runtime::{Runtime, Store};
+
+    test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (view, window) = test_cx.add_window_view(|_, cx| {
-        cx.new(|cx| ListFocusRestoreHarness {
-            list_focus: cx.focus_handle().tab_stop(true),
-        })
-    });
+    let root = tempfile::tempdir().expect("model focus data directory");
+    let runtime = Runtime::new(
+        Store::open(root.path().join("focus.sqlite")).expect("model focus store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("model focus runtime");
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("model focus executor");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        ProjectId::new(),
+        "Focus review",
+    );
+    let (view, window) =
+        test_cx.add_window_view(move |window, cx| super::UserModelView::new(data, window, cx));
     window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            schedule_list_focus_restore(view.list_focus.clone(), window, cx);
-        });
-        assert!(window.simulate_next_frame(cx) > 0);
-        assert!(view.read(cx).list_focus.is_focused(window));
+        for next_action in 0..3 {
+            let other_destination = cx.focus_handle();
+            view.update(cx, |view, cx| {
+                view.load_task = None;
+                view.begin_correction(EvidenceEpisodeId::new(), None, window, cx);
+                view.cancel_correction(window, cx);
+                match next_action {
+                    1 => view.begin_correction(EvidenceEpisodeId::new(), None, window, cx),
+                    2 => other_destination.focus(window, cx),
+                    _ => {}
+                }
+            });
+            assert!(window.simulate_next_frame(cx) > 0);
+            let model = view.read(cx);
+            match next_action {
+                1 => assert!(
+                    model
+                        .correction_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                ),
+                2 => assert!(other_destination.is_focused(window)),
+                _ => assert!(model.list_focus.is_focused(window)),
+            }
+        }
     });
 }
 

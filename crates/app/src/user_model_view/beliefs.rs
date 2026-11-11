@@ -388,9 +388,9 @@ impl UserModelView {
                             .label("Save correction")
                             .small()
                             .disabled(busy || empty)
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 let _ = save_weak.update(cx, |view, cx| {
-                                    view.save_correction(episode, cx);
+                                    view.save_correction(episode, window, cx);
                                 });
                             }),
                     ),

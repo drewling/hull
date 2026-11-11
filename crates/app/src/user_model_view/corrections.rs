@@ -3,7 +3,7 @@
 use super::UserModelView;
 use super::interaction::{
     BeliefRowId, CorrectionKeyAction, CorrectionTarget, UserModelActivity, correction_key_action,
-    correction_key_chord, schedule_list_focus_restore,
+    correction_key_chord,
 };
 use gpui::{Context, Focusable, Window};
 use hull_core::{Actor, CommandId, EvidenceEpisode, EvidenceEpisodeInput, EvidenceTrust};
@@ -14,6 +14,7 @@ impl UserModelView {
     pub(super) fn save_correction(
         &mut self,
         episode_id: hull_core::EvidenceEpisodeId,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.activity.is_busy() {
@@ -81,6 +82,8 @@ impl UserModelView {
         };
         let data = self.data.clone();
         let selection = self.selection;
+        let window_handle = window.window_handle();
+        let focus_before_save = window.focused(cx);
         self.activity = UserModelActivity::Mutating;
         cx.spawn(async move |this, cx| {
             let outcome = data.correct_user_model(input).await;
@@ -107,9 +110,15 @@ impl UserModelView {
                 })
                 .unwrap_or(false);
             if restore_focus {
-                cx.on_next_frame(move |window, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.list_focus.focus(window, cx);
+                let _ = cx.update_window(window_handle, |_, window, app| {
+                    let _ = this.update(app, |this, cx| {
+                        if this.correcting.is_none()
+                            && focus_before_save
+                                .as_ref()
+                                .is_some_and(|focus| focus.is_focused(window))
+                        {
+                            this.restore_list_focus(window, cx);
+                        }
                     });
                 });
             }
@@ -196,9 +205,24 @@ impl UserModelView {
 
     pub(super) fn cancel_correction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.correcting.take().is_some() {
-            schedule_list_focus_restore(self.list_focus.clone(), window, cx);
+            self.restore_list_focus(window, cx);
             cx.notify();
         }
+    }
+
+    fn restore_list_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = self.selection;
+        let previous_focus = window.focused(cx);
+        cx.on_next_frame(window, move |this, window, cx| {
+            if this.selection == selection
+                && this.correcting.is_none()
+                && previous_focus
+                    .as_ref()
+                    .is_some_and(|focus| focus.is_focused(window))
+            {
+                this.list_focus.focus(window, cx);
+            }
+        });
     }
 
     pub(super) fn confirm_forget(
@@ -264,7 +288,7 @@ impl UserModelView {
         match action {
             CorrectionKeyAction::Save => {
                 if let Some(episode_id) = self.correcting.as_ref().map(|target| target.episode) {
-                    self.save_correction(episode_id, cx);
+                    self.save_correction(episode_id, window, cx);
                 }
             }
             CorrectionKeyAction::Cancel => self.cancel_correction(window, cx),

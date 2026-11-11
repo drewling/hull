@@ -384,3 +384,67 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         assert!(view.state.next.is_none());
     });
 }
+
+#[gpui::test]
+fn snoozing_a_question_displays_and_edits_only_the_next_questions_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::runtime_data::RuntimeProjectData;
+    use hull_core::ProjectId;
+    use hull_runtime::{DecisionInboxFilter, Runtime, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().expect("snooze draft directory");
+    let runtime = Runtime::new(
+        Store::open(root.path().join("draft.sqlite")).expect("snooze draft store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("snooze draft runtime");
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("snooze draft executor");
+    let project = ProjectId::new();
+    let data =
+        RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Draft review");
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            let (mut first, _) = crate::decisions::test_support::fixture();
+            let (mut second, _) = crate::decisions::test_support::fixture();
+            first.request.scope =
+                hull_core::Scope::new(project, None, None).expect("question scope");
+            second.request.scope = first.request.scope;
+            let (first_id, second_id) = (first.request.id, second.request.id);
+            view.state.rows = vec![first, second];
+            view.state.authorized_projects = vec![project];
+            view.state.status = crate::decisions::InboxStatus::Ready;
+            view.select(second_id, window, cx);
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("Second answer", window, cx)
+            });
+            view.select(first_id, window, cx);
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("First answer", window, cx)
+            });
+            view.snooze_selected(window, cx);
+            assert_eq!(view.state.selected, Some(second_id));
+            assert_eq!(view.editor_decision, Some(second_id));
+            assert_eq!(view.editor.read(cx).value(), "Second answer");
+            assert_eq!(view.state.draft, "Second answer");
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("Second answer edited", window, cx)
+            });
+            view.undo_snooze(first_id, window, cx);
+            assert_eq!(view.editor.read(cx).value(), "First answer");
+            view.select(second_id, window, cx);
+            assert_eq!(view.state.draft, "Second answer edited");
+        });
+    });
+}

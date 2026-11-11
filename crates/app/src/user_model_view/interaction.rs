@@ -1,7 +1,6 @@
 //! Key, focus and selection rules for the user model screen. Pure functions
 //! here so the tests can exercise them without a window.
 
-use gpui::{Context, FocusHandle, Window};
 use hull_core::{EvidenceEpisode, ModelDimension, ModelScope};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -332,14 +331,6 @@ pub(super) fn correction_form_belongs_to_belief(
     row: &BeliefRowId,
 ) -> bool {
     target.is_some_and(|target| target.belief_row.as_ref() == Some(row))
-}
-
-pub(super) fn schedule_list_focus_restore<V: 'static>(
-    focus: FocusHandle,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) {
-    cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
 }
 
 impl std::fmt::Debug for BeliefRowId {

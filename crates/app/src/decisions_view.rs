@@ -535,6 +535,14 @@ impl DecisionsView {
 
     fn snooze_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.state.snooze_selected() {
+            self.invalidate_review_link_activation();
+            self.cancel_answer_recording(cx);
+            self.choice_selection = None;
+            self.editor_decision = self.state.selected;
+            let draft = self.state.draft.clone();
+            self.editor
+                .update(cx, |editor, cx| editor.set_value(draft, window, cx));
+            self.refresh_history(cx);
             self.snoozed_toast = Some(id);
             self.confirmation = None;
             self.notices.confirm_action(
