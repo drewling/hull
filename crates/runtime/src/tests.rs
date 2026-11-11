@@ -20,20 +20,13 @@ fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
     .unwrap();
 }
 
-#[path = "tests/context_compaction_runtime.rs"]
 mod context_compaction_runtime;
-#[path = "tests/generation_routes.rs"]
 mod generation_routes;
-#[path = "tests/hooks_acceptance.rs"]
 mod hooks_acceptance;
 mod messaging;
-#[path = "tests/project_file_tools.rs"]
 mod project_file_tools;
-#[path = "tests/routine_cancellation.rs"]
 mod routine_cancellation;
-#[path = "tests/tool_effects.rs"]
 mod tool_effects;
-#[path = "tests/work_outcome.rs"]
 mod work_outcome;
 
 #[allow(clippy::too_many_lines)]

@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::StoreError;
 
-#[path = "decision/create.rs"]
 mod create;
 
 const MAX_PROJECT_CONTEXT: usize = 10_000;
