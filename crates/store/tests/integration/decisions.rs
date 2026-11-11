@@ -85,6 +85,106 @@ fn historical_briefing_keeps_question_open_after_later_answer() {
     assert_eq!(store.away_briefing(input).unwrap().items, before.items);
 }
 
+#[test]
+fn briefing_shows_answer_not_waiting_when_question_is_answered_while_away() {
+    use hull_core::{
+        AwayBriefingInput, AwayIntervalId, AwayPolicyRevision, BriefingKind, PresenceMode,
+        SetPresenceInput,
+    };
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    let question = request(project, requester, task, item);
+    let decision = question.id;
+    let option = question.response_options[0].id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner,
+            request: question,
+        })
+        .unwrap();
+    let interval = AwayIntervalId::new();
+    store
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::FIRST,
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .unwrap();
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(requester),
+            owner: Some(owner),
+            user_override_reason: None,
+        })
+        .unwrap();
+    store
+        .answer_decision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision,
+                expected_revision: DecisionRevision::new(2).unwrap(),
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: hull_core::AnswerOrigin::Manual,
+                selected_option: option,
+                payload: DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text("keep".to_owned()),
+                },
+                proposal: None,
+                note: None,
+            },
+            owner: None,
+            continuation_wake: None,
+        })
+        .unwrap();
+    store
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::new(2).unwrap(),
+            mode: PresenceMode::Present,
+            interval: Some(interval),
+        })
+        .unwrap();
+    let briefing = store
+        .away_briefing(AwayBriefingInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+        })
+        .unwrap();
+    let answered: Vec<_> = briefing
+        .items
+        .iter()
+        .filter(|item| {
+            item.decision == Some(decision) && item.kind == BriefingKind::DecisionAnswered
+        })
+        .collect();
+    assert_eq!(answered.len(), 1);
+    assert_eq!(
+        answered[0].summary.as_deref(),
+        Some("Which option should we use?")
+    );
+    assert_eq!(
+        answered[0].detail.as_deref(),
+        Some("Keep the current route · keep")
+    );
+    let returned = store.latest_returned_away_interval().unwrap().unwrap();
+    assert!(answered[0].cursor > returned.start_cursor);
+    assert!(answered[0].cursor < returned.ended.unwrap().end_cursor);
+    assert!(
+        !briefing
+            .items
+            .iter()
+            .any(|item| item.decision == Some(decision) && item.kind == BriefingKind::Waiting)
+    );
+}
+
 fn assert_answered_history(store: &Store, project: ProjectId, decision: DecisionId) {
     let record = store
         .get_decision(Actor::User, &[project], project, decision)
