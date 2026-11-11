@@ -207,8 +207,34 @@ impl Runtime {
             let installed = tokio::task::spawn_blocking(move || {
                 atomic_replace_project_file(&write_root, &write_path, write_hash.as_ref(), after)
             })
-            .await
-            .unwrap_or(Err(ProjectFileWriteError::Io));
+            .await;
+            let installed = match installed {
+                Ok(installed) => installed,
+                Err(_) => {
+                    crate::project_edit::invalidate_read(
+                        self,
+                        context.run.owner,
+                        &root,
+                        change.path.as_str(),
+                    );
+                    self.discard_patch_captures(
+                        project,
+                        context,
+                        captures.get(index + 1..).unwrap_or_default(),
+                    )
+                    .await;
+                    return patch_error(
+                        "outcome_unknown",
+                        &partial_patch_message(
+                            &format!(
+                                "installation outcome for {} is unknown; read it before retrying",
+                                change.path
+                            ),
+                            &applied,
+                        ),
+                    );
+                }
+            };
             let after_hash = match installed {
                 Ok(hash) => hash,
                 Err(ProjectFileWriteError::Conflict) => {
@@ -237,25 +263,10 @@ impl Runtime {
                 }
             };
 
-            match after_hash.as_ref() {
-                Some(hash) => crate::project_edit::record_read(
-                    self,
-                    context.run.owner,
-                    &root,
-                    &change.path,
-                    hash.clone(),
-                ),
-                None => crate::project_edit::invalidate_read(
-                    self,
-                    context.run.owner,
-                    &root,
-                    change.path.as_str(),
-                ),
-            }
             applied.push(change.path.clone());
             let completed_image = ProjectMutationAfterImage {
                 path: change.path.clone(),
-                after_hash,
+                after_hash: after_hash.clone(),
             };
             let run = context.run.run;
             let seat = context.run.owner;
@@ -281,8 +292,18 @@ impl Runtime {
                 Ok(())
             };
             if completion.is_err() {
-                self.discard_patch_captures(project, context, &captures[index..])
-                    .await;
+                crate::project_edit::invalidate_read(
+                    self,
+                    context.run.owner,
+                    &root,
+                    change.path.as_str(),
+                );
+                self.discard_patch_captures(
+                    project,
+                    context,
+                    captures.get(index + 1..).unwrap_or_default(),
+                )
+                .await;
                 return ToolOutcome::Error {
                     code: "outcome_unknown".into(),
                     message: partial_patch_message(
@@ -293,6 +314,21 @@ impl Runtime {
                         &applied,
                     ),
                 };
+            }
+            match after_hash {
+                Some(hash) => crate::project_edit::record_read(
+                    self,
+                    context.run.owner,
+                    &root,
+                    &change.path,
+                    hash,
+                ),
+                None => crate::project_edit::invalidate_read(
+                    self,
+                    context.run.owner,
+                    &root,
+                    change.path.as_str(),
+                ),
             }
             undo_unavailable |= capture.undo_unavailable_on_install || !capture.snapshot_available;
         }

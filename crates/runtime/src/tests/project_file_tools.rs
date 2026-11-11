@@ -61,7 +61,7 @@ async fn public_project_edit_replaces_a_match_from_a_large_file_page() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
-    let tail = "read me\n".repeat((128 * 1024 / 8) + 1);
+    let tail = "read me\n".repeat((1024 * 1024 / 8) + 1);
     fs::write(project_root.join("notes.txt"), format!("needle\n{tail}")).unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();

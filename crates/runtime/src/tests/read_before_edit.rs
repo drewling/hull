@@ -217,20 +217,110 @@ async fn a_changed_file_is_rejected_across_runs_without_overwriting_external_wor
 }
 
 #[tokio::test]
-async fn edit_rejects_files_over_the_whole_file_read_cap_without_mutating_them() {
+async fn edit_streams_a_single_line_above_one_mib_after_a_paged_read() {
     let contents = "x".repeat(MAX_PROJECT_FILE_BYTES + 1);
     let fixture = FileToolsFixture::new(&contents, vec![
         tool_turn("read", "project.read_file", serde_json::json!({"path":"notes.txt", "max_bytes":4})),
-        tool_turn("oversized", "project.edit", serde_json::json!({"path":"notes.txt", "old_string":"x", "new_string":"y", "replace_all":true})), text_turn("done"),
+        tool_turn("large", "project.edit", serde_json::json!({"path":"notes.txt", "old_string":"x", "new_string":"y", "replace_all":true})), text_turn("done"),
     ]).await;
     fixture.generate(fixture.seat, fixture.task).await;
 
-    assert!(
-        matches!(fixture.outcome("oversized"), ToolOutcome::Error { code, .. } if code == "edit_too_large")
-    );
+    assert!(matches!(
+        fixture.outcome("large"),
+        ToolOutcome::Success { .. }
+    ));
     assert_eq!(
         fs::read_to_string(fixture.root.path().join("project/notes.txt")).unwrap(),
-        contents
+        "y".repeat(contents.len())
     );
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn normalized_edits_of_large_files_retain_authority_across_runs() {
+    let prefix = "x".repeat(MAX_PROJECT_FILE_BYTES + 8191);
+    let contents = format!("{prefix}前\r\nalpha  \r\nbeta\r\n後  ");
+    let fixture = FileToolsFixture::new(&contents, vec![
+        tool_turn("read", "project.read_file", serde_json::json!({"path":"notes.txt", "max_bytes":4})), text_turn("read done"),
+        tool_turn("normalized", "project.edit", serde_json::json!({"path":"notes.txt", "old_string":"alpha\nbeta\n", "new_string":"gamma\ndelta\n"})), text_turn("edit done"),
+        tool_turn("again", "project.edit", serde_json::json!({"path":"notes.txt", "old_string":"gamma", "new_string":"after"})), text_turn("done"),
+    ]).await;
+    for _ in 0..3 {
+        fixture.generate(fixture.seat, fixture.task).await;
+    }
+    assert!(matches!(
+        fixture.outcome("normalized"),
+        ToolOutcome::Success { .. }
+    ));
+    assert!(matches!(
+        fixture.outcome("again"),
+        ToolOutcome::Success { .. }
+    ));
+    assert_eq!(
+        fs::read_to_string(fixture.root.path().join("project/notes.txt")).unwrap(),
+        format!("{prefix}前\r\nafter\r\ndelta\r\n後  ")
+    );
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn installed_write_patch_and_edit_failures_revoke_authority_until_a_fresh_read() {
+    for (name, arguments) in [
+        (
+            "project.write_file",
+            serde_json::json!({"path":"notes.txt", "content":"installed", "expected_hash":ContentHash::sha256(b"before").as_str()}),
+        ),
+        (
+            "project.apply_patch",
+            serde_json::json!({"patch":"*** Begin Patch\n*** Update File: notes.txt\n@@\n-before\n+installed\n*** End Patch"}),
+        ),
+        (
+            "project.edit",
+            serde_json::json!({"path":"notes.txt", "old_string":"before", "new_string":"installed"}),
+        ),
+    ] {
+        let fixture = FileToolsFixture::new("before", vec![
+            tool_turn("read", "project.read_file", serde_json::json!({"path":"notes.txt"})), text_turn("read done"),
+            tool_turn("uncertain", name, arguments), text_turn("mutation done"),
+            tool_turn("without-read", "project.edit", serde_json::json!({"path":"notes.txt", "old_string":"installed", "new_string":"wrong"})), text_turn("denied"),
+            tool_turn("fresh", "project.read_file", serde_json::json!({"path":"notes.txt"})),
+            tool_turn("recovered", "project.edit", serde_json::json!({"path":"notes.txt", "old_string":"installed", "new_string":"recovered"})), text_turn("done"),
+        ]).await;
+        fixture.generate(fixture.seat, fixture.task).await;
+        let connection =
+            rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
+        connection.execute_batch("CREATE TRIGGER fail_snapshot_completion BEFORE UPDATE OF after_hash ON project_mutation_snapshots BEGIN SELECT RAISE(ABORT, 'injected completion failure'); END;").unwrap();
+        fixture.generate(fixture.seat, fixture.task).await;
+        assert!(
+            matches!(fixture.outcome("uncertain"), ToolOutcome::Error { code, .. } if code == "outcome_unknown"),
+            "{name}"
+        );
+        let path = fixture.root.path().join("project/notes.txt");
+        assert!(fs::read_to_string(&path).unwrap().starts_with("installed"));
+        let pending: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM project_mutation_snapshots WHERE state='pending'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            pending, 1,
+            "retain unresolved installation evidence for {name}"
+        );
+        connection.execute_batch("DROP TRIGGER fail_snapshot_completion; DELETE FROM project_mutation_snapshots WHERE state='pending';").unwrap();
+        fixture.generate(fixture.seat, fixture.task).await;
+        assert!(
+            matches!(fixture.outcome("without-read"), ToolOutcome::Error { code, .. } if code == "read_required"),
+            "{name}"
+        );
+        assert!(fs::read_to_string(&path).unwrap().starts_with("installed"));
+        fixture.generate(fixture.seat, fixture.task).await;
+        assert!(
+            matches!(fixture.outcome("recovered"), ToolOutcome::Success { .. }),
+            "{name}"
+        );
+        assert!(fs::read_to_string(path).unwrap().starts_with("recovered"));
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 }

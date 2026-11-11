@@ -44,6 +44,7 @@ pub(crate) enum ProjectMutationWriteError {
     Runtime(RuntimeError),
     InvalidPath,
     Io,
+    OutcomeUnknown,
 }
 
 impl From<RuntimeError> for ProjectMutationWriteError {
@@ -158,8 +159,14 @@ impl Runtime {
                 Some(after),
             )
         })
-        .await
-        .map_err(|_| ProjectMutationWriteError::Io)?;
+        .await;
+        let installed = match installed {
+            Ok(installed) => installed,
+            Err(_) => {
+                crate::project_edit::invalidate_read(self, seat, &root, path.as_str());
+                return Err(ProjectMutationWriteError::OutcomeUnknown);
+            }
+        };
 
         let Some(new_hash) = (match installed {
             Ok(hash) => hash,
@@ -179,11 +186,11 @@ impl Runtime {
                 return Err(ProjectMutationWriteError::Io);
             }
         }) else {
-            return Err(ProjectMutationWriteError::Io);
+            crate::project_edit::invalidate_read(self, seat, &root, path.as_str());
+            return Err(ProjectMutationWriteError::OutcomeUnknown);
         };
 
-        crate::project_edit::record_read(self, seat, &root, &path, new_hash.clone());
-        if capture.snapshot_available {
+        let completion = if capture.snapshot_available {
             let image = ProjectMutationAfterImage {
                 path: path.clone(),
                 after_hash: Some(new_hash.clone()),
@@ -197,13 +204,20 @@ impl Runtime {
                     std::slice::from_ref(&image),
                 )
             })
-            .await?;
+            .await
         } else if capture.undo_unavailable_on_install {
             self.store_call(move |store| {
                 store.mark_project_mutation_undo_unavailable(project, run, seat, tool_round)
             })
-            .await?;
+            .await
+        } else {
+            Ok(())
+        };
+        if completion.is_err() {
+            crate::project_edit::invalidate_read(self, seat, &root, path.as_str());
+            return Err(ProjectMutationWriteError::OutcomeUnknown);
         }
+        crate::project_edit::record_read(self, seat, &root, &path, new_hash.clone());
 
         Ok(Some(ProjectMutationWriteResult {
             path,

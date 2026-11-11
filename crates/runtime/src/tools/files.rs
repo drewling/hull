@@ -236,6 +236,12 @@ impl Runtime {
                 code: "invalid_path".into(),
                 message: "project-relative path or root is invalid".into(),
             },
+            Err(project_mutation::ProjectMutationWriteError::OutcomeUnknown) => {
+                ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: "project file may have changed; read it again before retrying".into(),
+                }
+            }
             Err(project_mutation::ProjectMutationWriteError::Io) => ToolOutcome::Error {
                 code: "write_failed".into(),
                 message: "project file could not be atomically replaced".into(),
@@ -335,7 +341,7 @@ impl ToolRegistration {
             "project.edit",
             serde_json::json!({
                 "type": "object",
-                "description": "Edit a UTF-8 file up to 1 MiB previously read or written by this seat. A paged read records the whole-file hash. Reads remain valid across rounds until the file changes. old_string must match uniquely, with exact matches tried before a line-ending and trailing-space normalized fallback. replace_all explicitly replaces every match. Replacement newlines use the file dominant line ending.",
+                "description": "Edit a UTF-8 file previously read or written by this seat, including files above 1 MiB. Staging uses bounded memory and temporary disk space. A paged read records the whole-file hash. Reads remain valid across rounds and runs until the file changes or a mutation outcome is unknown. old_string must match uniquely, with exact matches tried before a line-ending and trailing-space normalized fallback. replace_all explicitly replaces every match. Replacement newlines use the file dominant line ending.",
                 "properties": {
                     "path": {"type": "string"},
                     "old_string": {"type": "string"},
