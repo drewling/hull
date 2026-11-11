@@ -58,9 +58,25 @@ fn completed_results_prioritize_unaccepted_work_and_page_to_every_result() {
                     None,
                 )
                 .unwrap();
+            if index == 4 {
+                assert_eq!(
+                    store
+                        .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE + 1, 0)
+                        .unwrap()
+                        .len(),
+                    5
+                );
+            }
             task
         })
         .collect();
+    assert_eq!(
+        store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE + 1, 0)
+            .unwrap()
+            .len(),
+        6
+    );
     let first = store
         .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE, 0)
         .unwrap();

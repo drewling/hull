@@ -69,7 +69,7 @@ impl RuntimeProjectData {
                 runtime
                     .project_completed_work(
                         project,
-                        hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
+                        hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE + 1,
                         offset,
                     )
                     .await
@@ -284,8 +284,11 @@ async fn load_project_home_sources(
             Err(_) => runtime.project_active_work_snapshot(project).await,
         }
     };
-    let completed_work =
-        runtime.project_completed_work(project, hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE, 0);
+    let completed_work = runtime.project_completed_work(
+        project,
+        hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE + 1,
+        0,
+    );
     let lead_designation = runtime.project_lead_designation(project);
     let (roster, mission_tree, active_work, completed_work, lead_designation, needs_you) = tokio::join!(
         roster,

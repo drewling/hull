@@ -171,6 +171,7 @@ pub(crate) struct ProjectHomeModel {
     pub completed_work_offset: usize,
     pub accepting_work: Option<hull_core::TaskId>,
     pub acceptance_error: Option<String>,
+    pub acceptance_notice: Option<String>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub mcp_failures: Vec<hull_runtime::McpServerFailure>,
@@ -259,6 +260,7 @@ impl ProjectHomeModel {
             completed_work_offset: 0,
             accepting_work: None,
             acceptance_error: None,
+            acceptance_notice: None,
             folder_issue: None,
             recovery_issue: None,
             mcp_failures: Vec::new(),
@@ -507,10 +509,12 @@ impl ProjectHomeModel {
         if let Some(failures) = mcp_failures {
             self.mcp_failures = failures;
         }
-        self.completed_work = match completed_work {
-            Ok(work) => ProjectHomeSection::Ready(work),
-            Err(error) => ProjectHomeSection::Failed(error),
-        };
+        if self.completed_work_offset == 0 && self.accepting_work.is_none() {
+            self.completed_work = match completed_work {
+                Ok(work) => ProjectHomeSection::Ready(work),
+                Err(error) => ProjectHomeSection::Failed(error),
+            };
+        }
         let apply_lead_designation =
             home_seat_snapshot_is_current(snapshot_cursor, self.lead_cursor);
         let apply_mission_tree = match &mission_tree {

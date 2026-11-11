@@ -819,6 +819,19 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                 })
         })
         .await;
+    assert_eq!(
+        window.update(|window, cx| {
+            let shell = harness.read(cx).shell.read(cx);
+            (
+                shell.project_home_title_focus.is_focused(window),
+                shell
+                    .project_home
+                    .as_ref()
+                    .and_then(|home| home.acceptance_notice.clone()),
+            )
+        }),
+        (true, Some("Accepted: Ship the result".to_owned()))
+    );
     assert!(
         executor
             .block_on(runtime.work_snapshot(project, task, 16))
@@ -877,6 +890,123 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         None,
         "retry click clears the prior failure and dispatches the action again"
     );
+    window
+        .condition(&shell, |shell, _| {
+            shell
+                .project_home
+                .as_ref()
+                .is_some_and(|home| home.acceptance_error.as_deref() == Some(error))
+        })
+        .await;
+    store
+        .finish_run(
+            CommandId::new(),
+            run,
+            hull_core::RunState::Completed,
+            owner,
+            None,
+        )
+        .unwrap();
+    for index in 0..5 {
+        let task = hull_core::TaskId::new();
+        executor
+            .block_on(runtime.create_work(hull_runtime::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: format!("Additional result {index}"),
+                outcome: "Done".into(),
+                done_condition: "Reviewed".into(),
+                owner,
+                source_revision: None,
+            }))
+            .unwrap();
+        let run = hull_core::RunId::new();
+        store
+            .begin_run(&hull_runtime::NewRun {
+                id: run,
+                target: hull_core::RunTarget::Project { project, task },
+                seat: owner,
+                route_id: "test-route".into(),
+                model: "test-model".into(),
+            })
+            .unwrap();
+        store
+            .declare_work_completed(
+                CommandId::new(),
+                task,
+                run,
+                hull_core::AttemptId::FIRST,
+                owner,
+                "Done".into(),
+                Vec::new(),
+            )
+            .unwrap();
+        store
+            .finish_run(
+                CommandId::new(),
+                run,
+                hull_core::RunState::Completed,
+                owner,
+                None,
+            )
+            .unwrap();
+        if index == 3 {
+            assert_eq!(
+                executor
+                    .block_on(data.completed_work_page(0))
+                    .unwrap()
+                    .len(),
+                5
+            );
+        }
+    }
+    let first_page = executor.block_on(data.completed_work_page(0)).unwrap();
+    assert_eq!(first_page.len(), 6);
+    let exactly_five = first_page[..5].to_vec();
+    window.update(|window, cx| {
+        harness.read(cx).shell.update(cx, |shell, cx| {
+            let home = shell.project_home.as_mut().unwrap();
+            home.completed_work = crate::project_home::ProjectHomeSection::Ready(exactly_five);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let next = window.debug_bounds("completed-results-next").unwrap();
+    window.simulate_click(next.center(), gpui::Modifiers::default());
+    assert_eq!(
+        window.update(|_, cx| harness
+            .read(cx)
+            .shell
+            .read(cx)
+            .project_home
+            .as_ref()
+            .unwrap()
+            .completed_work_offset),
+        0
+    );
+    window.update(|window, cx| {
+        harness.read(cx).shell.update(cx, |shell, cx| {
+            let home = shell.project_home.as_mut().unwrap();
+            home.accepting_work = None;
+            home.completed_work = crate::project_home::ProjectHomeSection::Ready(first_page);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let next = window.debug_bounds("completed-results-next").unwrap();
+    window.simulate_click(next.center(), gpui::Modifiers::default());
+    window.condition(&shell, |shell, _| shell.project_home.as_ref().is_some_and(|home| {
+        home.completed_work_offset == 5 && matches!(&home.completed_work, crate::project_home::ProjectHomeSection::Ready(items) if items.len() == 1)
+    })).await;
+    assert!(window.update(|window, cx| {
+        harness
+            .read(cx)
+            .shell
+            .read(cx)
+            .project_home_title_focus
+            .is_focused(window)
+    }));
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("Runtime drains after the acceptance action test");
