@@ -93,7 +93,7 @@ pub(crate) use runs::{
     validate_run_attempt_owner, validate_run_owner,
 };
 pub(crate) use work_validation::{
-    increment_work_revision, insert_work_evidence, parse_task_state, validate_evidence_obligation,
+    increment_work_revision, parse_task_state, validate_evidence_obligation,
     validate_scope_parents, validate_seat_membership, validate_work_not_cancelled, work_scope,
 };
 // Stable read DTOs for the project mission and slice tree.
@@ -133,7 +133,7 @@ pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 80;
+pub const CURRENT_SCHEMA_VERSION: i64 = 81;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -246,6 +246,10 @@ pub enum StoreError {
     WorkBlocked,
     #[error("work evidence does not match an attached artifact")]
     WorkEvidenceMismatch,
+    #[error("task evidence exceeds the supported count or size")]
+    WorkEvidenceLimitExceeded,
+    #[error("only the user can accept work")]
+    WorkAcceptanceNotAuthorized,
     #[error("work obligation chain is not complete")]
     WorkIncomplete,
     #[error("transcript cursor is not valid for this project and run")]
@@ -254,9 +258,9 @@ pub enum StoreError {
     TranscriptGap,
     #[error("task does not exist")]
     TaskNotFound,
-    #[error("queue item does not exist")]
+    #[error("task is not active")]
     TaskNotActive,
-    #[error("queue item owner does not match the command")]
+    #[error("task owner does not match the command")]
     WrongOwner,
     #[error("owner fence is stale or expired")]
     StaleFence,

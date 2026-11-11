@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, ArtifactRef, AwayBriefing, AwayBriefingInput, BriefingItem, BriefingKind, DecisionId,
-    EventCursor, EventEnvelope, ProjectId, RunId, TaskId,
+    Actor, ArtifactRef, AwayBriefing, AwayBriefingInput, AwayIntervalId, BriefingItem,
+    BriefingKind, DecisionId, EventCursor, EventEnvelope, ProjectId, RunId, TaskId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -10,8 +10,8 @@ use projection::BriefingProjection;
 
 use crate::away::load_presence;
 use crate::{
-    MAX_PROJECT_LIST_LIMIT, MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError, current_cursor,
-    parse_id, work_snapshot::MAX_WORK_EVIDENCE_BYTES,
+    MAX_PROJECT_LIST_LIMIT, MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError, WorkEvidenceRecord,
+    current_cursor, parse_id, work_snapshot::MAX_WORK_EVIDENCE_BYTES,
 };
 
 const MAX_BRIEFING_EVIDENCE: usize = MAX_WORK_OUTCOME_EVIDENCE_REFS;
@@ -80,6 +80,7 @@ impl Store {
                 carry_in_items.extend(load_blocked_task_carry_in(
                     &transaction,
                     *project,
+                    input.interval,
                     start,
                 )?);
                 let mut carry_in = transaction.prepare(
@@ -128,14 +129,7 @@ impl Store {
                     projection.push(&transaction, envelope)?;
                 }
             }
-            let candidates = projection.finish();
-            let projected_blocked_tasks = candidates
-                .iter()
-                .filter(|candidate| {
-                    candidate.kind == BriefingKind::Waiting && candidate.decision.is_none()
-                })
-                .filter_map(|candidate| candidate.task)
-                .collect::<Vec<_>>();
+            let (candidates, changed_tasks) = projection.finish();
             let mut items = candidates.into_iter().map(|candidate| {
                 let project = candidate.envelope.scope.project().ok_or(StoreError::MalformedRecord)?;
                 Ok(BriefingItem {
@@ -152,10 +146,7 @@ impl Store {
                     evidence: candidate.evidence,
                 })
             }).collect::<Result<Vec<_>, StoreError>>()?;
-            carry_in_items.retain(|item| {
-                item.task
-                    .is_none_or(|task| !projected_blocked_tasks.contains(&task))
-            });
+            carry_in_items.retain(|item| item.task.is_none_or(|task| !changed_tasks.contains(&task)));
             items.extend(carry_in_items);
             items.sort_by_key(|item| std::cmp::Reverse(item.cursor));
             transaction.commit()?;
@@ -171,23 +162,41 @@ impl Store {
 fn load_blocked_task_carry_in(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
+    interval: AwayIntervalId,
     start: EventCursor,
 ) -> Result<Vec<BriefingItem>, StoreError> {
     let limit = i64::try_from(MAX_PROJECT_LIST_LIMIT + 1)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let evidence_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let evidence_count_limit = i64::try_from(MAX_BRIEFING_EVIDENCE)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let mut statement = transaction.prepare(
-        "SELECT t.id,t.title,t.blocked_reason
-         FROM tasks t
-         WHERE t.project_id=?1 AND t.state='pending' AND t.blocked_reason IS NOT NULL
-         ORDER BY t.id ASC LIMIT ?2",
+        "SELECT task_id,title,blocked_reason,
+                CASE WHEN length(CAST(evidence_json AS BLOB))<=?4 THEN
+                    CASE WHEN json_array_length(evidence_json)<=?5 THEN evidence_json END
+                END
+         FROM away_interval_blockers
+         WHERE interval_id=?1 AND project_id=?2
+         ORDER BY task_id ASC LIMIT ?3",
     )?;
-    let rows = statement.query_map(params![project.to_string(), limit], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-        ))
-    })?;
+    let rows = statement.query_map(
+        params![
+            interval.to_string(),
+            project.to_string(),
+            limit,
+            evidence_byte_limit,
+            evidence_count_limit
+        ],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        },
+    )?;
     let mut tasks = Vec::new();
     for row in rows {
         tasks.push(row?);
@@ -197,8 +206,9 @@ fn load_blocked_task_carry_in(
     }
     tasks
         .into_iter()
-        .map(|(task, title, reason)| {
+        .map(|(task, title, reason, evidence_json)| {
             let task = parse_task(&task)?;
+            let evidence_json = evidence_json.ok_or(StoreError::LimitExceeded)?;
             Ok(BriefingItem {
                 event: None,
                 cursor: start,
@@ -210,7 +220,7 @@ fn load_blocked_task_carry_in(
                 summary: Some(briefing_text(&title)),
                 detail: None,
                 reason: Some(briefing_text(&reason)),
-                evidence: load_work_evidence(transaction, project, task)?,
+                evidence: parse_work_evidence(task, &evidence_json)?,
             })
         })
         .collect()
@@ -225,9 +235,9 @@ fn load_work_evidence(
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let (stored_project, evidence_json): (String, Option<String>) = transaction.query_row(
         "SELECT project_id,
-                CASE WHEN length(CAST(evidence_json AS BLOB))<=?2
-                           AND json_array_length(evidence_json)<=?3
-                     THEN evidence_json END
+         CASE WHEN length(CAST(evidence_json AS BLOB))<=?2 THEN
+                    CASE WHEN json_array_length(evidence_json)<=?3 THEN evidence_json END
+                END
          FROM tasks WHERE id=?1",
         params![
             task.to_string(),
@@ -241,7 +251,17 @@ fn load_work_evidence(
         return Err(StoreError::ProjectNotFound);
     }
     let evidence_json = evidence_json.ok_or(StoreError::LimitExceeded)?;
-    let records: Vec<crate::WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
+    parse_work_evidence(task, &evidence_json)
+}
+
+fn parse_work_evidence(task: TaskId, evidence_json: &str) -> Result<Vec<ArtifactRef>, StoreError> {
+    if evidence_json.len() > MAX_WORK_EVIDENCE_BYTES {
+        return Err(StoreError::LimitExceeded);
+    }
+    let records: Vec<WorkEvidenceRecord> = serde_json::from_str(evidence_json)?;
+    if records.len() > MAX_BRIEFING_EVIDENCE {
+        return Err(StoreError::LimitExceeded);
+    }
     let mut evidence = Vec::new();
     for record in records {
         if record.task != task {

@@ -2,14 +2,18 @@ use hull_core::{
     Actor, AggregateId, AwayInterval, AwayIntervalEnd, AwayIntervalId, AwayPolicy, AwayPolicyEvent,
     DomainEvent, EventCursor, EventEnvelope, JournalScope, PresenceMode, SetPresenceInput,
 };
-use rusqlite::{Transaction, TransactionBehavior};
+use rusqlite::{Transaction, TransactionBehavior, params};
 use std::collections::HashSet;
 
-use crate::{Store, StoreError, append_event_with_scope};
+use crate::{
+    MAX_PROJECT_LIST_LIMIT, MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError,
+    append_event_with_scope, work_snapshot::MAX_WORK_EVIDENCE_BYTES,
+};
 
 // The previous bounded scan admitted any single event up to its 32 MiB total byte ceiling.
 // Keep that compatibility bound while streaming an otherwise unbounded journal.
 const MAX_PRESENCE_EVENT_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
+const MAX_AWAY_BLOCKER_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 
 impl Store {
     /// Returns the current app-wide presence policy reconstructed from the durable owner journal.
@@ -91,6 +95,55 @@ impl Store {
                 input.actor,
                 DomainEvent::AwayPolicyChanged { change },
             )?;
+            if starting {
+                let blocker_count: i64 = transaction.query_row(
+                    "SELECT COUNT(*) FROM tasks WHERE state='pending' AND blocked_reason IS NOT NULL",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if usize::try_from(blocker_count).map_err(|source| {
+                    StoreError::caused(StoreError::LimitExceeded, source)
+                })? > MAX_PROJECT_LIST_LIMIT {
+                    return Err(StoreError::LimitExceeded);
+                }
+                let evidence_bytes = i64::try_from(MAX_WORK_EVIDENCE_BYTES)
+                    .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+                let evidence_count = i64::try_from(MAX_WORK_OUTCOME_EVIDENCE_REFS)
+                    .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+                let oversized: bool = transaction.query_row(
+                    "SELECT EXISTS(
+                         SELECT 1 FROM tasks
+                         WHERE state='pending' AND blocked_reason IS NOT NULL
+                           AND CASE WHEN length(CAST(evidence_json AS BLOB))<=?1 THEN
+                               CASE WHEN json_array_length(evidence_json)>?2 THEN 1 ELSE 0 END
+                           ELSE 1 END=1
+                     )",
+                    params![evidence_bytes, evidence_count],
+                    |row| row.get(0),
+                )?;
+                if oversized {
+                    return Err(StoreError::LimitExceeded);
+                }
+                let snapshot_bytes: i64 = transaction.query_row(
+                    "SELECT COALESCE(SUM(length(CAST(evidence_json AS BLOB))),0)
+                     FROM tasks WHERE state='pending' AND blocked_reason IS NOT NULL",
+                    [],
+                    |row| row.get(0),
+                )?;
+                let snapshot_byte_limit = i64::try_from(MAX_AWAY_BLOCKER_SNAPSHOT_BYTES)
+                    .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+                if snapshot_bytes > snapshot_byte_limit {
+                    return Err(StoreError::LimitExceeded);
+                }
+                transaction.execute(
+                    "INSERT INTO away_interval_blockers(
+                         interval_id,project_id,task_id,title,blocked_reason,evidence_json
+                     )
+                     SELECT ?1,project_id,id,substr(title,1,513),substr(blocked_reason,1,513),evidence_json
+                     FROM tasks WHERE state='pending' AND blocked_reason IS NOT NULL",
+                    [interval_id.to_string()],
+                )?;
+            }
             transaction.commit()?;
             Ok(())
         })

@@ -193,6 +193,7 @@ CREATE TABLE tasks(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
     title TEXT NOT NULL,
+    accepted_at TEXT,
     owner TEXT,
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
     blocked_reason TEXT,
@@ -226,6 +227,15 @@ CREATE TABLE tasks(
     CHECK((execution_input_revision IS NULL)=(execution_input_json IS NULL)),
     CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL AND outcome_evidence_json IS NULL) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL AND outcome_evidence_json IS NOT NULL)),
     CHECK((cancellation_revision IS NULL AND cancellation_source_task_id IS NULL AND cancellation_source_run_id IS NULL AND cancellation_source_attempt IS NULL AND cancellation_reason IS NULL AND cancellation_actor_json IS NULL AND cancellation_declared_at IS NULL AND cancellation_evidence_json IS NULL) OR (cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL AND cancellation_evidence_json IS NOT NULL))
+);
+CREATE TABLE away_interval_blockers(
+    interval_id TEXT NOT NULL,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    title TEXT NOT NULL,
+    blocked_reason TEXT NOT NULL,
+    evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)),
+    PRIMARY KEY(interval_id,task_id)
 );
 CREATE TABLE transcripts(
     id INTEGER PRIMARY KEY,

@@ -1,6 +1,6 @@
 use super::{
-    Actor, ArtifactRef, ProjectId, Scope, SeatId, StoreError, TaskId, TaskState, Timestamp,
-    WorkEvidenceRecord, parse_id, validate_project_exists,
+    ArtifactRef, ProjectId, Scope, SeatId, StoreError, TaskId, TaskState, parse_id,
+    validate_project_exists,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -133,38 +133,6 @@ pub(super) fn increment_work_revision(
     )?;
     u64::try_from(revision)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-}
-
-pub(super) fn insert_work_evidence(
-    transaction: &Transaction<'_>,
-    task: TaskId,
-    artifact: &ArtifactRef,
-    actor: Actor,
-) -> Result<(), StoreError> {
-    let attached_at = Timestamp::now();
-    let evidence_json: String = transaction.query_row(
-        "SELECT evidence_json FROM tasks WHERE id=?1",
-        [task.to_string()],
-        |row| row.get(0),
-    )?;
-    let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
-    if evidence.iter().any(|record| record.artifact == *artifact) {
-        return Err(StoreError::WorkEvidenceMismatch);
-    }
-    let evidence = serde_json::json!({
-        "task": task,
-        "artifact": artifact,
-        "actor": actor,
-        "attached_at": attached_at,
-    });
-    let updated = transaction.execute(
-        "UPDATE tasks SET evidence_json=json_insert(evidence_json,'$[#]',json(?2)) WHERE id=?1",
-        params![task.to_string(), serde_json::to_string(&evidence)?],
-    )?;
-    if updated != 1 {
-        return Err(StoreError::MalformedRecord);
-    }
-    Ok(())
 }
 
 pub(super) fn parse_task_state(value: &str) -> Result<TaskState, StoreError> {

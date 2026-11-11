@@ -1,7 +1,7 @@
 use super::{
-    MissionId, ProjectId, Scope, SliceId, StoreError, TaskId, TaskState, WorkCancellationRecord,
-    WorkEvidenceRecord, WorkSnapshot, current_cursor, parse_id, parse_task_state, parse_timestamp,
-    to_sql_conversion_error,
+    MissionId, ProjectId, Scope, SliceId, StoreError, TaskId, TaskState, Timestamp,
+    WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot, current_cursor, parse_id,
+    parse_task_state, parse_timestamp, to_sql_conversion_error,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -15,6 +15,7 @@ type SnapshotHeaderRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
     i64,
     Option<String>,
     String,
@@ -23,6 +24,7 @@ type SnapshotHeaderRow = (
 
 struct SnapshotHeader {
     title: String,
+    accepted_at: Option<Timestamp>,
     scope: Scope,
     outcome: Option<String>,
     done_condition: Option<String>,
@@ -49,6 +51,7 @@ pub(super) fn load(
         task,
         scope: header.scope,
         title: header.title,
+        accepted_at: header.accepted_at,
         outcome: header.outcome,
         done_condition: header.done_condition,
         execution_input,
@@ -69,14 +72,15 @@ fn load_header(
 ) -> Result<SnapshotHeader, StoreError> {
     let row: Option<SnapshotHeaderRow> = transaction
             .query_row(
-                "SELECT project_id,title,mission_id,slice_id,source_revision_json,outcome,done_condition,revision,owner,state,blocked_reason FROM tasks WHERE id=?1",
+                "SELECT project_id,title,accepted_at,mission_id,slice_id,source_revision_json,outcome,done_condition,revision,owner,state,blocked_reason FROM tasks WHERE id=?1",
                 [task.to_string()],
-                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?,row.get(10)?)),
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?,row.get(10)?,row.get(11)?)),
             )
             .optional()?;
     let Some((
         project_text,
         title,
+        accepted_at,
         mission_text,
         slice_text,
         _source_revision,
@@ -104,6 +108,9 @@ fn load_header(
 
     Ok(SnapshotHeader {
         title,
+        accepted_at: accepted_at
+            .map(|value| parse_timestamp(&value))
+            .transpose()?,
         scope,
         outcome,
         done_condition,

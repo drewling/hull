@@ -165,6 +165,7 @@ pub struct WorkSnapshot {
     pub task: TaskId,
     pub scope: Scope,
     pub title: String,
+    pub accepted_at: Option<Timestamp>,
     pub outcome: Option<String>,
     pub done_condition: Option<String>,
     pub execution_input: Option<hull_core::WorkExecutionInputPin>,

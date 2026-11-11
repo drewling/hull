@@ -1,9 +1,10 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, CreateMissionInput,
     CreateSliceInput, CreateWorkInput, DomainEvent, ProjectId, RunId, Scope, SeatId, Store,
-    StoreError, TaskId, append_event, parse_id, validate_project_exists, validate_scope_parents,
-    validate_seat_membership,
+    StoreError, TaskId, append_event, parse_id, timestamp_text, validate_project_exists,
+    validate_scope_parents, validate_seat_membership,
 };
+use hull_core::Timestamp;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 /// Input for atomically creating a task and its pinned user message.
@@ -19,16 +20,18 @@ pub struct CreateTaskWithInput {
 pub(super) fn persist_create_work(
     transaction: &rusqlite::Transaction<'_>,
     input: &CreateWorkInput,
+    accepted_by_user: bool,
 ) -> Result<CommitReceipt, StoreError> {
     validate_scope_parents(transaction, &input.scope)?;
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,source_revision_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "INSERT INTO tasks(id,project_id,title,accepted_at,owner,mission_id,slice_id,outcome,done_condition,source_revision_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![
             input.task.to_string(),
             input.scope.project().to_string(),
             input.title,
+            accepted_by_user.then(|| timestamp_text(Timestamp::now())),
             input.owner.to_string(),
             input.scope.mission().map(|id| id.to_string()),
             input.scope.slice().map(|id| id.to_string()),
@@ -217,7 +220,7 @@ impl Store {
         })
     }
 
-    /// Creates a task with immutable intent atomically.
+    /// Creates and accepts user-submitted work with immutable intent atomically.
     ///
     /// # Errors
     ///
@@ -231,7 +234,7 @@ impl Store {
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let receipt = persist_create_work(&transaction, &input)?;
+            let receipt = persist_create_work(&transaction, &input, true)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -263,11 +266,12 @@ impl Store {
                 return Err(StoreError::ProjectNotFound);
             }
             transaction.execute(
-                "INSERT INTO tasks(id,project_id,title,owner) VALUES(?1,?2,?3,?4)",
+                "INSERT INTO tasks(id,project_id,title,accepted_at,owner) VALUES(?1,?2,?3,?4,?5)",
                 params![
                     task.to_string(),
                     project.to_string(),
                     title,
+                    timestamp_text(Timestamp::now()),
                     owner.to_string()
                 ],
             )?;
@@ -323,9 +327,9 @@ impl Store {
             validate_scope_parents(&transaction, &scope)?;
             validate_seat_membership(&transaction, project, owner)?;
             transaction.execute(
-                "INSERT INTO tasks(id,project_id,title,owner,execution_input_revision,execution_input_json)
-                 VALUES(?1,?2,?3,?4,1,?5)",
-                params![task.to_string(), project.to_string(), title,
+                "INSERT INTO tasks(id,project_id,title,accepted_at,owner,execution_input_revision,execution_input_json)
+                 VALUES(?1,?2,?3,?4,?5,1,?6)",
+                params![task.to_string(), project.to_string(), title, timestamp_text(Timestamp::now()),
                     owner.to_string(), serde_json::to_string(&input)?],
             )?;
             let created = append_event(
