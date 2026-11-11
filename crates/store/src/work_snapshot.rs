@@ -123,7 +123,7 @@ fn load_header(
     })
 }
 
-fn load_evidence(
+pub(super) fn load_evidence(
     transaction: &Transaction<'_>,
     task: TaskId,
     limit: usize,

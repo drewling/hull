@@ -72,3 +72,47 @@ async fn missing_host_route_keeps_work_unstarted() {
         .await
         .expect("drain Runtime workers");
 }
+
+#[tokio::test]
+async fn work_accept_requires_completion_and_reports_acceptance() {
+    let directory = tempfile::tempdir().expect("temporary CLI data directory");
+    let (runtime, project) = crate::open_runtime(directory.path())
+        .await
+        .expect("open Runtime");
+    let task = hull_core::TaskId::new();
+    let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite"))
+        .expect("open fixture connection");
+    connection
+        .execute(
+            "INSERT INTO tasks(id,project_id,title,owner) VALUES(?1,?2,'Review result',?3)",
+            rusqlite::params![
+                task.to_string(),
+                project.to_string(),
+                hull_core::SeatId::new().to_string()
+            ],
+        )
+        .expect("seed task");
+    let arguments = vec!["work".into(), "accept".into(), task.to_string()];
+    let command = crate::parse_args(&arguments).expect("parse acceptance action");
+    let artifacts = directory.path().join("artifacts");
+    assert!(
+        crate::execute(&runtime, project, &artifacts, &command.command)
+            .await
+            .is_err()
+    );
+    connection
+        .execute(
+            "UPDATE tasks SET state='completed' WHERE id=?1",
+            [task.to_string()],
+        )
+        .expect("seed completed result");
+    let accepted = crate::execute(&runtime, project, &artifacts, &command.command)
+        .await
+        .expect("accept completed work");
+    assert_eq!(accepted["status"], "completed");
+    assert!(accepted["accepted_at"].is_string());
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("drain Runtime");
+}

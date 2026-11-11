@@ -179,7 +179,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-08 Work: one tasks table**, high, rewrite, L
 - Merges: STORE-07, ARCH-04.
 - Evidence: task identity and lifecycle live in `tasks`; user acceptance, seat completion, completion evidence and interval-start blockers must remain distinct and bounded without queue identity or work-event replay.
-- How: keep explicit user-submitted task creation durably accepted and expose user-only acceptance for pending tasks, keep seat completion independent, snapshot blocker state at away-interval boundaries, and enforce evidence limits before writing. Remove the replaced work tables, APIs, tests and docs together.
+- How: expose explicit user-only acceptance of completed tasks, keep task creation and seat completion independent, snapshot blocker state at away-interval boundaries, and enforce evidence limits before writing. Remove the replaced work tables, APIs, tests and docs together.
 - Depends on: none.
 
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L

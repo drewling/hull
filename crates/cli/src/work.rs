@@ -169,7 +169,21 @@ pub(super) async fn work_status(
         "owner": work.owner,
         "blocked_reason": work.blocked_reason,
         "evidence": work.evidence,
+        "accepted_at": work.accepted_at,
     }))
+}
+
+pub(super) async fn work_accept(
+    runtime: &Runtime,
+    default_project: ProjectId,
+    project: Option<&str>,
+    task: &str,
+) -> Result<Value, CliError> {
+    let project = selected_project(runtime, default_project, project).await?;
+    let task_id = parse_id::<TaskId>(task, "task")?;
+    runtime.work_snapshot(project, task_id, 32).await?;
+    runtime.accept_task(task_id, Actor::User).await?;
+    work_status(runtime, project, None, task).await
 }
 
 async fn selected_project(

@@ -12,7 +12,7 @@ use std::{
 pub(super) const WORK_SNAPSHOT_LIMIT: usize = 500;
 
 impl Runtime {
-    /// Records the user's explicit acceptance of a pending task.
+    /// Records the user's explicit acceptance of a completed task.
     ///
     /// # Errors
     /// Returns an error when the Runtime is shutting down or the task cannot be accepted.

@@ -29,7 +29,7 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(work) = work {
-                persist_create_work(&transaction, work, false)?;
+                persist_create_work(&transaction, work)?;
             }
             transaction.execute(
                 "INSERT INTO pending_messages(id, seat_id, task_id, from_seat, text, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

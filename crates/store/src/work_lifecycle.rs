@@ -8,10 +8,10 @@ use super::{
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
-    /// Records the user's explicit acceptance of one pending task.
+    /// Records the user's explicit acceptance of one completed task.
     ///
     /// # Errors
-    /// Returns an error when a non-user actor attempts acceptance or the task is not pending.
+    /// Returns an error when a non-user actor attempts acceptance or the task is incomplete.
     pub fn accept_task(&self, task: TaskId, actor: Actor) -> Result<(), StoreError> {
         if actor != Actor::User {
             return Err(StoreError::WorkAcceptanceNotAuthorized);
@@ -28,12 +28,12 @@ impl Store {
             let Some((state, accepted_at)) = state else {
                 return Err(StoreError::TaskNotFound);
             };
-            if state != "pending" {
-                return Err(StoreError::TaskNotActive);
+            if state != "completed" {
+                return Err(StoreError::WorkIncomplete);
             }
             if accepted_at.is_none() {
                 transaction.execute(
-                    "UPDATE tasks SET accepted_at=?2 WHERE id=?1 AND accepted_at IS NULL AND state='pending'",
+                    "UPDATE tasks SET accepted_at=?2 WHERE id=?1 AND accepted_at IS NULL AND state='completed'",
                     params![task.to_string(), timestamp_text(Timestamp::now())],
                 )?;
             }
@@ -152,15 +152,9 @@ impl Store {
             validate_work_not_cancelled(&transaction, task)?;
             validate_evidence_obligation(&transaction, task, owner)?;
             let scope = work_scope(&transaction, task)?;
-            let evidence_json: String = transaction.query_row(
-                "SELECT evidence_json FROM tasks WHERE id=?1",
-                [task.to_string()],
-                |row| row.get(0),
+            let mut records = work_snapshot::load_evidence(
+                &transaction, task, MAX_WORK_OUTCOME_EVIDENCE_REFS,
             )?;
-            let mut records: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
-            if records.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS {
-                return Err(StoreError::WorkEvidenceLimitExceeded);
-            }
             if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS - records.len() {
                 return Err(StoreError::WorkEvidenceLimitExceeded);
             }

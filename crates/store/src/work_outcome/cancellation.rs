@@ -1,8 +1,8 @@
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
-    RunId, SeatId, Store, StoreError, TaskId, Timestamp, WorkEvidenceRecord, append_event,
-    increment_work_revision, next_aggregate_version, parse_id, timestamp_text,
-    validate_evidence_obligation, validate_run_attempt_owner, work_scope,
+    RunId, SeatId, Store, StoreError, TaskId, Timestamp, append_event, increment_work_revision,
+    next_aggregate_version, parse_id, timestamp_text, validate_evidence_obligation,
+    validate_run_attempt_owner, work_scope,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -110,13 +110,12 @@ fn validate_declaration(
     if already_declared {
         return Err(StoreError::InvalidTransition);
     }
+    let evidence = crate::work_snapshot::load_evidence(
+        transaction,
+        declaration.task,
+        crate::MAX_WORK_OUTCOME_EVIDENCE_REFS,
+    )?;
     for reference in &declaration.evidence {
-        let evidence_json: String = transaction.query_row(
-            "SELECT evidence_json FROM tasks WHERE id=?1",
-            [declaration.task.to_string()],
-            |row| row.get(0),
-        )?;
-        let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
         let attached = evidence
             .iter()
             .any(|record| record.task == declaration.task && record.artifact == *reference);

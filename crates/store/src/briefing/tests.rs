@@ -345,19 +345,7 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     store
         .create_seat(CommandId::new(), project, owner, "owner", "worker")
         .unwrap();
-    let task = TaskId::new();
-    store
-        .create_work(crate::CreateWorkInput {
-            command_id: CommandId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "blocked task".to_owned(),
-            outcome: "complete the task".to_owned(),
-            done_condition: "obligation is unblocked".to_owned(),
-            owner,
-            source_revision: None,
-        })
-        .unwrap();
+    let task = create_work(&store, project, owner);
     let later_task = create_work(&store, project, owner);
     let interval_task = create_work(&store, project, owner);
     store
@@ -383,15 +371,12 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     assert!(first_blocked_cursor < unblocked_cursor);
     assert!(unblocked_cursor < blocked_cursor);
     let interval = AwayIntervalId::new();
-    store
-        .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::FIRST,
-            mode: PresenceMode::Away,
-            interval: Some(interval),
-        })
-        .unwrap();
+    set_interval_presence(
+        &store,
+        interval,
+        AwayPolicyRevision::FIRST,
+        PresenceMode::Away,
+    );
     let start_cursor = store
         .with_connection(|connection| {
             let transaction = connection.transaction()?;
@@ -415,23 +400,21 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     assert_eq!(carried.kind, BriefingKind::Waiting);
     assert_eq!(carried.cursor, start_cursor);
     assert_eq!(carried.event, None);
-    assert_eq!(carried.summary.as_deref(), Some("blocked task"));
+    assert_eq!(carried.summary.as_deref(), Some("briefing task"));
     assert_eq!(carried.reason.as_deref(), Some("waiting again"));
     assert_eq!(carried.detail, None);
+
     assert!(unblocked_cursor < start_cursor);
 
     store
         .set_task_blocked(CommandId::new(), interval_task, owner, None)
         .unwrap();
-    store
-        .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::new(2).unwrap(),
-            mode: PresenceMode::Present,
-            interval: Some(interval),
-        })
-        .unwrap();
+    set_interval_presence(
+        &store,
+        interval,
+        AwayPolicyRevision::new(2).unwrap(),
+        PresenceMode::Present,
+    );
     store
         .set_task_blocked(CommandId::new(), task, owner, None)
         .unwrap();
@@ -453,4 +436,71 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     assert_eq!(reopened.items.len(), 1);
     assert_eq!(reopened.items[0].task, Some(task));
     assert_eq!(reopened.items[0].reason.as_deref(), Some("waiting again"));
+}
+
+fn set_interval_presence(
+    store: &Store,
+    interval: AwayIntervalId,
+    revision: AwayPolicyRevision,
+    mode: PresenceMode,
+) {
+    store
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: revision,
+            mode,
+            interval: Some(interval),
+        })
+        .unwrap();
+}
+
+#[test]
+fn completion_rejects_oversized_persisted_evidence_before_decoding_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("completion-evidence-bounds.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "evidence bounds",
+            "/project".as_ref(),
+        )
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, owner, "Owner", "Worker")
+        .unwrap();
+    let task = create_work(&store, project, owner);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    for evidence_json in [
+        format!("[\"{}\"]", "x".repeat(MAX_WORK_EVIDENCE_BYTES + 1)),
+        format!("[{}]", vec!["null"; MAX_BRIEFING_EVIDENCE + 1].join(",")),
+    ] {
+        connection
+            .execute(
+                "UPDATE tasks SET evidence_json=?1 WHERE id=?2",
+                params![evidence_json, task.to_string()],
+            )
+            .unwrap();
+        let evidence = ArtifactRef {
+            path: ProjectRelativePath::new("proof/done.txt").unwrap(),
+            content_hash: ContentHash::sha256(b"done"),
+            media_type: None,
+        };
+        assert!(matches!(
+            store.complete_work_with_evidence(CommandId::new(), task, owner, vec![evidence],),
+            Err(StoreError::LimitExceeded)
+        ));
+        let state: String = connection
+            .query_row(
+                "SELECT state FROM tasks WHERE id=?1",
+                [task.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "pending");
+    }
 }
