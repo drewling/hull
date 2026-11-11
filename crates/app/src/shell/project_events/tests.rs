@@ -78,18 +78,16 @@ fn create_routed_decision(
     let task = hull_core::TaskId::new();
     let obligation = hull_core::QueueItemId::new();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateWork {
-            input: hull_runtime::CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).expect("project scope is valid"),
-                title: name.to_owned(),
-                outcome: "The question is answered".to_owned(),
-                done_condition: "The selected option is recorded".to_owned(),
-                first_obligation: obligation,
-                owner: requester,
-                source_revision: None,
-            },
+        .block_on(runtime.create_work(hull_runtime::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).expect("project scope is valid"),
+            title: name.to_owned(),
+            outcome: "The question is answered".to_owned(),
+            done_condition: "The selected option is recorded".to_owned(),
+            first_obligation: obligation,
+            owner: requester,
+            source_revision: None,
         }))
         .expect("decision work is created");
 

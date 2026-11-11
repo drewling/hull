@@ -92,18 +92,16 @@ async fn seed_project_work(
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Continue a blocked task".into(),
-                outcome: "Resume after a routine choice".into(),
-                done_condition: "The continuation run is recorded".into(),
-                first_obligation: obligation,
-                owner: seat,
-                source_revision: None,
-            },
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Continue a blocked task".into(),
+            outcome: "Resume after a routine choice".into(),
+            done_condition: "The continuation run is recorded".into(),
+            first_obligation: obligation,
+            owner: seat,
+            source_revision: None,
         })
         .await
         .unwrap();
