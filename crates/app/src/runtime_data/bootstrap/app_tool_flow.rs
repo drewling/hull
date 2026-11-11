@@ -247,7 +247,7 @@ fn tool_events(
 }
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One acceptance scenario connects app dispatch, shared tool execution, transcript, and saved projection."
 )]
@@ -483,7 +483,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
 }
 
 #[tokio::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One regression scenario exercises app dispatch and cross-seat Runtime admission with a local fake shell task."
 )]

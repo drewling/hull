@@ -116,12 +116,6 @@ Format for each item: **ID**, severity, kind, effort. Then the source findings i
 
 Do these first. Most are small, and several stop real damage now.
 
-**P0-12 Clippy reset: drop pedantic, keep a short deny list, use `#[expect]` not `#[allow]`**, medium, simplify, M
-- Merges: TC-07, TC-21, TC-14, RT-27.
-- Evidence: `pedantic = warn` plus `-D warnings` has produced 239 `#[allow]` (too_many_lines 142, too_many_arguments 56, needless_pass_by_value 39, wildcard_imports 10) and zero `#[expect]`. Runtime alone has 20 and 15 with justification prose (`tool_dispatch.rs:97`, `runtime_control.rs:19`). `unused = "deny"` breaks local iteration even though CI already denies warnings. `ci.yml:146` runs `--doc` with zero doctests in the repo.
-- How: remove `pedantic`, keep `all` at warn, and set `unused = "warn"`. Delete the allows that no longer fire in one mechanical PR (about -240 lines). Convert the remaining ones to `#[expect(lint, reason)]` and deny `allow_attributes`. Delete the `--doc` CI line.
-- Depends on: none.
-
 **P0-19 Reference captures for the UX bar**, low, doc, S
 - Evidence: GOAL.md names Claude Code desktop, ChatGPT desktop and t3code as the UX bar, but `docs/design/references/` holds only Mobbin captures. Tracked in issue 3007.
 - How: add captured references for the three apps and point `ia.md` at them.

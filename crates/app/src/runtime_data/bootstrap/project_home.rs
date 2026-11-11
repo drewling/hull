@@ -20,6 +20,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub seat_view: Result<SeatViewSnapshot, ProjectLoadError>,
     pub mission_tree: Result<ProjectMissionSnapshot, ProjectLoadError>,
     pub active_work: Result<ProjectActiveWorkSnapshot, ProjectLoadError>,
+    pub completed_work: Result<Vec<WorkSnapshot>, ProjectLoadError>,
     pub lead_designation: Result<ProjectLeadDesignation, ProjectLoadError>,
     pub needs_you: Result<DecisionInboxPage, ProjectLoadError>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
@@ -31,6 +32,53 @@ pub(crate) struct ProjectHomeLoadOutcome {
 }
 
 impl RuntimeProjectData {
+    pub async fn accept_completed_work(
+        &self,
+        task: hull_core::TaskId,
+    ) -> Result<(), ProjectLoadError> {
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .accept_task(task, hull_core::Actor::User)
+                    .await
+                    .map_err(ProjectLoadError::from)
+            })
+            .await
+            .map_err(super::map_join_error)?
+    }
+
+    pub async fn completed_work_page(
+        &self,
+        offset: usize,
+    ) -> Result<Vec<WorkSnapshot>, ProjectLoadError> {
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .project_completed_work(
+                        project,
+                        hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
+                        offset,
+                    )
+                    .await
+                    .map_err(ProjectLoadError::from)
+            })
+            .await
+            .map_err(super::map_join_error)?
+    }
+
     /// Reads a durable work record through Runtime for project work details.
     pub async fn work_snapshot(
         &self,
@@ -236,11 +284,14 @@ async fn load_project_home_sources(
             Err(_) => runtime.project_active_work_snapshot(project).await,
         }
     };
+    let completed_work =
+        runtime.project_completed_work(project, hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE, 0);
     let lead_designation = runtime.project_lead_designation(project);
-    let (roster, mission_tree, active_work, lead_designation, needs_you) = tokio::join!(
+    let (roster, mission_tree, active_work, completed_work, lead_designation, needs_you) = tokio::join!(
         roster,
         mission_tree,
         active_work,
+        completed_work,
         lead_designation,
         needs_you
     );
@@ -262,6 +313,7 @@ async fn load_project_home_sources(
         seat_view: seat_view.map_err(ProjectLoadError::Runtime),
         mission_tree: mission_tree.map_err(ProjectLoadError::from),
         active_work: active_work.map_err(ProjectLoadError::from),
+        completed_work: completed_work.map_err(ProjectLoadError::from),
         lead_designation: lead_designation.map_err(ProjectLoadError::from),
         needs_you: needs_you.map_err(ProjectLoadError::Runtime),
         folder_issue,
@@ -283,6 +335,7 @@ impl ProjectHomeLoadOutcome {
             seat_view: Err(ProjectLoadError::Busy),
             mission_tree: Err(ProjectLoadError::Busy),
             active_work: Err(ProjectLoadError::Busy),
+            completed_work: Err(ProjectLoadError::Busy),
             lead_designation: Err(ProjectLoadError::Busy),
             needs_you: Err(ProjectLoadError::Busy),
             folder_issue: None,
@@ -300,6 +353,7 @@ impl ProjectHomeLoadOutcome {
             seat_view: Err(ProjectLoadError::ExecutorStopped),
             mission_tree: Err(ProjectLoadError::ExecutorStopped),
             active_work: Err(ProjectLoadError::ExecutorStopped),
+            completed_work: Err(ProjectLoadError::ExecutorStopped),
             lead_designation: Err(ProjectLoadError::ExecutorStopped),
             needs_you: Err(ProjectLoadError::ExecutorStopped),
             folder_issue: None,
@@ -317,6 +371,7 @@ impl ProjectHomeLoadOutcome {
             seat_view: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             mission_tree: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             active_work: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
+            completed_work: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             lead_designation: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             needs_you: Err(ProjectLoadError::TaskFailed(error)),
             folder_issue: None,
@@ -337,9 +392,9 @@ mod tests {
     use uuid::Uuid;
 
     #[tokio::test]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
-        reason = "Keeps the full root-recovery lifecycle in one end-to-end test"
+        reason = "Keeps the full root-recovery lifecycle in one end-to-end test."
     )]
     async fn project_home_retries_missing_and_unavailable_roots_before_recovery() {
         let temp = tempfile::tempdir().expect("fixture directory is created");

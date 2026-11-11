@@ -1,7 +1,10 @@
 use super::*;
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The regression compares prompt compaction with the durable transcript."
+)]
 async fn public_generation_compacts_prompt_without_rewriting_durable_transcript() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -187,7 +190,10 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The regression follows saved plan identities and statuses across compaction and restart."
+)]
 async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));

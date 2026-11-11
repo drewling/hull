@@ -50,6 +50,24 @@ pub struct ProjectActiveWorkSnapshot {
 }
 
 impl Runtime {
+    /// Reads the newest completed work with declared results for Project Home.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is shutting down or Store cannot read the work.
+    pub async fn project_completed_work(
+        &self,
+        project: ProjectId,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<super::WorkSnapshot>, RuntimeError> {
+        if limit == 0 || limit > hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE {
+            return Err(RuntimeError::Store(hull_store::StoreError::LimitExceeded));
+        }
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.project_completed_work(project, limit, offset))
+            .await
+    }
+
     /// Reads the complete Project Home Active-work projection without claiming a cross-section
     /// snapshot. Task, scope, pending obligations, and `work_cursor` share one Store transaction;
     /// active-seat associations and their freshness come from a separate seat snapshot. If that

@@ -21,9 +21,9 @@ impl Store {
         clippy::needless_pass_by_value,
         reason = "The Store command boundary accepts one owned request for atomic validation and persistence."
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
-        reason = "The command checks and its domain events settle in one atomic transaction."
+        reason = "Stopping a run and recording its user-routed decision form one immediate transaction."
     )]
     pub fn stop_run_with_decision(
         &self,
@@ -248,7 +248,7 @@ impl Store {
         clippy::needless_pass_by_value,
         reason = "The answer command is validated and committed as one owned transaction request."
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Answer authorization, decision state, event, and wake must settle in one transaction."
     )]

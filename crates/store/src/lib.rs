@@ -25,6 +25,7 @@ mod host_conversation;
 mod pending_messages;
 mod persistence;
 mod project_active_work;
+mod project_completed_work;
 mod project_definition;
 mod project_lead;
 mod project_lead_work;
@@ -74,6 +75,7 @@ pub use pending_messages::PendingMessage;
 pub use project_active_work::{
     PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
 };
+pub use project_completed_work::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
     ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, PortableDefinitionEntity,
@@ -128,7 +130,9 @@ pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
-pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
+pub use work_outcome::{
+    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES,
+};
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;

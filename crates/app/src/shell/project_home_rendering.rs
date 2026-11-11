@@ -542,7 +542,7 @@ fn needs_you_toggle_label(
     })
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Composes independent project sections into one ordered view."
 )]
@@ -582,7 +582,10 @@ fn project_home_sections(
         sections = sections.child(recovery);
     }
     sections = sections
-        .child(super::project_active_work_rendering::project_home_active_work(model, shell, cx));
+        .child(super::project_active_work_rendering::project_home_active_work(model, shell, cx))
+        .child(
+            super::project_completed_work_rendering::project_home_completed_work(model, shell, cx),
+        );
     let needs_you = match &model.needs_you {
         ProjectHomeSection::Ready(needs_you) => Some(needs_you),
         _ => None,

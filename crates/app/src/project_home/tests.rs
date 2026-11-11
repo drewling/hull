@@ -208,6 +208,7 @@ fn home_outcome(
             selection.project(),
             hull_core::EventCursor::ZERO,
         )),
+        completed_work: Ok(Vec::new()),
         lead_designation: Err(ProjectLoadError::Busy),
         needs_you: Err(ProjectLoadError::Busy),
         folder_issue: None,

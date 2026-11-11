@@ -168,6 +168,10 @@ pub(crate) struct ProjectHomeModel {
     pub pods: ProjectHomeSection<Vec<PodRecord>>,
     pub mission_tree: ProjectHomeSection<ProjectMissionSnapshot>,
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
+    pub completed_work: ProjectHomeSection<Vec<hull_runtime::WorkSnapshot>>,
+    pub completed_work_offset: usize,
+    pub accepting_work: Option<hull_core::TaskId>,
+    pub acceptance_error: Option<String>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub mcp_failures: Vec<hull_runtime::McpServerFailure>,
@@ -252,6 +256,10 @@ impl ProjectHomeModel {
             pods: ProjectHomeSection::Loading,
             mission_tree: ProjectHomeSection::Loading,
             active_work: ProjectHomeSection::Loading,
+            completed_work: ProjectHomeSection::Loading,
+            completed_work_offset: 0,
+            accepting_work: None,
+            acceptance_error: None,
             folder_issue: None,
             recovery_issue: None,
             mcp_failures: Vec::new(),
@@ -487,6 +495,7 @@ impl ProjectHomeModel {
             seat_view,
             mission_tree,
             active_work,
+            completed_work,
             lead_designation,
             needs_you,
             folder_issue: _,
@@ -499,6 +508,10 @@ impl ProjectHomeModel {
         if let Some(failures) = mcp_failures {
             self.mcp_failures = failures;
         }
+        self.completed_work = match completed_work {
+            Ok(work) => ProjectHomeSection::Ready(work),
+            Err(error) => ProjectHomeSection::Failed(error),
+        };
         let apply_lead_designation =
             home_seat_snapshot_is_current(snapshot_cursor, self.lead_cursor);
         let apply_mission_tree = match &mission_tree {

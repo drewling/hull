@@ -1,7 +1,8 @@
 use super::{
-    MissionId, ProjectId, Scope, SliceId, StoreError, TaskId, TaskState, Timestamp,
-    WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot, current_cursor, parse_id,
-    parse_task_state, parse_timestamp, to_sql_conversion_error,
+    MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES, MissionId, ProjectId, Scope,
+    SliceId, StoreError, TaskId, TaskState, Timestamp, WorkCancellationRecord, WorkEvidenceRecord,
+    WorkSnapshot, current_cursor, parse_id, parse_task_state, parse_timestamp,
+    to_sql_conversion_error,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -153,11 +154,18 @@ fn load_completion(
     task: TaskId,
     current_revision: i64,
 ) -> Result<Option<super::project_work::WorkOutcomeRecord>, StoreError> {
-    type CompletionRow = (i64, String, String, String, String, String);
+    type CompletionRow = (i64, String, String, String, String, Option<String>);
+    let byte_limit = i64::try_from(MAX_WORK_OUTCOME_PAYLOAD_BYTES)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let count_limit = i64::try_from(MAX_WORK_OUTCOME_EVIDENCE_REFS)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let row: Option<CompletionRow> = transaction
         .query_row(
-            "SELECT outcome_revision,outcome_result,outcome_actor_json,outcome_declared_at,outcome_source_task_id,outcome_evidence_json FROM tasks WHERE id=?1 AND outcome_revision IS NOT NULL",
-            [task.to_string()],
+            "SELECT outcome_revision,outcome_result,outcome_actor_json,outcome_declared_at,outcome_source_task_id,
+                    CASE WHEN length(CAST(outcome_evidence_json AS BLOB))<=?2 THEN
+                        CASE WHEN json_array_length(outcome_evidence_json)<=?3 THEN outcome_evidence_json END
+                    END FROM tasks WHERE id=?1 AND outcome_revision IS NOT NULL",
+            params![task.to_string(), byte_limit, count_limit],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)),
         )
         .optional()?;
@@ -171,7 +179,7 @@ fn load_completion(
             actor: serde_json::from_str(&actor)?,
             declared_at: parse_timestamp(&declared_at)?,
             source_task: parse_id(&item)?,
-            evidence: serde_json::from_str(&evidence)?,
+            evidence: serde_json::from_str(&evidence.ok_or(StoreError::LimitExceeded)?)?,
             current,
         })
     })
@@ -182,11 +190,27 @@ pub(super) fn load_cancellation(
     transaction: &Transaction<'_>,
     task: TaskId,
 ) -> Result<Option<WorkCancellationRecord>, StoreError> {
-    type CancellationRow = (i64, String, String, String, String, String, u32, String);
+    type CancellationRow = (
+        i64,
+        String,
+        String,
+        String,
+        String,
+        String,
+        u32,
+        Option<String>,
+    );
+    let byte_limit = i64::try_from(MAX_WORK_OUTCOME_PAYLOAD_BYTES)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let count_limit = i64::try_from(MAX_WORK_OUTCOME_EVIDENCE_REFS)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let row: Option<CancellationRow> = transaction
         .query_row(
-            "SELECT cancellation_revision,cancellation_reason,cancellation_actor_json,cancellation_declared_at,cancellation_source_task_id,cancellation_source_run_id,cancellation_source_attempt,cancellation_evidence_json FROM tasks WHERE id=?1 AND cancellation_revision IS NOT NULL",
-            [task.to_string()],
+            "SELECT cancellation_revision,cancellation_reason,cancellation_actor_json,cancellation_declared_at,cancellation_source_task_id,cancellation_source_run_id,cancellation_source_attempt,
+                    CASE WHEN length(CAST(cancellation_evidence_json AS BLOB))<=?2 THEN
+                        CASE WHEN json_array_length(cancellation_evidence_json)<=?3 THEN cancellation_evidence_json END
+                    END FROM tasks WHERE id=?1 AND cancellation_revision IS NOT NULL",
+            params![task.to_string(), byte_limit, count_limit],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
         )
         .optional()?;
@@ -203,7 +227,7 @@ pub(super) fn load_cancellation(
                 source_run: parse_id(&run)?,
                 source_attempt: hull_core::AttemptId::from_number(attempt)
                     .ok_or(StoreError::MalformedRecord)?,
-                evidence: serde_json::from_str(&evidence)?,
+                evidence: serde_json::from_str(&evidence.ok_or(StoreError::LimitExceeded)?)?,
                 // Evidence attachment advances work revision but does not supersede cancellation.
                 current: true,
             })

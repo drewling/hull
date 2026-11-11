@@ -8,17 +8,27 @@ use super::{
 use serde_json::{Value, json};
 use std::env;
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Slash-command handling and route preflight precede durable task creation and generation."
+)]
 pub(super) async fn send(
     runtime: &Runtime,
     project: ProjectId,
     artifact_root: &Path,
-    seat_id: &str,
-    text: &str,
-    route_id: Option<&str>,
-    effort_override: Option<ProviderEffort>,
-    max_output_tokens_override: Option<u32>,
+    command: &super::CliCommand,
 ) -> Result<Value, CliError> {
+    let super::CliCommand::SeatSend {
+        seat: seat_id,
+        text,
+        route,
+        effort: effort_override,
+        max_output_tokens: max_output_tokens_override,
+    } = command
+    else {
+        return Err(CliError("expected a seat-send command".into()));
+    };
+    let route_id = route.as_deref();
     if text.trim().is_empty() {
         return Err(CliError(
             "seat message must not be empty; no task was created".into(),
@@ -104,8 +114,8 @@ pub(super) async fn send(
         defaults,
         explicit_route_override,
         compact.is_some(),
-        effort_override,
-        max_output_tokens_override,
+        *effort_override,
+        *max_output_tokens_override,
     );
     if compact.is_none() {
         if explicit_route_override {

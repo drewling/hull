@@ -1,0 +1,156 @@
+use super::project_home_rendering::{project_home_error_section, project_home_raised_group};
+use super::{AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, spacing};
+use crate::components::section_heading;
+use crate::theme::ActiveHullTheme as _;
+use gpui::prelude::FluentBuilder;
+use gpui::{InteractiveElement, IntoElement, ParentElement, Styled, div, px};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::{Disableable, Sizable, h_flex};
+
+pub(super) fn project_home_completed_work(
+    model: &ProjectHomeModel,
+    shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
+) -> gpui::AnyElement {
+    let items = match &model.completed_work {
+        ProjectHomeSection::Loading => return div().into_any_element(),
+        ProjectHomeSection::Failed(_) => {
+            return project_home_error_section("Completed results", shell, cx).into_any_element();
+        }
+        ProjectHomeSection::Ready(items) => items,
+    };
+    if items.is_empty() && model.completed_work_offset == 0 {
+        return div().into_any_element();
+    }
+    let theme = cx.hull_theme();
+    let mut rows = div().w_full().flex().flex_col();
+    for (index, item) in items.iter().enumerate() {
+        let accepted = item.accepted_at.is_some();
+        let pending = model.accepting_work == Some(item.task);
+        let task = item.task;
+        let weak = shell.clone();
+        let result = item
+            .completion
+            .as_ref()
+            .map(|completion| completion.result.as_str())
+            .unwrap_or("Completed");
+        rows = rows.child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(spacing::SM))
+                .px(px(spacing::MD))
+                .py(px(spacing::SM))
+                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::XXXS))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(BODY_SIZE))
+                                .child(item.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(result.to_owned()),
+                        ),
+                )
+                .child(
+                    Button::new(format!("project-home-accept-{task}"))
+                        .debug_selector(|| "project-home-accept".to_owned())
+                        .label(if accepted {
+                            "Accepted"
+                        } else if pending {
+                            "Accepting…"
+                        } else {
+                            "Accept"
+                        })
+                        .small()
+                        .ghost()
+                        .disabled(accepted || pending)
+                        .accessibility_label(if accepted {
+                            "Result accepted"
+                        } else {
+                            "Accept completed result"
+                        })
+                        .on_click(move |_, _, cx| {
+                            weak.update(cx, |shell, cx| shell.accept_completed_work(task, cx))
+                                .ok();
+                        }),
+                ),
+        );
+    }
+    let mut section = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .child(section_heading("Completed results", None, cx))
+        .child(project_home_raised_group(rows, cx));
+    let offset = model.completed_work_offset;
+    let previous_shell = shell.clone();
+    let next_shell = shell.clone();
+    section = section.child(
+        h_flex()
+            .gap(px(spacing::SM))
+            .child(
+                Button::new("completed-results-previous")
+                    .debug_selector(|| "completed-results-previous".to_owned())
+                    .label("Previous results")
+                    .small()
+                    .ghost()
+                    .disabled(offset == 0 || model.accepting_work.is_some())
+                    .on_click(move |_, _, cx| {
+                        previous_shell
+                            .update(cx, |shell, cx| {
+                                shell.load_completed_work_page(
+                                    offset.saturating_sub(
+                                        hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
+                                    ),
+                                    cx,
+                                )
+                            })
+                            .ok();
+                    }),
+            )
+            .child(
+                Button::new("completed-results-next")
+                    .debug_selector(|| "completed-results-next".to_owned())
+                    .label("More results")
+                    .small()
+                    .ghost()
+                    .disabled(
+                        items.len() < hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE
+                            || model.accepting_work.is_some(),
+                    )
+                    .on_click(move |_, _, cx| {
+                        next_shell
+                            .update(cx, |shell, cx| {
+                                shell.load_completed_work_page(
+                                    offset.saturating_add(
+                                        hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
+                                    ),
+                                    cx,
+                                )
+                            })
+                            .ok();
+                    }),
+            ),
+    );
+    if let Some(error) = &model.acceptance_error {
+        section = section.child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(error.clone()),
+        );
+    }
+    section.into_any_element()
+}

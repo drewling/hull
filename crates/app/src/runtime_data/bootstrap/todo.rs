@@ -50,7 +50,7 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Seeds a durable todo plan, completes its run, then verifies runtime restart reads it."
     )]

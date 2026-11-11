@@ -211,24 +211,8 @@ pub async fn execute_with_cancellation(
         CliCommand::SeatTranscript { seat, cursor } => {
             transcript::transcript(runtime, project, seat, *cursor, cancellation).await
         }
-        CliCommand::SeatSend {
-            seat,
-            text,
-            route,
-            effort,
-            max_output_tokens,
-        } => {
-            Box::pin(send(
-                runtime,
-                project,
-                artifact_root,
-                seat,
-                text,
-                route.as_deref(),
-                *effort,
-                *max_output_tokens,
-            ))
-            .await
+        CliCommand::SeatSend { .. } => {
+            Box::pin(send(runtime, project, artifact_root, command)).await
         }
         CliCommand::SeatTurnLimit { seat, limit } => {
             set_seat_turn_limit(runtime, project, seat, *limit).await

@@ -53,7 +53,9 @@ use helpers::{
     toggle_sidebar_state, watch_contrast_preference,
 };
 mod destination_navigation;
+mod project_acceptance;
 mod project_active_work_rendering;
+mod project_completed_work_rendering;
 mod project_events;
 mod project_home_rendering;
 mod project_lead_recovery;
@@ -101,9 +103,9 @@ struct SettingsReturnState {
     focus: Option<WeakFocusHandle>,
 }
 
-#[allow(
+#[expect(
     clippy::struct_excessive_bools,
-    reason = "AppShell stores independent UI state flags for concurrently active shell surfaces."
+    reason = "The shell tracks independent state for concurrently active surfaces and loads."
 )]
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
@@ -293,7 +295,7 @@ impl AppShell {
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Initializes the shell's owned views, focus handles, and runtime state as one setup sequence."
     )]

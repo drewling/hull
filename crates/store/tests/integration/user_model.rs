@@ -29,7 +29,7 @@ struct Fixture {
     non_choice_event: hull_core::EventId,
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "The fixture builds the durable model, source, run, and authorization graph shared by acceptance scenarios."
 )]
@@ -529,10 +529,6 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
     completed_generation_for_seat(fixture, seat)
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "One fixture helper constructs a completed generation with its persisted attempt and evidence."
-)]
 fn completed_generation_for_seat(fixture: &Fixture, seat: SeatId) -> (RunId, AttemptId) {
     let project = match &fixture.scope {
         ModelScope::Project(project) => *project,

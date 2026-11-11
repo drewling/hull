@@ -14,7 +14,10 @@ pub(crate) struct AutomaticCompactionHooks {
 }
 
 impl AutomaticCompactionHooks {
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "This lifecycle keeps its admission or hook execution and persistence steps ordered."
+    )]
     pub(crate) async fn prepare(
         &mut self,
         runtime: &Runtime,
@@ -42,11 +45,13 @@ impl AutomaticCompactionHooks {
         let mut visible = Vec::new();
         for diagnostic in config.diagnostics {
             runtime
-                .persist_hook_diagnostic(
+                .persist_hook_text(
                     context,
                     attempt,
-                    diagnostic.source,
-                    diagnostic.message,
+                    format!(
+                        "Hook diagnostic from {}: {}",
+                        diagnostic.source, diagnostic.message
+                    ),
                     &mut visible,
                 )
                 .await?;
@@ -92,11 +97,10 @@ impl AutomaticCompactionHooks {
                         _ => "combined PreCompact context exceeded the size limit",
                     };
                     runtime
-                        .persist_hook_diagnostic(
+                        .persist_hook_text(
                             context,
                             attempt,
-                            handler.source,
-                            reason,
+                            format!("Hook diagnostic from {}: {reason}", handler.source),
                             &mut visible,
                         )
                         .await?;
