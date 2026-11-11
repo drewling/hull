@@ -358,14 +358,14 @@ mod tests {
             .await
             .unwrap();
         runtime
-            .submit(super::super::RuntimeCommand::CreateTask {
-                command_id: CommandId::new(),
+            .create_task(
+                CommandId::new(),
                 project,
                 task,
-                title: "Ship feature".to_owned(),
-                queue_item: QueueItemId::new(),
-                owner: seat,
-            })
+                "Ship feature".to_owned(),
+                QueueItemId::new(),
+                seat,
+            )
             .await
             .unwrap();
 

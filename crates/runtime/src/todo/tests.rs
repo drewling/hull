@@ -406,14 +406,14 @@ async fn create_todo_work(runtime: &Runtime, project: ProjectId, seat: SeatId, t
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "Exercise todo tool".into(),
-            queue_item: hull_core::QueueItemId::new(),
-            owner: seat,
-        })
+            "Exercise todo tool".into(),
+            hull_core::QueueItemId::new(),
+            seat,
+        )
         .await
         .unwrap();
 }

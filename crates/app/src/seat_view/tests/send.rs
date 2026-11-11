@@ -381,14 +381,14 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         ))
         .unwrap();
     tokio_runtime
-        .block_on(runtime.submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_task(
+            CommandId::new(),
             project,
             task,
-            title: "Active work".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat_id,
-        }))
+            "Active work".into(),
+            QueueItemId::new(),
+            seat_id,
+        ))
         .unwrap();
     let run = RunId::new();
     let initial_generate = {

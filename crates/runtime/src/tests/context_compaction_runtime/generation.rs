@@ -268,14 +268,14 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
     let request_start = observed_requests.lock().unwrap().len();
     let verify_task = TaskId::new();
     reopened
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
-            task: verify_task,
-            title: "verify the saved plan after restart".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
+            verify_task,
+            "verify the saved plan after restart".into(),
+            QueueItemId::new(),
+            seat,
+        )
         .await
         .unwrap();
     reopened

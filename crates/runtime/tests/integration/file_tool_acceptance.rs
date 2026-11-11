@@ -204,14 +204,14 @@ async fn create_file_project_and_task(
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "exercise public project file write".into(),
-            queue_item: QueueItemId::new(),
+            "exercise public project file write".into(),
+            QueueItemId::new(),
             owner,
-        })
+        )
         .await
         .unwrap();
 }
