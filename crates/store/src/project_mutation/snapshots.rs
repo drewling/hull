@@ -159,6 +159,10 @@ impl Store {
         clippy::too_many_lines,
         reason = "Filesystem observation and the atomic round-retention transaction together decide whether this exact before-image is safely undoable."
     )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Capture binds one project file to its root, run, seat, and tool round before mutation."
+    )]
     pub fn capture_project_mutation_before(
         &self,
         project_root: impl AsRef<std::path::Path>,
@@ -308,6 +312,10 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the owner/run is invalid, any snapshot is missing, or persistence fails.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Completion validates the project, run, seat, round, and installed after-images atomically."
+    )]
     pub fn complete_project_mutation_snapshots(
         &self,
         project: ProjectId,
@@ -388,6 +396,10 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the owner/run is invalid or persistence fails.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Discard validates and removes one capture by its project, run, seat, round, and path identity."
+    )]
     pub fn discard_project_mutation_capture(
         &self,
         project: ProjectId,

@@ -418,6 +418,10 @@ fn over_budget_before_image_does_not_block_staged_sibling_write() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The regression proves a conflicting write preserves the previously installed undo snapshot."
+)]
 fn rejected_conflicting_write_preserves_prior_installed_undo_snapshot() {
     let directory = TempDir::new().unwrap();
     let project_root = directory.path().join("project");

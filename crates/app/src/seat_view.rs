@@ -308,7 +308,7 @@ impl SeatView {
         let transcript_data = data.clone();
         let transcript_seat = seat.clone();
         self.transcript.update(cx, |transcript, cx| {
-            transcript.set_target(transcript_data, target, transcript_seat, cx);
+            transcript.set_target(transcript_data, target, &transcript_seat, cx);
         });
         self.todo_view.update(cx, |todo_view, cx| {
             todo_view.set_target(data.clone(), target, seat.attention, cx);

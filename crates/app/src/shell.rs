@@ -103,6 +103,10 @@ struct SettingsReturnState {
     focus: Option<WeakFocusHandle>,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The shell tracks independent state for concurrently active surfaces and loads."
+)]
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
     inbox_subscription: Option<Subscription>,

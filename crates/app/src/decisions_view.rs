@@ -80,6 +80,10 @@ enum ConfirmationButtonFocus {
     Approve,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent focus and detail-visibility facts drive separate inbox interactions."
+)]
 pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,

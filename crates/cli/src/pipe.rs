@@ -89,18 +89,15 @@ pub async fn run_pipe_prompt(
         })
         .await?;
     let before_usage = pipe_seat_usage(runtime, project, seat).await?;
-    let submitted = Box::pin(send(
-        runtime,
-        project,
-        artifact_root,
-        &seat.to_string(),
-        prompt,
-        None,
-        None,
-        None,
-        None,
-    ))
-    .await?;
+    let command = super::CliCommand::SeatSend {
+        seat: seat.to_string(),
+        text: prompt.to_owned(),
+        route: None,
+        source: None,
+        effort: None,
+        max_output_tokens: None,
+    };
+    let submitted = Box::pin(send(runtime, project, artifact_root, &command)).await?;
     let run = parse_id::<RunId>(
         submitted["run"]
             .as_str()

@@ -22,6 +22,10 @@ impl Store {
         clippy::needless_pass_by_value,
         reason = "The Store command boundary accepts one owned request for atomic validation and persistence."
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Stopping a run and recording its user-routed decision form one immediate transaction."
+    )]
     pub fn stop_run_with_decision(
         &self,
         input: super::StopRunWithDecisionInput,

@@ -36,6 +36,10 @@ fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool
     })
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Menu visibility, I/O progress, and deferred refresh are independent picker states."
+)]
 pub(crate) struct ModelPicker {
     data: RuntimeProjectData,
     seat: Option<SeatId>,
