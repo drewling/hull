@@ -282,12 +282,16 @@ async fn complete_delegated_project_run(
     lead: hull_core::SeatId,
     task: hull_core::TaskId,
 ) {
+    let mut events = runtime
+        .subscribe_project_events(project, hull_core::EventCursor::ZERO)
+        .unwrap();
     let snapshot = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             if let Ok(snapshot) = runtime.work_snapshot(project, task, 8).await {
                 break snapshot;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            let page = events.next_page().await.unwrap();
+            assert!(events.acknowledge(page.next_cursor));
         }
     })
     .await
