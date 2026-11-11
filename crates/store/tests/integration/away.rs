@@ -465,10 +465,6 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One durable workflow test protects the atomic outcome, terminalization, and acceptance linkage across reopen."
-)]
 fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen()
 -> Result<(), Box<dyn std::error::Error>> {
     let directory = TempDir::new().unwrap();
