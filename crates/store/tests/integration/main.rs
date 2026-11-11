@@ -46,6 +46,38 @@ fn project_events_survive_reopening_with_tagged_scope() {
 }
 
 #[test]
+fn schema_78_database_is_preserved_and_reported_on_open() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let store = Store::open(&path).unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "Preserved seat schema",
+            std::path::Path::new("/project"),
+        )
+        .unwrap();
+    drop(store);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.pragma_update(None, "user_version", 78).unwrap();
+    drop(connection);
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v78.bak"));
+    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v78.bak")).unwrap();
+    let name: String = backup
+        .query_row(
+            "SELECT name FROM projects WHERE id=?1",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(name, "Preserved seat schema");
+}
+
+#[test]
 fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");

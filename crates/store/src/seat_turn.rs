@@ -13,7 +13,7 @@ impl Store {
     /// Persists an unattended tool-round limit for a seat.
     ///
     /// `Limited(n)` caps tool rounds at `n`; `Unlimited` explicitly disables the cap.
-    /// A seat without a row uses the Runtime default.
+    /// A seat without an explicit limit uses the Runtime default.
     ///
     /// # Errors
     /// Returns `SeatNotFound` if the seat does not exist or `LimitExceeded` for a zero limit.
@@ -24,12 +24,9 @@ impl Store {
     ) -> Result<(), StoreError> {
         let max_rounds = match limit {
             SeatTurnLimit::Limited(0) => return Err(StoreError::InvalidSeatTurnLimit),
-            SeatTurnLimit::Limited(rounds) => {
-                Some(i64::try_from(rounds).map_err(|source| {
-                    StoreError::caused(StoreError::InvalidSeatTurnLimit, source)
-                })?)
-            }
-            SeatTurnLimit::Unlimited => None,
+            SeatTurnLimit::Limited(rounds) => i64::try_from(rounds)
+                .map_err(|source| StoreError::caused(StoreError::InvalidSeatTurnLimit, source))?,
+            SeatTurnLimit::Unlimited => 0,
         };
         self.with_connection(|connection| {
             let transaction =
@@ -43,8 +40,7 @@ impl Store {
                 return Err(StoreError::SeatNotFound);
             }
             transaction.execute(
-                "INSERT INTO seat_turn_limits(seat_id,max_rounds) VALUES (?1,?2)
-                 ON CONFLICT(seat_id) DO UPDATE SET max_rounds=excluded.max_rounds",
+                "UPDATE seats SET max_rounds=?2 WHERE id=?1",
                 params![seat.to_string(), max_rounds],
             )?;
             transaction.commit()?;
@@ -69,7 +65,7 @@ impl Store {
                 return Err(StoreError::SeatNotFound);
             }
             transaction.execute(
-                "DELETE FROM seat_turn_limits WHERE seat_id=?1",
+                "UPDATE seats SET max_rounds=NULL WHERE id=?1",
                 [seat.to_string()],
             )?;
             transaction.commit()?;
@@ -85,17 +81,18 @@ impl Store {
         self.with_connection(|connection| {
             let value: Option<Option<i64>> = connection
                 .query_row(
-                    "SELECT max_rounds FROM seat_turn_limits WHERE seat_id=?1",
+                    "SELECT max_rounds FROM seats WHERE id=?1",
                     [seat.to_string()],
                     |row| row.get(0),
                 )
                 .optional()?;
             value
+                .flatten()
                 .map(|rounds| match rounds {
-                    Some(rounds) if rounds > 0 => usize::try_from(rounds)
+                    rounds if rounds > 0 => usize::try_from(rounds)
                         .map(SeatTurnLimit::Limited)
                         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)),
-                    None => Ok(SeatTurnLimit::Unlimited),
+                    0 => Ok(SeatTurnLimit::Unlimited),
                     _ => Err(StoreError::MalformedRecord),
                 })
                 .transpose()
@@ -137,6 +134,16 @@ mod tests {
                     "worker",
                 )
                 .unwrap();
+            assert_eq!(store.seat_turn_limit(limited_seat).unwrap(), None);
+            assert_eq!(store.seat_turn_limit(SeatId::new()).unwrap(), None);
+            assert!(matches!(
+                store.set_seat_turn_limit(limited_seat, SeatTurnLimit::Limited(0)),
+                Err(crate::StoreError::InvalidSeatTurnLimit)
+            ));
+            assert!(matches!(
+                store.set_seat_turn_limit(SeatId::new(), SeatTurnLimit::Unlimited),
+                Err(crate::StoreError::SeatNotFound)
+            ));
             store
                 .set_seat_turn_limit(limited_seat, SeatTurnLimit::Limited(7))
                 .unwrap();
@@ -155,5 +162,11 @@ mod tests {
         );
         reopened.clear_seat_turn_limit(limited_seat).unwrap();
         assert_eq!(reopened.seat_turn_limit(limited_seat).unwrap(), None);
+        reopened.clear_seat_turn_limit(unlimited_seat).unwrap();
+        assert_eq!(reopened.seat_turn_limit(unlimited_seat).unwrap(), None);
+        assert!(matches!(
+            reopened.clear_seat_turn_limit(SeatId::new()),
+            Err(crate::StoreError::SeatNotFound)
+        ));
     }
 }
