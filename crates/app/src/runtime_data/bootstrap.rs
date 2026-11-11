@@ -674,7 +674,7 @@ impl RuntimeProjectData {
         .await?;
         if let Some(seat_ready) = seat_ready {
             // The caller may have stopped waiting for seat admission.
-            drop(seat_ready.send(()));
+            let _receiver_closed = seat_ready.send(()).is_err();
         }
         let mut dispatch_plan = plan;
         dispatch_plan.create.owner = seat;

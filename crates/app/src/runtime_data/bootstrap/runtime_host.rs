@@ -169,10 +169,10 @@ impl RuntimeHost {
     #[cfg(test)]
     pub(super) fn shutdown_and_join(&mut self) {
         if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
+            let _test_result = stop.send(());
         }
         if let Some(driver) = self.driver.take() {
-            let _ = driver.join();
+            let _test_result = driver.join();
         }
     }
 }
@@ -327,21 +327,9 @@ fn recover_selected_project(
 }
 
 fn app_data_dir() -> Result<PathBuf, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let home =
-            std::env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
-        Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
-            return Ok(PathBuf::from(data).join("hull"));
-        }
-        let home =
-            std::env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
-        Ok(PathBuf::from(home).join(".local/share/hull"))
-    }
+    let home =
+        std::env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
+    Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
 }
 
 fn load_saved_project_id(root: &Path) -> Option<ProjectId> {

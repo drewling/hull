@@ -69,7 +69,8 @@ impl TranscriptView {
                     this.load_history(cx);
                 }
                 cx.notify();
-            }).ok();
+            })
+            .ok();
         }));
         cx.notify();
     }
@@ -450,7 +451,8 @@ impl TranscriptView {
                     this.load_history(cx);
                 }
                 cx.notify();
-            }).ok();
+            })
+            .ok();
         }));
         cx.notify();
     }

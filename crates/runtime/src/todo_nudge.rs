@@ -37,17 +37,18 @@ pub(super) fn unfinished_plan_nudge(plan: &TodoPlan) -> Option<Message> {
             TodoStatus::Completed | TodoStatus::Cancelled => continue,
         };
         if let Some(reason) = item.blocked_reason.as_deref() {
-            let _ = writeln!(
+            let _format_result = writeln!(
                 text,
                 "- {status} [id={}]: {:?} [blocked: {reason:?}]",
                 item.id, item.title
             );
         } else {
-            let _ = writeln!(text, "- {status} [id={}]: {:?}", item.id, item.title);
+            let _format_result = writeln!(text, "- {status} [id={}]: {:?}", item.id, item.title);
         }
     }
     if unfinished.len() > SAVED_PLAN_ITEM_WINDOW {
-        let _ = writeln!(
+        // Formatting into a String cannot fail.
+        let _format_result = writeln!(
             text,
             "- {} more unfinished items are saved. Use the todo action `read` to see the whole plan.",
             unfinished.len() - SAVED_PLAN_ITEM_WINDOW

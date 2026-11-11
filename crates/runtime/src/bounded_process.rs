@@ -61,24 +61,6 @@ pub(super) async fn run_bounded_process_with_output(
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (
-            project,
-            root,
-            executable,
-            fixed_args,
-            timeout,
-            max_output_bytes,
-            stdin_data,
-            environment,
-        );
-        ToolOutcome::Error {
-            code: "process_platform_unsupported".into(),
-            message: "bounded process execution is unavailable on this platform".into(),
-        }
-    }
-    #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
 

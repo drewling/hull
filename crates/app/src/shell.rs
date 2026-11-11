@@ -11,7 +11,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[cfg(target_os = "macos")]
 use objc2_app_kit::NSWorkspace;
 
 use hull_core::{CommandId, Message, ProjectId};
@@ -624,14 +623,8 @@ fn selected_seat_unavailability(snapshot: &AppSnapshot, seat_id: &str) -> Option
     (!snapshot.seats.iter().any(|seat| seat.id == seat_id)).then_some("Seat was removed")
 }
 
-#[cfg(target_os = "macos")]
 fn system_increase_contrast_enabled() -> bool {
     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn system_increase_contrast_enabled() -> bool {
-    false
 }
 
 fn fixture_increase_contrast(system_setting: bool) -> bool {

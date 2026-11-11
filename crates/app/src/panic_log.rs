@@ -112,14 +112,6 @@ fn open_private_log(log_path: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 
-#[cfg(not(unix))]
-fn open_private_log(_log_path: &Path) -> io::Result<fs::File> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "owner-only panic logs are not supported on this platform",
-    ))
-}
-
 fn panic_message(info: &PanicHookInfo<'_>) -> String {
     let payload = info.payload();
     let message = payload

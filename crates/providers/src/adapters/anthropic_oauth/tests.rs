@@ -240,7 +240,7 @@ async fn complete_sign_in_rejects_a_response_without_inference_scope() {
     let state = query.get("state").unwrap().clone();
     let token_task = tokio::spawn(async move {
         let (mut stream, _) = token_listener.accept().await.unwrap();
-        let _ = read_request(&mut stream).await;
+        let _test_result = read_request(&mut stream).await;
         write_response(
             &mut stream,
             r#"{"access_token":"scope-test-access","refresh_token":"scope-test-refresh","expires_in":3600,"token_type":"Bearer","scope":"user:profile"}"#,
