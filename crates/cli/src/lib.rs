@@ -203,38 +203,20 @@ pub async fn execute_with_cancellation(
         CliCommand::Status => status(runtime, project).await,
         CliCommand::Seats => {
             let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-            serde_json::to_value(snapshot).map_err(|error| json_error(&error))
+            serde_json::to_value(snapshot).map_err(json_error)
         }
         CliCommand::SeatTranscript { seat, cursor } => {
             transcript::transcript(runtime, project, seat, *cursor, cancellation).await
         }
-        CliCommand::SeatSend {
-            seat,
-            text,
-            route,
-            source,
-            effort,
-            max_output_tokens,
-        } => {
-            Box::pin(send(
-                runtime,
-                project,
-                artifact_root,
-                seat,
-                text,
-                route.as_deref(),
-                source.as_deref(),
-                *effort,
-                *max_output_tokens,
-            ))
-            .await
+        CliCommand::SeatSend { .. } => {
+            Box::pin(send(runtime, project, artifact_root, command)).await
         }
         CliCommand::SeatTurnLimit { seat, limit } => {
             set_seat_turn_limit(runtime, project, seat, *limit).await
         }
         CliCommand::Projects => {
             let page = runtime.list_projects(0, PROJECT_LIST_LIMIT).await?;
-            serde_json::to_value(page).map_err(|error| json_error(&error))
+            serde_json::to_value(page).map_err(json_error)
         }
         CliCommand::WorkCreate {
             seat,
@@ -311,7 +293,7 @@ async fn undo(runtime: &Runtime, project: ProjectId, seat: &str) -> Result<Value
         .await
         .map_err(project_seat_cli_error)?;
     let result = runtime.undo_latest_project_turn(project, seat).await?;
-    serde_json::to_value(result).map_err(|error| json_error(&error))
+    serde_json::to_value(result).map_err(json_error)
 }
 
 async fn set_seat_turn_limit(
@@ -353,7 +335,7 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str, label: &str) -> Result<T,
         .map_err(|_| CliError(format!("invalid {label} ID")))
 }
 
-fn json_error(error: &serde_json::Error) -> CliError {
+fn json_error(error: serde_json::Error) -> CliError {
     CliError(format!("JSON encoding failed: {error}"))
 }
 
