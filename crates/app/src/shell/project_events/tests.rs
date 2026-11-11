@@ -736,3 +736,90 @@ fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui:
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("Runtime drains after consumer cancellation");
 }
+
+#[cfg(feature = "offscreen-capture")]
+#[gpui::test]
+async fn capture_previews_retry_through_the_connected_runtime(test_cx: &mut gpui::TestAppContext) {
+    use crate::offscreen_capture::{CaptureScenario, ProjectHomeState, away::Scenario};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    for away in [false, true] {
+        let root = tempfile::tempdir().expect("capture scratch directory");
+        let (executor, runtime) = runtime_and_executor(root.path());
+        let (project, _) = open_test_project(&executor, &runtime, root.path(), "Capture recovery");
+        std::fs::write(root.path().join("project-id"), project.to_string())
+            .expect("saved capture selection");
+        executor
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .expect("seed closes");
+        drop(runtime);
+        test_cx.update(|cx| {
+            cx.set_global(CaptureScenario {
+                project_home: (!away).then_some(ProjectHomeState::Error),
+                away: away.then_some(Scenario::Failed),
+                ..Default::default()
+            });
+        });
+        let (shell, window) = test_cx.add_window_view(|window, cx| {
+            super::super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: Some(root.path().to_path_buf()),
+                    fixture: None,
+                },
+            )
+        });
+        window
+            .condition(&shell, |shell, cx| {
+                if away {
+                    shell.away.read(cx).briefing_failed
+                } else {
+                    shell.project_home.as_ref().is_some_and(|home| {
+                        matches!(
+                            home.active_work,
+                            crate::project_home::ProjectHomeSection::Failed(_)
+                        )
+                    })
+                }
+            })
+            .await;
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        let selector = if away {
+            "away-briefing-retry"
+        } else {
+            "retry-project-home-Active work"
+        };
+        let retry = window
+            .debug_bounds(selector)
+            .expect("preview exposes Retry");
+        window.simulate_click(retry.center(), gpui::Modifiers::default());
+        window
+            .condition(&shell, |shell, cx| {
+                if away {
+                    let away = shell.away.read(cx);
+                    away.returned == crate::away::Returned::Checked && !away.briefing_failed
+                } else {
+                    shell.project_home.as_ref().is_some_and(|home| {
+                        matches!(
+                            home.active_work,
+                            crate::project_home::ProjectHomeSection::Ready(_)
+                        )
+                    })
+                }
+            })
+            .await;
+        window.update(|_, cx| {
+            let host = shell
+                .read(cx)
+                .runtime_host
+                .clone()
+                .expect("preview keeps Runtime");
+            cx.remove_global::<crate::runtime_data::RuntimeHostGlobal>();
+            drop(host);
+        });
+        drop(shell);
+    }
+}

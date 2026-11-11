@@ -83,11 +83,11 @@ fn main() {
     panic_log::install(panic_data_dir.as_deref());
     init_diagnostics();
     #[cfg(feature = "offscreen-capture")]
-    let capture_run = launch.fixture.is_some() || launch.data_dir.is_some();
+    let capture_run = launch.data_dir.is_some();
     #[cfg(feature = "offscreen-capture")]
     let mut offscreen = match offscreen_capture::OffscreenCapture::from_env() {
         Ok(Some(_)) if !capture_run => {
-            eprintln!("offscreen capture needs --capture-fixture or a scratch --data-dir");
+            eprintln!("offscreen capture needs a scratch --data-dir");
             std::process::exit(2);
         }
         Ok(offscreen) => offscreen,
@@ -139,35 +139,8 @@ fn main() {
                 window_size = offscreen.size;
                 show = false;
             }
-            let bounds = Bounds::centered(None, window_size, cx);
-            let window_launch = launch.clone();
-            let window = match cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("Hull".into()),
-                        appears_transparent: true,
-                        traffic_light_position: Some(point(
-                            px(TITLEBAR_LIGHT_POSITION),
-                            px(TITLEBAR_LIGHT_POSITION),
-                        )),
-                    }),
-                    window_min_size: Some(size(px(760.), px(480.))),
-                    show,
-                    ..Default::default()
-                },
-                move |window, cx| {
-                    let shell = cx.new(|cx| AppShell::new(window, cx, window_launch));
-                    install_quit_guard(window, cx);
-                    shell
-                },
-            ) {
-                Ok(window) => window,
-                Err(error) => {
-                    tracing::error!(%error, "failed to open Hull window");
-                    cx.quit();
-                    return;
-                }
+            let Some(window) = open_main_window(launch.clone(), window_size, show, cx) else {
+                return;
             };
             #[cfg(feature = "offscreen-capture")]
             if let Some(offscreen) = offscreen.take() {
@@ -175,6 +148,43 @@ fn main() {
             }
             let _ = window;
         });
+}
+
+fn open_main_window(
+    launch: AppLaunch,
+    window_size: gpui::Size<gpui::Pixels>,
+    show: bool,
+    cx: &mut App,
+) -> Option<gpui::WindowHandle<AppShell>> {
+    let bounds = Bounds::centered(None, window_size, cx);
+    match cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Hull".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(
+                    px(TITLEBAR_LIGHT_POSITION),
+                    px(TITLEBAR_LIGHT_POSITION),
+                )),
+            }),
+            window_min_size: Some(size(px(760.), px(480.))),
+            show,
+            ..Default::default()
+        },
+        move |window, cx| {
+            let shell = cx.new(|cx| AppShell::new(window, cx, launch));
+            install_quit_guard(window, cx);
+            shell
+        },
+    ) {
+        Ok(window) => Some(window),
+        Err(error) => {
+            tracing::error!(%error, "failed to open Hull window");
+            cx.quit();
+            None
+        }
+    }
 }
 
 fn install_quit_guard(window: &mut Window, cx: &mut App) {

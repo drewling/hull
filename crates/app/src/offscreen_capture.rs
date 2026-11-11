@@ -3,7 +3,7 @@
 //! cannot be blocked by window placement, Spaces, focus or a locked screen.
 //!
 //! Built only with `--features offscreen-capture` and only honoured on capture runs
-//! (`--capture-fixture` or a scratch `--data-dir`). Configured by environment:
+//! (a scratch `--data-dir`). Configured by environment:
 //! `HULL_OFFSCREEN_SCENARIO` (scenario file), `HULL_OFFSCREEN_OUT` (output directory) and
 //! `HULL_OFFSCREEN_SIZE` (`WxH` in points, default 1280x800).
 
@@ -13,8 +13,8 @@ pub(crate) mod away;
 pub(crate) mod voice;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, KeyUpEvent, Keystroke, Modifiers,
-    MouseMoveEvent, Pixels, PlatformInput, Size, Window, point, px, size,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, BorrowAppContext as _, KeyUpEvent, Keystroke,
+    Modifiers, MouseMoveEvent, Pixels, PlatformInput, Size, Window, point, px, size,
 };
 
 /// Time for the first frame and Runtime load before the first step, as `capture.sh` waits.
@@ -43,7 +43,6 @@ pub(crate) struct CaptureScenario {
     pub project_open_busy: bool,
     pub away: Option<away::Scenario>,
     pub user_model_error: bool,
-    pub user_model_update_error: bool,
     pub voice: Option<crate::voice_controls::VoiceControlState>,
     pub voice_elapsed_seconds: u64,
     pub appearance: crate::theme::AppearanceOverrides,
@@ -64,6 +63,9 @@ impl OffscreenCapture {
         let Some(scenario) = std::env::var_os("HULL_OFFSCREEN_SCENARIO") else {
             return Ok(None);
         };
+        if std::env::var_os("HULL_USER_MODEL_CAPTURE_UPDATE_ERROR").is_some() {
+            return Err("capture update errors through a seeded failing provider route".to_owned());
+        }
         let out = std::env::var_os("HULL_OFFSCREEN_OUT")
             .map(PathBuf::from)
             .ok_or("HULL_OFFSCREEN_OUT is required with HULL_OFFSCREEN_SCENARIO")?;
@@ -101,8 +103,6 @@ impl OffscreenCapture {
                 _ => None,
             },
             user_model_error: std::env::var_os("HULL_USER_MODEL_CAPTURE_ERROR")
-                .is_some_and(|value| value == "1"),
-            user_model_update_error: std::env::var_os("HULL_USER_MODEL_CAPTURE_UPDATE_ERROR")
                 .is_some_and(|value| value == "1"),
             voice: match std::env::var("HULL_VOICE_CAPTURE").as_deref() {
                 Ok("ready") => Some(crate::voice_controls::VoiceControlState::Ready),
@@ -298,4 +298,24 @@ fn parse_token(token: &str) -> Result<Step, String> {
     Keystroke::parse(&format!("{modifiers}{key}"))
         .map(Step::Key)
         .map_err(|_| format!("unknown token {token}"))
+}
+
+impl CaptureScenario {
+    pub(crate) fn initialize_project_home(
+        model: Option<&mut crate::project_home::ProjectHomeModel>,
+        cx: &mut App,
+    ) {
+        use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
+        use crate::runtime_data::ProjectLoadError;
+        let Some(model) = model else { return };
+        if cx.try_global::<Self>().is_none() {
+            return;
+        }
+        let state = cx.update_global::<Self, _>(|scenario, _| scenario.project_home.take());
+        let Some(state) = state else { return };
+        *model = ProjectHomeModel::new(model.selection, model.fallback_name.clone());
+        if matches!(state, ProjectHomeState::Error) {
+            model.active_work = ProjectHomeSection::Failed(ProjectLoadError::ExecutorStopped);
+        }
+    }
 }

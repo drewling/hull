@@ -547,29 +547,6 @@ fn project_home_sections(
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
     let theme = cx.hull_theme();
-    #[cfg(feature = "offscreen-capture")]
-    if let Some(state) = cx
-        .try_global::<crate::offscreen_capture::CaptureScenario>()
-        .and_then(|scenario| scenario.project_home)
-    {
-        let mut sections = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(PROJECT_HOME_SECTION_GAP));
-        match state {
-            crate::offscreen_capture::ProjectHomeState::Loading => {
-                sections = sections
-                    .child(project_home_loading_section("Active work", 3, cx))
-                    .child(project_home_needs_you_loading_section(cx));
-            }
-            crate::offscreen_capture::ProjectHomeState::Error => {
-                sections = sections.child(project_home_error_section("Active work", shell, cx));
-            }
-        }
-        return sections;
-    }
-
     let mut sections = div()
         .flex()
         .flex_col()
@@ -885,6 +862,7 @@ pub(super) fn project_home_error_section(
                 )
                 .child(
                     Button::new(format!("retry-project-home-{title}"))
+                        .debug_selector(move || format!("retry-project-home-{title}"))
                         .label("Retry")
                         .small()
                         .ghost()

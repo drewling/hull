@@ -25,8 +25,8 @@ impl DecisionsView {
             dictation::{Dictation, hold_to_talk_enabled},
             keymap::{self, ActionId, KeymapState},
             voice_controls::{
-                RecordingCancelVisibility, VoiceControlHandlers, VoiceControlPreview,
-                VoiceControlProps, VoiceControlState, VoiceStatusSource, render_voice_controls,
+                RecordingCancelVisibility, VoiceControlHandlers, VoiceControlProps,
+                VoiceControlState, render_voice_controls,
             },
         };
         use gpui::{ClickEvent, IntoElement as _, ParentElement as _, Styled as _, div};
@@ -65,8 +65,6 @@ impl DecisionsView {
             render_voice_controls(&VoiceControlProps {
                 id_prefix: "inbox",
                 state,
-                preview: VoiceControlPreview::Live,
-                status_source: VoiceStatusSource::Fixture,
                 recording_cancel_visibility: RecordingCancelVisibility::Visible,
                 status,
                 new_work_recording_presentation: false,

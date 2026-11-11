@@ -16,6 +16,24 @@ BIN="$TARGET/release/hull-app"
 CLI_BIN="$TARGET/release/hull"
 STAMP="$TARGET/release/hull-app.sha"
 
+make_scratch() {
+  python3 - "$1" <<'PYTHON'
+import os
+import sys
+import tempfile
+from pathlib import Path
+parent = Path(os.environ.get("TMPDIR", "/tmp")).resolve()
+owner = (Path.home() / "Library/Application Support/Hull").resolve()
+def validate(path):
+    if path == owner or owner in path.parents or path in owner.parents:
+        sys.exit("capture scratch must not overlap Application Support/Hull")
+validate(parent)
+scratch = Path(tempfile.mkdtemp(prefix=sys.argv[1], dir=parent)).resolve()
+validate(scratch)
+print(scratch)
+PYTHON
+}
+
 case "${1:-}" in
 build)
   cd "$ROOT"
@@ -27,51 +45,56 @@ build)
   git rev-parse --short HEAD >"$STAMP"
   echo "built $(cat "$STAMP") app $(stat -f %Sm "$BIN") CLI $(stat -f %Sm "$CLI_BIN")"
   ;;
-shot)
+shot|recording)
+  MODE=$1
   OUT=${2:?out dir} SCEN=${3:?scenario file}
-  THEME=${4:-light} SIZE=${5:-1280x900}
-  shift $(($# < 5 ? $# : 5))
-  [ "${1:-}" = -- ] && shift
-  echo "binary $(cat "$STAMP" 2>/dev/null || echo unknown-sha) $(stat -f %Sm "$BIN")"
-  if [ $# -eq 0 ]; then
-    DATA=$(mktemp -d "${TMPDIR:-/tmp}/hull-shot.XXXXXX")
-    set -- --data-dir "$DATA"
+  shift 3
+  THEME=light SIZE=1280x900
+  if [[ ${1:-} == light || ${1:-} == dark ]]; then
+    THEME=$1
+    shift
   fi
-  if [[ ${HULL_VOICE_CAPTURE:-} == recording && " $* " == *" --capture-fixture populated "* ]]; then
-    # Recording needs the real New Work composer and its Runtime, not a static shell snapshot.
-    DATA=$(mktemp -d "${TMPDIR:-/tmp}/hull-recording.XXXXXX")
-    python3 - "$DATA" <<'PYTHON'
-import os
-import sys
-from pathlib import Path
-scratch = Path(sys.argv[1]).resolve()
-owner = (Path(os.environ["HOME"]) / "Library/Application Support/Hull").resolve()
-if scratch == owner or owner in scratch.parents or scratch in owner.parents:
-    sys.exit("recording scratch directory must not overlap Application Support/Hull")
-PYTHON
-    "$TARGET/debug/examples/capture_seed" "$DATA"
-    LIVE_ARGS=()
-    HAS_LIVE_ARGS=0
-    while (($#)); do
-      case "$1" in
-        --capture-fixture|--data-dir) shift 2 ;;
-        *) LIVE_ARGS+=("$1"); HAS_LIVE_ARGS=1; shift ;;
-      esac
-    done
-    if [[ $HAS_LIVE_ARGS == 1 ]]; then
-      set -- --data-dir "$DATA" "${LIVE_ARGS[@]}"
-    else
-      set -- --data-dir "$DATA"
+  if [[ ${1:-} =~ ^[0-9]+x[0-9]+$ ]]; then
+    SIZE=$1
+    shift
+  fi
+  if [[ ${1:-} == -- ]]; then
+    shift
+  elif (($#)); then
+    echo "expected optional light|dark, WxH, then -- before app arguments" >&2
+    exit 2
+  fi
+  echo "binary $(cat "$STAMP" 2>/dev/null || echo unknown-sha) $(stat -f %Sm "$BIN")"
+  if [[ $MODE == recording ]]; then
+    if (($#)); then
+      echo "recording creates its own seeded scratch; app arguments are unsupported" >&2
+      exit 2
     fi
+    DATA=$(make_scratch hull-recording.)
+    "$TARGET/debug/examples/capture_seed" "$DATA"
+    set -- --data-dir "$DATA"
+    export HULL_VOICE_CAPTURE=recording
     [[ -f $SCEN ]] || SCEN="$HERE/$SCEN"
     {
-      # Scenarios that open New Work own that action; do not toggle their composer twice.
       if ! grep -Eq '^[[:space:]]*cmd\+n[[:space:]]*$' "$SCEN"; then
         printf 'cmd+n\n'
       fi
       cat "$SCEN"
     } > "$DATA/recording.scn"
     SCEN="$DATA/recording.scn"
+  elif [[ ${HULL_VOICE_CAPTURE:-} == recording && " $* " == *" --capture-fixture "* ]]; then
+    echo "recording needs Runtime-backed data; use dev.sh recording or seed --data-dir explicitly" >&2
+    exit 2
+  elif [ $# -eq 0 ]; then
+    DATA=$(make_scratch hull-shot.)
+    SEED_ARGS=()
+    case "${HULL_AWAY_CAPTURE:-}" in
+      long) SEED_ARGS=(--away-long-fixture) ;;
+      empty) SEED_ARGS=(--away-empty-fixture) ;;
+      rows|partial|failed|loading) SEED_ARGS=(--away-fixture) ;;
+    esac
+    "$TARGET/debug/examples/capture_seed" "${SEED_ARGS[@]}" "$DATA"
+    set -- --data-dir "$DATA"
   fi
   ENV_ARGS=()
   for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_AWAY_CAPTURE HULL_USER_MODEL_CAPTURE_ERROR HULL_USER_MODEL_CAPTURE_UPDATE_ERROR HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
@@ -83,7 +106,7 @@ PYTHON
   ls "$OUT"/*.png
   ;;
 *)
-  echo "usage: dev.sh build | dev.sh shot <out-dir> <scenario> [light|dark] [WxH] [-- APP_ARGS ...]" >&2
+  echo "usage: dev.sh build | dev.sh recording <out-dir> <scenario> [light|dark] [WxH] | dev.sh shot <out-dir> <scenario> [light|dark] [WxH] [-- APP_ARGS ...]" >&2
   exit 2
   ;;
 esac

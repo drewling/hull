@@ -36,6 +36,8 @@ enum CaptureFixture {
     AskUserResult,
     SavedSummary,
     Away,
+    AwayLong,
+    AwayEmpty,
 }
 
 const SEATS: &[(&str, &str, Option<&str>)] = &[
@@ -180,6 +182,14 @@ fn parse_args(
             CaptureFixture::SavedSummary,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--away-long-fixture") => (
+            CaptureFixture::AwayLong,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
+        Some("--away-empty-fixture") => (
+            CaptureFixture::AwayEmpty,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some("--away-fixture") => (
             CaptureFixture::Away,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -195,7 +205,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -224,6 +234,8 @@ async fn seed(
             project,
             name: if fixture == CaptureFixture::ProjectHome {
                 "Capture project".into()
+            } else if fixture == CaptureFixture::AwayLong {
+                "Hull workspace for provider integration, shared agent conversations, scheduled routines, decisions, and release readiness".into()
             } else {
                 "Hull".into()
             },
@@ -232,7 +244,7 @@ async fn seed(
         .await?;
 
     let (seat_ids, transcript_seat) = create_capture_seats(&runtime, &store, project).await?;
-    let away_interval = if fixture == CaptureFixture::Away {
+    let away_interval = if matches!(fixture, CaptureFixture::Away | CaptureFixture::AwayLong) {
         Some(set_presence(&store, PresenceMode::Away, None)?)
     } else {
         None
@@ -245,11 +257,20 @@ async fn seed(
     };
     let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
     seed_transcript(&store, project, seat, task, fixture)?;
-    let questions = if todo_fixture {
+    let questions = if todo_fixture || fixture == CaptureFixture::AwayEmpty {
         Vec::new()
     } else {
         seed_questions(&store, project, &seat_ids)?
     };
+    if fixture == CaptureFixture::AwayLong {
+        for _ in 0..3 {
+            seed_questions(&store, project, &seat_ids)?;
+        }
+    }
+    if fixture == CaptureFixture::AwayEmpty {
+        let interval = set_presence(&store, PresenceMode::Away, None)?;
+        set_presence(&store, PresenceMode::Present, Some(interval))?;
+    }
     if fixture == CaptureFixture::ProjectHome {
         let designer = seat_ids
             .iter()

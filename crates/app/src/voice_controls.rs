@@ -22,23 +22,6 @@ use crate::{
     },
 };
 
-pub(crate) fn capture_fixture_state(cx: &gpui::App) -> Option<VoiceControlState> {
-    #[cfg(feature = "offscreen-capture")]
-    if let Some(scenario) = cx.try_global::<crate::offscreen_capture::CaptureScenario>() {
-        return scenario.voice;
-    }
-    let _ = cx;
-    #[cfg(test)]
-    return match std::env::var("HULL_VOICE_CAPTURE").as_deref() {
-        Ok("ready") => Some(VoiceControlState::Ready),
-        Ok("recording") => Some(VoiceControlState::Recording),
-        Ok("transcribing") => Some(VoiceControlState::Transcribing),
-        _ => None,
-    };
-    #[cfg(not(test))]
-    None
-}
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum DictateKeyPhase {
     #[default]
@@ -74,41 +57,10 @@ pub(crate) enum RecordingCancelVisibility {
     Hidden,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum VoiceControlPreview {
-    #[default]
-    Live,
-    #[cfg(feature = "offscreen-capture")]
-    Simulated,
-}
-
-impl VoiceControlPreview {
-    const fn is_simulated(self) -> bool {
-        #[cfg(feature = "offscreen-capture")]
-        {
-            matches!(self, Self::Simulated)
-        }
-        #[cfg(not(feature = "offscreen-capture"))]
-        {
-            false
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum VoiceStatusSource {
-    External,
-    Fixture,
-}
-
 impl VoiceControlState {
     pub(crate) const fn is_busy(self) -> bool {
         matches!(self, Self::Starting | Self::Recording | Self::Transcribing)
     }
-}
-
-pub(crate) fn format_recording_elapsed(elapsed: std::time::Duration) -> String {
-    format!("{}:{:02}", elapsed.as_secs() / 60, elapsed.as_secs() % 60)
 }
 
 #[derive(Clone, Default)]
@@ -124,8 +76,6 @@ pub(crate) struct VoiceControlHandlers {
 pub(crate) struct VoiceControlProps<'a> {
     pub id_prefix: &'a str,
     pub state: VoiceControlState,
-    pub preview: VoiceControlPreview,
-    pub status_source: VoiceStatusSource,
     pub recording_cancel_visibility: RecordingCancelVisibility,
     pub status: Option<String>,
     pub new_work_recording_presentation: bool,
@@ -267,14 +217,10 @@ fn voice_button_tooltip(
 
 fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyElement> {
     let handler = spec.handler.clone();
-    if handler.is_none() && !props.preview.is_simulated() {
-        return None;
-    }
+    handler.as_ref()?;
     let id = format!("{}.{}", props.id_prefix, spec.suffix);
     let tooltip = voice_button_tooltip(props, spec.tooltip, spec.show_shortcut);
-    let active_handler = if props.preview.is_simulated()
-        || (spec.suffix == "voice-record" && !props.record_enabled)
-    {
+    let active_handler = if spec.suffix == "voice-record" && !props.record_enabled {
         None
     } else {
         handler
@@ -303,15 +249,11 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     .when(spec.suffix == "voice-record", |button| {
         button.disabled(!props.record_enabled)
     })
-    .when(props.preview.is_simulated() && !new_work_stop, |button| {
-        button.disabled(true)
-    })
     .when_some(active_handler, |button, handler| {
         button.on_click(move |event, window, cx| handler(event, window, cx))
     });
     if spec.suffix == "voice-record"
         && props.record_enabled
-        && !props.preview.is_simulated()
         && let Some(pointer_started) = spec.pointer_started.clone()
     {
         let hold_press = spec.hold_press.clone();
@@ -346,9 +288,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         control = control.text_color(color);
     }
     let tooltip_id = format!("{id}.tooltip");
-    let control = if props.preview.is_simulated()
-        || (spec.suffix == "voice-record" && !props.record_enabled)
-    {
+    let control = if spec.suffix == "voice-record" && !props.record_enabled {
         div()
             .id(tooltip_id)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
@@ -366,13 +306,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     ))
 }
 
-fn status_element(
-    status: String,
-    id_prefix: &str,
-    announce: bool,
-    simulated_preview: bool,
-    cx: &gpui::App,
-) -> AnyElement {
+fn status_element(status: String, id_prefix: &str, announce: bool, cx: &gpui::App) -> AnyElement {
     let theme = cx.hull_theme();
     let id = if announce {
         format!("{id_prefix}.voice-status")
@@ -380,11 +314,9 @@ fn status_element(
         format!("{id_prefix}.voice-recording-clock")
     };
     let selector = id.clone();
-    let simulated_label = status.clone();
     let element = div()
         .id(id)
         .debug_selector(move || selector)
-        .when(simulated_preview, |this| this.aria_label(simulated_label))
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
         .min_w_0()
@@ -412,15 +344,13 @@ pub(crate) fn status_line(
     div()
         .w_full()
         .min_w_0()
-        .child(status_element(status, id_prefix, announce, false, cx))
+        .child(status_element(status, id_prefix, announce, cx))
         .into_any_element()
 }
 
 fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     let handler = props.handlers.discard.clone();
-    if handler.is_none() && !props.preview.is_simulated() {
-        return None;
-    }
+    handler.as_ref()?;
     let label = if props.state == VoiceControlState::DraftEdited {
         "Keep edits"
     } else {
@@ -435,7 +365,6 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
         .ghost()
         .rounded(px(CONTROL_RADIUS))
         .tab_stop(false)
-        .when(props.preview.is_simulated(), |button| button.disabled(true))
         .when_some(handler.clone(), |button, handler| {
             button.on_click(move |event, window, cx| handler(event, window, cx))
         })
@@ -450,14 +379,6 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
 }
 
 pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
-    #[cfg(feature = "offscreen-capture")]
-    if let Some(state) = capture_fixture_state(props.cx) {
-        return crate::offscreen_capture::voice::render(props, state);
-    }
-    render_voice_controls_inner(props)
-}
-
-pub(crate) fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     if props.state == VoiceControlState::Hidden {
         return None;
     }
@@ -498,14 +419,6 @@ pub(crate) fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Opti
             status,
             props.id_prefix,
             props.state != VoiceControlState::Recording,
-            props.preview.is_simulated(),
-            props.cx,
-        ));
-    }
-    if props.preview.is_simulated() && props.status_source == VoiceStatusSource::Fixture {
-        #[cfg(feature = "offscreen-capture")]
-        children.push(crate::offscreen_capture::voice::simulated_marker(
-            props.id_prefix,
             props.cx,
         ));
     }
@@ -695,15 +608,11 @@ fn render_recording_controls(
         .child(Icon::new(IconName::Mic).size(px(ICON_SIZE_SM)))
         .into_any_element();
     std::iter::once(indicator)
-        .chain(status.filter(|text| !text.is_empty()).map(|text| {
-            status_element(
-                text,
-                props.id_prefix,
-                false,
-                props.preview.is_simulated(),
-                props.cx,
-            )
-        }))
+        .chain(
+            status
+                .filter(|text| !text.is_empty())
+                .map(|text| status_element(text, props.id_prefix, false, props.cx)),
+        )
         .chain(render_stop_control(props))
         .chain(
             (props.recording_cancel_visibility == RecordingCancelVisibility::Visible)

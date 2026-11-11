@@ -161,30 +161,6 @@ impl Composer {
                 .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
                 .child(text)
         };
-        #[cfg(feature = "offscreen-capture")]
-        if let Some(state) = crate::voice_controls::capture_fixture_state(cx) {
-            let mut row = status_row(format!("{id_prefix}.status-0")).child(
-                crate::offscreen_capture::voice::simulated_marker(id_prefix, cx),
-            );
-            let text = match state {
-                VoiceControlState::Recording => Some(format!(
-                    "Recording {}",
-                    crate::voice_controls::format_recording_elapsed(Duration::from_secs(
-                        cx.try_global::<crate::offscreen_capture::CaptureScenario>()
-                            .map_or(7, |scenario| scenario.voice_elapsed_seconds),
-                    ))
-                )),
-                VoiceControlState::Transcribing => Some("Transcribing…".to_owned()),
-                _ => None,
-            };
-            if let Some(text) = text {
-                if state == VoiceControlState::Recording && new_work {
-                    row = row.child(recording_status_dot(reduce_motion, cx));
-                }
-                row = row.child(label(text));
-            }
-            return vec![row.into_any_element()];
-        }
         let Some(text) = self
             .dictation
             .as_ref()
