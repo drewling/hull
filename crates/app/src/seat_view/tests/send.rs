@@ -405,7 +405,7 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         project,
         "Seat stop test",
     );
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
+    let (_harness, window) = test_cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| SeatView::new(data, None, target, seat, window, cx));
         SeatViewFocusHarness { view }
     });
@@ -415,18 +415,20 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         .expect("an active seat run exposes its Stop control");
     window.simulate_click(stop_bounds.center(), Modifiers::default());
     let stopped_generation = tokio_runtime
-        .block_on(tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            initial_generate,
-        ))
+        .block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), initial_generate).await
+        })
         .expect("stopping the seat cancels its pending provider stream")
         .unwrap();
     assert!(stopped_generation.is_err());
     tokio_runtime
-        .block_on(tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            provider_stream_dropped.notified(),
-        ))
+        .block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                provider_stream_dropped.notified(),
+            )
+            .await
+        })
         .expect("Stop drops the exact provider stream held at its gate");
     let stopped = tokio_runtime
         .block_on(runtime.seat_view_snapshot(project, 10))

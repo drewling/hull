@@ -60,6 +60,7 @@ impl ComposerStartFixture {
         let provider_release = Arc::new(tokio::sync::Notify::new());
         let provider = Arc::new(
             ScriptedProvider::new(vec![text_turn("Started reply")])
+                .with_input_tokens(1)
                 .with_gate(provider_started.clone(), provider_release.clone()),
         );
         let store = Store::open(root.join("hull.sqlite")).unwrap();
