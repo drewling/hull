@@ -34,7 +34,7 @@ impl AppShell {
             .new_work
             .as_ref()
             .map_or(Some("Open New work first"), |composer| {
-                composer.read(cx).palette_start_reason()
+                composer.read(cx).palette_start_reason(cx)
             });
         let mut items = app_palette_results(&self.snapshot, selected_id, start_work_reason);
         if let Some(keymap) = cx.try_global::<KeymapState>() {

@@ -305,8 +305,10 @@ async fn hidden_idle_hull_wakes_for_work_and_releases_again_without_losing_draft
     window
         .condition(&view, |view, _| view.idle_task.is_some())
         .await;
-    test_cx.update_global::<crate::idle_preferences::IdlePreferences, _>(|preferences, _| {
-        preferences.after = Duration::from_secs(15);
+    window.update(|_, cx| {
+        cx.update_global::<crate::idle_preferences::IdlePreferences, _>(|preferences, _| {
+            preferences.after = Duration::from_secs(15);
+        });
     });
     window.run_until_parked();
     clock.advance_clock(Duration::from_secs(15));

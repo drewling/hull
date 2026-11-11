@@ -252,12 +252,19 @@ impl NewWorkComposer {
         cx.notify();
     }
 
-    pub(crate) fn palette_start_reason(&self) -> Option<&'static str> {
+    pub(crate) fn palette_start_reason(&self, cx: &gpui::App) -> Option<&'static str> {
         if !self.open {
             return Some("Open New work first");
         }
         if self.status.submitting {
             return Some("Work is already starting");
+        }
+        let picker = self.model_picker.read(cx);
+        if let Some(reason) = picker
+            .submission_blocker()
+            .or_else(|| picker.first_load_blocker())
+        {
+            return Some(reason);
         }
         let Some(project) = self.status.selected_project else {
             return Some("Choose a project to continue");
@@ -877,7 +884,7 @@ mod tests {
             window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason);
         assert_eq!(loading_reason, None);
         assert_eq!(
-            window.update(|_, cx| composer.read(cx).palette_start_reason()),
+            window.update(|_, cx| composer.read(cx).palette_start_reason(cx)),
             None
         );
 
@@ -891,7 +898,7 @@ mod tests {
             None
         );
         assert_eq!(
-            window.update(|_, cx| composer.read(cx).palette_start_reason()),
+            window.update(|_, cx| composer.read(cx).palette_start_reason(cx)),
             None
         );
 
@@ -908,7 +915,7 @@ mod tests {
             Some("No default provider route is configured.")
         );
         assert_eq!(
-            window.update(|_, cx| composer.read(cx).palette_start_reason()),
+            window.update(|_, cx| composer.read(cx).palette_start_reason(cx)),
             Some("Check provider sign-in and route settings")
         );
 

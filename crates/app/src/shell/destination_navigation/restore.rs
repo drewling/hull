@@ -10,12 +10,19 @@ pub(super) async fn resolve_destination(
     )>,
     String,
 > {
-    let projects = crate::sidebar::load_consistent_project_window(host, None, EventCursor::ZERO)
-        .await
-        .map_err(|error| error.to_string())?;
+    let mut projects = Vec::new();
+    let mut offset = 0;
+    loop {
+        let page = host
+            .load_projects(offset, 500)
+            .await
+            .map_err(|error| error.to_string())?;
+        projects.extend(page.projects);
+        let Some(next) = page.next_offset else { break };
+        offset = next;
+    }
     let find_project = |id| {
         projects
-            .projects
             .iter()
             .find(|project| project.id == id && project.archived_at.is_none())
     };

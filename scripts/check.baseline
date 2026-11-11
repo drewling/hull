@@ -13,7 +13,7 @@ clippy:struct_excessive_bools 19
 clippy:too_many_arguments 156
 clippy:too_many_lines 367
 clippy:unwrap_used 269
-command_id_new 207
+command_id_new 204
 const_max 103
 dead_pub_fn 4
 docs_md_lines 1954
@@ -36,6 +36,6 @@ store_error_variants 92
 store_fs_io 11
 store_json_extract 20
 test_targets 0
-tokio_runtime_builder 7
+tokio_runtime_builder 6
 ui_colour 4
-ui_px 114
+ui_px 112

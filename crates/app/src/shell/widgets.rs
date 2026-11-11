@@ -16,12 +16,16 @@ pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
     }
 }
 
-pub(super) fn new_work_started_notice(notice: &str, cx: &gpui::App) -> impl IntoElement + use<> {
+pub(super) fn new_work_started_notice(
+    notice: &str,
+    cx: &mut Context<AppShell>,
+) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
     div()
-        .absolute()
-        .bottom(px(20.0))
-        .right(px(20.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .flex_shrink_0()
         .px(px(14.0))
         .py(px(10.0))
         .rounded(px(SURFACE_RADIUS))
@@ -31,7 +35,17 @@ pub(super) fn new_work_started_notice(notice: &str, cx: &gpui::App) -> impl Into
         .text_color(theme.text)
         .text_size(px(LABEL_SIZE))
         .shadow_md()
-        .child(notice.to_owned())
+        .child(div().flex_1().min_w_0().child(notice.to_owned()))
+        .child(
+            Button::new("dismiss-work-notice")
+                .label("Dismiss")
+                .small()
+                .ghost()
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.new_work_notice = None;
+                    cx.notify();
+                })),
+        )
 }
 
 pub(super) fn sidebar_overlay(
@@ -173,11 +187,10 @@ pub(super) fn loading_section_placeholder(
         .rounded(px(SURFACE_RADIUS))
         .bg(theme.raised)
         .overflow_hidden();
+    let bar =
+        |width: gpui::Length, height: f32| div().w(width).h(px(height)).bg(theme.skeleton_fill());
     for index in 0..row_count {
         // Same anatomy and padding as a loaded row: dot, title and meta lines, age.
-        let bar = |width: gpui::Length, height: f32| {
-            div().w(width).h(px(height)).bg(theme.skeleton_fill())
-        };
         list = list.child(
             h_flex()
                 .w_full()
@@ -212,13 +225,7 @@ pub(super) fn loading_section_placeholder(
     }
     let heading = section_heading(
         title,
-        Some(
-            div()
-                .w(px(16.))
-                .h(px(META_SIZE))
-                .bg(theme.skeleton_fill())
-                .into_any_element(),
-        ),
+        Some(bar(px(16.).into(), META_SIZE).into_any_element()),
         cx,
     );
     div()
@@ -254,14 +261,9 @@ pub(super) fn main_region(
             .justify_center()
             .gap(px(8.))
             .child(
-                div()
-                    .text_size(px(TITLE_SIZE))
-                    .text_color(theme.status_error)
-                    .child(
-                        Icon::new(IconName::CircleX)
-                            .size(px(TITLE_SIZE))
-                            .text_color(theme.status_error),
-                    ),
+                Icon::new(IconName::CircleX)
+                    .size(px(TITLE_SIZE))
+                    .text_color(theme.status_error),
             )
             .child(
                 div()
@@ -420,14 +422,6 @@ pub(super) fn detail_header(
                 .text_color(theme.status_mark_color(AppSeatStatus::Unknown, true))
                 .flex_shrink_0()
                 .child("Unavailable"),
-        )
-        .child(
-            Button::new("seat-control-unavailable")
-                .label("Control")
-                .small()
-                .outline()
-                .disabled(true)
-                .accessibility_label("Control unavailable without a live seat"),
         )
 }
 

@@ -363,6 +363,7 @@ impl TranscriptView {
                             .and_then(|message| {
                                 transcript_message_for_display(message, &hook_call_ids)
                             });
+                        let display_sequence = (index + 1) as u64;
                         let rendered = message.map(|display_message| match &row.kind {
                             TranscriptRowKind::Prompt { task, index, .. } => render_message_row(
                                 display_message.as_ref(),
@@ -371,7 +372,7 @@ impl TranscriptView {
                                     task: *task,
                                     index: *index,
                                 },
-                                (*index + 1) as u64,
+                                display_sequence,
                                 None,
                                 CompactionDivider::First,
                                 &render_context,
@@ -383,7 +384,7 @@ impl TranscriptView {
                                     run: row.run,
                                     sequence: block.sequence,
                                 },
-                                block.sequence,
+                                display_sequence,
                                 block.committed_at,
                                 compaction_divider(&rows, index),
                                 &render_context,

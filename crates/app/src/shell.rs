@@ -72,7 +72,7 @@ use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
 pub(in crate::shell) use destination_navigation::AppDestination;
 
-pub(super) fn initial_destination(
+fn initial_destination(
     #[cfg(any(test, feature = "offscreen-capture"))] launch: &AppLaunch,
     #[cfg(not(any(test, feature = "offscreen-capture")))] _: &AppLaunch,
 ) -> AppDestination {

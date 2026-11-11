@@ -13,9 +13,7 @@ General / Work / Seat / Inbox / Navigation  (muted labels)
   ...
 [Restore defaults]  (only when customized)
 ```
-Reached from the sidebar footer, Cmd-comma, and the palette ("Open settings", "Open shortcuts"). Column max 720 centred. Groups and order come from the shared action table, and so do all key displays (macOS glyphs).
-
-Idle chats offers 1, 5 (default), 15 or 60 minutes. Hidden chats with no active run release transcript buffers and run-stream observers at the deadline; opening the chat or admitting new work reloads saved history without changing drafts. Changing the timeout restarts the pending countdown. Run workers and shell children stop at turn end regardless of this setting; shared providers and MCP remain available.
+Reached from the sidebar footer, Cmd-comma, and the palette ("Open settings", "Open shortcuts"). Column max 720 centred. Groups and order come from the shared action table, and so do all key displays (macOS glyphs). Idle chats offers 1, 5 (default), 15 or 60 minutes. Hidden chats with no active run release transcript buffers and run-stream observers at the deadline; opening the chat or admitting new work reloads saved history without changing drafts. Changing the timeout restarts the pending countdown. Run workers and shell children stop at turn end regardless of this setting; shared providers and MCP remain available.
 
 ## States
 | State | What shows |

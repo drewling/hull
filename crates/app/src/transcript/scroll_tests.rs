@@ -143,13 +143,15 @@ async fn idle_release_drops_buffers_and_reloads_saved_history_without_rerunning(
         "Fixture",
         directory.path().to_owned(),
     );
-    let (view, window) = test_cx
-        .add_window_view(|_, cx| TranscriptView::new(data.host_data(), target, "Hull".into(), cx));
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), window, cx)
+    });
     window
         .condition(&view, |view, _| {
-            view.rows
-                .iter()
-                .any(|row| message_text(row.message()) == "saved reply")
+            view.rows.iter().any(|row| {
+                row.message()
+                    .is_some_and(|message| message_text(message) == "saved reply")
+            })
         })
         .await;
     window.update(|_, cx| {
@@ -169,9 +171,10 @@ async fn idle_release_drops_buffers_and_reloads_saved_history_without_rerunning(
     });
     window
         .condition(&view, |view, _| {
-            view.rows
-                .iter()
-                .any(|row| message_text(row.message()) == "saved reply")
+            view.rows.iter().any(|row| {
+                row.message()
+                    .is_some_and(|message| message_text(message) == "saved reply")
+            })
         })
         .await;
     assert_eq!(provider.request_count(), 1);

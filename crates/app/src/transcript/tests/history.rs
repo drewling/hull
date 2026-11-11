@@ -79,11 +79,17 @@ fn assert_visible_messages(
     window.draw(cx).clear(cx);
     let snapshots = gpui_kit::base::test_support::snapshots(window);
     for (role, expected) in [("from You", users), ("from Assistant", assistants)] {
+        let labels = snapshots
+            .iter()
+            .filter_map(|snapshot| snapshot.label())
+            .filter(|label| label.ends_with(role))
+            .collect::<Vec<_>>();
+        assert_eq!(labels.len(), expected);
         assert_eq!(
-            snapshots
+            labels
                 .iter()
-                .filter(|snapshot| snapshot.label().is_some_and(|label| label.ends_with(role)))
-                .count(),
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
             expected
         );
     }

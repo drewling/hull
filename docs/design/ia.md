@@ -7,8 +7,7 @@ The UX authority. References are the screenshots in [`references/mobbin/`](refer
 Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **projects**; the open project lists its seats. Footer: away switch and settings. The main area shows whatever is selected.
 
 - One rolled-up needs-you count sits on the open project row; seats carry no waiting badges. Missions show as Active work rows on Project Home.
-- Seat rows are one line: the seat role, then the current task in muted text when there is one. A status dot only for a seat confirmed working.
-- Seat headers use five labels: task (or seat name), role, model, cost and cache hit. Omit the role when it repeats a taskless seat name; show model and cost only when known. The operator role is named Operator.
+- Seat rows are one line: the seat role, then the current task in muted text when there is one. A status dot only for a seat confirmed working. Seat headers use five labels: task (or seat name), role, model, cost and cache hit. Omit the role when it repeats a taskless seat name; show model and cost only when known. The operator role is named Operator.
 - Agents manage the team, so the tree only displays it. The one manual team control is a seat's provider and model.
 - Unknown values (cost, count, status) show as unknown or loading, never as zero.
 

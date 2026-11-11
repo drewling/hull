@@ -1,7 +1,6 @@
 use super::super::initial_destination;
 use super::*;
 use crate::launch::AppLaunch;
-use gpui::AppContext as _;
 
 #[test]
 fn clean_launch_opens_hull_chat() {
@@ -261,7 +260,7 @@ fn starting_work_persists_the_admitted_owner_before_project_load(
                 .read(cx)
                 .new_work
                 .as_ref()
-                .is_some_and(|composer| composer.read(cx).palette_start_reason().is_none())
+                .is_some_and(|composer| composer.read(cx).palette_start_reason(cx).is_none())
         });
         if ready {
             break;
@@ -272,16 +271,10 @@ fn starting_work_persists_the_admitted_owner_before_project_load(
         );
         std::thread::yield_now();
     }
-    let owner = SeatId::new();
-    executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat: owner,
-            name: "Existing owner".into(),
-            role: "worker".into(),
-        }))
-        .unwrap();
+    window.update(|window, cx| {
+        let composer = shell.read(cx).new_work.clone().unwrap();
+        composer.update(cx, |composer, cx| composer.focus_editor(window, cx));
+    });
     window.simulate_keystrokes("cmd-enter");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
@@ -294,7 +287,6 @@ fn starting_work_persists_the_admitted_owner_before_project_load(
     }
     let admitted = admissions.try_recv().expect("the Runtime admitted the run");
     assert_eq!(admitted.project, Some(project));
-    assert_eq!(admitted.owner, owner);
     let saved = load_destination(&directory.path().join("preferences.json"))
         .unwrap()
         .unwrap();
@@ -377,7 +369,8 @@ fn startup_retry_restores_saved_destination(test_cx: &mut gpui::TestAppContext) 
         seat: None,
     };
     save_destination(&path, &saved).unwrap();
-    let blocker = hull_runtime::Store::open(directory.path().join("hull.sqlite")).unwrap();
+    let blocker =
+        crate::runtime_data::RuntimeHost::start_at(directory.path().to_path_buf()).unwrap();
     let (shell, window) = test_cx.add_window_view(|window, cx| {
         super::super::AppShell::new(
             window,

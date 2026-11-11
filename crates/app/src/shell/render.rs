@@ -1,7 +1,7 @@
 use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
 use super::widgets::{
-    detail_header, empty_state, main_region, new_work_started_notice, no_project_empty_state,
-    project_rename_overlay, sidebar_overlay,
+    detail_header, empty_state, main_region, new_work_started_notice, project_rename_overlay,
+    sidebar_overlay,
 };
 use super::*;
 use crate::components::{error_state_with_debug_selector, loading_state, page_title};
@@ -122,8 +122,15 @@ impl Render for AppShell {
             .flex()
             .flex_col()
             .bg(theme.bg)
-            .child(titlebar)
-            .child(body);
+            .child(titlebar);
+        #[cfg(feature = "offscreen-capture")]
+        let show_new_work_notice = self.capture_new_work_recording.is_none();
+        #[cfg(not(feature = "offscreen-capture"))]
+        let show_new_work_notice = true;
+        if show_new_work_notice && let Some(notice) = &self.new_work_notice {
+            root = root.child(new_work_started_notice(notice, cx));
+        }
+        root = root.child(body);
         if let Some(composer) = &self.new_work {
             root = root.child(composer.clone());
         }
@@ -137,13 +144,6 @@ impl Render for AppShell {
             .filter(|palette| palette.read(cx).is_open())
         {
             root = root.child(palette.clone());
-        }
-        #[cfg(feature = "offscreen-capture")]
-        let show_new_work_notice = self.capture_new_work_recording.is_none();
-        #[cfg(not(feature = "offscreen-capture"))]
-        let show_new_work_notice = true;
-        if show_new_work_notice && let Some(notice) = &self.new_work_notice {
-            root = root.child(new_work_started_notice(notice, cx));
         }
         if self.rename_project.is_some() {
             root = root.child(project_rename_overlay(

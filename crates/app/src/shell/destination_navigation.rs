@@ -1,5 +1,5 @@
 use gpui::{AppContext, Context, Window};
-use hull_core::{CommandId, EventCursor, ProjectId, Scope, SeatId, ViewAvailability};
+use hull_core::{CommandId, ProjectId, Scope, SeatId, ViewAvailability};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
