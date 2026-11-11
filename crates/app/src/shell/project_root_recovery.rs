@@ -69,7 +69,8 @@ impl AppShell {
         let task = cx.spawn(async move |this, cx| {
             let outcome = data.retry_project_root_recovery().await;
             let shell_entity = this.clone();
-            let _ = cx.update_window(window_handle, move |_, window, app| {
+            // The view or window may already be closed.
+            cx.update_window(window_handle, move |_, window, app| {
                 let retry_still_owns_focus = retry_focus.is_focused(window);
                 let title_focus = shell_entity
                     .update(app, |shell, cx| {
@@ -87,7 +88,8 @@ impl AppShell {
                 if let Some(title_focus) = title_focus {
                     title_focus.focus(window, app);
                 }
-            });
+            })
+            .ok();
         });
         self.project_root_recovery_task = Some(task);
     }
@@ -283,9 +285,11 @@ fn project_root_recovery_retry_button(
                 let Some(retry_focus) = window.focused(cx) else {
                     return;
                 };
-                let _ = weak.update(cx, |shell, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |shell, cx| {
                     shell.retry_project_root_recovery(retry_focus, cx);
-                });
+                })
+                .ok();
             }
         })
         .into_any_element()

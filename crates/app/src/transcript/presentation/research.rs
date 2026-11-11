@@ -357,7 +357,8 @@ pub(super) fn result_details_button(
         .on_click({
             let weak = weak.clone();
             move |event, _, cx| {
-                let _ = weak.update(cx, |this, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |this, cx| {
                     if event.click_count() == 0 {
                         return;
                     }
@@ -368,7 +369,8 @@ pub(super) fn result_details_button(
                         this.expanded_message_details.insert(key);
                     }
                     cx.notify();
-                });
+                })
+                .ok();
             }
         })
 }

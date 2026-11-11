@@ -122,12 +122,6 @@ Do these first. Most are small, and several stop real damage now.
 - How: remove `pedantic`, keep `all` at warn, and set `unused = "warn"`. Delete the allows that no longer fire in one mechanical PR (about -240 lines). Convert the remaining ones to `#[expect(lint, reason)]` and deny `allow_attributes`. Delete the `--doc` CI line.
 - Depends on: none.
 
-**P0-13 Make the AGENTS Rust rules lints: mod.rs, #[path], unwrap, `let _ =`**, high, rule, M
-- Merges: TC-06, DOC-19, ARCH-25, ARCH-M5, APP-04, APP-22, HE-M3.
-- Evidence: no `mod.rs` or `#[path]` remains in crates. There are 153 production unwrap/expect calls (app 100, runtime 53) and 336 `let _ =`, for example `voice_capture.rs:250,490`, `project_contexts.rs:493`, `panic_log.rs:72`, `bootstrap.rs:735,847,868`, `voice/src/capture.rs:246,250,302` and `oauth_callback.rs:60`. There are 57 `Result<_, String>` in app. Non-macOS cfg branches exist in a macOS-only app (`keychain.rs:15-19`). No clippy.toml exists.
-- How: add `clippy.toml` with `allow-unwrap-in-tests` and `allow-expect-in-tests`. Add a 15-line `ResultExt::log_err()` (Zed util pattern), convert the non-entity `let _ =` calls, write `.ok()` for GPUI entity updates, and delete the non-macOS branches. Set `unwrap_used`, `expect_used` and `let_underscore_must_use` to warn, fix them crate by crate, then flip to deny. Skip `indexing_slicing`. In `bounded_process.rs`, wrap the expected-ESRCH kills in one `kill_group_best_effort`.
-- Depends on: none.
-
 **P0-19 Reference captures for the UX bar**, low, doc, S
 - Evidence: GOAL.md names Claude Code desktop, ChatGPT desktop and t3code as the UX bar, but `docs/design/references/` holds only Mobbin captures. Tracked in issue 3007.
 - How: add captured references for the three apps and point `ia.md` at them.
@@ -262,21 +256,10 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `TurnRequest { seat, project, messages, route_plan, tools_enabled }`, `agent_loop.rs` (about 1.2K LOC) and `fallback.rs` (about 150). Keep `turn_loop.rs` and QueuedSeatMessages (GOAL 5). `lib.rs` keeps the facade only (about 150 LOC), with `runs.rs` and `seat_messages.rs` split out. The engine core is about 2.5K LOC.
 - Depends on: P2-17, P2-25, P2-16.
 
-**P2-25 No source-hash pins on runs**, high, simplify, M
-- Merges: RT-13.
-- Evidence: 113 SourceRevision references in production. Placeholder hashes: `sha256(b"pending route resolution")` (`generation_commands.rs:42-45`), `b"hull-cli-lifecycle-v1"` (`cli/pipe.rs:421`) and `b"project-mcp-config-v1"` (`project_mcp_config.rs:81`).
-- How: record `route_id` and `model` on the run. Read AGENTS.md and instructions fresh each turn. Delete SourceRevision from the Generate, routine and CLI signatures and from `portable_instruction_update` pinning. About -300 LOC in runtime, more in core and store.
-- Depends on: none.
-
 **P2-26 Hook results as a typed transcript entry, not fake tool calls**, medium, simplify, S
 - Merges: RT-17.
 - Evidence: `hook_runtime/audit.rs` writes fake `hull_hook.PreToolUse` calls and filters them back out (`is_hook_audit_message`). `seat_view.rs:44` de-dupes diagnostics. `generation_admission.rs:14` builds stable synthetic IDs.
 - How: add a HookNote entry kind that the prompt builder skips, and build the default system prompt per turn. Delete `audit.rs` and the filters. About -200 LOC.
-- Depends on: none.
-
-**P2-30 Provider route resolution lives in hull-providers**, low, simplify, S
-- Evidence: `load_host_provider_routes_with_sources` in runtime `host_config/provider_routes.rs` builds each adapter with a 140-line match over provider kind and auth mode, and `route_config.rs` (316) holds the route file schema and presets. The credential reference map (`provider-auth.json`) is a second file next to `provider-routes.json`.
-- How: move the route file schema and the adapter match into hull-providers as `resolve(route) -> Arc<dyn Provider>`. Runtime keeps the file path, credential references, summaries and seat-to-route selection. Fold the credential references into `provider-routes.json` if that deletes `auth.rs` metadata code. Skip it if the move is only churn.
 - Depends on: none.
 
 **P2-33 Core types and one time library**, low, simplify, L

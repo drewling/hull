@@ -174,7 +174,9 @@ fn render_code_block(
         {
             let weak = context.weak.clone();
             move |_, cx| {
-                let _ = weak.update(cx, |this, cx| this.show_copied(target, cx));
+                // The view or window may already be closed.
+                weak.update(cx, |this, cx| this.show_copied(target, cx))
+                    .ok();
             }
         },
         context.cx,

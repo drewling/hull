@@ -3,7 +3,7 @@ use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, NominalRange,
     NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
     OccurrenceResolution, OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId, Role,
-    RoutineDefinition, RoutineId, RunId, SkipReason, SourceRevision, TaskId, Timestamp, WakeId,
+    RoutineDefinition, RoutineId, RunId, SkipReason, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -261,13 +261,6 @@ fn prepare_scheduled_input(
     })
 }
 
-/// Immutable artifact pins created from a user-authored routine instruction.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AuthoredRoutineInput {
-    pub payload: ArtifactRef,
-    pub source_revision: SourceRevision,
-}
-
 impl Runtime {
     async fn with_routine_admission<T, F>(
         &self,
@@ -358,12 +351,8 @@ impl Runtime {
         if item.definition.revision == input.expected_revision
             && matches!(input.occurrence.disposition, OccurrenceDisposition::Pending)
         {
-            self.verify_routine_payload(
-                project,
-                item.definition.work.payload,
-                item.definition.work.source_revision,
-            )
-            .await?;
+            self.verify_routine_payload(project, item.definition.work.payload)
+                .await?;
         }
         self.with_routine_admission(project, move |store, project| {
             store.admit_scheduled_occurrence(input, project)
@@ -373,9 +362,6 @@ impl Runtime {
 
     /// Writes a versioned, immutable execution-input artifact for an authored routine instruction.
     ///
-    /// The artifact and source revision deliberately point at the same authored bytes. This keeps
-    /// the executable input and its source pin inseparable until a richer source editor exists.
-    ///
     /// # Errors
     /// Returns an error for blank or oversized input, an unavailable Runtime, or an unsafe or
     /// unwritable artifact directory.
@@ -383,7 +369,7 @@ impl Runtime {
         &self,
         project: ProjectId,
         instruction: String,
-    ) -> Result<AuthoredRoutineInput, RuntimeError> {
+    ) -> Result<ArtifactRef, RuntimeError> {
         self.author_routine_input_with_message_id(project, instruction, MessageId::new())
             .await
     }
@@ -393,7 +379,7 @@ impl Runtime {
         project: ProjectId,
         instruction: String,
         message_id: MessageId,
-    ) -> Result<AuthoredRoutineInput, RuntimeError> {
+    ) -> Result<ArtifactRef, RuntimeError> {
         self.author_routine_input_with_message_id(project, instruction, message_id)
             .await
     }
@@ -403,7 +389,7 @@ impl Runtime {
         project: ProjectId,
         instruction: String,
         message_id: MessageId,
-    ) -> Result<AuthoredRoutineInput, RuntimeError> {
+    ) -> Result<ArtifactRef, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         if instruction.trim().is_empty() {
             return Err(RuntimeError::InvalidWorkExecutionInput);
@@ -431,7 +417,6 @@ impl Runtime {
         self.verify_routine_payload(
             input.definition.scope.project(),
             input.definition.work.payload.clone(),
-            input.definition.work.source_revision.clone(),
         )
         .await?;
         self.store_call(move |store| store.create_routine(input))
@@ -452,7 +437,6 @@ impl Runtime {
         self.verify_routine_payload(
             input.definition.scope.project(),
             input.definition.work.payload.clone(),
-            input.definition.work.source_revision.clone(),
         )
         .await?;
         self.store_call(move |store| store.create_routine_for_lead(input, run, owner))
@@ -476,7 +460,6 @@ impl Runtime {
             self.verify_routine_payload(
                 input.definition.scope.project(),
                 input.definition.work.payload.clone(),
-                input.definition.work.source_revision.clone(),
             ),
             || self.store_call(move |store| store.create_routine_for_seat(input, run, owner)),
         )
@@ -500,7 +483,6 @@ impl Runtime {
         self.verify_routine_payload(
             input.definition.scope.project(),
             input.definition.work.payload.clone(),
-            input.definition.work.source_revision.clone(),
         )
         .await?;
         self.store_call(move |store| store.edit_routine(input))
@@ -609,12 +591,8 @@ impl Runtime {
             self.inner.routine_scheduler_changed.notify_one();
             return Ok(outcome);
         }
-        self.verify_routine_payload(
-            project,
-            item.definition.work.payload,
-            item.definition.work.source_revision,
-        )
-        .await?;
+        self.verify_routine_payload(project, item.definition.work.payload)
+            .await?;
         let outcome = self
             .with_routine_admission(project, move |store, project| {
                 store.run_routine_now(input, project)
@@ -628,7 +606,6 @@ impl Runtime {
         &self,
         project: ProjectId,
         payload: hull_core::ArtifactRef,
-        source_revision: SourceRevision,
     ) -> Result<(), RuntimeError> {
         let project_namespace = project.to_string();
         let belongs_to_project = |path: &ProjectRelativePath| {
@@ -636,20 +613,12 @@ impl Runtime {
                 .split_once('/')
                 .is_some_and(|(namespace, _)| namespace == project_namespace)
         };
-        if !belongs_to_project(&payload.path) || !belongs_to_project(&source_revision.path) {
+        if !belongs_to_project(&payload.path) {
             return Err(RuntimeError::ArtifactWrite);
         }
-        let source = hull_core::ArtifactRef {
-            path: source_revision.path,
-            content_hash: source_revision.content_hash,
-            media_type: None,
-        };
         let root: PathBuf = self.inner.artifact_root.clone();
-        self.blocking_call(move || {
-            crate::workflows::verify_artifact_file(&root, &payload)?;
-            crate::workflows::verify_artifact_file(&root, &source)
-        })
-        .await
+        self.blocking_call(move || crate::workflows::verify_artifact_file(&root, &payload))
+            .await
     }
 }
 
@@ -675,7 +644,7 @@ fn write_routine_input(
     project: ProjectId,
     messages: Vec<Message>,
     artifact_id: &str,
-) -> Result<AuthoredRoutineInput, RuntimeError> {
+) -> Result<ArtifactRef, RuntimeError> {
     let input = WorkExecutionInputV1 {
         version: 1,
         messages,
@@ -723,15 +692,11 @@ fn write_routine_input(
         .map_err(|_| RuntimeError::ArtifactWrite)?;
     let content_hash = ContentHash::sha256(&bytes);
     let payload = ArtifactRef {
-        path: relative.clone(),
-        content_hash: content_hash.clone(),
+        path: relative,
+        content_hash,
         media_type: Some("application/json".to_owned()),
     };
-    let source_revision = SourceRevision::new(relative, content_hash);
-    Ok(AuthoredRoutineInput {
-        payload,
-        source_revision,
-    })
+    Ok(payload)
 }
 
 fn publish_routine_input(

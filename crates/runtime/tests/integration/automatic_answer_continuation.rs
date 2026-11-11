@@ -4,8 +4,8 @@ use hull_core::{
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
     DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
     DecisionState, DecisionUrgency, Message, MessageId, PresenceMode, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, Scope, SeatId, SetPresenceInput, SourceRevision,
-    TaskId, Timestamp, WakeId,
+    ProjectRelativePath, QueueItemId, Role, Scope, SeatId, SetPresenceInput, TaskId, Timestamp,
+    WakeId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -397,10 +397,6 @@ async fn assert_dispatched_continuation(h: &Harness) {
             wake: pending[0].clone(),
             generate_command_id: CommandId::new(),
             route: Some(h.route.clone()),
-            route_source: Some(SourceRevision::new(
-                ProjectRelativePath::new("routes/automatic-answer-test.toml").unwrap(),
-                ContentHash::sha256(b"automatic-answer test route"),
-            )),
             effort: Some(hull_providers::ProviderEffort::Low),
             max_output_tokens: Some(32),
         })

@@ -1,0 +1,290 @@
+use crate::ProviderEffort;
+use serde::Deserialize;
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
+use url::Url;
+
+const DEFAULT_CONNECT_TIMEOUT_SECONDS: u64 = 10;
+const DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS: u64 = 600;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteFile {
+    pub default_route: String,
+    pub routes: Vec<RouteEntry>,
+}
+
+impl RouteFile {
+    pub fn prepare(&mut self) -> Result<(), crate::ProviderError> {
+        self.prepare_inner(false)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn prepare_loopback_fixture(&mut self) -> Result<(), crate::ProviderError> {
+        self.prepare_inner(true)
+    }
+
+    fn prepare_inner(&mut self, allow_loopback: bool) -> Result<(), crate::ProviderError> {
+        for route in &mut self.routes {
+            route.apply_preset()?;
+        }
+        self.validate(allow_loopback)
+    }
+
+    fn validate(&self, allow_loopback: bool) -> Result<(), crate::ProviderError> {
+        if self.routes.is_empty() {
+            return Err(crate::ProviderError::InvalidRequest);
+        }
+
+        let mut route_ids = HashSet::new();
+        let mut provider_ids = HashSet::new();
+        for route in &self.routes {
+            if !valid_token(&route.id)
+                || !valid_token(&route.provider_id)
+                || !valid_model_id(route.provider, &route.model)
+                || !valid_endpoint(&route.endpoint)
+                || !valid_key_env(route)
+                || !route_ids.insert(route.id.as_str())
+                || !provider_ids.insert(route.provider_id.as_str())
+                || route.max_output_tokens == Some(0)
+            {
+                return Err(crate::ProviderError::InvalidRequest);
+            }
+            configured_connect_timeout(route.connect_timeout_seconds)?;
+            configured_stream_idle_timeout(route.stream_idle_timeout_seconds)?;
+
+            let auth = route.auth.unwrap_or(RouteAuth::ApiKey);
+            let endpoint_matches = match (route.provider, auth) {
+                (
+                    ProviderKind::Openai | ProviderKind::Anthropic | ProviderKind::ChatCompletions,
+                    RouteAuth::ApiKey,
+                ) => true,
+                (ProviderKind::Openrouter, RouteAuth::ApiKey) => {
+                    is_openrouter_endpoint(&route.endpoint, allow_loopback)
+                }
+                (ProviderKind::Openai, RouteAuth::OpenaiSiwc) => {
+                    is_openai_endpoint(&route.endpoint)
+                }
+                (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth) => {
+                    is_anthropic_endpoint(&route.endpoint)
+                }
+                _ => false,
+            };
+            if !endpoint_matches {
+                return Err(crate::ProviderError::InvalidRequest);
+            }
+        }
+
+        if !self
+            .routes
+            .iter()
+            .any(|route| route.id == self.default_route)
+        {
+            return Err(crate::ProviderError::InvalidRequest);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteEntry {
+    pub id: String,
+    pub provider_id: String,
+    pub provider: ProviderKind,
+    #[serde(default)]
+    pub endpoint: String,
+    pub model: String,
+    /// A `chat_completions` route may name a preset that fills `endpoint` and `api_key_env`.
+    preset: Option<String>,
+    /// Environment variable holding a `chat_completions` route's key; none means no key.
+    pub api_key_env: Option<String>,
+    pub auth: Option<RouteAuth>,
+    pub effort: Option<ProviderEffort>,
+    pub max_output_tokens: Option<u32>,
+    #[serde(default = "default_connect_timeout_seconds")]
+    pub connect_timeout_seconds: u64,
+    #[serde(default = "default_stream_idle_timeout_seconds")]
+    pub stream_idle_timeout_seconds: Option<u64>,
+}
+
+impl RouteEntry {
+    fn apply_preset(&mut self) -> Result<(), crate::ProviderError> {
+        let Some(name) = &self.preset else {
+            return Ok(());
+        };
+        let preset = crate::adapters::PRESETS
+            .iter()
+            .find(|preset| preset.name == name)
+            .filter(|_| matches!(self.provider, ProviderKind::ChatCompletions))
+            .ok_or(crate::ProviderError::InvalidRequest)?;
+        if self.endpoint.is_empty() {
+            preset.base_url.clone_into(&mut self.endpoint);
+        }
+        if self.api_key_env.is_none() {
+            self.api_key_env = preset.key_env.map(str::to_owned);
+        }
+        Ok(())
+    }
+}
+
+fn valid_key_env(route: &RouteEntry) -> bool {
+    route.api_key_env.as_deref().is_none_or(|name| {
+        matches!(route.provider, ProviderKind::ChatCompletions)
+            && !name.is_empty()
+            && name.len() <= 128
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+    })
+}
+
+fn default_connect_timeout_seconds() -> u64 {
+    DEFAULT_CONNECT_TIMEOUT_SECONDS
+}
+
+pub(super) fn configured_connect_timeout(seconds: u64) -> Result<Duration, crate::ProviderError> {
+    if seconds == 0 {
+        return Err(crate::ProviderError::InvalidRequest);
+    }
+    let timeout = Duration::from_secs(seconds);
+    if Instant::now().checked_add(timeout).is_none() {
+        return Err(crate::ProviderError::InvalidRequest);
+    }
+    Ok(timeout)
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "Serde uses Option to preserve explicit null while this default covers only an omitted field."
+)]
+fn default_stream_idle_timeout_seconds() -> Option<u64> {
+    Some(DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS)
+}
+
+pub(super) fn configured_stream_idle_timeout(
+    seconds: Option<u64>,
+) -> Result<Option<Duration>, crate::ProviderError> {
+    let Some(seconds) = seconds else {
+        return Ok(None);
+    };
+    if seconds == 0 {
+        return Err(crate::ProviderError::InvalidRequest);
+    }
+    let timeout = Duration::from_secs(seconds);
+    if Instant::now().checked_add(timeout).is_none() {
+        return Err(crate::ProviderError::InvalidRequest);
+    }
+    Ok(Some(timeout))
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteAuth {
+    ApiKey,
+    OpenaiSiwc,
+    AnthropicSubscriptionOauth,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderKind {
+    Openai,
+    Anthropic,
+    Openrouter,
+    ChatCompletions,
+}
+
+fn valid_token(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn valid_model_id(provider: ProviderKind, value: &str) -> bool {
+    if matches!(provider, ProviderKind::ChatCompletions) {
+        // Local and hosted servers name models freely, such as `llama3.2:latest`.
+        return !value.is_empty()
+            && value.len() <= 128
+            && value.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/' | b':')
+            });
+    }
+    if !matches!(provider, ProviderKind::Openrouter) {
+        return valid_token(value);
+    }
+    if value.len() > 128 {
+        return false;
+    }
+    let Some((namespace, model)) = value.split_once('/') else {
+        return false;
+    };
+    let (model, variant) = model
+        .split_once(':')
+        .map_or((model, None), |(model, variant)| (model, Some(variant)));
+    valid_token(namespace)
+        && valid_token(model)
+        && variant.is_none_or(valid_token)
+        && !model.contains('/')
+        && !model.contains(':')
+        && variant.is_none_or(|variant| !variant.contains(['/', ':']))
+}
+
+fn is_openrouter_endpoint(value: &str, allow_loopback: bool) -> bool {
+    let Ok(endpoint) = Url::parse(value) else {
+        return false;
+    };
+    if !endpoint.username().is_empty()
+        || endpoint.password().is_some()
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+    {
+        return false;
+    }
+    let path = endpoint.path().trim_end_matches('/');
+    let official = endpoint.scheme() == "https"
+        && endpoint.host_str() == Some("openrouter.ai")
+        && endpoint.port().is_none()
+        && path == "/api/v1";
+    if official {
+        return true;
+    }
+    allow_loopback
+        && endpoint.scheme() == "http"
+        && matches!(endpoint.host_str(), Some("localhost" | "127.0.0.1"))
+        && endpoint.port().is_some()
+        && path == "/v1"
+}
+
+pub fn valid_endpoint(value: &str) -> bool {
+    let Some((scheme, remainder)) = value.split_once("://") else {
+        return false;
+    };
+    let local_http = scheme == "http"
+        && (remainder.starts_with("localhost:") || remainder.starts_with("127.0.0.1:"));
+    let secure_http = scheme == "https";
+    let authority = remainder.split('/').next().unwrap_or_default();
+    (secure_http || local_http)
+        && !authority.is_empty()
+        && !authority.contains('@')
+        && !value.contains(['?', '#'])
+        && value.len() <= 2048
+        && !value
+            .bytes()
+            .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
+}
+
+fn is_openai_endpoint(value: &str) -> bool {
+    value.trim_end_matches('/') == "https://api.openai.com/v1"
+}
+
+fn is_anthropic_endpoint(value: &str) -> bool {
+    value.trim_end_matches('/') == "https://api.anthropic.com"
+}
+
+#[cfg(test)]
+mod tests;

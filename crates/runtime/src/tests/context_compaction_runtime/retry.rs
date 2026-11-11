@@ -49,10 +49,6 @@ async fn context_window_rejection_after_tool_dispatch_does_not_replay_or_compact
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"route"),
-            ),
             messages: vec![Message::new(
                 MessageId::new(),
                 Role::User,

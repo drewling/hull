@@ -1,11 +1,10 @@
 use hull_core::{
-    Actor, AnswerOrigin, BlockedWorkContext, CommandId, ContentHash, DecisionAnswer,
-    DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
-    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
-    LearningControls, ModelScope, ModelSourceId, ModelStateRevision, ProjectId,
-    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
-    UserModelId, UserModelRevisionId,
+    Actor, AnswerOrigin, BlockedWorkContext, CommandId, DecisionAnswer, DecisionHopState,
+    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
+    DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
+    DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, LearningControls, ModelScope,
+    ModelSourceId, ModelStateRevision, ProjectId, QueueItemId, RunId, Scope, SeatId, TaskId,
+    Timestamp, UserModelId, UserModelRevisionId,
 };
 use hull_providers::{ProviderEffort, ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -225,10 +224,6 @@ async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() 
     let runtime = rewrite_runtime(directory.path(), provider.clone());
     let (project, owner, task) = create_rewrite_task(&runtime, directory.path()).await;
     let (model, scope, source, ready_state) = prepare_rewrite_model(&runtime, project, owner).await;
-    let route_source = SourceRevision::new(
-        ProjectRelativePath::new("routes/user-model.toml").unwrap(),
-        ContentHash::sha256(b"approved user-model rewrite route"),
-    );
     let outcome = runtime
         .rewrite_user_model(RewriteUserModelInput {
             command_id: CommandId::new(),
@@ -243,7 +238,6 @@ async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() 
             run: RunId::new(),
             owner,
             route: RouteId::from(REWRITE_ROUTE),
-            route_source,
         })
         .await
         .unwrap();

@@ -1,23 +1,12 @@
-#[cfg(target_os = "macos")]
 /// Security.framework's `errSecInteractionNotAllowed` status code.
 const ERR_SEC_INTERACTION_NOT_ALLOWED: i32 = -25308;
 
 pub(crate) fn is_keyring_keychain_access_denied(error: &keyring_core::error::Error) -> bool {
     match error {
         keyring_core::error::Error::NoStorageAccess(_) => true,
-        keyring_core::error::Error::PlatformFailure(source) => {
-            #[cfg(target_os = "macos")]
-            {
-                source
-                    .downcast_ref::<security_framework::base::Error>()
-                    .is_some_and(|error| error.code() == ERR_SEC_INTERACTION_NOT_ALLOWED)
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = source;
-                false
-            }
-        }
+        keyring_core::error::Error::PlatformFailure(source) => source
+            .downcast_ref::<security_framework::base::Error>()
+            .is_some_and(|error| error.code() == ERR_SEC_INTERACTION_NOT_ALLOWED),
         _ => false,
     }
 }
