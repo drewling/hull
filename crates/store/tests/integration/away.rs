@@ -1,9 +1,16 @@
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId,
-    ContentHash, PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, RunId, RunState, Scope,
-    SeatId, SetPresenceInput, TaskId,
+    Actor, ArtifactRef, AttemptId, AwayBriefingInput, AwayIntervalId, AwayPolicy,
+    AwayPolicyRevision, BlockedWorkContext, CommandId, ContentHash, DecisionAnswer,
+    DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
+    PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, RunId, RunState, Scope, SeatId,
+    SetPresenceInput, TaskId, Timestamp,
 };
-use hull_store::{CreateWorkInput, Store, StoreError};
+use hull_store::{
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
+    StoreError,
+};
 use tempfile::TempDir;
 
 fn create_project(store: &Store, name: &str) -> ProjectId {
@@ -36,6 +43,205 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, Que
         })
         .unwrap();
     (task, item)
+}
+
+fn create_decision(
+    store: &Store,
+    project: ProjectId,
+    owner: SeatId,
+    task: TaskId,
+    item: QueueItemId,
+) -> (DecisionId, DecisionOptionId) {
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let option = DecisionOption {
+        id: DecisionOptionId::new(),
+        response: DecisionResponseKind::Choose,
+        label: "Proceed".to_owned(),
+        constraints: Vec::new(),
+    };
+    let request = DecisionRequest {
+        id: DecisionId::new(),
+        revision: DecisionRevision::FIRST,
+        scope: Scope::of_project(project),
+        created_at: now,
+        origin: DecisionOrigin {
+            task: Some(task),
+            obligation: Some(item),
+            requester: owner,
+        },
+        route: vec![
+            DecisionRouteHop {
+                holder: Actor::Seat(owner),
+                entered_at: now,
+                state: DecisionHopState::Current,
+            },
+            DecisionRouteHop {
+                holder: Actor::User,
+                entered_at: now,
+                state: DecisionHopState::Waiting,
+            },
+        ],
+        current_hop: Some(0),
+        state: DecisionState::Open,
+        urgency: DecisionUrgency::Normal,
+        blocked: BlockedWorkContext {
+            items: Vec::new(),
+            summary: String::new(),
+        },
+        question_kind: DecisionQuestionKind::Choose,
+        question: "Proceed with this work?".to_owned(),
+        response_options: vec![option.clone()],
+        evidence: vec![ArtifactRef {
+            path: ProjectRelativePath::new("evidence/decision.txt").unwrap(),
+            content_hash: ContentHash::sha256(b"decision evidence"),
+            media_type: Some("text/plain".to_owned()),
+        }],
+        proposal: None,
+        review_links: Vec::new(),
+    };
+    let decision = request.id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(owner),
+            owner,
+            request,
+        })
+        .unwrap();
+    (decision, option.id)
+}
+
+fn start_presence_interval(store: &Store, interval: AwayIntervalId) {
+    store
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::FIRST,
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .unwrap();
+}
+
+fn return_from_presence_interval(store: &Store, interval: AwayIntervalId) {
+    store
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::new(2).unwrap(),
+            mode: PresenceMode::Present,
+            interval: Some(interval),
+        })
+        .unwrap();
+}
+
+fn answer_decision(
+    store: &Store,
+    decision: DecisionId,
+    option: DecisionOptionId,
+    revision: DecisionRevision,
+) {
+    store
+        .answer_decision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision,
+                expected_revision: revision,
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: hull_core::AnswerOrigin::Manual,
+                selected_option: option,
+                payload: DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text("Proceed".to_owned()),
+                },
+                proposal: None,
+                note: None,
+            },
+            owner: None,
+            continuation_wake: None,
+        })
+        .unwrap();
+}
+
+#[test]
+fn away_briefing_keeps_open_decision_that_is_routed_and_answered_during_interval() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("away-decision-events.sqlite3")).unwrap();
+    let project = create_project(&store, "Decision project");
+    let owner = SeatId::new();
+    create_seat(&store, project, owner);
+    let (task, item) = create_work(&store, project, owner);
+    let (decision, option) = create_decision(&store, project, owner, task, item);
+    let interval = AwayIntervalId::new();
+    start_presence_interval(&store, interval);
+
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(owner),
+            owner: Some(owner),
+            user_override_reason: None,
+        })
+        .unwrap();
+    answer_decision(&store, decision, option, DecisionRevision::new(2).unwrap());
+    return_from_presence_interval(&store, interval);
+
+    let briefing = store
+        .away_briefing(AwayBriefingInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+        })
+        .unwrap();
+    assert!(briefing.items.iter().any(|item| {
+        item.decision == Some(decision) && item.kind == hull_core::BriefingKind::DecisionAnswered
+    }));
+    assert!(!briefing.items.iter().any(|item| {
+        item.decision == Some(decision) && item.kind == hull_core::BriefingKind::Waiting
+    }));
+}
+
+#[test]
+fn historical_away_briefing_keeps_decision_open_after_later_answer() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("away-decision-history.sqlite3")).unwrap();
+    let project = create_project(&store, "Historical decision project");
+    let owner = SeatId::new();
+    create_seat(&store, project, owner);
+    let (task, item) = create_work(&store, project, owner);
+    let (decision, option) = create_decision(&store, project, owner, task, item);
+    let interval = AwayIntervalId::new();
+    start_presence_interval(&store, interval);
+    return_from_presence_interval(&store, interval);
+
+    let input = AwayBriefingInput {
+        interval,
+        actor: Actor::User,
+        authorized_projects: vec![project],
+    };
+    let before_answer = store.away_briefing(input.clone()).unwrap();
+    let waiting = before_answer
+        .items
+        .iter()
+        .find(|item| {
+            item.decision == Some(decision) && item.kind == hull_core::BriefingKind::Waiting
+        })
+        .expect("open decision is carried into the historical briefing");
+    assert_eq!(waiting.evidence.len(), 1);
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(owner),
+            owner: Some(owner),
+            user_override_reason: None,
+        })
+        .unwrap();
+    answer_decision(&store, decision, option, DecisionRevision::new(2).unwrap());
+    let after_answer = store.away_briefing(input).unwrap();
+    assert_eq!(after_answer.items, before_answer.items);
 }
 
 fn create_seat(store: &Store, project: ProjectId, seat: SeatId) {

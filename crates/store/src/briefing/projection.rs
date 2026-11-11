@@ -104,13 +104,7 @@ impl BriefingProjection {
                         request.origin.task,
                         Some(request.id),
                         None,
-                        decision_evidence(
-                            transaction,
-                            project,
-                            request.id,
-                            event_cursor,
-                            &request.evidence,
-                        )?,
+                        decision_evidence(&request.evidence)?,
                     );
                     decision.summary = Some(briefing_text(&request.question));
                     decision.reason = (!request.blocked.summary.trim().is_empty())
@@ -130,13 +124,7 @@ impl BriefingProjection {
                     request.origin.task,
                     Some(request.id),
                     None,
-                    decision_evidence(
-                        transaction,
-                        project,
-                        request.id,
-                        event_cursor,
-                        &request.evidence,
-                    )?,
+                    decision_evidence(&request.evidence)?,
                 );
                 decision.summary = Some(briefing_text(&request.question));
                 decision.detail = answer_detail(snapshot, answer);

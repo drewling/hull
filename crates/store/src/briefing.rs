@@ -1,6 +1,6 @@
 use hull_core::{
     Actor, ArtifactRef, AwayBriefing, AwayBriefingInput, BriefingItem, BriefingKind, DecisionId,
-    EventCursor, EventEnvelope, RunId, TaskId,
+    DecisionState, DomainEvent, EventCursor, EventEnvelope, RunId, TaskId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -76,16 +76,9 @@ impl Store {
             for project in &projects {
                 let mut carry_in = transaction.prepare(
                     "SELECT e.cursor,e.payload
-                     FROM events e JOIN (
-                         SELECT b.event_cursor AS cursor
-                         FROM away_interval_blockers b
-                         WHERE b.interval_id=?1 AND b.project_id=?2 AND b.event_cursor<=?3
-                         UNION
-                         SELECT d.updated_cursor AS cursor
-                         FROM decisions d
-                         WHERE d.project_id=?2 AND d.updated_cursor<=?3 AND d.state='open'
-                     ) state ON state.cursor=e.cursor
-                     WHERE e.project_id=?2 ORDER BY e.cursor ASC",
+                     FROM events e JOIN away_interval_blockers b ON b.event_cursor=e.cursor
+                     WHERE b.interval_id=?1 AND b.project_id=?2 AND b.event_cursor<=?3
+                       AND e.project_id=?2 ORDER BY e.cursor ASC",
                 )?;
                 let carry_rows = carry_in.query_map(
                     params![input.interval.to_string(), project.to_string(), to_i64(start)?],
@@ -101,6 +94,33 @@ impl Store {
                     projection.push(&transaction, envelope)?;
                 }
                 drop(carry_in);
+
+                let mut carry_decisions = transaction.prepare(
+                    "SELECT e.cursor,e.payload FROM events e JOIN (
+                         SELECT aggregate_id,MAX(cursor) AS cursor FROM events
+                         WHERE project_id=?1 AND cursor<=?2 AND aggregate_kind='decision'
+                         GROUP BY aggregate_id
+                     ) latest ON latest.cursor=e.cursor
+                     ORDER BY e.cursor ASC",
+                )?;
+                let decision_rows = carry_decisions.query_map(
+                    params![project.to_string(), to_i64(start)?],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                )?;
+                for row in decision_rows {
+                    let (stored_cursor, payload) = row?;
+                    let envelope = decode_briefing_event(stored_cursor, &payload, *project)?;
+                    let is_open = matches!(
+                        &envelope.event,
+                        DomainEvent::DecisionCreated { snapshot }
+                            | DomainEvent::DecisionRouteAdvanced { snapshot, .. }
+                            if snapshot.request.state == DecisionState::Open
+                    );
+                    if is_open {
+                        projection.push(&transaction, envelope)?;
+                    }
+                }
+                drop(carry_decisions);
 
                 let mut statement = transaction.prepare(
                     "SELECT cursor,payload FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
@@ -186,42 +206,15 @@ fn load_work_evidence(
     Ok(evidence)
 }
 
-fn decision_evidence(
-    transaction: &rusqlite::Transaction<'_>,
-    project: hull_core::ProjectId,
-    decision: DecisionId,
-    cursor: EventCursor,
-    pinned: &[ArtifactRef],
-) -> Result<Vec<ArtifactRef>, StoreError> {
+fn decision_evidence(pinned: &[ArtifactRef]) -> Result<Vec<ArtifactRef>, StoreError> {
     if pinned.len() > MAX_BRIEFING_EVIDENCE {
         return Err(StoreError::LimitExceeded);
     }
-    let current: Option<Option<String>> = transaction
-        .query_row(
-            "SELECT CASE WHEN length(CAST(snapshot_json AS BLOB))<=?4 THEN snapshot_json END FROM decisions WHERE project_id=?1 AND decision_id=?2 AND updated_cursor<=?3",
-            params![
-                project.to_string(),
-                decision.to_string(),
-                i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                i64::try_from(MAX_BRIEFING_EVIDENCE_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-            ],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .optional()?;
-    let Some(current) = current else {
-        return Ok(Vec::new());
-    };
-    let current = current.ok_or(StoreError::LimitExceeded)?;
-    let snapshot: hull_core::DecisionSnapshot = serde_json::from_str(&current)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    if snapshot.request.scope.project() != project || snapshot.request.id != decision {
-        return Err(StoreError::MalformedRecord);
+    let bytes = serde_json::to_vec(pinned)?;
+    if bytes.len() > MAX_BRIEFING_EVIDENCE_BYTES {
+        return Err(StoreError::LimitExceeded);
     }
-    Ok(pinned
-        .iter()
-        .filter(|artifact| snapshot.request.evidence.contains(artifact))
-        .cloned()
-        .collect())
+    Ok(pinned.to_vec())
 }
 
 fn candidate(
