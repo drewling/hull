@@ -1,9 +1,9 @@
 use crate::{
-    AuthoredRoutineInput, CommandId, ContentBlock, CreateRoutineInput, RoutineLastRunState,
-    RoutineListItem, RoutineListPage, Runtime, RuntimeError, ToolExecutionContext, ToolOutcome,
+    CommandId, ContentBlock, CreateRoutineInput, RoutineLastRunState, RoutineListItem,
+    RoutineListPage, Runtime, RuntimeError, ToolExecutionContext, ToolOutcome,
 };
 use hull_core::{
-    MessageId, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, PausedRange,
+    ArtifactRef, MessageId, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, PausedRange,
     PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId,
     Timestamp, ValidatedZone,
 };
@@ -288,8 +288,7 @@ pub(crate) async fn create_routine(
         work: PinnedRoutineWork {
             outcome: arguments.title,
             done_condition: "The routine's requested work is complete and verified.".into(),
-            payload: authored.payload,
-            source_revision: authored.source_revision,
+            payload: authored,
         },
         recurrence,
         enabled: true,
@@ -376,8 +375,7 @@ pub(crate) async fn create_own_routine(
             work: PinnedRoutineWork {
                 outcome: arguments.title,
                 done_condition: "The routine's requested work is complete and verified.".into(),
-                payload: authored.payload,
-                source_revision: authored.source_revision,
+                payload: authored,
             },
             recurrence: Recurrence::OneOff { at },
             enabled: true,
@@ -437,11 +435,11 @@ pub(crate) async fn create_own_routine(
 
 async fn pin_then_submit_own_routine<F, Fut>(
     cancellation: &CancellationToken,
-    pin: impl Future<Output = Result<AuthoredRoutineInput, RuntimeError>>,
+    pin: impl Future<Output = Result<ArtifactRef, RuntimeError>>,
     submit: F,
 ) -> ToolOutcome
 where
-    F: FnOnce(AuthoredRoutineInput) -> Fut,
+    F: FnOnce(ArtifactRef) -> Fut,
     Fut: Future<Output = ToolOutcome>,
 {
     let Ok(authored) = pin.await else {
@@ -594,13 +592,11 @@ mod tests {
         CreateRoutineArguments, created_without_readback, format_own_routines,
         persisted_confirmation, pin_then_submit_own_routine, recurrence,
     };
-    use crate::{
-        AuthoredRoutineInput, ContentBlock, RoutineListItem, RoutineListPage, ToolOutcome,
-    };
+    use crate::{ContentBlock, RoutineListItem, RoutineListPage, ToolOutcome};
     use hull_core::{
         ArtifactRef, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
         PinnedRoutineWork, ProjectId, ProjectRelativePath, Recurrence, RoutineDefinition,
-        RoutineId, RoutineRevision, Scope, SeatId, SourceRevision, Timestamp, ValidatedZone,
+        RoutineId, RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
     };
     use std::sync::{
         Arc,
@@ -611,16 +607,10 @@ mod tests {
 
     #[tokio::test]
     async fn stop_during_own_routine_input_pinning_prevents_submission() {
-        let authored = AuthoredRoutineInput {
-            payload: ArtifactRef {
-                path: ProjectRelativePath::new(".hull/work-inputs/pinned.json").unwrap(),
-                content_hash: ContentHash::sha256(b"pinned instruction"),
-                media_type: Some("application/json".into()),
-            },
-            source_revision: SourceRevision::new(
-                ProjectRelativePath::new(".hull/work-inputs/pinned.json").unwrap(),
-                ContentHash::sha256(b"pinned instruction"),
-            ),
+        let authored = ArtifactRef {
+            path: ProjectRelativePath::new(".hull/work-inputs/pinned.json").unwrap(),
+            content_hash: ContentHash::sha256(b"pinned instruction"),
+            media_type: Some("application/json".into()),
         };
         let cancellation = CancellationToken::new();
         let (pin_started_tx, pin_started_rx) = oneshot::channel();
@@ -794,11 +784,10 @@ mod tests {
                 outcome: "Review support tickets".into(),
                 done_condition: "The requested review is complete".into(),
                 payload: ArtifactRef {
-                    path: path.clone(),
+                    path,
                     content_hash: ContentHash::sha256(b"routine payload"),
                     media_type: Some("application/json".into()),
                 },
-                source_revision: SourceRevision::new(path, ContentHash::sha256(b"source")),
             },
             recurrence: Recurrence::Daily {
                 at_local: "09:30".parse().unwrap(),

@@ -4,15 +4,7 @@ use gpui::{Context, Entity, EntityId, Render, TestAppContext, VisualTestContext,
 
 fn explicit_target() -> SeatModelTarget {
     SeatModelTarget::Explicit(
-        hull_core::SeatModelRoute::new(
-            "anthropic:haiku",
-            hull_core::SourceRevision::new(
-                hull_core::ProjectRelativePath::new("routes/providers.json")
-                    .expect("valid route path"),
-                hull_core::ContentHash::sha256(b"route config"),
-            ),
-        )
-        .expect("valid route target"),
+        hull_core::SeatModelRoute::new("anthropic:haiku").expect("valid route target"),
     )
 }
 

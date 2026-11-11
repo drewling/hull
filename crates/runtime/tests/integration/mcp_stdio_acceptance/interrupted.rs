@@ -46,10 +46,6 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
         scope: Scope::new(project, None, None).unwrap(),
         owner,
         route: RouteId::from(ROUTE),
-        route_source: SourceRevision::new(
-            ProjectRelativePath::new("routes/qa.toml").unwrap(),
-            ContentHash::sha256(b"f5a3 route revision"),
-        ),
         messages: vec![Message::new(
             message_id,
             Role::User,
@@ -157,10 +153,6 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
         scope: Scope::new(project, None, None).unwrap(),
         owner,
         route: RouteId::from(ROUTE),
-        route_source: SourceRevision::new(
-            ProjectRelativePath::new("routes/qa.toml").unwrap(),
-            ContentHash::sha256(b"f5a3 route revision"),
-        ),
         messages: vec![Message::new(
             message_id,
             Role::User,

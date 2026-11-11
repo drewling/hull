@@ -128,7 +128,6 @@ pub use provider_connection::{
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use routine_scheduler_task::SchedulerClock;
-pub use routines::AuthoredRoutineInput;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
@@ -650,7 +649,6 @@ impl Runtime {
                 scope,
                 owner,
                 route,
-                route_source,
                 messages,
                 max_output_tokens,
                 effort,
@@ -661,7 +659,6 @@ impl Runtime {
                     Some((scope, task)),
                     owner,
                     route,
-                    route_source,
                     messages,
                     max_output_tokens,
                     effort,

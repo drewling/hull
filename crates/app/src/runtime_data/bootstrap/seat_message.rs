@@ -75,7 +75,6 @@ impl RuntimeProjectData {
                 run,
                 work: Some((work.scope, task_id)),
                 route: route.route,
-                route_source: route.route_source,
                 max_output_tokens: None,
             },
         };
