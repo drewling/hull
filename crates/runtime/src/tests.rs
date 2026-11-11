@@ -24,6 +24,7 @@ mod context_compaction_runtime;
 mod generation_routes;
 mod hooks_acceptance;
 mod messaging;
+mod portable_project_generation;
 mod project_file_tools;
 mod routine_cancellation;
 mod tool_effects;

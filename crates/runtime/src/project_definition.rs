@@ -137,13 +137,7 @@ pub(crate) fn discover_project_definition(
     if root.to_str().is_none() {
         return Err(ProjectDefinitionError::InvalidRoot);
     }
-    let manifest_path = ProjectRelativePath::new(MANIFEST_PATH.to_owned())
-        .map_err(|_| ProjectDefinitionError::Invalid)?;
-    let manifest_bytes =
-        safe_read_relative(&root_handle, &manifest_path, crate::MAX_PROJECT_FILE_BYTES)?;
-    let manifest: ProjectDefinitionManifest =
-        serde_json::from_slice(&manifest_bytes).map_err(|_| ProjectDefinitionError::Invalid)?;
-    validate_manifest(&manifest)?;
+    let manifest = read_project_manifest(&root_handle)?;
 
     let mut references = BTreeMap::new();
     for relative in manifest_references(&manifest)? {
@@ -164,6 +158,26 @@ pub(crate) fn discover_project_definition(
         manifest,
         references,
     })
+}
+
+fn discover_project_manifest(
+    selected_root: &Path,
+) -> Result<ProjectDefinitionManifest, ProjectDefinitionError> {
+    let (_, root_handle) = open_project_root(selected_root)?;
+    read_project_manifest(&root_handle)
+}
+
+fn read_project_manifest(
+    root_handle: &std::fs::File,
+) -> Result<ProjectDefinitionManifest, ProjectDefinitionError> {
+    let manifest_path = ProjectRelativePath::new(MANIFEST_PATH.to_owned())
+        .map_err(|_| ProjectDefinitionError::Invalid)?;
+    let manifest_bytes =
+        safe_read_relative(root_handle, &manifest_path, crate::MAX_PROJECT_FILE_BYTES)?;
+    let manifest: ProjectDefinitionManifest =
+        serde_json::from_slice(&manifest_bytes).map_err(|_| ProjectDefinitionError::Invalid)?;
+    validate_manifest(&manifest)?;
+    Ok(manifest)
 }
 
 impl Runtime {
@@ -227,9 +241,7 @@ impl Runtime {
             }
             let root = roster.project.root;
             let manifest = tokio::task::spawn_blocking(move || {
-                discover_project_definition(&root)
-                    .map(|definition| definition.manifest)
-                    .map_err(|_| RuntimeError::ContextSourceUnavailable)
+                discover_project_manifest(&root).map_err(|_| RuntimeError::ContextSourceUnavailable)
             })
             .await
             .map_err(RuntimeError::StoreWorkerFailedCause)??;
