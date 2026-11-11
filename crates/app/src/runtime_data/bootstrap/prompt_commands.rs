@@ -74,7 +74,11 @@ impl RuntimeHostData {
             .spawn(async move {
                 let _guard = guard;
                 match project {
-                    Some(project) => runtime.command_registry(project, user_root.as_deref()).await,
+                    Some(project) => {
+                        runtime
+                            .command_registry(project, user_root.as_deref())
+                            .await
+                    }
                     None => runtime.host_command_registry(user_root.as_deref()).await,
                 }
                 .map_err(|_| "Commands could not be loaded. Reopen Hull and try again.".to_owned())
@@ -82,14 +86,15 @@ impl RuntimeHostData {
             .await
             .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
     }
-
 }
 
 impl RuntimeProjectData {
     pub(crate) async fn discover_commands(
         &self,
     ) -> Result<hull_runtime::commands::CommandRegistry, String> {
-        self.host.discover_commands_for_project(Some(self.project)).await
+        self.host
+            .discover_commands_for_project(Some(self.project))
+            .await
     }
 
     pub(crate) async fn expand_prompt_command(

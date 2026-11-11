@@ -546,8 +546,10 @@ impl AppShell {
         let cancellation = self.startup_cancellation.clone();
         let bootstrap = cx.background_spawn(async move {
             let root = data_dir.map_or_else(RuntimeHost::app_data_dir, Ok)?;
-            let shell_path = shell_path.ok_or_else(|| "Hull could not determine your login shell.".to_owned())?;
-            RuntimeHost::start_at(root, shell_path, inherited_environment, cancellation).map(Arc::new)
+            let shell_path = shell_path
+                .ok_or_else(|| "Hull could not determine your login shell.".to_owned())?;
+            RuntimeHost::start_at(root, shell_path, inherited_environment, cancellation)
+                .map(Arc::new)
         });
         self.runtime_bootstrap_task = Some(cx.spawn(async move |this, cx| {
             let result = bootstrap.await;
