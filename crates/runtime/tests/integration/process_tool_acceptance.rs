@@ -4,17 +4,14 @@ mod timeouts;
 
 use futures_util::{StreamExt, stream};
 use hull_core::{
-    AttemptId, CommandId, ContentHash, EventCursor, Message, MessageId, ProjectId,
-    ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
-    TaskId, TokenUsage, ToolOutcome,
+    AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, ProviderCallId, QueueItemId,
+    Role, RunId, Scope, SeatId, TaskId, TokenUsage, ToolOutcome,
 };
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
     ProviderStream, Route, RouteId,
 };
-use hull_runtime::{
-    ProcessLimits, ProviderRegistration, Runtime, RuntimeCommand, ToolRegistration,
-};
+use hull_runtime::{ProcessLimits, ProviderRegistration, Runtime, ToolRegistration};
 use hull_store::Store;
 use std::{
     fs,
@@ -56,7 +53,7 @@ impl Drop for DetachedChildCleanup {
         let Ok(pid) = fs::read_to_string(&self.0) else {
             return;
         };
-        let _ = std::process::Command::new("/bin/kill")
+        let _test_result = std::process::Command::new("/bin/kill")
             .args(["-KILL", pid.trim()])
             .stderr(std::process::Stdio::null())
             .status();
@@ -219,33 +216,33 @@ async fn harness(
     let owner = SeatId::new();
     let task = TaskId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "process acceptance project".into(),
-            root: std::env::temp_dir(),
-        })
+            "process acceptance project".into(),
+            std::env::temp_dir(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
-            seat: owner,
-            name: "Process owner".into(),
-            role: "implementer".into(),
-        })
+            owner,
+            "Process owner".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
+        .create_task(
+            CommandId::new(),
             project,
             task,
-            title: "run authorized process tool".into(),
-            queue_item: QueueItemId::new(),
+            "run authorized process tool".into(),
+            QueueItemId::new(),
             owner,
-        })
+        )
         .await
         .unwrap();
     Harness {
@@ -259,27 +256,36 @@ async fn harness(
     }
 }
 
-fn generate_command(h: &Harness, run: RunId) -> RuntimeCommand {
-    RuntimeCommand::Generate {
-        command_id: CommandId::new(),
-        run,
-        task: h.task,
-        scope: Scope::new(h.project, None, None).unwrap(),
-        owner: h.owner,
-        route: h.route.clone(),
-        route_source: SourceRevision::new(
-            ProjectRelativePath::new("routes/process.toml").unwrap(),
-            ContentHash::sha256(b"process route revision"),
-        ),
-        messages: vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![hull_core::ContentBlock::Text {
-                text: "run the registered process tool".into(),
-            }],
-        )],
-        effort: None,
-        max_output_tokens: Some(64),
+fn generate_command(
+    h: &Harness,
+    run: RunId,
+) -> impl std::future::Future<Output = Result<(), hull_runtime::RuntimeError>> + Send + 'static {
+    let runtime = h.runtime.clone();
+    let task = h.task;
+    let project = h.project;
+    let owner = h.owner;
+    let route = h.route.clone();
+    async move {
+        runtime
+            .generate(
+                CommandId::new(),
+                owner,
+                hull_runtime::SeatMessageExecution {
+                    run,
+                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    route,
+                    max_output_tokens: Some(64),
+                },
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![hull_core::ContentBlock::Text {
+                        text: "run the registered process tool".into(),
+                    }],
+                )],
+                None,
+            )
+            .await
     }
 }
 
@@ -345,5 +351,5 @@ async fn child_process_checkpoint_waits_for_parent_cancel() {
         () = std::future::pending::<()>() => {},
         () = tokio::time::sleep(Duration::from_secs(30)) => {},
     }
-    let _ = grandchild.wait();
+    let _test_result = grandchild.wait();
 }

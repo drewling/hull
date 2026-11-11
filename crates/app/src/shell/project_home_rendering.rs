@@ -135,7 +135,8 @@ pub(super) fn project_scope_view(
                 .small()
                 .ghost()
                 .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, AppShell::show_project_home);
+                    // The view or window may already be closed.
+                    weak.update(cx, AppShell::show_project_home).ok();
                 }),
         );
     content = if let Some((name, needs_you_count)) = resolved {
@@ -233,9 +234,11 @@ fn mission_usage_header(
                     .small()
                     .ghost()
                     .on_click(move |_, _, cx| {
-                        let _ = weak.update(cx, |shell, cx| {
+                        // The view or window may already be closed.
+                        weak.update(cx, |shell, cx| {
                             shell.refresh_selected_mission_usage(cx);
-                        });
+                        })
+                        .ok();
                     }),
             )
             .into_any_element()
@@ -392,9 +395,11 @@ fn project_home_header(
                                 let Some(project) = project_id else {
                                     return;
                                 };
-                                let _ = weak.update(cx, |shell, cx| {
+                                // The view or window may already be closed.
+                                weak.update(cx, |shell, cx| {
                                     shell.rename_project(project, window, cx);
-                                });
+                                })
+                                .ok();
                             }
                         }),
                 )
@@ -416,8 +421,9 @@ fn project_home_header(
                                     |button, shortcut| button.child(Kbd::new(shortcut)),
                                 )
                                 .on_click(move |_, window, cx| {
-                                    let _ = weak
-                                        .update(cx, |shell, cx| shell.open_new_work(window, cx));
+                                    // The view or window may already be closed.
+                                    weak.update(cx, |shell, cx| shell.open_new_work(window, cx))
+                                        .ok();
                                 }),
                         ),
                 ),
@@ -536,7 +542,7 @@ fn needs_you_toggle_label(
     })
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Composes independent project sections into one ordered view."
 )]
@@ -608,10 +614,12 @@ fn project_home_sections(
                         .label("See all in Inbox")
                         .ghost()
                         .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
+                            // The view or window may already be closed.
+                            weak.update(cx, |shell, cx| {
                                 shell.enter_project_inbox(project, window, cx);
                                 cx.notify();
-                            });
+                            })
+                            .ok();
                         }),
                 );
             sections = sections.child(project_home_section(
@@ -709,9 +717,11 @@ fn project_home_sections(
                                         ),
                                 )
                                 .on_click(move |_, window, cx| {
-                                    let _ = weak.update(cx, |shell, cx| {
+                                    // The view or window may already be closed.
+                                    weak.update(cx, |shell, cx| {
                                         shell.open_inbox_decision(project, decision_id, window, cx);
-                                    });
+                                    })
+                                    .ok();
                                 }),
                         )
                         .child(
@@ -723,21 +733,24 @@ fn project_home_sections(
                                 .group_hover(group_id, |style| style.opacity(1.))
                                 .focus(|style| style.opacity(1.))
                                 .on_click(move |_, _, cx| {
-                                    let _ = weak_snooze.update(cx, |shell, cx| {
-                                        shell.session_snoozed_decisions.insert(decision_id);
-                                        shell.session_snooze_undo = Some(decision_id);
-                                        if let Some(home) = shell.project_home.as_mut() {
-                                            home.snoozed
-                                                .clone_from(&shell.session_snoozed_decisions);
-                                        }
-                                        shell.refresh_inbox_count(cx);
-                                        if let Some(inbox) = shell.inbox.clone() {
-                                            inbox.update(cx, |inbox, cx| {
-                                                inbox.snooze_from_project_home(decision_id, cx);
-                                            });
-                                        }
-                                        cx.notify();
-                                    });
+                                    // The view or window may already be closed.
+                                    weak_snooze
+                                        .update(cx, |shell, cx| {
+                                            shell.session_snoozed_decisions.insert(decision_id);
+                                            shell.session_snooze_undo = Some(decision_id);
+                                            if let Some(home) = shell.project_home.as_mut() {
+                                                home.snoozed
+                                                    .clone_from(&shell.session_snoozed_decisions);
+                                            }
+                                            shell.refresh_inbox_count(cx);
+                                            if let Some(inbox) = shell.inbox.clone() {
+                                                inbox.update(cx, |inbox, cx| {
+                                                    inbox.snooze_from_project_home(decision_id, cx);
+                                                });
+                                            }
+                                            cx.notify();
+                                        })
+                                        .ok();
                                 }),
                         ),
                 );
@@ -764,12 +777,14 @@ fn project_home_sections(
                         .ghost()
                         .text_color(theme.accent)
                         .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
+                            // The view or window may already be closed.
+                            weak.update(cx, |shell, cx| {
                                 if let Some(home) = shell.project_home.as_mut() {
                                     home.toggle_needs_you_expanded();
                                 }
                                 cx.notify();
-                            });
+                            })
+                            .ok();
                         }),
                 );
             }
@@ -781,10 +796,12 @@ fn project_home_sections(
                         .small()
                         .ghost()
                         .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
+                            // The view or window may already be closed.
+                            weak.update(cx, |shell, cx| {
                                 shell.enter_project_inbox(project, window, cx);
                                 cx.notify();
-                            });
+                            })
+                            .ok();
                         }),
                 );
             }
@@ -908,7 +925,8 @@ pub(super) fn project_home_error_section(
                         .small()
                         .ghost()
                         .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, AppShell::request_project_home_load);
+                            // The view or window may already be closed.
+                            weak.update(cx, AppShell::request_project_home_load).ok();
                         }),
                 ),
             cx,

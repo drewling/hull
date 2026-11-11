@@ -12,7 +12,7 @@ use gpui::px;
 use hull_core::{
     CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, TaskId,
 };
-use hull_runtime::{Runtime, RuntimeCommand, SeatTranscriptRun, Store, TranscriptMessageBlock};
+use hull_runtime::{Runtime, SeatTranscriptRun, Store, TranscriptMessageBlock};
 
 fn seed_loaded_transcript(
     view: &mut TranscriptView,
@@ -319,21 +319,21 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
         .build()
         .unwrap();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Scroll test".into(),
-            root: std::env::temp_dir(),
-        }))
+            "Scroll test".into(),
+            std::env::temp_dir(),
+        ))
         .unwrap();
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
-            seat: seat_id,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        }))
+            seat_id,
+            "Builder".into(),
+            "implementer".into(),
+        ))
         .unwrap();
     let seat = executor
         .block_on(runtime.seat_view_snapshot(project, 10))
@@ -352,8 +352,8 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
     let current_run = RunId::new();
     let older_run = RunId::new();
     let task = TaskId::new();
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let mut view = TranscriptView::new(data, target, &seat, window, cx);
+    let (view, window) = test_cx.add_window_view(move |_, cx| {
+        let mut view = TranscriptView::new(data, target, seat, cx);
         seed_loaded_transcript(&mut view, current_run, older_run, task);
         view
     });

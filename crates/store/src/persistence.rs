@@ -263,9 +263,7 @@ fn provision_hull_lead(transaction: &Transaction<'_>) -> Result<(), StoreError> 
         "INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,NULL,'Hull','lead',?2) ON CONFLICT(id) DO NOTHING",
         rusqlite::params![
             hull_core::SeatId::HULL_LEAD.to_string(),
-            hull_core::Timestamp::now()
-                .as_utc()
-                .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+            hull_core::Timestamp::now().to_string(),
         ],
     )?;
     let existing: (Option<String>, String) = transaction.query_row(
@@ -310,15 +308,15 @@ mod tests {
     fn reopening_after_reset_keeps_the_preserved_data_notice() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("hull.sqlite3");
-        let backup = directory.path().join("hull.sqlite3.v76.bak");
+        let backup = directory.path().join("hull.sqlite3.v77.bak");
         std::fs::write(&backup, b"preserved database").unwrap();
         std::fs::File::create(&path).unwrap();
 
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.moved_aside_as(), Some("hull.sqlite3.v76.bak"));
+        assert_eq!(store.moved_aside_as(), Some("hull.sqlite3.v77.bak"));
         drop(store);
         let reopened = Store::open(&path).unwrap();
-        assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v76.bak"));
+        assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v77.bak"));
         assert_eq!(std::fs::read(backup).unwrap(), b"preserved database");
     }
 

@@ -11,7 +11,7 @@ async fn runtime_seat_view_facade_reopens_without_waking() {
     create_project_and_seat(&runtime, project, seat).await;
 
     let before = runtime.seat_view_snapshot(project, 10).await.unwrap();
-    assert_eq!(before.availability, ViewAvailability::Available(()));
+    assert_eq!(before.availability, Ok(()));
     assert_eq!(before.seats.len(), 1);
     assert_eq!(before.cursor, EventCursor::new(2));
     assert_eq!(before.seats[0].seat, seat);

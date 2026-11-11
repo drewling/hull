@@ -397,27 +397,24 @@ async fn generate_with_compaction_fixture_for_run(
     run: RunId,
 ) -> Result<(), RuntimeError> {
     runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run,
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner: seat,
-            route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"route"),
-            ),
-            messages: vec![Message::new(
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(1024),
+            },
+            vec![Message::new(
                 MessageId::new(),
                 Role::User,
                 vec![ContentBlock::Text {
                     text: "inspect the large output and finish".into(),
                 }],
             )],
-            effort: None,
-            max_output_tokens: Some(1024),
-        })
+            None,
+        )
         .await
 }
 

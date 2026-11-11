@@ -60,7 +60,7 @@ fn unavailable_model_update_is_project_only_and_creates_no_task() {
 fn configured_route_update_creates_exactly_one_rebuild_task() {
     let fixture = ComposerStartFixture::new();
     let scope = ModelScope::Project(fixture.project);
-    let answer = super::super::test_support::create_routed_question(&fixture.data);
+    let answer = super::super::test_support::create_routed_question(&fixture.data, &fixture.store);
     fixture.executor.block_on(async {
         let model = fixture
             .runtime
@@ -157,7 +157,7 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
             .unwrap();
         assert!(matches!(
             active.seats[0].current_run,
-            ViewAvailability::Available(Some(run)) if run == started.run
+            Ok(Some(run)) if run == started.run
         ));
         let output = tokio::time::timeout(Duration::from_secs(5), started.provisional.recv())
             .await
@@ -181,10 +181,7 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
             .seat_view_snapshot(fixture.project, 10)
             .await
             .unwrap();
-        assert!(matches!(
-            completed.seats[0].current_run,
-            ViewAvailability::Available(None)
-        ));
+        assert!(matches!(completed.seats[0].current_run, Ok(None)));
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });
     drop(fixture.data);
@@ -215,14 +212,18 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     assert!(!root.join("project-id").exists());
 
     let project = ProjectId::new();
-    let command = RuntimeCommand::CreateProject {
-        command_id: CommandId::new(),
-        project,
-        name: "Selected workspace".into(),
-        root: workspace.clone(),
-    };
-    block_on_without_tokio(data.submit_project_command(command))
-        .expect("project creation succeeds");
+    let project_root = workspace.clone();
+    block_on_without_tokio(data.submit_project_command(move |runtime| async move {
+        runtime
+            .create_project(
+                CommandId::new(),
+                project,
+                "Selected workspace".into(),
+                project_root,
+            )
+            .await
+    }))
+    .expect("project creation succeeds");
     let projects = block_on_without_tokio(data.load_projects(0, 10))
         .unwrap()
         .projects;

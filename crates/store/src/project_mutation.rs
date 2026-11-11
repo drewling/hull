@@ -204,7 +204,10 @@ impl Store {
     /// Returns an error when ownership, source revision, mutation snapshot state, file access, or
     /// SQLite persistence validation fails. If metadata persistence fails after file installation,
     /// the method attempts a hash-checked restore and reports an IO error if that restore fails.
-    #[allow(clippy::too_many_lines)] // The ordered source-CAS, file-replace, and metadata-compensation flow stays together.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The ordered source-CAS, file replacement, and metadata compensation flow stays together."
+    )]
     pub fn replace_lead_seat_instruction(
         &self,
         input: ReplaceLeadSeatInstruction,

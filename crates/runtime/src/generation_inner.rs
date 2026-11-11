@@ -2,7 +2,7 @@ use super::{
     CommitReceipt, ContentBlock, Message, MessageId, NativeSearchContext, ProviderError, Role,
     RunState, Runtime, RuntimeError, SeatTurnLimit, ToolDispatchMode, ToolOutcome, ToolResult,
     context_compaction, generation_activation, generation_finalization, generation_payload,
-    hook_runtime, hooks, is_route_fallback_error, loop_stop, prompt_context, turn_loop,
+    hook_runtime, hooks, loop_stop, prompt_context, turn_loop,
 };
 use crate::provider_usage::ResponseSource;
 use std::sync::atomic::Ordering;
@@ -14,7 +14,7 @@ mod setup;
 mod tool_turn;
 
 impl Runtime {
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "Generation lifecycle ordering remains centralized while route preparation and admission are extracted as phases."
     )]
@@ -41,7 +41,7 @@ impl Runtime {
         let generation_activation::GenerationActivation {
             _tool_activity,
             run,
-            attempt: first_attempt,
+            attempt,
             scope,
             owner,
             messages,
@@ -51,14 +51,14 @@ impl Runtime {
             tool_dispatch,
             rewrite_pin,
             has_tools,
-            candidate_routes,
+            route,
+            provider,
             admission_receipt,
             context,
             transcript_history,
             prior_chat_history,
             prior_transcript_sequence,
             default_system_message,
-            default_system_is_persisted,
             cancellation,
             finalization,
             active_run,
@@ -66,11 +66,8 @@ impl Runtime {
         } = activation;
 
         let task = context.task();
-        let mut attempt = first_attempt;
         let mut max_turns_stop_requested = false;
-        for (route_index, (route, provider)) in candidate_routes.iter().enumerate() {
-            let route = route.clone();
-            let provider = provider.clone();
+        {
             let provider_name = provider.name.clone();
             let model_name = route.model.clone();
             let usage_source = ResponseSource {
@@ -125,9 +122,6 @@ impl Runtime {
             let mut retry_call_kind = None;
             let mut completed_work_landing = false;
             let mut generation_activity_started = false;
-            let mut generation_tool_activity_started = false;
-            let mut committed_turn = false;
-            let mut tool_dispatched = false;
             let mut stop_continuation_used = false;
             let mut awaiting_user_answer = false;
             let mut todo_nudge_sent = false;
@@ -216,18 +210,7 @@ impl Runtime {
                     );
                     let effective_history =
                         context_compaction::covered_summary_projection(&compaction_history);
-                    let effective_hook_call_ids =
-                        hook_runtime::hook_audit_call_ids(&effective_history);
-                    let prompt_history = effective_history
-                        .iter()
-                        .filter(|message| {
-                            !hook_runtime::is_hook_audit_message(
-                                message,
-                                &effective_hook_call_ids,
-                            )
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>();
+                    let prompt_history = effective_history;
                     let full_projection = context_compaction::complete_projection(
                         &protected_context,
                         &prompt_history,
@@ -437,7 +420,6 @@ impl Runtime {
                         model_call::ProviderCallState {
                             final_text: &mut final_text,
                             generation_activity_started: &mut generation_activity_started,
-                            generation_tool_activity_started: &mut generation_tool_activity_started,
                             context_window_retry_used: &mut context_window_retry_used,
                             context_window_retry_pending: &mut context_window_retry_pending,
                             context_window_retry_original: &mut context_window_retry_original,
@@ -503,7 +485,6 @@ impl Runtime {
                         },
                         tool_turn::ToolTurnState {
                             transcript_sequence: &mut transcript_sequence,
-                            committed_turn: &mut committed_turn,
                             compaction_history: &mut compaction_history,
                             conversation: &mut conversation,
                             completed_work_landing: &mut completed_work_landing,
@@ -512,7 +493,6 @@ impl Runtime {
                             final_text: &mut final_text,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
-                            tool_dispatched: &mut tool_dispatched,
                         },
                     )
                     .await?;
@@ -535,7 +515,7 @@ impl Runtime {
                 active_run.provider_stopped.store(true, Ordering::Release);
                 active_run.provider_stopped_notify.notify_waiters();
             }
-            let finalization_guard = finalization.lock().await;
+            let _finalization_guard = finalization.lock().await;
 
             let cancelled = cancellation.is_cancelled();
             let cancellation_committed = active_run.cancellation_committed.load(Ordering::Acquire);
@@ -547,42 +527,6 @@ impl Runtime {
             let mut finalization_error = None;
             let mut final_assistant_message = None;
             let mut source_work_item = None;
-            let max_tokens_text_fallback = !generation_tool_activity_started
-                && matches!(
-                    provider_error.as_ref(),
-                    Some(RuntimeError::Provider(ProviderError::MaxTokens { .. }))
-                );
-            let may_fallback = route_index + 1 < candidate_routes.len()
-                && !was_cancelled
-                && !cancellation_committed
-                && !tool_dispatched
-                && !committed_turn
-                && (!generation_activity_started || max_tokens_text_fallback)
-                && provider_error.as_ref().is_some_and(is_route_fallback_error);
-            if may_fallback {
-                if finalization_error.is_none() && !cancellation.is_cancelled() {
-                    let (next_route, _) = &candidate_routes[route_index + 1];
-                    let (route_id, model) =
-                        (next_route.id.as_str().to_owned(), next_route.model.clone());
-                    match self
-                        .store_call(move |store| store.next_attempt(run, &route_id, &model, None))
-                        .await
-                    {
-                        Ok(next_attempt) => {
-                            attempt = next_attempt;
-                            self.inner.tool_activity.set_attempt(run, next_attempt);
-                        }
-                        Err(error) => {
-                            finalization_error.get_or_insert(error);
-                        }
-                    }
-                }
-                if finalization_error.is_none() && !cancellation.is_cancelled() {
-                    drop(finalization_guard);
-                    continue;
-                }
-            }
-
             if completed && !was_cancelled {
                 let message = Message::new(
                     MessageId::new(),
@@ -602,7 +546,6 @@ impl Runtime {
             if completed
                 && !was_cancelled
                 && finalization_error.is_none()
-                && !default_system_is_persisted
                 && let Err(error) = self
                     .persist_transcript(run, attempt, default_system_message.clone())
                     .await
@@ -721,8 +664,7 @@ impl Runtime {
             if let Some(error) = provider_error {
                 return Err(error);
             }
-            return Ok(admission_receipt);
+            Ok(admission_receipt)
         }
-        Err(RuntimeError::Provider(ProviderError::Transient))
     }
 }

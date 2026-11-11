@@ -507,6 +507,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
             // System messages are extracted above and continue before this mapping.
             // Keep the defensive error if this loop is changed later.
             Role::System => return Err(ProviderError::Protocol),
+            Role::HookNote => return Err(ProviderError::Protocol),
         };
         messages.push(json!({"role":role, "content":content}));
     }

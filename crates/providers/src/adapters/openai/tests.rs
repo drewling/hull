@@ -259,6 +259,7 @@ fn tool_result_reuses_the_native_provider_call_id() {
         "http://127.0.0.1:1".to_owned(),
         "openai",
         vec![
+            text(Role::HookNote, "must not be sent to the provider"),
             Message::new(
                 MessageId::new(),
                 Role::Assistant,
@@ -273,6 +274,11 @@ fn tool_result_reuses_the_native_provider_call_id() {
     );
 
     let body = super::request_body(&provider_request, false).expect("valid call/result pair");
+    assert!(
+        !body
+            .to_string()
+            .contains("must not be sent to the provider")
+    );
     assert_eq!(body["input"][0]["call_id"], "call_native_123");
     assert_eq!(body["input"][1]["call_id"], "call_native_123");
 }

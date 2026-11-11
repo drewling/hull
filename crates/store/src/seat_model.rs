@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, CommandId, DomainEvent, ProjectId, Scope, SeatId, SeatModelRoute,
-    SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SourceRevision, Store,
-    StoreError, TransactionBehavior, append_event, next_aggregate_version,
+    Actor, CommandId, DomainEvent, ProjectId, Scope, SeatId, SeatModelRoute, SeatModelSelection,
+    SeatModelSelectionOutcome, SeatModelTarget, Store, StoreError, TransactionBehavior,
+    append_event,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -39,7 +39,6 @@ impl Store {
     /// # Errors
     /// Returns an error when the expected revision is stale, the
     /// target is invalid, or the Store cannot persist the selection.
-    #[allow(clippy::too_many_lines)]
     pub fn request_seat_model_change(
         &self,
         command_id: CommandId,
@@ -215,12 +214,8 @@ pub(super) fn validate_admission(
     project: ProjectId,
     seat: SeatId,
     admission: &SeatModelAdmission,
-    sources: &[SourceRevision],
 ) -> Result<(), StoreError> {
     validate_route(&admission.route)?;
-    if !sources.contains(&admission.route.source_revision) {
-        return Err(StoreError::UnpinnedRouteRevision);
-    }
     let selection = load_selection(transaction, project, seat)?;
     if selection.revision != admission.expected_revision {
         return Err(StoreError::RevisionConflict);
@@ -244,7 +239,7 @@ pub(super) fn validate_admission(
 }
 
 fn validate_route(route: &SeatModelRoute) -> Result<(), StoreError> {
-    SeatModelRoute::new(route.route_id.clone(), route.source_revision.clone())
+    SeatModelRoute::new(route.route_id.clone())
         .map(|_| ())
         .map_err(|_| StoreError::InvalidSeatModelRoute)
 }
@@ -332,7 +327,10 @@ fn validate_seat(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The selection and its event share the same transaction and command identity."
+)]
 fn persist_selection(
     transaction: &Transaction<'_>,
     project: ProjectId,
@@ -341,7 +339,7 @@ fn persist_selection(
     current: SeatModelTarget,
     pending: Option<SeatModelTarget>,
     outcome: SeatModelSelectionOutcome,
-    command_id: CommandId,
+    _command_id: CommandId,
     actor: Actor,
 ) -> Result<(), StoreError> {
     let current_json = Some(serde_json::to_string(&current)?);
@@ -368,13 +366,10 @@ fn persist_selection(
     }
     let scope = Scope::new(project, None, None)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let aggregate_version = next_aggregate_version(transaction, "seat", &seat.to_string())?;
+
     append_event(
         transaction,
         &scope,
-        AggregateId::Seat(seat),
-        aggregate_version,
-        command_id,
         actor,
         DomainEvent::SeatModelSelectionChanged {
             seat,

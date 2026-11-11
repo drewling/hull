@@ -150,7 +150,7 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Covers the real Runtime-backed routine list pagination path."
 )]
@@ -161,7 +161,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
         CommandId, MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition,
         RoutineId, RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
     };
-    use hull_runtime::{CreateRoutineInput, Runtime, RuntimeCommand, Store};
+    use hull_runtime::{CreateRoutineInput, Runtime, Store};
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -182,21 +182,21 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
         .build()
         .expect("test executor");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Routine pagination test".to_owned(),
-            root: root.path().to_owned(),
-        }))
+            "Routine pagination test".to_owned(),
+            root.path().to_owned(),
+        ))
         .expect("test project");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Worker".to_owned(),
-            role: "worker".to_owned(),
-        }))
+            "Worker".to_owned(),
+            "worker".to_owned(),
+        ))
         .expect("test seat");
     let authored = executor
         .block_on(runtime.author_routine_input(project, "Complete the task".to_owned()))
@@ -211,8 +211,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
             work: PinnedRoutineWork {
                 outcome: format!("Routine {index}"),
                 done_condition: "The result is recorded".to_owned(),
-                payload: authored.payload.clone(),
-                source_revision: authored.source_revision.clone(),
+                payload: authored.clone(),
             },
             recurrence: Recurrence::Daily {
                 at_local: jiff::civil::time(9, 0, 0, 0),
@@ -268,7 +267,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises the first routine's mounted authoring and Store persistence path on a fresh Store."
 )]
@@ -276,7 +275,7 @@ fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::Test
     use std::collections::HashMap;
 
     use hull_core::{CommandId, ProjectId, SeatId};
-    use hull_runtime::{Runtime, RuntimeCommand, Store};
+    use hull_runtime::{Runtime, Store};
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -297,21 +296,21 @@ fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::Test
         .build()
         .expect("test executor");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Fresh routine test".to_owned(),
-            root: root.path().to_owned(),
-        }))
+            "Fresh routine test".to_owned(),
+            root.path().to_owned(),
+        ))
         .expect("test project");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Worker".to_owned(),
-            role: "worker".to_owned(),
-        }))
+            "Worker".to_owned(),
+            "worker".to_owned(),
+        ))
         .expect("test seat");
 
     let data = crate::runtime_data::RuntimeProjectData::for_test(
@@ -360,7 +359,7 @@ fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::Test
 }
 
 #[gpui::test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "Exercises the real mounted Routines edit conflict through refresh and draft review."
 )]
@@ -371,7 +370,7 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
         CommandId, MissedRunPolicy, PinnedRoutineWork, ProjectId, RoutineDefinition, RoutineId,
         RoutineRevision, Scope, SeatId, ValidatedZone,
     };
-    use hull_runtime::{CreateRoutineInput, EditRoutineInput, Runtime, RuntimeCommand, Store};
+    use hull_runtime::{CreateRoutineInput, EditRoutineInput, Runtime, Store};
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -392,21 +391,21 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
         .build()
         .expect("test executor");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_project(
+            CommandId::new(),
             project,
-            name: "Routine conflict test".to_owned(),
-            root: root.path().to_owned(),
-        }))
+            "Routine conflict test".to_owned(),
+            root.path().to_owned(),
+        ))
         .expect("test project");
     executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .block_on(runtime.create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Worker".to_owned(),
-            role: "worker".to_owned(),
-        }))
+            "Worker".to_owned(),
+            "worker".to_owned(),
+        ))
         .expect("test seat");
     let authored = executor
         .block_on(runtime.author_routine_input(project, "Complete the task".to_owned()))
@@ -422,8 +421,7 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
         work: PinnedRoutineWork {
             outcome: "Original routine".to_owned(),
             done_condition: "The result is recorded".to_owned(),
-            payload: authored.payload,
-            source_revision: authored.source_revision,
+            payload: authored,
         },
         recurrence: Recurrence::Daily {
             at_local: jiff::civil::time(9, 0, 0, 0),

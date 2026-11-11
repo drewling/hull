@@ -1,5 +1,5 @@
 use gpui::{Context, Window};
-use hull_core::{CommandId, ProjectId, ViewAvailability};
+use hull_core::{CommandId, ProjectId};
 
 use super::{NewWorkComposer, RosterAuthority, WorkDraft};
 
@@ -40,7 +40,8 @@ impl NewWorkComposer {
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
             let result = data.load_projects(0, super::PROJECT_PAGE_SIZE).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if let Ok(page) = result {
                     this.status.projects = page
                         .projects
@@ -54,7 +55,8 @@ impl NewWorkComposer {
                     );
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -66,17 +68,17 @@ impl NewWorkComposer {
     ) {
         cx.spawn(async move |this, cx| {
             let outcome = data.load_project(selection).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.status.seat_selection != Some(selection) {
                     return;
                 }
                 if let Ok(snapshot) = outcome.result {
-                    this.status.roster_authority =
-                        if matches!(snapshot.availability, ViewAvailability::Available(())) {
-                            RosterAuthority::Authoritative
-                        } else {
-                            RosterAuthority::Unknown
-                        };
+                    this.status.roster_authority = if matches!(snapshot.availability, Ok(())) {
+                        RosterAuthority::Authoritative
+                    } else {
+                        RosterAuthority::Unknown
+                    };
                     this.status.seats = snapshot.seats;
                 } else {
                     this.status.roster_authority = RosterAuthority::Unknown;
@@ -85,7 +87,8 @@ impl NewWorkComposer {
                     );
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
     }

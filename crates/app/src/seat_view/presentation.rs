@@ -5,7 +5,6 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
-use hull_core::ViewAvailability;
 
 use crate::{
     composer_pill::{
@@ -76,7 +75,7 @@ impl SeatView {
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = match &self.seat.current_task {
-            ViewAvailability::Available(Some(task)) => task.title.clone(),
+            Ok(Some(task)) => task.title.clone(),
             _ => self.seat.display_name.clone(),
         };
         let metadata = [
@@ -372,7 +371,7 @@ impl SeatView {
 
 fn model_label(seat: &RuntimeSeatView) -> Option<&str> {
     match &seat.route_label {
-        ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => Some(label),
+        Ok(Some(label)) if !label.trim().is_empty() => Some(label),
         _ => None,
     }
 }

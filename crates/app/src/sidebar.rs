@@ -155,7 +155,8 @@ impl Sidebar {
     }
 
     fn send(weak: &WeakEntity<Self>, event: SidebarEvent, cx: &mut App) {
-        let _ = weak.update(cx, |_, cx| cx.emit(event));
+        // The view or window may already be closed.
+        weak.update(cx, |_, cx| cx.emit(event)).ok();
     }
 }
 

@@ -1,6 +1,6 @@
 use super::*;
 use hull_core::{DomainEvent, EventCursor};
-use hull_runtime::{CompactContextInput, RuntimeCommand, ShutdownMode};
+use hull_runtime::{CompactContextInput, ShutdownMode};
 
 #[tokio::test]
 async fn empty_cli_seat_send_creates_no_task() {
@@ -8,26 +8,28 @@ async fn empty_cli_seat_send_creates_no_task() {
     let (runtime, project) = open_runtime(directory.path()).await.unwrap();
     let seat = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Empty send test".into(),
-            role: "implementer".into(),
-        })
+            "Empty send test".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
 
+    let command = CliCommand::SeatSend {
+        seat: seat.to_string(),
+        text: " \n\t ".into(),
+        route: None,
+        effort: None,
+        max_output_tokens: None,
+    };
     let error = send(
         &runtime,
         project,
         &directory.path().join("artifacts"),
-        &seat.to_string(),
-        " \n\t ",
-        None,
-        None,
-        None,
-        None,
+        &command,
     )
     .await
     .unwrap_err();
@@ -75,19 +77,16 @@ async fn cli_compact_requires_a_target_seat_and_does_not_create_a_task() {
     let (runtime, project) = open_runtime(directory.path()).await.unwrap();
     let artifact_root = directory.path().join("artifacts");
 
-    let error = send(
-        &runtime,
-        project,
-        &artifact_root,
-        "not-a-seat-id",
-        "/compact Preserve the unresolved migration decision",
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("compact must not fall through to task creation");
+    let command = CliCommand::SeatSend {
+        seat: "not-a-seat-id".into(),
+        text: "/compact Preserve the unresolved migration decision".into(),
+        route: None,
+        effort: None,
+        max_output_tokens: None,
+    };
+    let error = send(&runtime, project, &artifact_root, &command)
+        .await
+        .expect_err("compact must not fall through to task creation");
 
     assert!(error.to_string().to_lowercase().contains("seat"));
     let events = runtime
@@ -123,30 +122,27 @@ async fn compact_without_a_default_route_reports_the_compact_requirement() {
     let (runtime, project) = open_runtime(directory.path()).await.unwrap();
     let seat = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Compact target".into(),
-            role: "implementer".into(),
-        })
+            "Compact target".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     let artifact_root = directory.path().join("artifacts");
 
-    let error = send(
-        &runtime,
-        project,
-        &artifact_root,
-        &seat.to_string(),
-        "/compact",
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("compact without a route must fail before provider dispatch");
+    let command = CliCommand::SeatSend {
+        seat: seat.to_string(),
+        text: "/compact".into(),
+        route: None,
+        effort: None,
+        max_output_tokens: None,
+    };
+    let error = send(&runtime, project, &artifact_root, &command)
+        .await
+        .expect_err("compact without a route must fail before provider dispatch");
 
     assert_eq!(
         error.to_string(),
@@ -161,13 +157,13 @@ async fn manual_compaction_recovers_reopened_project_before_loading_source() {
     let (runtime, project) = open_runtime(directory.path()).await.unwrap();
     let seat = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        })
+            "Builder".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -224,13 +220,13 @@ async fn cli_seat_turn_limit_updates_and_clears_durable_setting() {
     let (runtime, project) = open_runtime(directory.path()).await.unwrap();
     let seat = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        })
+            "Builder".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
     let run = |value: &'static str| {
@@ -277,12 +273,12 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
     let (runtime, _) = open_runtime(data_dir.path()).await.unwrap();
     let project = ProjectId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Command fixture".to_owned(),
-            root: workspace.path().to_path_buf(),
-        })
+            "Command fixture".to_owned(),
+            workspace.path().to_path_buf(),
+        )
         .await
         .unwrap();
 
@@ -319,23 +315,23 @@ async fn cli_seat_send_reports_command_errors_before_creating_task() {
     let (runtime, _) = open_runtime(data_dir.path()).await.unwrap();
     let project = ProjectId::new();
     runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
+        .create_project(
+            CommandId::new(),
             project,
-            name: "Malformed command fixture".to_owned(),
-            root: workspace.path().to_path_buf(),
-        })
+            "Malformed command fixture".to_owned(),
+            workspace.path().to_path_buf(),
+        )
         .await
         .unwrap();
     let seat = SeatId::new();
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
+        .create_seat(
+            CommandId::new(),
             project,
             seat,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        })
+            "Builder".into(),
+            "implementer".into(),
+        )
         .await
         .unwrap();
 
@@ -408,19 +404,16 @@ async fn seat_send_error(
     seat: &str,
     input: &str,
 ) -> CliError {
-    send(
-        runtime,
-        project,
-        artifact_root,
-        seat,
-        input,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .unwrap_err()
+    let command = CliCommand::SeatSend {
+        seat: seat.to_owned(),
+        text: input.to_owned(),
+        route: None,
+        effort: None,
+        max_output_tokens: None,
+    };
+    send(runtime, project, artifact_root, &command)
+        .await
+        .unwrap_err()
 }
 
 #[tokio::test]

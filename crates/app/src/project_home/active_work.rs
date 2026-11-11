@@ -1,28 +1,24 @@
-use hull_core::ViewAvailability;
+use hull_core::ViewError;
 use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot};
 
 pub(super) fn active_work_seat_snapshot_is_current(
-    candidate: &ViewAvailability<ActiveWorkSeatFreshness>,
+    candidate: &Result<ActiveWorkSeatFreshness, ViewError>,
     latest: Option<ActiveWorkSeatFreshness>,
 ) -> bool {
     match candidate {
-        ViewAvailability::Available(candidate) => {
-            latest.is_none_or(|latest| candidate.cursor >= latest.cursor)
+        Ok(candidate) => latest.is_none_or(|latest| candidate.cursor >= latest.cursor),
+        Err(ViewError::Unknown) | Err(ViewError::Unavailable) | Err(ViewError::Unsupported) => {
+            latest.is_none()
         }
-        ViewAvailability::Unknown
-        | ViewAvailability::Unavailable
-        | ViewAvailability::Unsupported => latest.is_none(),
     }
 }
 
 pub(super) fn active_work_seat_freshness(
-    availability: &ViewAvailability<ActiveWorkSeatFreshness>,
+    availability: &Result<ActiveWorkSeatFreshness, ViewError>,
 ) -> Option<ActiveWorkSeatFreshness> {
     match availability {
-        ViewAvailability::Available(freshness) => Some(*freshness),
-        ViewAvailability::Unknown
-        | ViewAvailability::Unavailable
-        | ViewAvailability::Unsupported => None,
+        Ok(freshness) => Some(*freshness),
+        Err(ViewError::Unknown) | Err(ViewError::Unavailable) | Err(ViewError::Unsupported) => None,
     }
 }
 
@@ -49,20 +45,20 @@ fn copy_active_work_seat_facts(
             .items
             .iter()
             .find(|source_item| source_item.task == item.task);
-        item.observed_active_seat_ids = source_item.map_or(ViewAvailability::Unknown, |source| {
+        item.observed_active_seat_ids = source_item.map_or(Err(ViewError::Unknown), |source| {
             source.observed_active_seat_ids.clone()
         });
         item.observed_active_seat_ids_coverage = source_item
-            .map_or(ViewAvailability::Unknown, |source| {
-                source.observed_active_seat_ids_coverage.clone()
+            .map_or(Err(ViewError::Unknown), |source| {
+                source.observed_active_seat_ids_coverage
             });
-        item.recorded_running_seat_ids = source_item.map_or(ViewAvailability::Unknown, |source| {
+        item.recorded_running_seat_ids = source_item.map_or(Err(ViewError::Unknown), |source| {
             source.recorded_running_seat_ids.clone()
         });
         item.recorded_running_seat_ids_coverage = source_item
-            .map_or(ViewAvailability::Unknown, |source| {
-                source.recorded_running_seat_ids_coverage.clone()
+            .map_or(Err(ViewError::Unknown), |source| {
+                source.recorded_running_seat_ids_coverage
             });
     }
-    target.seat_snapshot = source.seat_snapshot.clone();
+    target.seat_snapshot = source.seat_snapshot;
 }

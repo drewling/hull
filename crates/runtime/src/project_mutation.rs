@@ -68,7 +68,10 @@ impl ProjectMutationContext {
 impl Runtime {
     /// Captures this round's first before-image, then atomically replaces one project file.
     /// Repeated writes to one path retain the original before-image.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The mutation needs the project, access context, path, content, and cancellation token."
+    )]
     pub(crate) async fn write_project_file_for_turn(
         &self,
         project: ProjectId,
@@ -92,8 +95,14 @@ impl Runtime {
     }
 
     /// Captures and atomically installs a project mutation from a seekable output.
-    #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_lines)] // Admission, before-image capture, hash checks, and install outcomes stay ordered here.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The write keeps the access context, before-image checks, reader, and cancellation together."
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Admission, before-image capture, hash checks, and install outcomes stay ordered here."
+    )]
     pub(crate) async fn write_project_file_from_reader_for_turn<R>(
         &self,
         project: ProjectId,
@@ -224,11 +233,21 @@ impl Runtime {
         let run = context.run.run;
         let seat = context.run.owner;
         let tool_round = context.tool_round;
-        let path = path.clone();
-        let _ = self
+        let capture_path = path.clone();
+        if self
             .store_call(move |store| {
-                store.discard_project_mutation_capture(project, run, seat, tool_round, &path)
+                store.discard_project_mutation_capture(
+                    project,
+                    run,
+                    seat,
+                    tool_round,
+                    &capture_path,
+                )
             })
-            .await;
+            .await
+            .is_err()
+        {
+            tracing::warn!(%project, %run, "could not discard project mutation capture");
+        }
     }
 }

@@ -1,5 +1,5 @@
 use futures_util::Stream;
-use hull_core::{Message, TokenUsage, ToolSchema};
+use hull_core::{Message, Role, TokenUsage, ToolSchema};
 use std::{error::Error as StdError, fmt, future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -99,12 +99,13 @@ pub struct ProviderRequest {
 
 impl ProviderRequest {
     #[must_use]
-    pub const fn new(
+    pub fn new(
         route: Route,
-        messages: Vec<Message>,
+        mut messages: Vec<Message>,
         tools: Vec<ToolSchema>,
         max_output_tokens: Option<u32>,
     ) -> Self {
+        messages.retain(|message| message.role() != Role::HookNote);
         Self {
             route,
             messages,
