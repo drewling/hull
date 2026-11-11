@@ -26,6 +26,7 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
         view.update(cx, |view, cx| {
             view.request_generation += 1;
             view.load_task = None;
+            view.history_task = None;
             view.run = Some(run);
             let generation = view.tool_activity_generation;
             let pending = ToolActivitySnapshot {

@@ -5,7 +5,7 @@ use hull_core::{
 };
 use hull_runtime::{NewRun, Store};
 
-fn write_host_turn(store: &Store, run: RunId, prompt: &str, reply: &str) {
+fn write_host_turn(store: &Store, run: RunId, prompt: &str, reply: &str, state: RunState) {
     store
         .begin_run(&NewRun {
             id: run,
@@ -29,14 +29,64 @@ fn write_host_turn(store: &Store, run: RunId, prompt: &str, reply: &str) {
             .unwrap();
     }
     store
-        .finish_run(
-            CommandId::new(),
-            run,
-            RunState::Completed,
-            SeatId::HULL_LEAD,
-            None,
-        )
+        .finish_run(CommandId::new(), run, state, SeatId::HULL_LEAD, None)
         .unwrap();
+}
+
+fn host_data(
+    store: &Store,
+    root: &std::path::Path,
+) -> (
+    crate::runtime_data::RuntimeHostData,
+    tokio::runtime::Runtime,
+) {
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime =
+        hull_runtime::Runtime::new(store.clone(), root.join("artifacts"), vec![], vec![]).unwrap();
+    let data = crate::runtime_data::RuntimeHostData::for_test(
+        runtime,
+        executor.handle().clone(),
+        hull_core::ProjectId::new(),
+        Default::default(),
+    );
+    (data, executor)
+}
+
+fn completed_host_run(run: RunId) -> crate::runtime_data::StartedRun {
+    let (_, provisional) = tokio::sync::broadcast::channel(8);
+    let (_, completion) = tokio::sync::oneshot::channel();
+    crate::runtime_data::StartedRun {
+        project: None,
+        task: None,
+        owner: SeatId::HULL_LEAD,
+        run,
+        attempt: AttemptId::FIRST,
+        tool_activity: None,
+        provisional,
+        completion,
+    }
+}
+
+fn assert_visible_messages(
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+    users: usize,
+    assistants: usize,
+) {
+    window.draw(cx).clear(cx);
+    let snapshots = gpui_kit::base::test_support::snapshots(window);
+    for (role, expected) in [("from You", users), ("from Assistant", assistants)] {
+        assert_eq!(
+            snapshots
+                .iter()
+                .filter(|snapshot| snapshot.label().is_some_and(|label| label.ends_with(role)))
+                .count(),
+            expected
+        );
+    }
 }
 
 #[gpui::test]
@@ -49,20 +99,14 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let first = RunId::new();
     let second = RunId::new();
-    write_host_turn(&store, first, "First question", "First answer");
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let runtime =
-        hull_runtime::Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
-            .unwrap();
-    let data = crate::runtime_data::RuntimeHostData::for_test(
-        runtime.clone(),
-        executor.handle().clone(),
-        hull_core::ProjectId::new(),
-        Default::default(),
+    write_host_turn(
+        &store,
+        first,
+        "Repeated question",
+        "First answer",
+        RunState::Completed,
     );
+    let (data, _executor) = host_data(&store, root.path());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -73,8 +117,138 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
     window
         .condition(&view, |view, _| view.rows.len() == 2)
         .await;
-    write_host_turn(&store, second, "Second question", "Second answer");
-    let (_provisional_sender, provisional) = tokio::sync::broadcast::channel(8);
+    write_host_turn(
+        &store,
+        second,
+        "Repeated question",
+        "Second answer",
+        RunState::Completed,
+    );
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.attach_started_run(completed_host_run(second), None, cx)
+        });
+    });
+    window
+        .condition(&view, |view, _| view.rows.len() == 4)
+        .await;
+    window.update(|window, cx| {
+        assert_visible_messages(window, cx, 2, 2);
+        let view = view.read(cx);
+        let rows = view
+            .rows
+            .iter()
+            .filter_map(|row| {
+                row.message()
+                    .map(|message| (row.run, super::message_text(message)))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows,
+            vec![
+                (first, "Repeated question".into()),
+                (first, "First answer".into()),
+                (second, "Repeated question".into()),
+                (second, "Second answer".into())
+            ]
+        );
+    });
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises completion races and chronological transcript outcomes through view actions."
+)]
+async fn completed_stream_refreshes_empty_failed_and_stopped_runs(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let first = RunId::new();
+    write_host_turn(&store, first, "Original", "Answer", RunState::Completed);
+    let (data, _executor) = host_data(&store, root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx
+        .add_window_view(move |_, cx| super::TranscriptView::new(data, target, "Hull".into(), cx));
+    window
+        .condition(&view, |view, _| view.rows.len() == 2)
+        .await;
+
+    for (state, label) in [
+        (RunState::Failed, "Run failed"),
+        (RunState::Cancelled, "Run stopped"),
+    ] {
+        let run = RunId::new();
+        store
+            .begin_run(&NewRun {
+                id: run,
+                target: RunTarget::Host,
+                seat: SeatId::HULL_LEAD,
+                route_id: "route".into(),
+                model: "model".into(),
+            })
+            .unwrap();
+        let (_sender, provisional) = tokio::sync::broadcast::channel(8);
+        let (completion_sender, completion) = tokio::sync::oneshot::channel();
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.attach_started_run(
+                    crate::runtime_data::StartedRun {
+                        project: None,
+                        task: None,
+                        owner: SeatId::HULL_LEAD,
+                        run,
+                        attempt: AttemptId::FIRST,
+                        tool_activity: None,
+                        provisional,
+                        completion,
+                    },
+                    None,
+                    cx,
+                );
+            })
+        });
+        window
+            .condition(&view, |view, _| {
+                view.loaded_runs
+                    .iter()
+                    .all(|run| !run.page_load_state.is_loading())
+            })
+            .await;
+        store
+            .finish_run(CommandId::new(), run, state, SeatId::HULL_LEAD, None)
+            .unwrap();
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.refresh_from_durable_event(cx);
+                view.refresh_run_content(run, cx);
+            });
+        });
+        completion_sender.send(Ok(state)).unwrap();
+        window
+            .condition(&view, |view, _| {
+                view.rows
+                    .iter()
+                    .position(|row| row.run == run)
+                    .is_some_and(|index| {
+                        crate::transcript::presentation::transcript_run_outcome(
+                            &view.rows,
+                            &view.loaded_runs,
+                            index,
+                        ) == Some(label)
+                    })
+            })
+            .await;
+    }
+    let retry = RunId::new();
+    write_host_turn(&store, retry, "Retry", "New answer", RunState::Completed);
+    let (_sender, provisional) = tokio::sync::broadcast::channel(8);
     let (_completion_sender, completion) = tokio::sync::oneshot::channel();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
@@ -83,7 +257,7 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
                     project: None,
                     task: None,
                     owner: SeatId::HULL_LEAD,
-                    run: second,
+                    run: retry,
                     attempt: AttemptId::FIRST,
                     tool_activity: None,
                     provisional,
@@ -91,28 +265,29 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
                 },
                 None,
                 cx,
-            )
+            );
         })
     });
     window
-        .condition(&view, |view, _| view.rows.len() == 4)
+        .condition(&view, |view, _| view.rows.len() == 6)
         .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        let rows = view
-            .rows
-            .iter()
-            .map(|row| (row.run, super::message_text(row.message())))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            rows,
-            vec![
-                (first, "First question".into()),
-                (first, "First answer".into()),
-                (second, "Second question".into()),
-                (second, "Second answer".into())
-            ]
-        );
+        assert_eq!(view.rows.len(), 6);
+        assert_eq!(view.rows[0].run, first);
+        assert_eq!(view.rows[1].run, first);
+        assert!(matches!(
+            view.rows[2].kind,
+            super::TranscriptRowKind::Outcome
+        ));
+        assert!(matches!(
+            view.rows[3].kind,
+            super::TranscriptRowKind::Outcome
+        ));
+        assert!(view.rows[2].message().is_none());
+        assert!(view.rows[3].message().is_none());
+        assert_eq!(view.rows[4].run, retry);
+        assert_eq!(view.rows[5].run, retry);
     });
 }
 
@@ -171,5 +346,61 @@ fn hull_lead_history_shows_project_free_transcript() {
                 |content| matches!(content, ContentBlock::Text { text } if text == "Host response"),
             )
         }));
+    });
+}
+
+#[gpui::test]
+async fn retry_keeps_one_visible_prompt_and_preserves_the_failed_attempt(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let failed = RunId::new();
+    write_host_turn(
+        &store,
+        failed,
+        "Repeat request",
+        "Partial reply",
+        RunState::Failed,
+    );
+    let (data, _executor) = host_data(&store, root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx
+        .add_window_view(move |_, cx| super::TranscriptView::new(data, target, "Hull".into(), cx));
+    window
+        .condition(&view, |view, _| view.rows.len() == 2)
+        .await;
+    let retry = RunId::new();
+    write_host_turn(
+        &store,
+        retry,
+        "Repeat request",
+        "Final reply",
+        RunState::Completed,
+    );
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.attach_started_run(completed_host_run(retry), None, cx)
+        });
+    });
+    window
+        .condition(&view, |view, _| view.rows.len() == 4)
+        .await;
+    window.update(|window, cx| {
+        assert_visible_messages(window, cx, 1, 2);
+        let transcript = view.read(cx);
+        assert_eq!(
+            super::super::presentation::transcript_run_outcome(
+                &transcript.rows,
+                &transcript.loaded_runs,
+                1
+            ),
+            Some("Run failed")
+        );
     });
 }

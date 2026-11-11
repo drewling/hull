@@ -232,7 +232,8 @@ impl SeatView {
                 cx.notify();
             }
             InputEvent::PressEnter {
-                secondary: false, ..
+                secondary: false,
+                shift: false,
             } => {
                 self.send_message(cx);
             }
@@ -281,8 +282,9 @@ impl SeatView {
             })
         });
         let editor = cx.new(|cx| {
-            let mut editor =
-                TextareaState::new(window, cx).placeholder(format!("Message {seat_name}…"));
+            let mut editor = TextareaState::new(window, cx)
+                .submit_on_enter(true)
+                .placeholder(format!("Message {seat_name}…"));
             if !initial_draft.is_empty() {
                 editor.set_value(initial_draft, window, cx);
             }

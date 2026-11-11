@@ -22,7 +22,7 @@ mod wake_consumer;
 pub(crate) use decisions::AnswerSubmissionError;
 use hull_core::{
     Actor, AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, QueueItemId, Role,
-    RunId, Scope, SeatId, SeatView as RuntimeSeatView, TaskId, ViewAvailability,
+    RunId, RunState, Scope, SeatId, SeatView as RuntimeSeatView, TaskId, ViewAvailability,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 use hull_runtime::{
@@ -73,7 +73,7 @@ pub(crate) struct StartedRun {
     pub attempt: AttemptId,
     pub tool_activity: Option<hull_runtime::ToolActivitySubscription>,
     pub provisional: broadcast::Receiver<ProvisionalOutput>,
-    pub completion: oneshot::Receiver<Result<(), RuntimeError>>,
+    pub completion: oneshot::Receiver<Result<RunState, RuntimeError>>,
 }
 
 pub(crate) enum SeatMessageResult {
@@ -786,7 +786,7 @@ impl RuntimeProjectData {
                 .await;
             // The run may have created due seat work. Recheck it before the polling interval ends.
             project_contexts.changed().notify_one();
-            let _ = completion_tx.send(result);
+            let _ = completion_tx.send(result.map(|()| RunState::Completed));
         });
         loop {
             tokio::select! {
@@ -814,7 +814,7 @@ impl RuntimeProjectData {
                         Err(_) => return Err(String::from(
                             "The work was saved, but the provider run did not start. Retry the same work.",
                         )),
-                        Ok(()) => return Err(String::from(
+                        Ok(_) => return Err(String::from(
                             "The run could not be confirmed for this work. Reload the seat and check its transcript.",
                         )),
                     }

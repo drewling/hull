@@ -293,8 +293,10 @@ impl TranscriptView {
 
     fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
         let rows = self.rows.clone();
+        let loaded_runs = self.loaded_runs.clone();
+        let repeated_prompts =
+            super::repeated_prompts::repeated_failed_prompts(&rows, &loaded_runs);
         let hook_call_ids = transcript_hook_call_ids(&rows);
-        let provisional_text = self.provisional_text.clone();
         let weak = weak.clone();
         let copied_target = self.copied_target;
         let code_scroll_controls = self.code_scroll_controls.clone();
@@ -312,6 +314,7 @@ impl TranscriptView {
             .w_full()
             .flex()
             .flex_col()
+            .items_center()
             .justify_center()
             .on_children_prepainted(move |_, _, cx| {
                 let _ = visibility_owner.update(cx, |this, cx| {
@@ -334,70 +337,73 @@ impl TranscriptView {
                             find: find_results.as_ref(),
                             window,
                         };
-                        rows.get(index).map_or_else(
-                            || div().into_any(),
-                            |row| {
-                                let Some(display_message) =
-                                    transcript_message_for_display(row.message(), &hook_call_ids)
-                                else {
-                                    return div().w_full().h(px(0.)).min_h_0().into_any();
-                                };
-                                let display_message = display_message.as_ref();
-                                let message = match &row.kind {
-                                    TranscriptRowKind::Prompt { task, index, .. } => {
-                                        render_message_row(
-                                            display_message,
-                                            TranscriptMessageKey::Prompt {
-                                                run: row.run,
-                                                task: *task,
-                                                index: *index,
-                                            },
-                                            (*index + 1) as u64,
-                                            None,
-                                            CompactionDivider::First,
-                                            &render_context,
-                                        )
-                                        .into_any()
-                                    }
-                                    TranscriptRowKind::Block(block) => render_message_row(
-                                        display_message,
-                                        TranscriptMessageKey::Block {
-                                            run: row.run,
-                                            sequence: block.sequence,
-                                        },
-                                        block.sequence,
-                                        block.committed_at,
-                                        compaction_divider(&rows, index),
-                                        &render_context,
-                                    )
-                                    .into_any(),
-                                };
-                                div()
-                                    .w_full()
-                                    .flex()
-                                    .flex_col()
-                                    .child(message)
-                                    .child(super::questions::render_question_answers(
-                                        row,
-                                        &tool_pairs,
-                                        &question_answers,
-                                    ))
-                                    .into_any()
-                            },
-                        )
+                        let Some(row) = rows.get(index) else {
+                            return div().into_any();
+                        };
+                        let outcome =
+                            transcript_run_outcome(&rows, &loaded_runs, index).map(|label| {
+                                gpui::Text::new(
+                                    format!("transcript-outcome-{}", row.run).into(),
+                                    label.into(),
+                                )
+                            });
+                        let message = row
+                            .message()
+                            .filter(|_| !repeated_prompts.contains(&index))
+                            .and_then(|message| {
+                                transcript_message_for_display(message, &hook_call_ids)
+                            });
+                        let rendered = message.map(|display_message| match &row.kind {
+                            TranscriptRowKind::Prompt { task, index, .. } => render_message_row(
+                                display_message.as_ref(),
+                                TranscriptMessageKey::Prompt {
+                                    run: row.run,
+                                    task: *task,
+                                    index: *index,
+                                },
+                                (*index + 1) as u64,
+                                None,
+                                CompactionDivider::First,
+                                &render_context,
+                            )
+                            .into_any(),
+                            TranscriptRowKind::Block(block) => render_message_row(
+                                display_message.as_ref(),
+                                TranscriptMessageKey::Block {
+                                    run: row.run,
+                                    sequence: block.sequence,
+                                },
+                                block.sequence,
+                                block.committed_at,
+                                compaction_divider(&rows, index),
+                                &render_context,
+                            )
+                            .into_any(),
+                            TranscriptRowKind::Outcome => div().into_any(),
+                        });
+                        let muted = render_context.cx.hull_theme().text_muted;
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .children(rendered)
+                            .child(super::questions::render_question_answers(
+                                row,
+                                &tool_pairs,
+                                &question_answers,
+                            ))
+                            .when_some(outcome, |row, outcome| {
+                                row.child(div().text_sm().text_color(muted).child(outcome))
+                            })
+                            .into_any()
                     })
                     .w_full()
                     .h_full(),
                 ),
             );
-        if !provisional_text.is_empty() {
-            content = content.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .child(render_provisional(&provisional_text, cx)),
-            );
+        if !self.provisional_text.is_empty() {
+            content =
+                content.child(chat_column().child(render_provisional(&self.provisional_text, cx)));
         }
         content
     }
@@ -472,6 +478,28 @@ impl Render for TranscriptView {
     }
 }
 
+pub(super) fn transcript_run_outcome(
+    rows: &[TranscriptRow],
+    loaded_runs: &[LoadedTranscriptRun],
+    index: usize,
+) -> Option<&'static str> {
+    let row = rows.get(index)?;
+    if rows.get(index + 1).is_some_and(|next| next.run == row.run) {
+        return None;
+    }
+    let loaded = loaded_runs
+        .iter()
+        .find(|loaded| loaded.metadata.run == row.run)?;
+    if loaded.page_load_state != TranscriptPageLoadState::Loaded || loaded.next_cursor.is_some() {
+        return None;
+    }
+    match loaded.metadata.state {
+        Some(hull_core::RunState::Failed) => Some("Run failed"),
+        Some(hull_core::RunState::Cancelled) => Some("Run stopped"),
+        _ => None,
+    }
+}
+
 fn render_message_row(
     message: &Message,
     key: TranscriptMessageKey,
@@ -512,7 +540,6 @@ fn render_plain_message_row(
 ) -> gpui::Div {
     let cx = render_context.cx;
     let weak = render_context.weak;
-    let copied_target = render_context.copied_target;
     let expanded_message_details = render_context.expanded_message_details;
     let expanded = expanded_message_details.contains(&key);
     if message.covered_up_to().is_some() {
@@ -562,7 +589,7 @@ fn render_plain_message_row(
             message_copy_accessibility_label(role, display_sequence)
         },
         copy_body,
-        copied_target == Some(message_target),
+        render_context.copied_target == Some(message_target),
         {
             let weak = weak.clone();
             move |_, cx| {
@@ -573,6 +600,9 @@ fn render_plain_message_row(
     );
     let user_message = message.role() == Role::User;
     let row = div()
+        .id(format!("transcript-message-{suffix}"))
+        .role(gpui::Role::Group)
+        .aria_label(format!("{role}: {body}"))
         .when(!user_message, |row| row.w_full())
         .when(user_message, |row| {
             row.max_w(gpui::relative(0.85))
@@ -585,8 +615,7 @@ fn render_plain_message_row(
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
         .px(px(crate::theme::spacing::MD))
-        .py(px(crate::theme::spacing::SM));
-    let row = row
+        .py(px(crate::theme::spacing::SM))
         .child(
             div()
                 .w_full()

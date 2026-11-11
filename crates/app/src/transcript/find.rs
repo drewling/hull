@@ -88,8 +88,15 @@ impl TranscriptView {
         }
         let mut segments = HashMap::new();
         let mut subscriptions = Vec::new();
+        let repeated_prompts =
+            super::repeated_prompts::repeated_failed_prompts(&self.rows, &self.loaded_runs);
         for (row_index, row) in self.rows.iter().enumerate() {
-            let message = row.message();
+            let Some(message) = row
+                .message()
+                .filter(|_| !repeated_prompts.contains(&row_index))
+            else {
+                continue;
+            };
             if !matches!(
                 message.role(),
                 hull_core::Role::User | hull_core::Role::Assistant
@@ -113,6 +120,7 @@ impl TranscriptView {
                     run: row.run,
                     sequence: block.sequence,
                 },
+                TranscriptRowKind::Outcome => continue,
             };
             let mut code_index = 0;
             for (index, segment) in presentation::transcript_segments(&body)
@@ -429,24 +437,31 @@ mod tests {
             let mut view = TranscriptView::new(data, target, "Hull".into(), window, cx);
             view.request_generation += 1;
             view.load_task = None;
+            view.history_task = None;
             view.error = None;
             view.run = Some(run);
-            view.rows = vec![TranscriptRow {
-                run,
-                kind: TranscriptRowKind::Block(TranscriptMessageBlock {
-                    sequence: 1,
-                    message: Message::new(
-                        MessageId::new(),
-                        Role::Assistant,
-                        vec![ContentBlock::Text {
+            view.rows = vec![
+                TranscriptRow {
+                    run: RunId::new(),
+                    kind: TranscriptRowKind::Outcome,
+                },
+                TranscriptRow {
+                    run,
+                    kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                        sequence: 1,
+                        message: Message::new(
+                            MessageId::new(),
+                            Role::Assistant,
+                            vec![ContentBlock::Text {
                             text:
                                 "**Écho** [écho](https://example.com)\n```rust\nlet écho = 1;\n```"
                                     .into(),
                         }],
-                    ),
-                    committed_at: None,
-                }),
-            }];
+                        ),
+                        committed_at: None,
+                    }),
+                },
+            ];
             view.list.reset(view.rows.len());
             view
         });
@@ -468,6 +483,15 @@ mod tests {
             view.update(cx, |view, cx| {
                 let input = view.find.as_ref().unwrap().input.clone();
                 assert_eq!(view.find.as_ref().unwrap().results.matches.len(), 3);
+                assert!(
+                    view.find
+                        .as_ref()
+                        .unwrap()
+                        .results
+                        .matches
+                        .iter()
+                        .all(|entry| entry.row == 1)
+                );
                 input.update(cx, |_, cx| {
                     cx.emit(InputEvent::PressEnter {
                         secondary: false,

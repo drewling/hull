@@ -174,9 +174,10 @@ impl super::RuntimeHostData {
             let delivery = async {
                 match runtime.send_to_seat(input).await {
                     Ok(SeatMessageDelivery::Submitted { .. }) => Ok(()),
-                    Ok(SeatMessageDelivery::Queued { completion, .. }) => completion
-                        .await
-                        .unwrap_or(Err(hull_runtime::RuntimeError::StoreWorkerFailed)),
+                    Ok(SeatMessageDelivery::Queued { started, completion, .. }) => {
+                        started.await.map_err(|_| hull_runtime::RuntimeError::StoreWorkerFailed)??;
+                        completion.await.unwrap_or(Err(hull_runtime::RuntimeError::StoreWorkerFailed))
+                    }
                     Err(error) => Err(error),
                 }
             };
@@ -210,7 +211,7 @@ impl super::RuntimeHostData {
                 }
             };
             // The mounted stream owns the receiver and observes provider or queue failure.
-            let _ = completion_tx.send(result);
+            let _ = completion_tx.send(result.map(|()| hull_core::RunState::Completed));
         });
         loop {
             tokio::select! {

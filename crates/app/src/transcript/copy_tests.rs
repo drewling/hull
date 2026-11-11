@@ -29,6 +29,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         let mut view = TranscriptView::new(data, target, "Hull".into(), window, cx);
         view.request_generation += 1;
         view.load_task = None;
+        view.history_task = None;
         view.error = None;
         view.run = Some(run);
         view.rows = vec![TranscriptRow {

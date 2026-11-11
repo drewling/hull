@@ -28,15 +28,15 @@ impl RuntimeHostData {
                 loop {
                     let record = runtime.run_record(admitted.project, admitted.run).await?;
                     match record.map(|record| record.state) {
-                        Some(RunState::Completed) => return Ok(()),
                         Some(RunState::Running) => {}
-                        _ => return Err(RuntimeError::StoreWorkerFailed),
+                        Some(state) => return Ok(state),
+                        None => return Err(RuntimeError::StoreWorkerFailed),
                     }
                     if changed.borrow_and_update().phase == ToolActivityPhase::Finished {
                         // The finish guard follows the durable terminal write; reread its outcome.
                         let record = runtime.run_record(admitted.project, admitted.run).await?;
                         return match record.map(|record| record.state) {
-                            Some(RunState::Completed) => Ok(()),
+                            Some(state) if state != RunState::Running => Ok(state),
                             _ => Err(RuntimeError::StoreWorkerFailed),
                         };
                     }
@@ -47,8 +47,16 @@ impl RuntimeHostData {
                 }
             }
             .await;
-            // A dropped view no longer needs the completion.
-            let _ = sender.send(result);
+            match result {
+                Err(error) => {
+                // A failed observation does not establish the run's outcome.
+                tracing::warn!(%error, run = %admitted.run, "Could not confirm observed run outcome");
+                }
+                Ok(state) => {
+                    // A dropped view no longer needs the completion.
+                    let _ = sender.send(Ok(state));
+                }
+            }
         });
         Ok(StartedRun {
             project: admitted.project,

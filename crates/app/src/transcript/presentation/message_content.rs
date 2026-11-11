@@ -130,7 +130,6 @@ pub(super) fn render_message_content(
         .gap(px(crate::theme::spacing::SM));
     let mut code_index = 0;
     let mut text_index = 0;
-    let key_suffix = key.suffix();
     for (segment_index, segment) in transcript_segments(body).into_iter().enumerate() {
         match segment {
             TranscriptSegment::Text(text) if !text.is_empty() && role == "Assistant" => {
@@ -148,7 +147,7 @@ pub(super) fn render_message_content(
                         .into_any_element()
                 } else {
                     crate::components::markdown_text(
-                        format!("transcript-markdown-{key_suffix}-{text_index}"),
+                        format!("transcript-markdown-{}-{text_index}", key.suffix()),
                         text,
                         false,
                         context.cx,

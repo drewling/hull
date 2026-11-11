@@ -246,14 +246,7 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
         .unwrap();
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = SeatView::new(
-            data.host_data(),
-            target,
-            Some((data.clone(), seat.clone())),
-            window,
-            cx,
-        )
-        .unwrap();
+        let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
@@ -262,22 +255,14 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
         view.update(cx, |view, cx| {
             let data = view.project_seat.as_ref().unwrap().0.clone();
             let seat = view.target.seat;
-            view.model_picker
-                .as_ref()
-                .unwrap()
-                .update(cx, |picker, cx| {
-                    picker.set_target(data, Some(seat), cx);
-                });
+            let picker = view.model_picker.as_ref().unwrap();
+            picker.update(cx, |picker, cx| picker.set_target(data, Some(seat), cx));
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
             });
 
             assert_eq!(
-                view.model_picker
-                    .as_ref()
-                    .unwrap()
-                    .read(cx)
-                    .first_load_blocker(),
+                picker.read(cx).first_load_blocker(),
                 Some("Waiting for the model to load.")
             );
             view.send_message(cx);
@@ -486,4 +471,175 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
     tokio_runtime
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
+}
+
+#[gpui::test]
+fn completed_send_result_keeps_a_newer_attached_stream(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(crate::theme::init_test_app);
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_, data, target, seat) = send_test_fixture(root.path(), &executor);
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data.host_data(),
+            target,
+            Some((data, seat)),
+            root.path().join("preferences.json"),
+            window,
+            cx,
+        )
+    });
+    let old = RunId::new();
+    let newer = RunId::new();
+    let (_active_completion, completion) = tokio::sync::oneshot::channel();
+    let (finished, old_completion) = tokio::sync::oneshot::channel();
+    finished.send(Ok(RunState::Completed)).unwrap();
+    let started = |run, completion| {
+        let (_output, provisional) = tokio::sync::broadcast::channel(8);
+        crate::runtime_data::StartedRun {
+            project: target.project,
+            task: None,
+            owner: target.seat,
+            run,
+            attempt: hull_core::AttemptId::FIRST,
+            tool_activity: None,
+            provisional,
+            completion,
+        }
+    };
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.attach_started_run(started(newer, completion), None, cx);
+            view.apply_send_result(
+                Ok(crate::runtime_data::SeatMessageResult::Started(started(
+                    old,
+                    old_completion,
+                ))),
+                old,
+                cx,
+            );
+            assert_eq!(view.stream_run, Some(newer));
+            assert_eq!(view.current_run, ViewAvailability::Available(Some(newer)));
+        })
+    });
+}
+
+#[gpui::test]
+async fn failed_run_observation_keeps_the_draft_without_offering_retry(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_, data, target, seat) = send_test_fixture(root.path(), &executor);
+    let host = data.host_data();
+    let (_, provisional) = host.subscribe_run_streams();
+    let run = RunId::new();
+    let observed = host
+        .observe_admitted_run(
+            hull_runtime::RunAdmitted {
+                project: target.project,
+                task: None,
+                owner: target.seat,
+                run,
+                attempt: hull_core::AttemptId::FIRST,
+            },
+            provisional,
+        )
+        .unwrap();
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            host,
+            target,
+            Some((data, seat)),
+            root.path().join("preferences.json"),
+            window,
+            cx,
+        )
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("keep this draft", window, cx)
+            });
+            view.record_pending_sent_draft(target, run, "keep this draft".into());
+            view.attach_started_run(observed, None, cx);
+        })
+    });
+    window
+        .condition(&view, |view, _| view.composer_error.is_some())
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            view.composer_error
+                .as_deref()
+                .unwrap()
+                .contains("Check the conversation")
+        );
+        assert!(view.pending_sent_draft.is_none());
+        assert_eq!(view.editor.read(cx).value(), "keep this draft");
+    });
+}
+
+#[gpui::test]
+async fn observed_stop_preserves_the_draft_and_shows_stopped(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_, data, target, seat) = send_test_fixture(root.path(), &executor);
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            root.path().join("preferences.json"),
+            window,
+            cx,
+        )
+    });
+    let (_, provisional) = data.host_data().subscribe_run_streams();
+    let (finished, completion) = tokio::sync::oneshot::channel();
+    finished.send(Ok(RunState::Cancelled)).unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("keep this draft", window, cx)
+            });
+            view.attach_started_run(
+                crate::runtime_data::StartedRun {
+                    project: target.project,
+                    task: None,
+                    owner: target.seat,
+                    run: RunId::new(),
+                    attempt: hull_core::AttemptId::FIRST,
+                    tool_activity: None,
+                    provisional,
+                    completion,
+                },
+                None,
+                cx,
+            );
+        });
+    });
+    window
+        .condition(&view, |view, _| view.composer_notice.is_some())
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.composer_notice.as_deref(), Some("Stopped"));
+        assert!(view.composer_error.is_none());
+        assert_eq!(view.editor.read(cx).value(), "keep this draft");
+    });
 }

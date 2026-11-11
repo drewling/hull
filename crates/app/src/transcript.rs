@@ -6,6 +6,7 @@ mod find;
 mod history;
 mod presentation;
 mod questions;
+mod repeated_prompts;
 #[cfg(test)]
 mod scroll_tests;
 mod toolbar;
@@ -68,6 +69,7 @@ pub(crate) struct TranscriptView {
     pending_run_refresh: Option<RunId>,
     history_reload_pending: bool,
     list: ListState,
+    history_task: Option<Task<()>>,
     load_task: Option<Task<()>>,
     request_generation: u64,
     error: Option<&'static str>,
@@ -137,20 +139,22 @@ enum TranscriptRowKind {
         message: Message,
     },
     Block(TranscriptMessageBlock),
+    Outcome,
 }
 
 impl TranscriptRow {
-    fn message(&self) -> &Message {
+    fn message(&self) -> Option<&Message> {
         match &self.kind {
-            TranscriptRowKind::Prompt { message, .. } => message,
-            TranscriptRowKind::Block(block) => &block.message,
+            TranscriptRowKind::Prompt { message, .. } => Some(message),
+            TranscriptRowKind::Block(block) => Some(&block.message),
+            TranscriptRowKind::Outcome => None,
         }
     }
 }
 
 fn transcript_hook_call_ids(rows: &[TranscriptRow]) -> HashSet<ToolCallId> {
     rows.iter()
-        .map(TranscriptRow::message)
+        .filter_map(TranscriptRow::message)
         .flat_map(Message::content)
         .filter_map(|block| match block {
             ContentBlock::ToolCall(call) if call.name().starts_with("hull_hook.") => {
@@ -219,7 +223,10 @@ fn transcript_tool_pairs(rows: &[TranscriptRow]) -> TranscriptToolPairs {
     let mut calls = HashSet::new();
     let mut pairs = TranscriptToolPairs::default();
     for row in rows {
-        for block in row.message().content() {
+        let Some(message) = row.message() else {
+            continue;
+        };
+        for block in message.content() {
             match block {
                 ContentBlock::ToolCall(call) => {
                     calls.insert((row.run, call.id()));
@@ -358,6 +365,7 @@ fn run_metadata_with_authored_message(
 ) -> SeatTranscriptRun {
     SeatTranscriptRun {
         run,
+        state: None,
         task,
         user_messages: authored_message
             .filter(|_| task.is_some())
@@ -474,6 +482,7 @@ impl TranscriptView {
             pending_run_refresh: None,
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
+            history_task: None,
             load_task: None,
             request_generation: 0,
             error: None,
@@ -525,6 +534,7 @@ impl TranscriptView {
 
         self.find = None;
         self.request_generation = self.request_generation.wrapping_add(1);
+        self.history_task = None;
         self.load_task = None;
         self.copied_target = None;
         self.copy_task = None;
@@ -616,6 +626,7 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         self.request_generation = self.request_generation.wrapping_add(1);
+        self.history_task = None;
         self.load_task = None;
         self.run = Some(started.run);
         self.older_run_load_state = OlderRunLoadState::Idle;
@@ -666,7 +677,7 @@ impl TranscriptView {
     fn watch_run_stream(
         &mut self,
         mut provisional: broadcast::Receiver<hull_runtime::ProvisionalOutput>,
-        mut completion: tokio::sync::oneshot::Receiver<Result<(), RuntimeError>>,
+        mut completion: tokio::sync::oneshot::Receiver<Result<hull_core::RunState, RuntimeError>>,
         provisional_activity: Option<
             tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
         >,
@@ -791,7 +802,7 @@ impl TranscriptView {
         self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
         self.provisional_text.clear();
         self.provisional_attempt = None;
-        self.refresh_run_content(run, cx);
+        self.refresh_from_durable_event(cx);
     }
 
     fn run_waiting(&self) -> bool {

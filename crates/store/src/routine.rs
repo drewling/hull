@@ -213,7 +213,6 @@ pub struct DeleteOwnRoutineInput {
 pub struct RoutineListItem {
     pub definition: RoutineDefinition,
     pub deleted_at: Option<Timestamp>,
-    #[serde(default)]
     pub last_run: Option<RoutineLastRun>,
 }
 

@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ProjectId, SeatId};
+use hull_core::{CommandId, DomainEvent, EventCursor, JournalScope, ProjectId, Scope, SeatId};
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
@@ -12,6 +12,131 @@ fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) -> Result<(
         store.create_seat(CommandId::new(), project, seat, "Test worker", "worker")?;
     }
     Ok(())
+}
+
+#[test]
+fn project_events_survive_reopening_with_tagged_scope() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let store = Store::open(&path).unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "Persisted",
+            std::path::Path::new("/project"),
+        )
+        .unwrap();
+    drop(store);
+
+    let reopened = Store::open(&path).unwrap();
+    let events = reopened
+        .events_after(project, EventCursor::ZERO, 100)
+        .unwrap();
+    assert_eq!(events.events.len(), 1);
+    assert_eq!(
+        events.events[0].scope,
+        JournalScope::Project(Scope::of_project(project))
+    );
+    assert!(matches!(
+        &events.events[0].event,
+        DomainEvent::ProjectCreated { .. }
+    ));
+}
+
+#[test]
+fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let store = Store::open(&path).unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "Preserved",
+            std::path::Path::new("/project"),
+        )
+        .unwrap();
+    drop(store);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA ignore_check_constraints = ON;
+             UPDATE events SET payload = json_set(payload, '$.scope', json_extract(payload, '$.scope.id'));
+             PRAGMA ignore_check_constraints = OFF;",
+        )
+        .unwrap();
+    connection.pragma_update(None, "user_version", 75).unwrap();
+    drop(connection);
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v75.bak"));
+    assert!(
+        reopened
+            .project_list_snapshot(0, 10)
+            .unwrap()
+            .page
+            .projects
+            .is_empty()
+    );
+    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v75.bak")).unwrap();
+    let preserved: String = backup
+        .query_row(
+            "SELECT name FROM projects WHERE id = ?1",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(preserved, "Preserved");
+    let old_scope_project: String = backup
+        .query_row(
+            "SELECT json_extract(payload, '$.scope.project') FROM events",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(old_scope_project, project.to_string());
+}
+
+#[test]
+fn shared_chat_schema_reset_preserves_the_previous_store() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    drop(Store::open(&path).unwrap());
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.pragma_update(None, "user_version", 77).unwrap();
+    drop(connection);
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v77.bak"));
+    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v77.bak")).unwrap();
+    let version: i64 = backup
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 77);
+}
+
+#[test]
+fn previous_backup_is_never_overwritten_by_another_reset() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let backup = directory.path().join("hull.sqlite3.v76.bak");
+    let store = Store::open(&path).unwrap();
+    drop(store);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.pragma_update(None, "user_version", 76).unwrap();
+    drop(connection);
+    std::fs::write(&backup, b"existing backup").unwrap();
+
+    assert!(Store::open(&path).is_err());
+    assert_eq!(std::fs::read(&backup).unwrap(), b"existing backup");
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 76);
 }
 
 #[test]

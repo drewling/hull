@@ -121,16 +121,24 @@ fn project_free_send_admits_streams_and_queues_before_completion() {
         assert!(!queued.is_finished(), "queued message waits for admission");
         release.notify_one();
         first_run.completion.await.unwrap().unwrap();
-        observed.completion.await.unwrap().unwrap();
+        assert_eq!(
+            observed.completion.await.unwrap().unwrap(),
+            RunState::Completed
+        );
         let result = tokio::time::timeout(Duration::from_secs(5), queued)
             .await
             .unwrap()
             .unwrap()
             .unwrap();
-        let super::super::super::SeatMessageResult::Started(second_run) = result else {
+        let super::super::super::SeatMessageResult::Started(mut second_run) = result else {
             panic!("queued run starts")
         };
         assert_eq!(second_run.run, second);
+        let admitted = admissions.recv().await.unwrap();
+        assert_eq!(admitted.run, second);
+        drop(second_run.tool_activity.take());
+        let (_, provisional) = data.subscribe_run_streams();
+        let observed = data.observe_admitted_run(admitted, provisional).unwrap();
         tokio::time::timeout(Duration::from_secs(5), started.notified())
             .await
             .unwrap();
@@ -141,6 +149,10 @@ fn project_free_send_admits_streams_and_queues_before_completion() {
                 .unwrap()
                 .unwrap()
                 .is_err()
+        );
+        assert_eq!(
+            observed.completion.await.unwrap().unwrap(),
+            RunState::Cancelled
         );
         assert_eq!(provider.request_count(), 2);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();

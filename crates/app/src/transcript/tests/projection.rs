@@ -152,7 +152,7 @@ fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results()
     assert!(transcript_message_for_display(&summary, &hook_call_ids).is_some());
     assert!(transcript_message_for_display(&denial, &hook_call_ids).is_some());
     assert!(transcript_message_for_display(&output, &hook_call_ids).is_some());
-    assert_eq!(rows[0].message(), &hook_call);
+    assert_eq!(rows[0].message(), Some(&hook_call));
     assert!(message_text(&system_prompt).starts_with("Avoid irreversible harm"));
     assert_eq!(
         tool_call_card_name("hull_hook.PreToolUse", None),

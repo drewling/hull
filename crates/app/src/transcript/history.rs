@@ -10,13 +10,13 @@ impl TranscriptView {
         let data = self.data.clone();
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
-        self.load_task = Some(cx.spawn(async move |this, cx| {
+        self.history_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target).await;
             let _ = this.update(cx, |this, cx| {
                 if this.target != target || this.request_generation != request_generation {
                     return;
                 }
-                this.load_task = None;
+                this.history_task = None;
                 match result {
                     Ok(descriptors) => {
                         this.apply_run_descriptors(descriptors, cx);
@@ -46,15 +46,13 @@ impl TranscriptView {
                             this.load_run_page(run, None, cx);
                         }
                         this.history_load_state = TranscriptHistoryLoadState::Loaded;
-                        if let Some(run) = this.pending_run_refresh.take() {
-                            let page_is_loading = this
-                                .loaded_runs
-                                .iter()
-                                .find(|loaded| loaded.metadata.run == run)
-                                .is_some_and(|loaded| loaded.page_load_state.is_loading());
-                            if !page_is_loading {
-                                this.refresh_run_content(run, cx);
-                            }
+                        if !this
+                            .loaded_runs
+                            .iter()
+                            .any(|loaded| loaded.page_load_state.is_loading())
+                            && let Some(run) = this.pending_run_refresh.take()
+                        {
+                            this.refresh_run_content(run, cx);
                         }
                     }
                     Err(error) => {
@@ -62,7 +60,13 @@ impl TranscriptView {
                         this.history_load_state = TranscriptHistoryLoadState::NotLoaded;
                     }
                 }
-                if std::mem::take(&mut this.history_reload_pending) {
+                if this.history_reload_pending
+                    && !this
+                        .loaded_runs
+                        .iter()
+                        .any(|loaded| loaded.page_load_state.is_loading())
+                {
+                    this.history_reload_pending = false;
                     this.load_history(cx);
                 }
                 this.rebuild_find(cx);
@@ -292,6 +296,7 @@ impl TranscriptView {
         self.rows.retain(|row| row.run != run);
         self.rows.splice(start..start, replacement);
         self.list.splice(start..start + old_count, new_count);
+        self.sync_empty_outcome(run);
         self.rebuild_find(cx);
         cx.notify();
     }
@@ -438,13 +443,18 @@ impl TranscriptView {
                     this.older_run_load_state = OlderRunLoadState::Idle;
                     this.request_older_run(cx);
                 }
-                if this.pending_run_refresh.is_some()
+                if (this.pending_run_refresh.is_some() || this.history_reload_pending)
                     && !this
                         .loaded_runs
                         .iter()
                         .any(|loaded| loaded.page_load_state.is_loading())
                 {
-                    this.load_history(cx);
+                    if this.history_load_state == TranscriptHistoryLoadState::Loading {
+                        this.history_reload_pending = true;
+                    } else {
+                        this.history_reload_pending = false;
+                        this.load_history(cx);
+                    }
                 }
                 this.rebuild_find(cx);
                 cx.notify();
@@ -458,14 +468,14 @@ impl TranscriptView {
         if let Some(run) = self.run {
             self.pending_run_refresh = Some(run);
         }
-        if !self
+        if self.history_load_state == TranscriptHistoryLoadState::Loading {
+            self.history_reload_pending = true;
+        } else if !self
             .loaded_runs
             .iter()
             .any(|loaded| loaded.page_load_state.is_loading())
         {
             self.load_history(cx);
-        } else if self.history_load_state == TranscriptHistoryLoadState::Loading {
-            self.history_reload_pending = true;
         }
         self.rebuild_find(cx);
         cx.notify();
@@ -513,6 +523,7 @@ impl TranscriptView {
         {
             self.insert_loaded_run(metadata, self.loaded_runs.len(), cx);
         }
+        self.sync_empty_outcome(run);
         self.error = None;
         self.load_run_page(run, None, cx);
     }
@@ -565,7 +576,7 @@ impl TranscriptView {
         let run = page.run;
         let next_cursor = page.next_cursor;
         let existing_messages = self.rows.iter().filter_map(|row| match &row.kind {
-            TranscriptRowKind::Prompt { .. } => None,
+            TranscriptRowKind::Prompt { .. } | TranscriptRowKind::Outcome => None,
             TranscriptRowKind::Block(block) => Some(&block.message),
         });
         let blocks = transcript_blocks_without_repeated_hook_configuration_diagnostics(
@@ -594,8 +605,46 @@ impl TranscriptView {
             loaded.next_cursor = next_cursor;
             loaded.page_load_state = TranscriptPageLoadState::Loaded;
         }
+        self.sync_empty_outcome(run);
         self.prepare_question_answers(cx);
         true
+    }
+
+    fn sync_empty_outcome(&mut self, run: RunId) {
+        if let Some(index) = self
+            .rows
+            .iter()
+            .position(|row| row.run == run && matches!(row.kind, TranscriptRowKind::Outcome))
+        {
+            self.rows.remove(index);
+            self.list.splice(index..index + 1, 0);
+        }
+        let Some(loaded) = self
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.metadata.run == run)
+        else {
+            return;
+        };
+        if loaded.page_load_state != TranscriptPageLoadState::Loaded
+            || loaded.next_cursor.is_some()
+            || !matches!(
+                loaded.metadata.state,
+                Some(hull_core::RunState::Failed | hull_core::RunState::Cancelled)
+            )
+            || self.rows.iter().any(|row| row.run == run)
+        {
+            return;
+        }
+        let index = self.row_end_for_run(run);
+        self.rows.insert(
+            index,
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Outcome,
+            },
+        );
+        self.list.splice(index..index, 1);
     }
 
     fn row_end_for_run(&self, run: RunId) -> usize {

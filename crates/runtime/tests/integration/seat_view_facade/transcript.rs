@@ -41,6 +41,11 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
             model: "model".to_owned(),
         })
         .unwrap();
+    let runs = runtime
+        .seat_transcript_runs(Some(project), seat)
+        .await
+        .unwrap();
+    assert_eq!(runs[0].state, Some(hull_core::RunState::Running));
     let message = |sequence| {
         Message::new(
             MessageId::new(),
@@ -139,16 +144,26 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         .finish_run(
             CommandId::new(),
             run,
-            hull_core::RunState::Completed,
+            hull_core::RunState::Failed,
             seat,
             None,
         )
         .unwrap();
+    let runs = runtime
+        .seat_transcript_runs(Some(project), seat)
+        .await
+        .unwrap();
+    assert_eq!(runs[0].state, Some(hull_core::RunState::Failed));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     drop(store);
 
     let reopened = make_runtime(&directory, &database);
+    let runs = reopened
+        .seat_transcript_runs(Some(project), seat)
+        .await
+        .unwrap();
+    assert_eq!(runs[0].state, Some(hull_core::RunState::Failed));
     let after_reopen = reopened
         .transcript_page(Some(project), run, Some(continuation), 1, 4096)
         .await

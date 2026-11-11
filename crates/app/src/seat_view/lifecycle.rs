@@ -129,30 +129,59 @@ impl SeatView {
         }
         let run = started.run;
         let target = self.target;
-        self.run_state_task = None;
-        self.stream_run = Some(run);
-        self.current_run = ViewAvailability::Available(Some(run));
-        if target.project.is_none()
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let mut completion = std::mem::replace(&mut started.completion, receiver);
+        let completed = completion.try_recv();
+        let finished = !matches!(
+            completed,
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        );
+        let superseded = self.stream_run.is_some_and(|current| current != run)
+            && (finished
+                || started.tool_activity.as_ref().is_some_and(|activity| {
+                    activity.snapshot().phase == hull_runtime::ToolActivityPhase::Finished
+                }));
+        if !superseded {
+            self.run_state_task = None;
+            self.stream_run = Some(run);
+            self.current_run = ViewAvailability::Available(Some(run));
+        }
+        if !superseded
+            && target.project.is_none()
             && let Some(quit) = cx.try_global::<crate::quit_warning::QuitWarningState>()
         {
             quit.set_response_active(true);
         }
-        let (sender, receiver) = tokio::sync::oneshot::channel();
-        let completion = std::mem::replace(&mut started.completion, receiver);
         let retained_view = cx.entity();
         cx.spawn(async move |this, cx| {
             let _retained_view = retained_view;
-            let result = completion.await;
-            let succeeded = matches!(&result, Ok(Ok(())));
+            let result = match completed {
+                Ok(result) => Some(result),
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => completion.await.ok(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => None,
+            };
+            let succeeded = matches!(&result, Some(Ok(RunState::Completed)));
+            let unknown = result.is_none() || matches!(&result, Some(Ok(RunState::Interrupted)));
+            let stopped = matches!(
+                &result,
+                Some(Ok(RunState::Cancelled))
+                    | Some(Err(hull_runtime::RuntimeError::Provider(hull_runtime::ProviderError::Cancelled)))
+            );
             let failure = match &result {
-                Ok(Err(error)) => Some(format!("{error} Use Send to try again.")),
-                Err(_) => Some(
+                _ if stopped => None,
+                Some(Ok(RunState::Failed)) => Some("Couldn't get a reply. Try again when you're ready.".to_owned()),
+                Some(Err(error)) => {
+                    tracing::warn!(%error, %run, "Seat reply failed");
+                    Some("Couldn't get a reply. Try again when you're ready.".to_owned())
+                }
+                Some(Ok(RunState::Interrupted)) => Some("Run interrupted. Check the conversation before sending again.".to_owned()),
+                _ if unknown => Some(
                     "Couldn't confirm the run's outcome. Check the conversation before sending again."
                         .to_owned(),
                 ),
-                Ok(Ok(())) => None,
+                _ => None,
             };
-            if let Ok(result) = result {
+            if let Some(result) = result {
                 let _ = sender.send(result);
             }
             let _ = this.update(cx, |this, cx| {
@@ -162,6 +191,12 @@ impl SeatView {
                         if let Some(failure) = failure {
                             this.composer_error = Some(failure);
                         }
+                        if stopped {
+                            this.composer_notice = Some("Stopped".to_owned());
+                        }
+                    }
+                    if unknown {
+                        this.discard_pending_sent_draft(run);
                     }
                     if succeeded {
                         if !this.active {
@@ -175,9 +210,13 @@ impl SeatView {
             });
         })
         .detach();
-        self.transcript.update(cx, |transcript, cx| {
-            transcript.attach_started_run(started, authored_message, cx);
-        });
+        if superseded {
+            self.refresh_transcript_for(target, cx);
+        } else {
+            self.transcript.update(cx, |transcript, cx| {
+                transcript.attach_started_run(started, authored_message, cx);
+            });
+        }
         cx.notify();
     }
 }
