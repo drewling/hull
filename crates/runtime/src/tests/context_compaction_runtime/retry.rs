@@ -49,10 +49,6 @@ async fn context_window_rejection_after_tool_dispatch_does_not_replay_or_compact
                 run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
                 route: RouteId::from("scripted-route"),
-                route_source: SourceRevision::new(
-                    ProjectRelativePath::new("route.toml").unwrap(),
-                    ContentHash::sha256(b"route"),
-                ),
                 max_output_tokens: Some(1024),
             },
             vec![Message::new(

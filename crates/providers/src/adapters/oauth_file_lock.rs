@@ -52,12 +52,12 @@ fn lock_path(lock_root: &Path, provider: &str, credential_ref: &str) -> PathBuf 
     let digest = Sha256::digest(credential_ref.as_bytes());
     let mut filename = String::with_capacity(digest.len() * 2);
     for byte in digest {
-        let _ = write!(&mut filename, "{byte:02x}");
+        // Formatting into a String cannot fail.
+        let _format_result = write!(&mut filename, "{byte:02x}");
     }
     lock_root.join(provider).join(format!("{filename}.lock"))
 }
 
-#[cfg(unix)]
 fn acquire_blocking(path: &Path) -> io::Result<OAuthFileLock> {
     use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
 
@@ -86,50 +86,12 @@ fn acquire_blocking(path: &Path) -> io::Result<OAuthFileLock> {
     }
 }
 
-#[cfg(not(unix))]
-fn acquire_blocking(_path: &Path) -> io::Result<OAuthFileLock> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "OAuth refresh file locks require a Unix platform",
-    ))
-}
-
 /// Resolves the normal Hull application data directory for managers created outside Runtime.
 pub(super) fn default_lock_root() -> io::Result<PathBuf> {
-    #[cfg(target_os = "macos")]
-    {
-        let home = absolute_home(std::env::var_os("HOME"))?;
-        Ok(PathBuf::from(home).join("Library/Application Support/Hull/oauth-refresh-locks"))
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        unix_lock_root(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
-    }
-    #[cfg(not(unix))]
-    {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "OAuth refresh file locks require a Unix platform",
-        ))
-    }
+    let home = absolute_home(std::env::var_os("HOME"))?;
+    Ok(PathBuf::from(home).join("Library/Application Support/Hull/oauth-refresh-locks"))
 }
 
-#[cfg(any(all(unix, not(target_os = "macos")), all(test, target_os = "macos")))]
-fn unix_lock_root(
-    xdg_data_home: Option<std::ffi::OsString>,
-    home: Option<std::ffi::OsString>,
-) -> io::Result<PathBuf> {
-    if let Some(data_dir) = xdg_data_home
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-    {
-        return Ok(data_dir.join("hull/oauth-refresh-locks"));
-    }
-    let home = absolute_home(home)?;
-    Ok(PathBuf::from(home).join(".local/share/hull/oauth-refresh-locks"))
-}
-
-#[cfg(unix)]
 fn absolute_home(home: Option<std::ffi::OsString>) -> io::Result<std::ffi::OsString> {
     let home = home
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "home directory is unavailable"))?;
@@ -148,41 +110,26 @@ mod tests {
     use std::time::Duration;
     use tempfile::tempdir;
 
-    #[cfg(unix)]
     #[test]
-    fn lock_root_ignores_non_absolute_xdg_data_home() {
-        use std::{ffi::OsString, path::PathBuf};
+    fn lock_root_rejects_missing_or_relative_home() {
+        use std::ffi::OsString;
 
-        let home = Some(OsString::from("/home/hull"));
-        let expected_home = PathBuf::from("/home/hull/.local/share/hull/oauth-refresh-locks");
-
-        for invalid_xdg in [
+        for invalid_home in [
             None,
-            Some(OsString::from("relative/data")),
             Some(OsString::new()),
+            Some(OsString::from("relative/home")),
         ] {
-            assert_eq!(
-                super::unix_lock_root(invalid_xdg, home.clone()).expect("HOME fallback"),
-                expected_home
-            );
-        }
-
-        for invalid_home in [Some(OsString::new()), Some(OsString::from("relative/home"))] {
-            let error = super::unix_lock_root(Some(OsString::from("relative/data")), invalid_home)
+            let error = super::absolute_home(invalid_home)
                 .expect_err("invalid HOME must not create a working-directory-relative lock root");
             assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
             assert_eq!(error.to_string(), "home directory is unavailable");
         }
 
         assert_eq!(
-            super::unix_lock_root(Some(OsString::from("/var/lib/hull")), None)
-                .expect("absolute XDG path does not require HOME"),
-            PathBuf::from("/var/lib/hull/hull/oauth-refresh-locks")
+            super::absolute_home(Some(OsString::from("/home/hull")))
+                .expect("absolute HOME is valid"),
+            OsString::from("/home/hull")
         );
-        let error = super::unix_lock_root(Some(OsString::from("relative/data")), None)
-            .expect_err("missing HOME keeps the existing error");
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
-        assert_eq!(error.to_string(), "home directory is unavailable");
     }
 
     #[tokio::test]

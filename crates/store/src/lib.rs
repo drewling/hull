@@ -93,7 +93,7 @@ pub(crate) use runs::{
     parse_run, raw_run, validate_run_attempt_owner, validate_run_owner,
 };
 pub(crate) use work_validation::{
-    increment_work_revision, insert_work_evidence, parse_queue_item_state,
+    increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
     validate_evidence_obligation, validate_scope_parents, validate_seat_membership,
     validate_unblocked_pending_obligation, validate_work_not_cancelled, validate_work_revision,
     work_scope,
@@ -290,8 +290,6 @@ pub enum StoreError {
     AttemptNotFound,
     #[error("run or attempt is not in a state that permits this operation")]
     InvalidTransition,
-    #[error("route configuration revision is not pinned by the run")]
-    UnpinnedRouteRevision,
     #[error("project file path or root is invalid")]
     InvalidProjectFilePath,
     #[error("project mutation snapshot context is invalid")]

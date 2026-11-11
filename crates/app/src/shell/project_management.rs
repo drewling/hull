@@ -14,7 +14,8 @@ impl AppShell {
         });
         self.project_picker_task = Some(cx.spawn(async move |this, cx| {
             let response = response.await;
-            let _ = this.update(cx, |shell, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |shell, cx| {
                 shell.project_picker_task = None;
                 match response {
                     Ok(Ok(Some(paths))) => {
@@ -38,7 +39,8 @@ impl AppShell {
                     }
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         }));
     }
 
@@ -78,7 +80,8 @@ impl AppShell {
         self.project_notice = None;
         let task = cx.spawn(async move |this, cx| {
             let outcome = data.import_project_folder(root.clone()).await;
-            let _ = this.update(cx, |shell, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |shell, cx| {
                 shell.project_command_task = None;
                 match outcome {
                     PortableProjectFolderOutcome::NotDefined => {
@@ -127,7 +130,7 @@ impl AppShell {
                     }
                 }
                 cx.notify();
-            });
+            }).ok();
         });
         self.project_command_task = Some(task);
         cx.notify();
@@ -279,7 +282,7 @@ impl AppShell {
         self.project_notice = None;
         let task = cx.spawn(async move |this, cx| {
             let result = data.submit_project_command(operation).await;
-            let _ = this.update(cx, |shell, cx| {
+            this.update(cx, |shell, cx| {
                 shell.project_command_task = None;
                 match result {
                     Ok(()) => {
@@ -301,7 +304,8 @@ impl AppShell {
                     }
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         });
         self.project_command_task = Some(task);
         cx.notify();
@@ -337,7 +341,9 @@ impl AppShell {
         self.snapshot = AppSnapshot::loading(data.project_name().to_owned());
         let task = cx.spawn(async move |this, cx| {
             let outcome = data.load_project(selection).await;
-            let _ = this.update(cx, |shell, cx| shell.finish_project_load(outcome, cx));
+            // The view or window may already be closed.
+            this.update(cx, |shell, cx| shell.finish_project_load(outcome, cx))
+                .ok();
         });
         self.project_load_task = Some(task);
         cx.notify();
@@ -406,7 +412,8 @@ impl AppShell {
         };
         self.capacity_wait_task = Some(cx.spawn(async move |this, cx| {
             let available = data.wait_for_read_capacity().await;
-            let _ = this.update(cx, |shell, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |shell, cx| {
                 drop(shell.capacity_wait_task.take());
                 if !shell.selection_epochs.is_current(selection) {
                     return;
@@ -417,7 +424,8 @@ impl AppShell {
                     shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
                     cx.notify();
                 }
-            });
+            })
+            .ok();
         }));
     }
 }

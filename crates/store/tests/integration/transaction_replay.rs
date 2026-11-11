@@ -5,7 +5,7 @@ use hull_core::{
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState,
     DecisionUrgency, EventCursor, MissionId, ProjectId, ProjectRelativePath, QueueItemId, RunId,
-    RunState, RunStopReason, Scope, SeatId, SourceRevision, TaskId, Timestamp, WakeId,
+    RunState, RunStopReason, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
     CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput, DecisionInboxFilter,
@@ -357,10 +357,6 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
 
     let command = CommandId::new();
     let run = RunId::new();
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("route.toml").unwrap(),
-        ContentHash::sha256(b"route source"),
-    );
     let initial_user_turn = hull_core::Message::new(
         hull_core::MessageId::new(),
         hull_core::Role::User,
@@ -378,7 +374,6 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
                 route_id: "route".to_owned(),
                 model: "model".to_owned(),
             },
-            &[source],
             hull_store::GenerateAdmissionOptions {
                 selection: None,
                 wake: None,

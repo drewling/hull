@@ -2,8 +2,7 @@ use super::*;
 use hull_core::{
     ArtifactRef, CommandId, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
     Occurrence, OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath,
-    QueueItemId, Recurrence, RoutineDefinition, RoutineRevision, Scope, SeatId, SourceRevision,
-    TaskId, WakeId,
+    QueueItemId, Recurrence, RoutineDefinition, RoutineRevision, Scope, SeatId, TaskId, WakeId,
 };
 use std::path::PathBuf;
 
@@ -51,10 +50,6 @@ fn fixture() -> Fixture {
             outcome: "routine work completed".to_owned(),
             done_condition: "completion is recorded".to_owned(),
             payload: payload.clone(),
-            source_revision: SourceRevision::new(
-                ProjectRelativePath::new("plans/source.md").unwrap(),
-                ContentHash::sha256(b"source revision"),
-            ),
         },
         recurrence: Recurrence::OneOff { at },
         enabled: true,

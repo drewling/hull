@@ -2,7 +2,7 @@ use super::*;
 use hull_core::{
     ArtifactRef, ContentHash, DomainEvent, EventCursor, MissedRunPolicy, NextDue,
     NominalScheduledOccurrenceKey, PinnedRoutineWork, ProjectRelativePath, Recurrence,
-    RoutineDefinition, RoutineId, RoutineRevision, SourceRevision, Timestamp,
+    RoutineDefinition, RoutineId, RoutineRevision, Timestamp,
 };
 use hull_store::CreateRoutineInput;
 
@@ -201,10 +201,6 @@ fn routine_definition(
                 content_hash: ContentHash::sha256(outcome.as_bytes()),
                 media_type: Some("application/json".into()),
             },
-            source_revision: SourceRevision::new(
-                ProjectRelativePath::new("plans/source.md").unwrap(),
-                ContentHash::sha256(b"routine cancellation fixture"),
-            ),
         },
         recurrence: Recurrence::OneOff { at },
         enabled: true,

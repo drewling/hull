@@ -33,16 +33,11 @@ async fn send(
     root: &Path,
     seat: SeatId,
     message: &str,
-    with_route_source: bool,
+    with_route_override: bool,
 ) -> Result<serde_json::Value, String> {
     let mut arguments = vec!["seat".to_owned(), seat.to_string(), "send".to_owned()];
-    if with_route_source {
-        arguments.extend([
-            "--route".to_owned(),
-            "cli-test-route".to_owned(),
-            "--source".to_owned(),
-            "Cargo.toml".to_owned(),
-        ]);
+    if with_route_override {
+        arguments.extend(["--route".to_owned(), "cli-test-route".to_owned()]);
     }
     arguments.push(message.to_owned());
     arguments.push("--json".to_owned());

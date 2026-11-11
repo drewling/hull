@@ -27,7 +27,6 @@ async fn empty_cli_seat_send_creates_no_task() {
         None,
         None,
         None,
-        None,
     )
     .await
     .unwrap_err();
@@ -81,7 +80,6 @@ async fn cli_compact_requires_a_target_seat_and_does_not_create_a_task() {
         &artifact_root,
         "not-a-seat-id",
         "/compact Preserve the unresolved migration decision",
-        None,
         None,
         None,
         None,
@@ -140,7 +138,6 @@ async fn compact_without_a_default_route_reports_the_compact_requirement() {
         &artifact_root,
         &seat.to_string(),
         "/compact",
-        None,
         None,
         None,
         None,
@@ -414,7 +411,6 @@ async fn seat_send_error(
         artifact_root,
         seat,
         input,
-        None,
         None,
         None,
         None,

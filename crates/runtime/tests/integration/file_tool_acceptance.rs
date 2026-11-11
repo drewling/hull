@@ -1,6 +1,6 @@
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
-    QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
+    CommandId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId, Scope,
+    SeatId, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -48,10 +48,6 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
                     acceptance.task,
                 )),
                 route: acceptance.route_id.clone(),
-                route_source: SourceRevision::new(
-                    ProjectRelativePath::new("routes/qa.toml").unwrap(),
-                    ContentHash::sha256(b"qa route revision"),
-                ),
                 max_output_tokens: Some(64),
             },
             vec![Message::new(

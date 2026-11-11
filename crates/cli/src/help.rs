@@ -138,21 +138,23 @@ fn project_help(registry: &CommandRegistry, project: ProjectId, seat: Option<Sea
     for entry in registry.entries() {
         use std::fmt::Write as _;
         let (availability, note) = availability(entry.kind, &entry.name, seat.is_some());
-        let _ = writeln!(
+        // Formatting into a String cannot fail.
+        let _format_result = writeln!(
             answer,
             "/{} [{availability}]: {}. {note}",
             entry.name, entry.description
         );
         if let Some(source) = &entry.source {
-            let _ = writeln!(answer, "  Source: {}", source.display());
+            let _format_result = writeln!(answer, "  Source: {}", source.display());
         }
         for source in &entry.shadowed_sources {
-            let _ = writeln!(answer, "  Shadowed source: {}", source.display());
+            let _format_result = writeln!(answer, "  Shadowed source: {}", source.display());
         }
     }
     for diagnostic in registry.diagnostics() {
         use std::fmt::Write as _;
-        let _ = writeln!(
+        // Formatting into a String cannot fail.
+        let _format_result = writeln!(
             answer,
             "Warning ({}): {}",
             diagnostic.source.display(),

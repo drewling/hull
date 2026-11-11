@@ -103,12 +103,13 @@ impl Runtime {
                     turn.activity_started |= !delta.is_empty();
                     turn.text.push_str(&delta);
                     if publish_provisional {
-                        let _ = self.inner.provisional.send(ProvisionalOutput {
+                        // Provisional output has no durable observer requirement.
+                        drop(self.inner.provisional.send(ProvisionalOutput {
                             run,
                             attempt,
                             sequence,
                             text: delta,
-                        });
+                        }));
                     }
                 }
                 Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),

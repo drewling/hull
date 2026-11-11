@@ -278,10 +278,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
                 run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
                 route: RouteId::from("scripted-route"),
-                route_source: SourceRevision::new(
-                    ProjectRelativePath::new("instructions.md").unwrap(),
-                    ContentHash::sha256(b"instructions"),
-                ),
                 max_output_tokens: Some(32),
             },
             vec![request],
@@ -394,10 +390,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
                 run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
                 route: RouteId::from("scripted-route"),
-                route_source: SourceRevision::new(
-                    ProjectRelativePath::new("instructions.md").unwrap(),
-                    ContentHash::sha256(b"instructions"),
-                ),
                 max_output_tokens: Some(32),
             },
             vec![after_clear],

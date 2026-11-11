@@ -2,8 +2,8 @@ mod diagnostics;
 mod interrupted;
 
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
-    QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, ToolOutcome,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
+    Scope, SeatId, TaskId, ToolOutcome,
 };
 use hull_mcp::StdioServer;
 use hull_providers::{ProviderError, ProviderId, Route, RouteId};
@@ -226,10 +226,6 @@ async fn generate_command(
                 run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
                 route: RouteId::from(ROUTE),
-                route_source: SourceRevision::new(
-                    ProjectRelativePath::new("routes/qa.toml").unwrap(),
-                    ContentHash::sha256(b"f5a3 route revision"),
-                ),
                 max_output_tokens: Some(64),
             },
             vec![Message::new(
@@ -389,7 +385,7 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
     );
     exercise_successful_transport(http_project, registration, &http_log).await;
     http_child.kill().await.unwrap();
-    let _ = http_child.wait().await;
+    let _test_result = http_child.wait().await;
 }
 
 #[tokio::test]

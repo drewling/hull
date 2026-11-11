@@ -84,17 +84,9 @@ pub(super) struct KeychainService {
 
 impl KeychainService {
     pub(super) fn open(service: &'static str) -> Result<Self, OAuthError> {
-        #[cfg(target_os = "macos")]
-        {
-            let store: Arc<CredentialStore> = apple_native_keyring_store::keychain::Store::new()
-                .map_err(OAuthError::from_keyring_error)?;
-            Ok(Self { store, service })
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = service;
-            Err(OAuthError::Other)
-        }
+        let store: Arc<CredentialStore> = apple_native_keyring_store::keychain::Store::new()
+            .map_err(OAuthError::from_keyring_error)?;
+        Ok(Self { store, service })
     }
 
     #[cfg(test)]

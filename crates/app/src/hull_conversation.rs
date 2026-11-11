@@ -500,7 +500,8 @@ impl HullConversationView {
         self.command_suggestion_state = CommandSuggestionState::Loading;
         cx.spawn(async move |this, cx| {
             let result = source.discover_commands().await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.command_discovery_generation != generation {
                     return;
                 }
@@ -520,7 +521,8 @@ impl HullConversationView {
                     Err(error) => CommandSuggestionState::Failed(error),
                 };
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -552,7 +554,8 @@ impl HullConversationView {
                 Ok::<_, hull_runtime::RuntimeError>((turns, draft))
             }
             .await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 match result {
                     Ok((turns, draft)) => {
                         this.history_load = HistoryLoad::Ready;
@@ -568,11 +571,14 @@ impl HullConversationView {
                         this.draft_text.clone_from(&draft.text);
                         if this.composer_edit_generation == composer_edit_generation {
                             let editor = this.editor.clone();
-                            let _ = this.window_handle.update(cx, |_, window, cx| {
-                                editor.update(cx, |editor, cx| {
-                                    editor.set_value(draft.text, window, cx);
-                                });
-                            });
+                            // The view or window may already be closed.
+                            this.window_handle
+                                .update(cx, |_, window, cx| {
+                                    editor.update(cx, |editor, cx| {
+                                        editor.set_value(draft.text, window, cx);
+                                    });
+                                })
+                                .ok();
                         } else {
                             this.save_draft(cx);
                         }
@@ -582,7 +588,8 @@ impl HullConversationView {
                     }
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
     }
 
@@ -603,7 +610,8 @@ impl HullConversationView {
         let save = self.controller.save_draft(revision, text);
         self.draft_save_task = Some(cx.spawn(async move |this, cx| {
             let result = save.await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if revision == this.draft_revision {
                     if result.is_err() {
                         this.draft_save_error = Some(DRAFT_SAVE_WARNING.to_owned());
@@ -613,7 +621,8 @@ impl HullConversationView {
                         cx.notify();
                     }
                 }
-            });
+            })
+            .ok();
         }));
     }
 
@@ -678,9 +687,11 @@ impl HullConversationView {
         let controller = self.controller.clone();
         self.send_task = Some(cx.spawn(async move |this, cx| {
             let result = controller.send(command, text, cancellation).await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 this.apply_submission(result, command, generation, cx);
-            });
+            })
+            .ok();
         }));
         cx.notify();
     }
@@ -704,17 +715,19 @@ impl HullConversationView {
         self.copy_generation = self.copy_generation.wrapping_add(1);
         let generation = self.copy_generation;
         self.copied_command = Some(command);
-        let _ = self.copy_task.replace(cx.spawn(async move |this, cx| {
+        drop(self.copy_task.replace(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1500))
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| {
                 if this.copy_generation == generation {
                     this.copied_command = None;
                     cx.notify();
                 }
-            });
-        }));
+            })
+            .ok();
+        })));
     }
 }
 
@@ -732,9 +745,9 @@ impl HullConversationView {
         let generation = self.stream_generation;
         let controller = self.controller.clone();
         let weak = cx.entity().downgrade();
-        let _ = self.reconcile_task.replace(cx.spawn(async move |_, cx| {
-            let _ = reconcile_stream(&weak, &controller, command, generation, cx).await;
-        }));
+        drop(self.reconcile_task.replace(cx.spawn(async move |_, cx| {
+            reconcile_stream(&weak, &controller, command, generation, cx).await;
+        })));
     }
 
     fn response_text(&self, turn: &HostConversationTurn) -> Option<(String, bool)> {
@@ -801,14 +814,16 @@ fn mark_stream_reconciling(
     command: CommandId,
     generation: u64,
 ) {
-    let _ = view.update(cx, |view, cx| {
+    // The view or window may already be closed.
+    view.update(cx, |view, cx| {
         if view.streaming_command == Some(command) && view.stream_generation == generation {
             view.stream_reconciling = Some(command);
             view.streaming_text.clear();
             view.refresh_turn_row(command);
             cx.notify();
         }
-    });
+    })
+    .ok();
 }
 
 async fn reconcile_stream(

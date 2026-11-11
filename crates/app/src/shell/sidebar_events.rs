@@ -118,7 +118,8 @@ impl AppShell {
                 ),
                 Err(_) => None,
             };
-            let _ = this.update(cx, |shell, cx| {
+            // The view or window may already be closed.
+            this.update(cx, |shell, cx| {
                 if shell.inbox_count_epoch != epoch {
                     return;
                 }
@@ -128,7 +129,8 @@ impl AppShell {
                     Some(Err(_)) | None => InboxCountState::Failed,
                 };
                 cx.notify();
-            });
+            })
+            .ok();
         }));
         cx.notify();
     }

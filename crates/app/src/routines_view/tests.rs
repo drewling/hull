@@ -211,8 +211,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
             work: PinnedRoutineWork {
                 outcome: format!("Routine {index}"),
                 done_condition: "The result is recorded".to_owned(),
-                payload: authored.payload.clone(),
-                source_revision: authored.source_revision.clone(),
+                payload: authored.clone(),
             },
             recurrence: Recurrence::Daily {
                 at_local: jiff::civil::time(9, 0, 0, 0),
@@ -422,8 +421,7 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
         work: PinnedRoutineWork {
             outcome: "Original routine".to_owned(),
             done_condition: "The result is recorded".to_owned(),
-            payload: authored.payload,
-            source_revision: authored.source_revision,
+            payload: authored,
         },
         recurrence: Recurrence::Daily {
             at_local: jiff::civil::time(9, 0, 0, 0),

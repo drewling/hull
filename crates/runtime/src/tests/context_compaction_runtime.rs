@@ -404,10 +404,6 @@ async fn generate_with_compaction_fixture_for_run(
                 run,
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
                 route: RouteId::from("scripted-route"),
-                route_source: SourceRevision::new(
-                    ProjectRelativePath::new("route.toml").unwrap(),
-                    ContentHash::sha256(b"route"),
-                ),
                 max_output_tokens: Some(1024),
             },
             vec![Message::new(

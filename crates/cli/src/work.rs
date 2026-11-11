@@ -1,7 +1,7 @@
 use super::{CliError, ROSTER_LIMIT, parse_id};
 use hull_core::{
     Actor, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId, RunState, Scope,
-    SeatId, SeatViewSnapshot, SourceRevision, TaskId, ViewAvailability,
+    SeatId, SeatViewSnapshot, TaskId, ViewAvailability,
 };
 use hull_runtime::{CreateWorkInput, ProviderEffort, QueueItemState, Runtime};
 use serde_json::{Value, json};
@@ -275,7 +275,6 @@ async fn start_created_work(
                 run,
                 work: Some((scope, task)),
                 route: route.route,
-                route_source: route.source,
                 max_output_tokens: route.max_output_tokens,
             },
             vec![message],
@@ -381,7 +380,6 @@ fn work_obligations_status(obligations: &[hull_runtime::WorkObligationRecord]) -
 
 struct CliWorkRoute {
     route: hull_runtime::RouteId,
-    source: SourceRevision,
     effort: Option<ProviderEffort>,
     max_output_tokens: Option<u32>,
 }
@@ -401,9 +399,6 @@ async fn configured_work_route(data_dir: &Path) -> Result<Option<CliWorkRoute>, 
     if !summary.has_credential_metadata {
         return Ok(None);
     }
-    let Some(source) = config.route_source else {
-        return Ok(None);
-    };
     let defaults = config
         .request_defaults
         .iter()
@@ -412,7 +407,6 @@ async fn configured_work_route(data_dir: &Path) -> Result<Option<CliWorkRoute>, 
         .unwrap_or_default();
     Ok(Some(CliWorkRoute {
         route,
-        source,
         effort: defaults.effort,
         max_output_tokens: defaults.max_output_tokens,
     }))

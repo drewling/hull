@@ -53,8 +53,6 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
         "send".into(),
         "--route".into(),
         "cli-test-route".into(),
-        "--source".into(),
-        "Cargo.toml".into(),
         "--max-output-tokens".into(),
         "16".into(),
         "hi".into(),
