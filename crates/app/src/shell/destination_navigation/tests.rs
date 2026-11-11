@@ -1,6 +1,7 @@
 use super::super::initial_destination;
 use super::*;
 use crate::launch::AppLaunch;
+use gpui::AppContext as _;
 
 #[test]
 fn clean_launch_opens_hull_chat() {
@@ -71,6 +72,115 @@ fn project_free_screens_restore_without_selecting_a_project() {
         assert!(project.is_none());
         assert!(seat.is_none());
     }
+}
+
+#[test]
+fn missing_selected_project_does_not_prevent_global_screen_restoration() {
+    let directory = tempfile::tempdir().unwrap();
+    let host = crate::runtime_data::RuntimeHost::start_at(directory.path().to_path_buf()).unwrap();
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    for destination in [
+        AppDestination::HullConversation,
+        AppDestination::Inbox,
+        AppDestination::Settings,
+    ] {
+        let saved = SavedDestination {
+            destination,
+            project: Some(ProjectId::new()),
+            seat: None,
+        };
+        let (project, seat) = executor
+            .block_on(resolve_destination(&host.data(), &saved))
+            .unwrap();
+        assert!(project.is_none());
+        assert!(seat.is_none());
+    }
+    let saved = SavedDestination {
+        destination: AppDestination::ProjectHome,
+        project: Some(ProjectId::new()),
+        seat: None,
+    };
+    assert!(
+        executor
+            .block_on(resolve_destination(&host.data(), &saved))
+            .is_none()
+    );
+}
+
+#[gpui::test]
+fn restored_settings_returns_to_hull_without_a_saved_return_context(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (shell, window) = test_cx.add_window_view(|window, cx| {
+        super::super::AppShell::new(
+            window,
+            cx,
+            AppLaunch {
+                data_dir: None,
+                fixture: Some(crate::fixtures::fixture_snapshot(
+                    crate::fixtures::AppScreen::NoSeats,
+                )),
+            },
+        )
+    });
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.destination = AppDestination::Settings;
+            shell.open_settings(window, cx);
+            assert!(shell.return_from_settings(window, cx));
+            assert_eq!(shell.destination, AppDestination::HullConversation);
+        })
+    });
+}
+
+#[gpui::test]
+fn startup_failure_preserves_saved_destination_and_user_navigation(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("preferences.json");
+    let saved = SavedDestination {
+        destination: AppDestination::Settings,
+        project: None,
+        seat: None,
+    };
+    save_destination(&path, &saved).unwrap();
+    let (shell, window) = test_cx.add_window_view(|window, cx| {
+        super::super::AppShell::new(
+            window,
+            cx,
+            AppLaunch {
+                data_dir: None,
+                fixture: Some(crate::fixtures::fixture_snapshot(
+                    crate::fixtures::AppScreen::NoSeats,
+                )),
+            },
+        )
+    });
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.capture_mode = false;
+            shell.runtime_data_dir = Some(directory.path().to_path_buf());
+            shell.destination = AppDestination::HullConversation;
+            shell.runtime_host_failed("temporary failure".to_owned(), cx);
+            assert_eq!(shell.destination, AppDestination::HullConversation);
+            assert_eq!(shell.destination_generation, 0);
+            assert_eq!(load_destination(&path).unwrap(), Some(saved));
+            shell.set_destination(AppDestination::Inbox, cx);
+            let user_choice = load_destination(&path).unwrap();
+            shell.runtime_host_failed("retry failed".to_owned(), cx);
+            assert_eq!(shell.destination, AppDestination::Inbox);
+            assert_ne!(shell.destination_generation, 0);
+            assert_eq!(load_destination(&path).unwrap(), user_choice);
+        })
+    });
 }
 
 #[test]

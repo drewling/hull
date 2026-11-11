@@ -64,16 +64,13 @@ async fn resolve_destination(
 )> {
     let projects = crate::sidebar::load_consistent_project_window(host, None, EventCursor::ZERO)
         .await
-        .ok()?;
+        .ok();
     let find_project = |id| {
-        projects.projects.iter().find(|project| {
+        projects.as_ref()?.projects.iter().find(|project| {
             project.id == id && project.archived_at.is_none() && project.root.is_dir()
         })
     };
-    let project = match saved.project {
-        Some(id) => Some(find_project(id)?),
-        None => None,
-    };
+    let project = saved.project.and_then(find_project);
     let project_required = matches!(
         saved.destination,
         AppDestination::Seats
@@ -401,7 +398,8 @@ impl AppShell {
             return false;
         }
         let Some(return_state) = self.settings_return.take() else {
-            return false;
+            self.open_hull_conversation(window, cx);
+            return true;
         };
         self.selected_index = return_state.selected_index;
         self.seat_view_target = return_state.seat_view_target;

@@ -564,24 +564,25 @@ impl AppShell {
                         let host = match Self::install_global_runtime_host(host, cx) {
                             Ok(host) => host,
                             Err(error) => {
-                                shell.runtime_startup_error = Some(error);
+                                shell.runtime_host_failed(error, cx);
                                 return;
                             }
                         };
                         shell.attach_runtime_host(host, cx);
                     }
-                    Err(error) => {
-                        shell.runtime_startup_error = Some(error);
-                        if let Some(view) = &shell.settings_view {
-                            view.update(cx, |view, cx| view.set_runtime_state(None, false, cx));
-                        }
-                        shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
-                        shell.set_destination(AppDestination::Inbox, cx);
-                        cx.notify();
-                    }
+                    Err(error) => shell.runtime_host_failed(error, cx),
                 }
             });
         }));
+        cx.notify();
+    }
+
+    fn runtime_host_failed(&mut self, error: String, cx: &mut Context<Self>) {
+        self.runtime_startup_error = Some(error);
+        if let Some(view) = &self.settings_view {
+            view.update(cx, |view, cx| view.set_runtime_state(None, false, cx));
+        }
+        self.snapshot = AppSnapshot::load_error("Hull".to_owned());
         cx.notify();
     }
 
