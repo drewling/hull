@@ -904,15 +904,20 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     );
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|snapshot| {
-                    snapshot.role() == Some(gpui::Role::Status)
-                        && snapshot.label() == Some("Accepted: Ship the result")
-                        && snapshot.focused() == Some(true)
-                })
-        );
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|snapshot| {
+            snapshot.role() == Some(gpui::Role::Status)
+                && snapshot.label() == Some("Accepted: Ship the result")
+                && snapshot.focused() == Some(true)
+        }));
+        assert!(snapshots.iter().any(|snapshot| {
+            snapshot.role() == Some(gpui::Role::Label)
+                && snapshot.label() == Some("Accepted: Ship the result")
+        }));
+        assert!(!snapshots.iter().any(|snapshot| {
+            snapshot.role() == Some(gpui::Role::Button)
+                && snapshot.label() == Some("Accepted: Ship the result")
+        }));
     });
     assert!(
         executor
