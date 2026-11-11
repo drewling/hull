@@ -8,12 +8,11 @@ use hull_core::{
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
-    CreateWorkInput, DecisionInboxAfter, DecisionInboxFilter, DecisionNotificationEligibility,
-    DecisionNotificationKind, Store, StoreError,
+    CreateWorkInput, DecisionInboxAfter, DecisionInboxFilter, Store, StoreError,
 };
 use tempfile::TempDir;
 
-fn assert_answered_history_and_outbox(store: &Store, project: ProjectId, decision: DecisionId) {
+fn assert_answered_history(store: &Store, project: ProjectId, decision: DecisionId) {
     let record = store
         .get_decision(Actor::User, &[project], project, decision)
         .unwrap();
@@ -22,23 +21,6 @@ fn assert_answered_history_and_outbox(store: &Store, project: ProjectId, decisio
         .decision_history_page(Actor::User, &[project], project, decision, None, 20)
         .unwrap();
     assert_eq!(history.events.len(), 3);
-    let outbox = store
-        .decision_outbox_page(Actor::User, &[project], None, 20)
-        .unwrap();
-    assert_eq!(outbox.notifications.len(), 3);
-    let answered_notification = outbox
-        .notifications
-        .iter()
-        .find(|notification| notification.kind == DecisionNotificationKind::Answered)
-        .unwrap();
-    assert_eq!(
-        answered_notification.eligibility,
-        DecisionNotificationEligibility::Current
-    );
-    assert!(outbox.notifications.iter().any(|notification| {
-        notification.kind == DecisionNotificationKind::Routed
-            && notification.eligibility == DecisionNotificationEligibility::Superseded
-    }));
 }
 
 fn setup() -> (
@@ -208,6 +190,9 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         request,
     };
     store.create_decision(create).unwrap();
+    let created_record = store
+        .get_decision(Actor::User, &[project], project, decision)
+        .unwrap();
 
     let route = AdvanceDecisionRouteInput {
         command_id: CommandId::new(),
@@ -256,16 +241,25 @@ fn decision_create_route_answer_and_history_survive_reopen() {
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
+    let answered_record = reopened
+        .get_decision(Actor::User, &[project], project, decision)
+        .unwrap();
+    assert_eq!(answered_record.snapshot.request.review_links, review_links);
     assert_eq!(
-        reopened
-            .get_decision(Actor::User, &[project], project, decision)
-            .unwrap()
-            .snapshot
-            .request
-            .review_links,
-        review_links
+        answered_record.created_cursor,
+        created_record.created_cursor
     );
-    assert_answered_history_and_outbox(&reopened, project, decision);
+    assert!(answered_record.updated_cursor > created_record.updated_cursor);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let decision_rows: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM decisions WHERE decision_id=?1",
+            [decision.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(decision_rows, 1);
+    assert_answered_history(&reopened, project, decision);
 }
 
 #[test]

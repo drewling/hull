@@ -1,8 +1,7 @@
 use super::{
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
-    DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor, DecisionOutboxPage,
-    DecisionRecord, canonical_projects, load_decision_record, notification_for_event,
-    validate_context_cursor, validate_event_after, validate_high_water, validate_history_after,
+    DecisionInboxFilter, DecisionInboxPage, DecisionRecord, canonical_projects,
+    load_decision_record, validate_context_cursor, validate_high_water, validate_history_after,
     validate_inbox_after, validate_page_limit, validate_read_context, validate_snapshot_scope,
 };
 use crate::{Store, StoreError};
@@ -40,11 +39,8 @@ fn load_inbox_candidates(
     let holder_json = holder.map(|(value, _)| value);
     let holder_equal = holder.map_or(0, |(_, equal)| i64::from(equal));
     let mut statement = transaction.prepare(
-        "SELECT snapshot_json FROM decision_snapshots d
-         WHERE d.project_id IN (SELECT value FROM json_each(?1)) AND d.cursor=(
-             SELECT MAX(d2.cursor) FROM decision_snapshots d2
-             WHERE d2.project_id=d.project_id AND d2.decision_id=d.decision_id AND d2.cursor<=?2
-         ) AND d.state=?3
+        "SELECT snapshot_json FROM decisions d
+         WHERE d.project_id IN (SELECT value FROM json_each(?1)) AND d.updated_cursor<=?2 AND d.state=?3
            AND (?4 IS NULL OR ((CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)>?4
              OR ((CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)=?4 AND d.created_at>?5)
              OR ((CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)=?4 AND d.created_at=?5 AND d.decision_id>?6)))
@@ -89,7 +85,7 @@ impl Store {
         self.with_connection(|connection| {
             let snapshot_json: Option<String> = connection
                 .query_row(
-                    "SELECT snapshot_json FROM decision_snapshots WHERE decision_id=?1 ORDER BY cursor DESC LIMIT 1",
+                    "SELECT snapshot_json FROM decisions WHERE decision_id=?1",
                     [decision.to_string()],
                     |row| row.get(0),
                 )
@@ -309,104 +305,6 @@ impl Store {
             transaction.commit()?;
             Ok(DecisionHistoryPage {
                 events,
-                high_water,
-                next,
-            })
-        })
-    }
-
-    /// Reads generic notification metadata from decision events without exposing decision content.
-    ///
-    /// Event enumeration is frozen at the cursor high-water. Eligibility is recomputed as current
-    /// descriptive state and is not a dispatch authorization or acknowledgement.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for invalid context/cursors, unauthorized projects, or excessive limits.
-    // Cursor values are owned page tokens at this Store boundary; the read transaction only borrows them.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "The Store query API accepts a one-shot owned pagination token."
-    )]
-    pub fn decision_outbox_page(
-        &self,
-        actor: Actor,
-        authorized_projects: &[ProjectId],
-        cursor: Option<DecisionOutboxCursor>,
-        limit: usize,
-    ) -> Result<DecisionOutboxPage, StoreError> {
-        validate_page_limit(limit)?;
-        let projects = canonical_projects(authorized_projects)?;
-        self.with_connection(|connection| {
-            let transaction = connection.unchecked_transaction()?;
-            validate_read_context(&transaction, &projects)?;
-            let high_water = match &cursor {
-                Some(cursor) => {
-                    if cursor.actor != actor || cursor.authorized_projects != projects {
-                        return Err(StoreError::InvalidDecisionCursor);
-                    }
-                    validate_high_water(&transaction, cursor.high_water)?;
-                    if let Some(after) = cursor.after {
-                        validate_event_after(&transaction, &projects, cursor.high_water, after)?;
-                    }
-                    cursor.high_water
-                }
-                None => crate::current_cursor(&transaction)?,
-            };
-            let after = cursor.as_ref().and_then(|cursor| cursor.after);
-            let mut scanned = Vec::new();
-            let per_project_limit = i64::try_from(limit + 1)
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-            for project in &projects {
-                let mut statement = transaction.prepare(
-                    "SELECT payload FROM events
-                     WHERE project_id=?1 AND cursor<=?2 AND cursor>?3
-                       AND aggregate_kind='decision'
-                     ORDER BY cursor LIMIT ?4",
-                )?;
-                let rows = statement.query_map(
-                    params![
-                        project.to_string(),
-                        i64::try_from(high_water.get()).map_err(|source| StoreError::caused(
-                            StoreError::LimitExceeded,
-                            source
-                        ))?,
-                        i64::try_from(after.map_or(0, EventCursor::get)).map_err(|source| {
-                            StoreError::caused(StoreError::LimitExceeded, source)
-                        })?,
-                        per_project_limit,
-                    ],
-                    |row| row.get::<_, String>(0),
-                )?;
-                for row in rows {
-                    scanned.push(serde_json::from_str::<EventEnvelope>(&row?)?);
-                }
-            }
-            scanned.sort_by_key(|event| event.cursor);
-            let has_more = scanned.len() > limit;
-            let last_scanned = scanned
-                .get(limit.saturating_sub(1))
-                .map(|event| event.cursor);
-            scanned.truncate(limit);
-            let mut notifications = Vec::new();
-            for event in &scanned {
-                if let Some(notification) = notification_for_event(&transaction, event)? {
-                    notifications.push(notification);
-                }
-            }
-            let next = if has_more {
-                last_scanned.map(|after| DecisionOutboxCursor {
-                    actor,
-                    authorized_projects: projects.clone(),
-                    high_water,
-                    after: Some(after),
-                })
-            } else {
-                None
-            };
-            transaction.commit()?;
-            Ok(DecisionOutboxPage {
-                notifications,
                 high_water,
                 next,
             })

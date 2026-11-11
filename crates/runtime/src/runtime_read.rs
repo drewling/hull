@@ -2,10 +2,10 @@
 
 use super::{
     Actor, DecisionHistoryCursor, DecisionHistoryPage, DecisionId, DecisionInboxCursor,
-    DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor, DecisionOutboxPage,
-    DecisionReadContext, EventCursor, EventPage, ProjectEventSubscription, ProjectId,
-    ProjectListPage, ProjectMissionSnapshot, ProjectRoster, ProjectSeatCursor, ProjectSeatPage,
-    RunId, Runtime, RuntimeError, SeatId, SnapshotWithCursor, StoreError, TaskId,
+    DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, EventCursor, EventPage,
+    ProjectEventSubscription, ProjectId, ProjectListPage, ProjectMissionSnapshot, ProjectRoster,
+    ProjectSeatCursor, ProjectSeatPage, RunId, Runtime, RuntimeError, SeatId, SnapshotWithCursor,
+    StoreError, TaskId,
 };
 use hull_core::DecisionSnapshot;
 use std::path::PathBuf;
@@ -315,26 +315,6 @@ impl Runtime {
         let projects = context.authorized_projects.clone();
         self.store_call(move |store| {
             store.decision_history_page(Actor::User, &projects, project, decision, cursor, limit)
-        })
-        .await
-    }
-
-    /// Reads one bounded metadata-only notification page for the host-authorized local-user context.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store error for an invalid page/cursor or missing authorized project, and a
-    /// Runtime error if shutdown or Store worker admission prevents the read.
-    pub async fn decision_outbox_page(
-        &self,
-        context: &DecisionReadContext,
-        cursor: Option<DecisionOutboxCursor>,
-        limit: usize,
-    ) -> Result<DecisionOutboxPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let projects = context.authorized_projects.clone();
-        self.store_call(move |store| {
-            store.decision_outbox_page(Actor::User, &projects, cursor, limit)
         })
         .await
     }

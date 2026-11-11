@@ -1,13 +1,14 @@
-CREATE TABLE decision_snapshots(
+CREATE TABLE decisions(
     project_id TEXT NOT NULL REFERENCES projects(id),
-    decision_id TEXT NOT NULL,
-    cursor INTEGER NOT NULL REFERENCES events(cursor),
+    decision_id TEXT PRIMARY KEY,
+    created_cursor INTEGER NOT NULL REFERENCES events(cursor),
+    updated_cursor INTEGER NOT NULL REFERENCES events(cursor),
     urgency TEXT NOT NULL CHECK(urgency IN ('urgent','normal')),
     created_at TEXT NOT NULL,
+    routed_to_seat TEXT REFERENCES seats(id),
     current_holder_json TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
-    snapshot_json TEXT NOT NULL,
-    PRIMARY KEY(decision_id,cursor)
+    snapshot_json TEXT NOT NULL
 );
 CREATE TABLE events(
     cursor INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -355,8 +356,8 @@ CREATE TABLE work_outcomes(
     declared_at TEXT NOT NULL,
     evidence_json TEXT NOT NULL
 );
-CREATE INDEX decision_snapshots_by_inbox ON decision_snapshots(project_id,state,urgency,created_at,decision_id,cursor);
-CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_id,cursor,decision_id);
+CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
+CREATE INDEX decisions_by_project_cursor ON decisions(project_id,updated_cursor,decision_id);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
 CREATE INDEX events_by_aggregate ON events(aggregate_kind,aggregate_id,cursor);
 CREATE UNIQUE INDEX one_pending_queue_item_per_task ON queue_items(task_id) WHERE state='pending';

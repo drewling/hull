@@ -98,7 +98,7 @@ fn persist_decision_create(
 ) -> Result<(), StoreError> {
     let request = &input.request;
     let decision_exists: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM decision_snapshots WHERE decision_id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM decisions WHERE decision_id=?1)",
         [request.id.to_string()],
         |row| row.get(0),
     )?;

@@ -81,14 +81,9 @@ impl Store {
                          FROM away_interval_blockers b
                          WHERE b.interval_id=?1 AND b.project_id=?2 AND b.event_cursor<=?3
                          UNION
-                         SELECT d.cursor
-                         FROM decision_snapshots d
-                         WHERE d.project_id=?2 AND d.cursor<=?3 AND d.state='open'
-                           AND d.cursor=(
-                               SELECT MAX(latest.cursor) FROM decision_snapshots latest
-                               WHERE latest.project_id=d.project_id
-                                 AND latest.decision_id=d.decision_id AND latest.cursor<=?3
-                           )
+                         SELECT d.updated_cursor AS cursor
+                         FROM decisions d
+                         WHERE d.project_id=?2 AND d.updated_cursor<=?3 AND d.state='open'
                      ) state ON state.cursor=e.cursor
                      WHERE e.project_id=?2 ORDER BY e.cursor ASC",
                 )?;
@@ -203,7 +198,7 @@ fn decision_evidence(
     }
     let current: Option<Option<String>> = transaction
         .query_row(
-            "SELECT CASE WHEN length(CAST(snapshot_json AS BLOB))<=?4 THEN snapshot_json END FROM decision_snapshots WHERE project_id=?1 AND decision_id=?2 AND cursor<=?3 ORDER BY cursor DESC LIMIT 1",
+            "SELECT CASE WHEN length(CAST(snapshot_json AS BLOB))<=?4 THEN snapshot_json END FROM decisions WHERE project_id=?1 AND decision_id=?2 AND updated_cursor<=?3",
             params![
                 project.to_string(),
                 decision.to_string(),

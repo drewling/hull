@@ -341,21 +341,6 @@ async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_wate
             .any(|snapshot| snapshot.request.id == third.id || snapshot.request.id == foreign.id)
     );
 
-    // Notification DTO serialization is a metadata-only projection, not decision content.
-    let notifications = runtime
-        .decision_outbox_page(&context, None, 100)
-        .await
-        .unwrap();
-    assert!(
-        notifications
-            .notifications
-            .iter()
-            .any(|notice| notice.decision == first.id)
-    );
-    let serialized = serde_json::to_string(&notifications.notifications).unwrap();
-    assert!(!serialized.contains("Which safe option should be used?"));
-    assert!(!serialized.contains("keep"));
-
     assert!(matches!(
         runtime
             .decision_history_page(&context, other_project, foreign.id, None, 10)
