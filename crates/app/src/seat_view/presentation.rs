@@ -347,6 +347,10 @@ impl Render for SeatView {
                     .items_center()
                     .px(px(spacing::MD))
                     .py(px(spacing::SM))
+                    .when_some(
+                        self.render_command_suggestions(cx),
+                        gpui::ParentElement::child,
+                    )
                     .child(self.composer.clone()),
             )
     }
