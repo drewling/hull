@@ -17,8 +17,6 @@ fn definition(root: PathBuf) -> ImportProjectDefinition {
         project: ProjectId::new(),
         name: "Portable project".to_owned(),
         root,
-        source_hash: ContentHash::sha256(b"manifest and referenced file bytes"),
-        manifest_hash: ContentHash::sha256(b"manifest bytes"),
         project_lead_seat_id: lead,
         seats: vec![
             ImportProjectDefinitionSeat {
@@ -84,7 +82,6 @@ fn portable_import_metadata_survives_store_reopen() {
         .portable_project_definition_sources(input.project)
         .unwrap()
         .unwrap();
-    assert_eq!(sources.source_hash, input.source_hash);
     assert_eq!(sources.references.len(), 4);
     assert!(sources.references.iter().any(|reference| {
         reference.entity == PortableDefinitionEntity::Seat(input.project_lead_seat_id)
@@ -98,29 +95,21 @@ fn portable_import_metadata_survives_store_reopen() {
             .expect("same definition is unchanged after reopen"),
         ProjectDefinitionImportOutcome::Unchanged
     );
-    assert_eq!(
-        reopened
-            .portable_project_definition_sources(input.project)
-            .expect("read portable metadata after reopen")
-            .expect("portable metadata remains")
-            .manifest_hash,
-        input.manifest_hash
-    );
 }
 
 #[test]
-fn changed_definition_digest_or_local_root_conflicts_without_overwriting() {
+fn changed_pinned_source_or_local_root_conflicts_without_overwriting() {
     let (root, store) = open_store();
     let input = definition(root.path().join("workspace"));
     store
         .import_project_definition(input.clone())
         .expect("initial import");
 
-    let mut changed_digest = input.clone();
-    changed_digest.command_id = CommandId::new();
-    changed_digest.source_hash = ContentHash::sha256(b"changed authored bytes");
+    let mut changed_source = input.clone();
+    changed_source.command_id = CommandId::new();
+    changed_source.seats[0].instructions = source("roles/lead.md", b"changed instructions");
     assert!(matches!(
-        store.import_project_definition(changed_digest),
+        store.import_project_definition(changed_source),
         Err(StoreError::ProjectDefinitionConflict)
     ));
 
@@ -142,13 +131,17 @@ fn changed_definition_digest_or_local_root_conflicts_without_overwriting() {
         Err(StoreError::ProjectDefinitionConflict)
     ));
 
-    assert_eq!(
+    assert!(
         store
             .portable_project_definition_sources(input.project)
             .expect("read original refs")
             .expect("original definition remains")
-            .source_hash,
-        input.source_hash
+            .references
+            .iter()
+            .any(
+                |reference| reference.entity == PortableDefinitionEntity::Seat(input.seats[0].id)
+                    && reference.source == input.seats[0].instructions
+            )
     );
 }
 

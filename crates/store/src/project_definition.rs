@@ -17,8 +17,6 @@ pub struct ImportProjectDefinition {
     /// Canonical local root. This is local Store metadata, not part of the shared manifest.
     pub root: PathBuf,
     pub source_hash: ContentHash,
-    /// Exact manifest bytes, persisted separately from the full source-graph digest.
-    pub manifest_hash: ContentHash,
     pub project_lead_seat_id: SeatId,
     pub seats: Vec<ImportProjectDefinitionSeat>,
     pub pods: Vec<ImportProjectDefinitionPod>,
@@ -76,16 +74,14 @@ pub enum PortableDefinitionEntity {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PortableProjectDefinitionSources {
-    pub source_hash: ContentHash,
-    pub manifest_hash: ContentHash,
     pub references: Vec<PortableSourceReference>,
 }
 
 impl Store {
     /// Materializes a complete portable project definition in one local Store transaction.
     ///
-    /// An existing project is a no-op only when its local root, source digest, and full authored
-    /// graph match. Divergence is reported as a conflict and never partially merged.
+    /// An existing project is a no-op only when its local root, authored graph, and pinned source
+    /// references match. Divergence is reported as a conflict and never partially merged.
     ///
     /// # Errors
     ///
@@ -146,16 +142,6 @@ impl Store {
         project: ProjectId,
     ) -> Result<Option<PortableProjectDefinitionSources>, StoreError> {
         self.with_connection(|connection| {
-            let hashes: Option<(String, String)> = connection
-                .query_row(
-                    "SELECT source_hash,manifest_hash FROM portable_project_definitions WHERE project_id=?1",
-                    [project.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((source_hash, manifest_hash)) = hashes else {
-                return Ok(None);
-            };
             let mut statement = connection.prepare(
                 "SELECT entity_kind,entity_id,path,content_hash FROM portable_definition_sources WHERE project_id=?1 ORDER BY entity_kind,entity_id",
             )?;
@@ -180,13 +166,7 @@ impl Store {
                     })
                 })
                 .collect::<Result<Vec<_>, StoreError>>()?;
-            Ok(Some(PortableProjectDefinitionSources {
-                source_hash: ContentHash::new(source_hash)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                manifest_hash: ContentHash::new(manifest_hash)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                references,
-            }))
+    Ok((!references.is_empty()).then_some(PortableProjectDefinitionSources { references }))
         })
     }
 }
@@ -309,20 +289,6 @@ fn project_matches(
         || local_root != root
         || lead_state != "designated"
         || lead_id.as_deref() != Some(input.project_lead_seat_id.to_string().as_str())
-    {
-        return Ok(false);
-    }
-    let stored_hash: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT source_hash,manifest_hash FROM portable_project_definitions WHERE project_id=?1",
-            [input.project.to_string()],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-        )
-        .optional()?;
-    if stored_hash.as_ref().map(|(hash, _)| hash.as_str()) != Some(input.source_hash.as_str())
-        || stored_hash
-            .as_ref()
-            .is_some_and(|(_, hash)| hash != input.manifest_hash.as_str())
     {
         return Ok(false);
     }
@@ -493,7 +459,6 @@ fn insert_definition(
     )?;
     let scope = super::project_lead::project_scope(input.project)?;
     insert_project(transaction, input, name, root, sort_order, now, &scope)?;
-    transaction.execute("INSERT INTO portable_project_definitions(project_id,source_hash,manifest_hash,manifest_version) VALUES(?1,?2,?3,1)", params![input.project.to_string(), input.source_hash.as_str(), input.manifest_hash.as_str()])?;
     for seat in &input.seats {
         insert_definition_seat(transaction, input, seat, now, &scope)?;
     }

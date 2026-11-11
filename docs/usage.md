@@ -84,7 +84,7 @@ In `provider-routes.json`, a route's `connect_timeout_seconds` (default 10) and 
 
 ## Import an existing project folder
 
-If the folder has `.hull/project.json`, Hull reads it: version 1, a project `id` and `name`, a `project_lead_seat_id`, and at least one seat whose `instructions` file is inside the folder. `pods` and `missions` are optional. Use stable UUIDs so re-imports match. Without the file the folder is an ordinary project.
+If the folder has `.hull/project.json`, Hull reads it: version 1, a project `id` and `name`, a `project_lead_seat_id`, and at least one seat whose `instructions` file is inside the folder. Referenced paths are project-relative, and symlinks are rejected. `pods` and `missions` are optional. Use stable UUIDs so re-imports match. Hull stores each referenced source path and content hash so later reads can confirm the authored instruction file has not changed. The manifest and each referenced file are limited to 1 MiB. Without the manifest the folder is an ordinary project.
 
 ## Where Hull keeps things
 
