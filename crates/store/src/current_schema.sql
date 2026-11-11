@@ -126,6 +126,25 @@ CREATE TABLE away_interval_blockers(
     event_cursor INTEGER NOT NULL REFERENCES events(cursor),
     PRIMARY KEY(interval_id,event_cursor)
 );
+CREATE TABLE settings(
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    away INTEGER NOT NULL CHECK(away IN (0,1)),
+    current_interval TEXT,
+    revision INTEGER NOT NULL CHECK(revision>0),
+    CHECK((away=0 AND current_interval IS NULL) OR (away=1 AND current_interval IS NOT NULL))
+);
+INSERT INTO settings(singleton,away,current_interval,revision) VALUES(1,0,NULL,1);
+CREATE TABLE away_intervals(
+    id TEXT PRIMARY KEY,
+    started_at TEXT NOT NULL,
+    start_cursor INTEGER NOT NULL REFERENCES events(cursor),
+    start_revision INTEGER NOT NULL,
+    ended_at TEXT,
+    end_cursor INTEGER REFERENCES events(cursor),
+    end_revision INTEGER,
+    CHECK((ended_at IS NULL AND end_cursor IS NULL AND end_revision IS NULL) OR
+          (ended_at IS NOT NULL AND end_cursor IS NOT NULL AND end_revision IS NOT NULL))
+);
 CREATE TABLE routine_occurrences(
     project_id TEXT NOT NULL REFERENCES projects(id),
     occurrence_id TEXT NOT NULL UNIQUE,
