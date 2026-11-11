@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use hull_core::{
     BriefingKind, DecisionId, DecisionState, DomainEvent, EventCursor, EventEnvelope, RunState,
@@ -18,6 +18,7 @@ use crate::StoreError;
 pub(super) struct BriefingProjection {
     start: EventCursor,
     blocked: BTreeMap<TaskId, Candidate>,
+    changed_tasks: HashSet<TaskId>,
     decisions: BTreeMap<DecisionId, Candidate>,
     terminal: BTreeMap<EventCursor, Candidate>,
 }
@@ -27,6 +28,7 @@ impl BriefingProjection {
         Self {
             start,
             blocked: BTreeMap::new(),
+            changed_tasks: HashSet::new(),
             decisions: BTreeMap::new(),
             terminal: BTreeMap::new(),
         }
@@ -49,6 +51,7 @@ impl BriefingProjection {
         let event = envelope.event.clone();
         match &event {
             DomainEvent::WorkOutcomeDeclared { task, .. } | DomainEvent::TaskCompleted { task } => {
+                self.changed_tasks.insert(*task);
                 let refs = load_work_evidence(transaction, project, *task)?;
                 let (title, intent, outcome) = work_briefing_context(transaction, project, *task)?;
                 let mut item = candidate(
@@ -66,9 +69,11 @@ impl BriefingProjection {
                 self.blocked.remove(task);
             }
             DomainEvent::TaskUnblocked { task } => {
+                self.changed_tasks.insert(*task);
                 self.blocked.remove(task);
             }
             DomainEvent::TaskBlocked { task, reason } => {
+                self.changed_tasks.insert(*task);
                 let mut blocked = candidate(
                     envelope,
                     BriefingKind::Waiting,
@@ -82,6 +87,9 @@ impl BriefingProjection {
                     .map(briefing_text);
                 blocked.reason = Some(briefing_text(reason));
                 self.blocked.insert(*task, blocked);
+            }
+            DomainEvent::WorkCancellationDeclared { task, .. } => {
+                self.changed_tasks.insert(*task);
             }
             DomainEvent::DecisionCreated { snapshot }
             | DomainEvent::DecisionRouteAdvanced { snapshot, .. } => {
@@ -178,7 +186,8 @@ impl BriefingProjection {
         Ok(())
     }
 
-    pub(super) fn finish(self) -> Vec<Candidate> {
+    pub(super) fn finish(self) -> (Vec<Candidate>, HashSet<TaskId>) {
+        let changed_tasks = self.changed_tasks;
         let mut candidates = self.terminal;
         candidates.extend(
             self.blocked
@@ -186,7 +195,7 @@ impl BriefingProjection {
                 .chain(self.decisions.into_values())
                 .map(|candidate| (candidate.envelope.cursor, candidate)),
         );
-        candidates.into_values().rev().collect()
+        (candidates.into_values().rev().collect(), changed_tasks)
     }
 
     fn push_terminal(&mut self, candidate: Candidate) {

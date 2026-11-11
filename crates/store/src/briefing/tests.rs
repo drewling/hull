@@ -126,6 +126,80 @@ fn complete_work(store: &Store, task: TaskId, owner: SeatId) {
 }
 
 #[test]
+fn completion_rejects_more_evidence_than_readers_support_without_mutating_task() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("evidence-count.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "evidence count",
+            "/project".as_ref(),
+        )
+        .unwrap();
+    let owner = SeatId::new();
+    store
+        .create_seat(CommandId::new(), project, owner, "owner", "worker")
+        .unwrap();
+    let task = create_work(&store, project, owner);
+    let before = store.work_snapshot(project, task, 100).unwrap();
+    let evidence = (0..=MAX_WORK_OUTCOME_EVIDENCE_REFS)
+        .map(|index| ArtifactRef {
+            path: ProjectRelativePath::new(format!("proof/{index}.txt")).unwrap(),
+            content_hash: ContentHash::sha256(index.to_string().as_bytes()),
+            media_type: None,
+        })
+        .collect();
+
+    let result = store.complete_work_with_evidence(CommandId::new(), task, owner, evidence);
+
+    assert!(matches!(result, Err(StoreError::WorkEvidenceLimitExceeded)));
+    let after = store.work_snapshot(project, task, 100).unwrap();
+    assert_eq!(after.state, crate::TaskState::Pending);
+    assert!(after.evidence.is_empty());
+    assert!(after.completion.is_none());
+    assert_eq!(after.cursor, before.cursor);
+}
+
+#[test]
+fn completion_rejects_oversized_evidence_before_mutating_task() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("evidence-bytes.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "evidence bytes",
+            "/project".as_ref(),
+        )
+        .unwrap();
+    let owner = SeatId::new();
+    store
+        .create_seat(CommandId::new(), project, owner, "owner", "worker")
+        .unwrap();
+    let task = create_work(&store, project, owner);
+    let before = store.work_snapshot(project, task, 100).unwrap();
+    let evidence = (0..MAX_WORK_OUTCOME_EVIDENCE_REFS)
+        .map(|index| ArtifactRef {
+            path: ProjectRelativePath::new(format!("proof/{index}.txt")).unwrap(),
+            content_hash: ContentHash::sha256(index.to_string().as_bytes()),
+            media_type: Some("x".repeat(40_000)),
+        })
+        .collect();
+
+    let result = store.complete_work_with_evidence(CommandId::new(), task, owner, evidence);
+
+    assert!(matches!(result, Err(StoreError::WorkEvidenceLimitExceeded)));
+    let after = store.work_snapshot(project, task, 100).unwrap();
+    assert_eq!(after.state, crate::TaskState::Pending);
+    assert!(after.evidence.is_empty());
+    assert!(after.completion.is_none());
+    assert_eq!(after.cursor, before.cursor);
+}
+
+#[test]
 fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("oversized-evidence.sqlite3");
@@ -260,7 +334,7 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
 }
 
 #[test]
-fn briefing_carries_in_pre_interval_waiting_from_current_task_state() {
+fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("waiting.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -283,6 +357,16 @@ fn briefing_carries_in_pre_interval_waiting_from_current_task_state() {
             owner,
             source_revision: None,
         })
+        .unwrap();
+    let later_task = create_work(&store, project, owner);
+    let interval_task = create_work(&store, project, owner);
+    store
+        .set_task_blocked(
+            CommandId::new(),
+            interval_task,
+            owner,
+            Some("waiting during interval".into()),
+        )
         .unwrap();
     let blocked = store
         .set_task_blocked(CommandId::new(), task, owner, Some("waiting".into()))
@@ -322,25 +406,51 @@ fn briefing_carries_in_pre_interval_waiting_from_current_task_state() {
             authorized_projects: vec![project],
         })
         .unwrap();
-    assert_eq!(briefing.items.len(), 1);
-    assert_eq!(briefing.items[0].kind, BriefingKind::Waiting);
-    assert_eq!(briefing.items[0].task, Some(task));
-    assert_eq!(briefing.items[0].cursor, start_cursor);
-    assert_eq!(briefing.items[0].event, None);
-    assert_eq!(briefing.items[0].summary.as_deref(), Some("blocked task"));
-    assert_eq!(briefing.items[0].reason.as_deref(), Some("waiting again"));
-    assert_eq!(briefing.items[0].detail, None);
+    assert_eq!(briefing.items.len(), 2);
+    let carried = briefing
+        .items
+        .iter()
+        .find(|item| item.task == Some(task))
+        .unwrap();
+    assert_eq!(carried.kind, BriefingKind::Waiting);
+    assert_eq!(carried.cursor, start_cursor);
+    assert_eq!(carried.event, None);
+    assert_eq!(carried.summary.as_deref(), Some("blocked task"));
+    assert_eq!(carried.reason.as_deref(), Some("waiting again"));
+    assert_eq!(carried.detail, None);
     assert!(unblocked_cursor < start_cursor);
 
     store
+        .set_task_blocked(CommandId::new(), interval_task, owner, None)
+        .unwrap();
+    store
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::new(2).unwrap(),
+            mode: PresenceMode::Present,
+            interval: Some(interval),
+        })
+        .unwrap();
+    store
         .set_task_blocked(CommandId::new(), task, owner, None)
         .unwrap();
-    let after_unblock = store
+    store
+        .set_task_blocked(
+            CommandId::new(),
+            later_task,
+            owner,
+            Some("blocked later".into()),
+        )
+        .unwrap();
+    let reopened = store
         .away_briefing(AwayBriefingInput {
             interval,
             actor: Actor::User,
             authorized_projects: vec![project],
         })
         .unwrap();
-    assert_eq!(after_unblock.items, Vec::<BriefingItem>::new());
+    assert_eq!(reopened.items.len(), 1);
+    assert_eq!(reopened.items[0].task, Some(task));
+    assert_eq!(reopened.items[0].reason.as_deref(), Some("waiting again"));
 }

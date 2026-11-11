@@ -7,7 +7,7 @@ use hull_core::{ArtifactRef, SeatId, WakeId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
-/// A lead-authored work assignment whose intent and initial queue item are committed together.
+/// A lead-authored task whose intent and initial wake are committed together.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateProjectLeadWorkInput {
     pub work: CreateWorkInput,

@@ -176,6 +176,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `HullConversationView` wraps `TranscriptView::new(SeatId::HULL_LEAD, TranscriptChrome::None)` with the composer and `send_to_seat`; read the Hull lead's runs through the same seat transcript queries as any seat (a Host run has no project, so those reads need a host form). Replace the draft table with `drafts(seat_id PK, text, revision)`. Move `find.rs` into `transcript/` so both chats get Cmd-F. Delete `host_conversation*` (runtime and store), its 2 tables, `HostConversationStreamEvent`, the host broadcast, `hull_conversation/{render,turns,send_tests}.rs`, `runtime_data/hull_conversation.rs` and `render_turn`. About -3.5K LOC, with hull_conversation at about 900.
 - Depends on: none.
 
+**P2-08 Work: one tasks table**, high, rewrite, L
+- Merges: STORE-07, ARCH-04.
+- Evidence: task identity and lifecycle live in `tasks`; user acceptance, seat completion, completion evidence and interval-start blockers must remain distinct and bounded without queue identity or work-event replay.
+- How: keep explicit user-submitted task creation durably accepted and expose user-only acceptance for pending tasks, keep seat completion independent, snapshot blocker state at away-interval boundaries, and enforce evidence limits before writing. Remove the replaced work tables, APIs, tests and docs together.
+- Depends on: none.
+
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
 - Merges: STORE-08, ARCH-19.
 - Evidence: `decision_snapshots` is keyed by `(decision_id, cursor)` with an FK to events (`current_schema.sql:9-19`). The inbox query uses an as-of `MAX(cursor)` correlated subquery (`decision/queries.rs:43-52`). DecisionBlockerPin and expected_revision appear on every command. The store family is about 2.1K LOC.

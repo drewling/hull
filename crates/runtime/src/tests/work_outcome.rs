@@ -280,6 +280,12 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         command_id: generation_command_id,
         message_id: user_message_id,
     } = completion_fixture(false, false, false).await;
+    let accepted_at = runtime
+        .work_snapshot(project, task, 16)
+        .await
+        .unwrap()
+        .accepted_at
+        .expect("user-submitted work is durably accepted before a seat completes it");
     let generation_result = runtime
         .submit(generate_command(
             generation_command_id,
@@ -310,6 +316,96 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let reopened = store.work_snapshot(project, task, 16).unwrap();
     assert_eq!(reopened.completion, Some(completion));
+    assert_eq!(reopened.accepted_at, Some(accepted_at));
+}
+
+#[tokio::test]
+async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let project = ProjectId::new();
+    store
+        .create_project(CommandId::new(), project, "Task acceptance", root.path())
+        .unwrap();
+    let lead = store
+        .ensure_project_lead(CommandId::new(), project, SeatId::new())
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    let worker = SeatId::new();
+    store
+        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+        .unwrap();
+    let source_task = TaskId::new();
+    store
+        .create_task(CommandId::new(), project, source_task, "Lead turn", lead)
+        .unwrap();
+    let run = RunId::new();
+    store
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project {
+                project,
+                task: source_task,
+            },
+            seat: lead,
+            route_id: "scripted-route".into(),
+            model: "scripted-model".into(),
+        })
+        .unwrap();
+    let task = TaskId::new();
+    let work = hull_store::CreateWorkInput {
+        command_id: CommandId::new(),
+        task,
+        scope: Scope::new(project, None, None).unwrap(),
+        title: "Lead delegation".into(),
+        outcome: "Complete the delegated task".into(),
+        done_condition: "Record its result".into(),
+        owner: worker,
+        source_revision: None,
+    };
+    store
+        .create_project_lead_work(&hull_store::CreateProjectLeadWorkInput {
+            work,
+            execution_input: ArtifactRef {
+                path: ProjectRelativePath::new(format!(
+                    "{project}/work-execution-inputs/{task}/input.json"
+                ))
+                .unwrap(),
+                content_hash: ContentHash::sha256(b"lead-authored input"),
+                media_type: Some("application/json".into()),
+            },
+            run,
+            owner: lead,
+            wake: hull_core::WakeId::new(),
+        })
+        .unwrap();
+    store
+        .finish_run(CommandId::new(), run, RunState::Completed, lead, None)
+        .unwrap();
+    assert_eq!(
+        store.work_snapshot(project, task, 16).unwrap().accepted_at,
+        None
+    );
+
+    let (route, provider) =
+        test_route_and_provider(Arc::new(ScriptedProvider::new(vec![durable_answer()])));
+    let runtime = Runtime::new(
+        store,
+        root.path().join("artifacts"),
+        vec![route],
+        vec![provider],
+    )
+    .unwrap();
+    runtime.accept_task(task, Actor::User).await.unwrap();
+    let accepted = runtime.work_snapshot(project, task, 16).await.unwrap();
+    assert!(accepted.accepted_at.is_some());
+    assert_eq!(accepted.state, hull_store::TaskState::Pending);
+    assert!(matches!(
+        runtime.accept_task(task, Actor::Seat(lead)).await,
+        Err(RuntimeError::Store(StoreError::WorkAcceptanceNotAuthorized))
+    ));
 }
 
 #[tokio::test]

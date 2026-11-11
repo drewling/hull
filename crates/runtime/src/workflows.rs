@@ -2,7 +2,7 @@ use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
     ArtifactRef, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, SeatId, TaskId,
 };
-use hull_store::{CommitReceipt, WorkSnapshot};
+use hull_store::{CommitReceipt, MAX_WORK_OUTCOME_EVIDENCE_REFS, StoreError, WorkSnapshot};
 use std::{
     fs::{self, File},
     io::Read,
@@ -12,6 +12,20 @@ use std::{
 pub(super) const WORK_SNAPSHOT_LIMIT: usize = 500;
 
 impl Runtime {
+    /// Records the user's explicit acceptance of a pending task.
+    ///
+    /// # Errors
+    /// Returns an error when the Runtime is shutting down or the task cannot be accepted.
+    pub async fn accept_task(
+        &self,
+        task: TaskId,
+        actor: hull_core::Actor,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.accept_task(task, actor))
+            .await
+    }
+
     /// Reads task intent, evidence, and outcome from one Store snapshot.
     ///
     /// # Errors
@@ -122,6 +136,9 @@ impl Runtime {
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, RuntimeError> {
+        if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS {
+            return Err(StoreError::WorkEvidenceLimitExceeded.into());
+        }
         self.verify_work_artifacts(project_hint, task, evidence.clone())
             .await?;
         self.store_call(move |store| {
