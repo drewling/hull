@@ -587,7 +587,13 @@ impl AppShell {
     }
 
     pub(crate) fn retry_runtime_host(&mut self, cx: &mut Context<Self>) {
-        if self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some() {
+        if self.runtime_host.is_some() {
+            self.runtime_startup_error = None;
+            self.restore_destination(cx);
+            cx.notify();
+            return;
+        }
+        if self.runtime_bootstrap_task.is_some() {
             return;
         }
         self.start_runtime_host(cx);
@@ -723,7 +729,6 @@ impl AppShell {
                         shell.request_project_entry_load(cx);
                     }
                 }
-                shell.set_destination(AppDestination::Seats, cx);
                 shell.pending_run_stream = Some(PendingRunStream {
                     run: started.run,
                     authored_message: started.authored_message,
@@ -734,6 +739,7 @@ impl AppShell {
                     .seats
                     .iter()
                     .position(|seat| seat.id == owner.to_string());
+                shell.set_destination(AppDestination::Seats, cx);
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(4)).await;
                     let _ = this.update(cx, |shell, cx| {
@@ -779,7 +785,6 @@ impl AppShell {
                 self.request_project_entry_load(cx);
             }
         }
-        self.set_destination(AppDestination::Seats, cx);
         self.pending_run_stream = None;
         self.started_seat_to_select = Some(owner.to_string());
         self.selected_index = self
@@ -787,6 +792,7 @@ impl AppShell {
             .seats
             .iter()
             .position(|seat| seat.id == owner.to_string());
+        self.set_destination(AppDestination::Seats, cx);
         cx.notify();
     }
 

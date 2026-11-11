@@ -68,6 +68,7 @@ fn project_free_screens_restore_without_selecting_a_project() {
         };
         let (project, seat) = executor
             .block_on(resolve_destination(&host.data(), &saved))
+            .unwrap()
             .unwrap();
         assert!(project.is_none());
         assert!(seat.is_none());
@@ -94,6 +95,7 @@ fn missing_selected_project_does_not_prevent_global_screen_restoration() {
         };
         let (project, seat) = executor
             .block_on(resolve_destination(&host.data(), &saved))
+            .unwrap()
             .unwrap();
         assert!(project.is_none());
         assert!(seat.is_none());
@@ -106,8 +108,86 @@ fn missing_selected_project_does_not_prevent_global_screen_restoration() {
     assert!(
         executor
             .block_on(resolve_destination(&host.data(), &saved))
+            .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn transient_project_list_failure_does_not_replace_saved_destination() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("preferences.json");
+    let saved = SavedDestination {
+        destination: AppDestination::Settings,
+        project: None,
+        seat: None,
+    };
+    save_destination(&path, &saved).unwrap();
+    let host = crate::runtime_data::RuntimeHost::start_at(directory.path().to_path_buf()).unwrap();
+    let stopped = host.data();
+    drop(host);
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    executor.block_on(async {
+        while stopped.wait_for_read_capacity().await {
+            tokio::task::yield_now().await;
+        }
+    });
+    assert!(
+        executor
+            .block_on(resolve_destination(&stopped, &saved))
+            .is_err()
+    );
+    assert_eq!(load_destination(&path).unwrap(), Some(saved.clone()));
+    let other = tempfile::tempdir().unwrap();
+    let recovered = crate::runtime_data::RuntimeHost::start_at(other.path().to_path_buf()).unwrap();
+    assert!(
+        executor
+            .block_on(resolve_destination(&recovered.data(), &saved))
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(load_destination(&path).unwrap(), Some(saved));
+}
+
+#[gpui::test]
+fn queued_run_persists_its_owner_before_project_load(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let host = std::sync::Arc::new(
+        crate::runtime_data::RuntimeHost::start_at(directory.path().to_path_buf()).unwrap(),
+    );
+    let project = crate::runtime_data::test_support::create_host_project(&host);
+    let owner = SeatId::new();
+    let (shell, window) = test_cx.add_window_view(|window, cx| {
+        super::super::AppShell::new(
+            window,
+            cx,
+            AppLaunch {
+                data_dir: None,
+                fixture: Some(crate::fixtures::fixture_snapshot(
+                    crate::fixtures::AppScreen::Populated,
+                )),
+            },
+        )
+    });
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.capture_mode = false;
+            shell.runtime_data_dir = Some(directory.path().to_path_buf());
+            shell.runtime_host = Some(host);
+            shell.navigate_to_queued_seat(project.project(), "Project".to_owned(), owner, cx);
+            let saved = load_destination(&directory.path().join("preferences.json"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(saved.destination, AppDestination::Seats);
+            assert_eq!(saved.project, Some(project.project()));
+            assert_eq!(saved.seat, Some(owner));
+        });
+    });
 }
 
 #[gpui::test]
@@ -208,6 +288,7 @@ fn restored_seat_requires_its_project_and_seat_to_exist() {
     let restored = load_destination(&path).unwrap().unwrap();
     let (restored_project, restored_seats) = executor
         .block_on(resolve_destination(&host.data(), &restored))
+        .unwrap()
         .unwrap();
     assert_eq!(restored_project.unwrap().project(), project.project());
     assert!(
@@ -221,12 +302,14 @@ fn restored_seat_requires_its_project_and_seat_to_exist() {
     assert!(
         executor
             .block_on(resolve_destination(&host.data(), &saved))
+            .unwrap()
             .is_none()
     );
     saved.project = Some(ProjectId::new());
     assert!(
         executor
             .block_on(resolve_destination(&host.data(), &saved))
+            .unwrap()
             .is_none()
     );
     saved.project = Some(project.project());
@@ -235,6 +318,7 @@ fn restored_seat_requires_its_project_and_seat_to_exist() {
     assert!(
         executor
             .block_on(resolve_destination(&host.data(), &saved))
+            .unwrap()
             .is_none()
     );
 }

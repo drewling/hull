@@ -55,68 +55,8 @@ fn save_destination(path: &Path, destination: &SavedDestination) -> Result<(), S
     })
 }
 
-async fn resolve_destination(
-    host: &crate::runtime_data::RuntimeHostData,
-    saved: &SavedDestination,
-) -> Option<(
-    Option<super::RuntimeProjectData>,
-    Option<hull_core::SeatViewSnapshot>,
-)> {
-    let projects = crate::sidebar::load_consistent_project_window(host, None, EventCursor::ZERO)
-        .await
-        .ok();
-    let find_project = |id| {
-        projects.as_ref()?.projects.iter().find(|project| {
-            project.id == id && project.archived_at.is_none() && project.root.is_dir()
-        })
-    };
-    let project = saved.project.and_then(find_project);
-    let project_required = matches!(
-        saved.destination,
-        AppDestination::Seats
-            | AppDestination::ProjectHome
-            | AppDestination::ProjectScope(_)
-            | AppDestination::Routines
-            | AppDestination::UserModel
-    );
-    if project_required && project.is_none() {
-        return None;
-    }
-    match saved.destination {
-        AppDestination::ProjectInbox(id) if find_project(id).is_none() => return None,
-        AppDestination::ProjectScope(scope) if saved.project != Some(scope.project()) => {
-            return None;
-        }
-        _ => {}
-    }
-    let data = project.map(|project| host.for_project(project.id, project.name.clone()));
-    let mut seats = None;
-    if let Some(data) = &data {
-        let selection = super::ProjectSelection::new(data.project(), CommandId::new());
-        match saved.destination {
-            AppDestination::Seats => {
-                let snapshot = data.load_project(selection).await.result.ok()?;
-                if snapshot.availability != ViewAvailability::Available(())
-                    || !snapshot
-                        .seats
-                        .iter()
-                        .any(|seat| Some(seat.seat) == saved.seat)
-                {
-                    return None;
-                }
-                seats = Some(snapshot);
-            }
-            AppDestination::ProjectScope(scope) => {
-                let snapshot = data.load_project_home(selection).await.mission_tree.ok()?;
-                if !crate::project_home::scope_is_in_mission_snapshot(scope, &snapshot) {
-                    return None;
-                }
-            }
-            _ => {}
-        }
-    }
-    Some((data, seats))
-}
+mod restore;
+use restore::resolve_destination;
 
 impl AppDestination {
     pub(super) const fn is_inbox(self) -> bool {
@@ -159,6 +99,16 @@ impl AppShell {
                     shell.request_project_entry_load(cx);
                     return;
                 }
+                let resolved = match resolved {
+                    Ok(resolved) => resolved,
+                    Err(error) => {
+                        shell.runtime_host_failed(
+                            format!("Could not restore destination: {error}"),
+                            cx,
+                        );
+                        return;
+                    }
+                };
                 let Some((data, seat_snapshot)) = resolved else {
                     shell.set_destination(AppDestination::HullConversation, cx);
                     shell.request_project_entry_load(cx);
@@ -248,16 +198,26 @@ impl AppShell {
             view.update(cx, |view, cx| view.set_active(true, cx));
         }
         self.destination = destination;
+        if self.runtime_host.is_some() {
+            self.runtime_startup_error = None;
+        }
         if !self.capture_mode {
             let seat = self
-                .selected_index
-                .and_then(|index| self.snapshot.seats.get(index))
-                .and_then(|selected| {
-                    self.runtime_seats
-                        .iter()
-                        .find(|seat| seat.seat.to_string() == selected.id)
+                .started_seat_to_select
+                .as_ref()
+                .and_then(|seat| {
+                    serde_json::from_value::<SeatId>(serde_json::Value::String(seat.clone())).ok()
                 })
-                .map(|seat| seat.seat);
+                .or_else(|| {
+                    self.selected_index
+                        .and_then(|index| self.snapshot.seats.get(index))
+                        .and_then(|selected| {
+                            self.runtime_seats
+                                .iter()
+                                .find(|seat| seat.seat.to_string() == selected.id)
+                        })
+                        .map(|seat| seat.seat)
+                });
             let saved = SavedDestination {
                 destination,
                 project: self.runtime_data.as_ref().map(|data| data.project()),

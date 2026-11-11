@@ -404,9 +404,7 @@ impl AppShell {
     ) -> gpui::AnyElement {
         self.prepare_no_project_open_folder_focus(window, cx);
         if self.destination == AppDestination::HullConversation {
-            if self.hull_conversation.is_none()
-                && let Some(error) = self.runtime_startup_error.clone()
-            {
+            if let Some(error) = self.runtime_startup_error.clone() {
                 return self.render_runtime_startup_error(error, cx);
             }
             return self.hull_conversation.as_ref().map_or_else(
