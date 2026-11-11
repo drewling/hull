@@ -33,7 +33,6 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
         store.admit_generate(
             CommandId::new(),
             &new_run,
-            &[],
             hull_store::GenerateAdmissionOptions::default()
         ),
         Err(StoreError::WorkBlocked)

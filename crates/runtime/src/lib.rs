@@ -127,7 +127,6 @@ pub use provider_connection::{
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use routine_scheduler_task::SchedulerClock;
-pub use routines::AuthoredRoutineInput;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
 pub use runtime_read::{ReviewLinkActivation, ReviewLinkUnavailableReason};
