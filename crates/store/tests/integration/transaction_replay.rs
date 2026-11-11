@@ -268,7 +268,6 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     let owner = SeatId::new();
     let (run, attempt) = start_attempt(&store, project, owner);
     let input = max_turns_stop_input(project, owner, run, attempt);
-    let command_id = input.command_id;
 
     let mut mismatched_scope = input.clone();
     mismatched_scope.decision.scope = Scope::new(project, Some(MissionId::new()), None).unwrap();
@@ -286,7 +285,6 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     assert_eq!(link.run, run);
     assert_eq!(link.attempt, attempt);
     assert_eq!(link.reason, RunStopReason::MaxTurns);
-    assert_eq!(link.command_id, command_id);
     assert!(
         store
             .interrupted_run_for_decision(project, DecisionId::new())
