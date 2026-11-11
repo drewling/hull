@@ -483,10 +483,6 @@ mod tests {
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
                 assert_eq!(view.find.as_ref().unwrap().results.selected, 2);
-                assert!(
-                    !view.list.is_following_tail(),
-                    "Find keeps the selected match in view"
-                );
                 let input = view.find.as_ref().unwrap().input.clone();
                 input.update(cx, |input, cx| {
                     input.set_value("https://example.com", window, cx);

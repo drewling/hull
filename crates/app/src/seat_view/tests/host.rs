@@ -14,7 +14,7 @@ async fn empty_hull_prompt_fills_draft_without_sending(test_cx: &mut gpui::TestA
         vec![],
     )
     .unwrap();
-    let executor = tokio::runtime::Builder::new_current_thread()
+    let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
@@ -30,7 +30,14 @@ async fn empty_hull_prompt_fills_draft_without_sending(test_cx: &mut gpui::TestA
         seat: hull_core::SeatId::HULL_LEAD,
     };
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new(data.host_data(), target, None, window, cx).unwrap()
+        SeatView::new_with_draft_preferences_path(
+            data.host_data(),
+            target,
+            None,
+            directory.path().join("preferences.json"),
+            window,
+            cx,
+        )
     });
     window
         .condition(&view, |view, cx| view.transcript.read(cx).is_empty())

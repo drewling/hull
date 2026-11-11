@@ -582,10 +582,6 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises completion of a retained view after the same seat is reopened"
-)]
 fn completing_a_hidden_send_preserves_the_reopened_seats_newer_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
