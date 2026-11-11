@@ -1,5 +1,5 @@
 use super::open_store;
-use hull_core::{CommandId, EventCursor, ProjectId, QueueItemId, RunId, RunTarget, SeatId, TaskId};
+use hull_core::{CommandId, EventCursor, ProjectId, RunId, RunTarget, SeatId, TaskId};
 use hull_store::{NewRun, Store, StoreError};
 use tempfile::TempDir;
 
@@ -29,7 +29,7 @@ fn create_run(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, Seat
             project,
             task,
             "Recovery task",
-            QueueItemId::new(),
+            TaskId::new(),
             owner,
         )
         .unwrap();

@@ -1,6 +1,6 @@
 use hull_core::{
     AttemptId, CommandId, ContentBlock, EventCursor, Message, MessageId, MissionId, ProjectId,
-    QueueItemId, ResponseUsage, Role, RunId, SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy,
+    ResponseUsage, Role, RunId, SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy,
     UsageSubject, ViewAvailability,
 };
 use hull_store::{Store, StoreError};
@@ -30,7 +30,7 @@ fn start_usage_attempt(store: &Store, project: ProjectId, seat: SeatId) -> (RunI
             project,
             task,
             "Usage projection",
-            QueueItemId::new(),
+            TaskId::new(),
             seat,
         )
         .unwrap();
@@ -102,7 +102,7 @@ fn begin_seat_run(store: &Store, project: ProjectId, seat: SeatId) -> Result<Run
         project,
         task,
         "Execution state",
-        QueueItemId::new(),
+        TaskId::new(),
         seat,
     )?;
     let run = RunId::new();

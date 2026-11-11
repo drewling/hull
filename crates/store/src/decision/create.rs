@@ -6,7 +6,7 @@ use crate::{Store, StoreError};
 use hull_core::{
     Actor, AggregateId, AttemptId, CommandId, DecisionBlockerPin, DecisionHopState,
     DecisionQuestionKind, DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent,
-    ProjectId, QueueItemId, RunId, TaskId,
+    ProjectId, RunId, TaskId,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 
@@ -66,7 +66,7 @@ fn validate_run_decision_authority(
         [run.to_string()],
         |row| row.get(0),
     )?;
-    let source_item: Option<QueueItemId> = source_item_text
+    let source_item: Option<TaskId> = source_item_text
         .as_deref()
         .map(crate::parse_id)
         .transpose()?;
@@ -188,18 +188,18 @@ fn block_source_obligation(
     transaction: &Transaction<'_>,
     request: &hull_core::DecisionRequest,
     task: TaskId,
-    item: QueueItemId,
+    item: TaskId,
     command_id: CommandId,
 ) -> Result<DecisionBlockerPin, StoreError> {
     validate_linked_work(transaction, request, task, item)?;
-    let row: Option<(String, String, i64, Option<String>)> = transaction
+    let row: Option<(String, String, Option<String>)> = transaction
         .query_row(
-            "SELECT owner,state,version,blocked_reason FROM tasks WHERE item_id=?1 AND id=?2",
+            "SELECT owner,state,blocked_reason FROM tasks WHERE item_id=?1 AND id=?2",
             rusqlite::params![item.to_string(), task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((owner, state, version, existing_reason)) = row else {
+    let Some((owner, state, existing_reason)) = row else {
         return Err(StoreError::WorkObligationNotFound);
     };
     if crate::parse_id::<hull_core::SeatId>(&owner)? != request.origin.requester {
@@ -210,8 +210,8 @@ fn block_source_obligation(
     }
     let reason = format!("Waiting for an answer to decision {}", request.id);
     let changed = transaction.execute(
-        "UPDATE tasks SET blocked_reason=?2,blocked_event_cursor=NULL,version=version+1 WHERE item_id=?1 AND id=?3 AND state='pending' AND blocked_reason IS NULL AND version=?4",
-        rusqlite::params![item.to_string(), reason, task.to_string(), version],
+        "UPDATE tasks SET blocked_reason=?2,blocked_event_cursor=NULL WHERE item_id=?1 AND id=?3 AND state='pending' AND blocked_reason IS NULL",
+        rusqlite::params![item.to_string(), reason, task.to_string()],
     )?;
     if changed != 1 {
         return Err(StoreError::RevisionConflict);

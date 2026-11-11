@@ -600,9 +600,7 @@ mod tests {
     }
 
     use crate::runtime_data::ProjectRecoveryIssue;
-    use hull_core::{
-        Actor, AttemptId, QueueItemId, RunId, SeatId, TaskId, Timestamp, ViewAvailability,
-    };
+    use hull_core::{Actor, AttemptId, RunId, SeatId, TaskId, Timestamp, ViewAvailability};
 
     fn pending_item(
         running_seats: ViewAvailability<Vec<SeatId>>,
@@ -791,7 +789,7 @@ mod tests {
                 reason: "The requested scope is no longer needed".to_owned(),
                 actor: Actor::User,
                 declared_at: Timestamp::now(),
-                source_item: QueueItemId::new(),
+                source_item: TaskId::new(),
                 source_run: RunId::new(),
                 source_attempt: AttemptId::FIRST,
                 evidence: Vec::new(),

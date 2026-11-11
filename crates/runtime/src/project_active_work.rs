@@ -278,7 +278,7 @@ fn project_seats_for_task(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{CommandId, ProjectId, QueueItemId};
+    use hull_core::{CommandId, ProjectId, TaskId};
     use hull_store::{ProjectActiveWorkCandidate, Store};
 
     #[test]
@@ -363,7 +363,7 @@ mod tests {
                 project,
                 task,
                 title: "Ship feature".to_owned(),
-                queue_item: QueueItemId::new(),
+                queue_item: TaskId::new(),
                 owner: seat,
             })
             .await
@@ -443,7 +443,7 @@ mod tests {
                 project,
                 task,
                 "Ship feature",
-                QueueItemId::new(),
+                TaskId::new(),
                 owner,
             )
             .unwrap();

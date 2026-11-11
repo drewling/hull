@@ -27,7 +27,7 @@ fn scheduled_nominal_key_creates_one_atomic_run_and_returns_existing_occurrence(
         },
         disposition: OccurrenceDisposition::Pending,
         task: Some(TaskId::new()),
-        obligation: Some(QueueItemId::new()),
+        obligation: Some(TaskId::new()),
         wake: Some(WakeId::new()),
         run: None,
         created_at: scheduled_at,
@@ -68,7 +68,7 @@ fn scheduled_nominal_key_creates_one_atomic_run_and_returns_existing_occurrence(
     competing.command_id = CommandId::new();
     competing.occurrence.id = OccurrenceId::new();
     competing.occurrence.task = Some(TaskId::new());
-    competing.occurrence.obligation = Some(QueueItemId::new());
+    competing.occurrence.obligation = Some(TaskId::new());
     competing.occurrence.wake = Some(WakeId::new());
     let competing_admission = fixture.admit_scheduled(competing).unwrap();
     assert_eq!(competing_admission, committed);
@@ -117,7 +117,7 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
             },
             disposition: OccurrenceDisposition::Pending,
             task: Some(TaskId::new()),
-            obligation: Some(QueueItemId::new()),
+            obligation: Some(TaskId::new()),
             wake: Some(WakeId::new()),
             run: None,
             created_at: scheduled_at,

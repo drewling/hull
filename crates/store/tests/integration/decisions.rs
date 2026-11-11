@@ -3,8 +3,7 @@ use hull_core::{
     DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
     DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, EventCursor,
-    ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Scope, SeatId, TaskId, Timestamp,
-    WakeId,
+    ProjectId, ProjectRelativePath, ReviewLink, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
@@ -41,21 +40,13 @@ fn assert_answered_history_and_outbox(store: &Store, project: ProjectId, decisio
     }));
 }
 
-fn setup() -> (
-    TempDir,
-    Store,
-    ProjectId,
-    SeatId,
-    TaskId,
-    QueueItemId,
-    SeatId,
-) {
+fn setup() -> (TempDir, Store, ProjectId, SeatId, TaskId, TaskId, SeatId) {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("decision.sqlite3")).unwrap();
     let project = ProjectId::new();
     let requester = SeatId::new();
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     store
         .create_project(
             CommandId::new(),
@@ -84,12 +75,7 @@ fn setup() -> (
     (directory, store, project, requester, task, item, requester)
 }
 
-fn request(
-    project: ProjectId,
-    requester: SeatId,
-    task: TaskId,
-    item: QueueItemId,
-) -> DecisionRequest {
+fn request(project: ProjectId, requester: SeatId, task: TaskId, item: TaskId) -> DecisionRequest {
     let now = Timestamp::from_utc(chrono::Utc::now());
     DecisionRequest {
         id: DecisionId::new(),
@@ -725,11 +711,11 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
 fn create_inbox_project_scope(
     store: &Store,
     index: usize,
-) -> (ProjectId, SeatId, TaskId, QueueItemId, SeatId) {
+) -> (ProjectId, SeatId, TaskId, TaskId, SeatId) {
     let project = ProjectId::new();
     let requester = SeatId::new();
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     store
         .create_project(
             CommandId::new(),

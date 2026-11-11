@@ -547,7 +547,7 @@ fn completed_generation_for_seat(fixture: &Fixture, seat: SeatId) -> (RunId, Att
             project,
             task,
             "M1 model generation",
-            hull_core::QueueItemId::new(),
+            hull_core::TaskId::new(),
             seat,
         )
         .unwrap();

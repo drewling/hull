@@ -5,7 +5,7 @@ use super::{
 };
 use hull_core::{
     Actor, AggregateId, AttemptId, CommandId, DomainEvent, EventCursor, JournalScope, ProjectId,
-    QueueItemId, RunContext, RunId, RunState, RunTarget, Scope, SeatId, TaskId, Timestamp,
+    RunContext, RunId, RunState, RunTarget, Scope, SeatId, TaskId, Timestamp,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -377,7 +377,7 @@ impl Store {
         run: RunId,
         attempt: AttemptId,
         owner: SeatId,
-    ) -> Result<Option<QueueItemId>, StoreError> {
+    ) -> Result<Option<TaskId>, StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_run_attempt_owner(&transaction, run, attempt, owner)?;
@@ -498,7 +498,7 @@ pub(crate) fn execution_source_queue_item_id(
     transaction: &Transaction<'_>,
     task: TaskId,
     owner: SeatId,
-) -> Result<Option<QueueItemId>, StoreError> {
+) -> Result<Option<TaskId>, StoreError> {
     if is_queue_less_execution_task(transaction, task)? {
         return Ok(None);
     }

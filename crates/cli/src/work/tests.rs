@@ -21,7 +21,7 @@ async fn work_list_continues_beyond_one_run_lookup_batch() {
                         task.to_string(),
                         project.to_string(),
                         title,
-                        hull_core::QueueItemId::new().to_string(),
+                        hull_core::TaskId::new().to_string(),
                         hull_core::SeatId::new().to_string()
                     ],
                 )

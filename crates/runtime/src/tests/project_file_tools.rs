@@ -191,7 +191,7 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
             project,
             task,
             title: "generate".into(),
-            queue_item: QueueItemId::new(),
+            queue_item: TaskId::new(),
             owner: seat,
         })
         .await

@@ -182,9 +182,9 @@ pub use wake_backoff::WakeRetryDecision;
 pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
 
 #[cfg(test)]
-use hull_core::QueueItemId;
-#[cfg(test)]
 use hull_core::Scope;
+#[cfg(test)]
+use hull_core::TaskId;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId,
     ProjectId, Role, RunContext, RunId, RunState, SeatId, SourceRevision, TaskId, Timestamp,

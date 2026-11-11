@@ -114,7 +114,7 @@ fn load_obligations(
     let query_limit = i64::try_from(limit.saturating_add(1))
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let mut statement = transaction.prepare(
-        "SELECT item_id,owner,state,version,blocked_reason FROM tasks WHERE id=?1 AND item_id IS NOT NULL LIMIT ?2",
+        "SELECT item_id,owner,state,blocked_reason FROM tasks WHERE id=?1 AND item_id IS NOT NULL LIMIT ?2",
     )?;
     let obligations = statement
         .query_map(params![task.to_string(), query_limit], |row| {
@@ -122,23 +122,15 @@ fn load_obligations(
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(3)?,
             ))
         })?
         .map(|row| {
-            let (id, owner, state, version, blocked_reason) = row?;
+            let (id, owner, state, blocked_reason) = row?;
             Ok(WorkObligationRecord {
                 id: parse_id(&id).map_err(to_sql_conversion_error)?,
                 owner: parse_id(&owner).map_err(to_sql_conversion_error)?,
                 state: parse_queue_item_state(&state).map_err(to_sql_conversion_error)?,
-                queue_version: u64::try_from(version).map_err(|source| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        3,
-                        rusqlite::types::Type::Integer,
-                        Box::new(source),
-                    )
-                })?,
                 blocked_reason,
             })
         })

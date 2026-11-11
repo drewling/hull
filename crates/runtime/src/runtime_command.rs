@@ -2,7 +2,7 @@ use crate::{
     Actor, AdvanceDecisionRouteInput, AnswerDecisionInput, ArtifactRef, CommandId,
     CreateDecisionInput, CreateWorkInput, ProjectId, RunId, TaskId,
 };
-use hull_core::{Message, QueueItemId, Scope, SeatId, SourceRevision};
+use hull_core::{Message, Scope, SeatId, SourceRevision};
 use hull_providers::{ProviderEffort, RouteId};
 use std::path::PathBuf;
 
@@ -41,7 +41,7 @@ pub enum RuntimeCommand {
         project: ProjectId,
         task: TaskId,
         title: String,
-        queue_item: QueueItemId,
+        queue_item: TaskId,
         owner: SeatId,
     },
     CreateTaskWithInput {
@@ -49,7 +49,7 @@ pub enum RuntimeCommand {
         project: ProjectId,
         task: TaskId,
         title: String,
-        queue_item: Option<QueueItemId>,
+        queue_item: Option<TaskId>,
         owner: SeatId,
         input: ArtifactRef,
     },
@@ -68,7 +68,7 @@ pub enum RuntimeCommand {
         command_id: CommandId,
         project: ProjectId,
         task: TaskId,
-        item: QueueItemId,
+        item: TaskId,
         expected_work_revision: u64,
         seat: SeatId,
         evidence: Vec<ArtifactRef>,

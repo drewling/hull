@@ -2,7 +2,7 @@ use hull_core::{
     Actor, BlockedWorkContext, CommandId, DecisionHopState, DecisionId, DecisionOption,
     DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, ProjectId,
-    QueueItemId, Scope, SeatId, SliceId, TaskId, Timestamp,
+    Scope, SeatId, SliceId, TaskId, Timestamp,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, CreateDecisionInput, CreateMissionInput, CreateSliceInput,
@@ -115,7 +115,7 @@ fn create_slice_decisions(
     slice: SliceId,
 ) -> (DecisionId, DecisionOptionId) {
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     let scope = Scope::new(project, Some(mission), Some(slice)).unwrap();
     store
         .create_work(CreateWorkInput {
@@ -188,7 +188,7 @@ fn decision_request(
     scope: Scope,
     requester: SeatId,
     task: TaskId,
-    item: QueueItemId,
+    item: TaskId,
 ) -> DecisionRequest {
     let now = Timestamp::from_utc(chrono::Utc::now());
     DecisionRequest {

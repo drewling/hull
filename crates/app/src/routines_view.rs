@@ -25,9 +25,9 @@ use gpui_component::{
 };
 use hull_core::{
     CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
-    OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, ProjectId, QueueItemId,
-    Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp,
-    ValidatedZone, WakeId,
+    OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence,
+    RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp, ValidatedZone,
+    WakeId,
 };
 use hull_runtime::WorkSnapshot;
 use hull_runtime::{
@@ -199,7 +199,7 @@ fn declared_result_value(
     last_run: hull_runtime::RoutineLastRun,
     snapshot_project: ProjectId,
     snapshot_task: TaskId,
-    completion: Option<(&str, QueueItemId)>,
+    completion: Option<(&str, TaskId)>,
 ) -> DeclaredResultValue {
     if last_run.project != project
         || last_run.routine != routine

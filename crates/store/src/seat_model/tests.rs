@@ -202,7 +202,7 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
 
 fn create_running_test_run(store: &Store, project: ProjectId, seat: SeatId) -> hull_core::RunId {
     let task = hull_core::TaskId::new();
-    let queue_item = hull_core::QueueItemId::new();
+    let queue_item = hull_core::TaskId::new();
     let run = hull_core::RunId::new();
     store
         .create_task(

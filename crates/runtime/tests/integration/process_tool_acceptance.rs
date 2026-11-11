@@ -5,8 +5,8 @@ mod timeouts;
 use futures_util::{StreamExt, stream};
 use hull_core::{
     AttemptId, CommandId, ContentHash, EventCursor, Message, MessageId, ProjectId,
-    ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
-    TaskId, TokenUsage, ToolOutcome,
+    ProjectRelativePath, ProviderCallId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
+    TokenUsage, ToolOutcome,
 };
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
@@ -243,7 +243,7 @@ async fn harness(
             project,
             task,
             title: "run authorized process tool".into(),
-            queue_item: QueueItemId::new(),
+            queue_item: TaskId::new(),
             owner,
         })
         .await

@@ -1,7 +1,7 @@
 use super::*;
 use hull_core::{
     AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, DomainEvent, EventEnvelope,
-    PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, Scope, SeatId, TaskId,
+    PresenceMode, ProjectId, ProjectRelativePath, Scope, SeatId, TaskId,
 };
 
 #[test]
@@ -97,9 +97,9 @@ fn large_event_does_not_truncate_later_briefing_activity() {
     assert!(briefing.items[0].cursor > briefing.items[1].cursor);
 }
 
-fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, QueueItemId) {
+fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, TaskId) {
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     store
         .create_work(crate::CreateWorkInput {
             command_id: CommandId::new(),
@@ -116,7 +116,7 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, Que
     (task, item)
 }
 
-fn complete_work(store: &Store, task: TaskId, item: QueueItemId, owner: SeatId) {
+fn complete_work(store: &Store, task: TaskId, item: TaskId, owner: SeatId) {
     let evidence = ArtifactRef {
         path: ProjectRelativePath::new("proof/done.txt").unwrap(),
         content_hash: ContentHash::sha256(b"done"),
@@ -211,7 +211,7 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
         .create_seat(CommandId::new(), project, owner, "owner", "worker")
         .unwrap();
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     store
         .create_work(crate::CreateWorkInput {
             command_id: CommandId::new(),
@@ -283,7 +283,7 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
         .create_seat(CommandId::new(), project, owner, "owner", "worker")
         .unwrap();
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     store
         .create_work(crate::CreateWorkInput {
             command_id: CommandId::new(),
@@ -298,21 +298,15 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
         })
         .unwrap();
     let blocked = store
-        .set_task_blocked(CommandId::new(), task, 1, owner, Some("waiting".into()))
+        .set_task_blocked(CommandId::new(), task, owner, Some("waiting".into()))
         .unwrap();
     let first_blocked_cursor = blocked.last_cursor.unwrap();
     let unblocked = store
-        .set_task_blocked(CommandId::new(), task, 2, owner, None)
+        .set_task_blocked(CommandId::new(), task, owner, None)
         .unwrap();
     let unblocked_cursor = unblocked.last_cursor.unwrap();
     let blocked_again = store
-        .set_task_blocked(
-            CommandId::new(),
-            task,
-            3,
-            owner,
-            Some("waiting again".into()),
-        )
+        .set_task_blocked(CommandId::new(), task, owner, Some("waiting again".into()))
         .unwrap();
     let blocked_cursor = blocked_again.last_cursor.unwrap();
     assert!(first_blocked_cursor < unblocked_cursor);
@@ -352,7 +346,7 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
     assert!(briefing.items[0].cursor < start_cursor);
 
     store
-        .set_task_blocked(CommandId::new(), task, 4, owner, None)
+        .set_task_blocked(CommandId::new(), task, owner, None)
         .unwrap();
     let after_unblock = store
         .away_briefing(AwayBriefingInput {

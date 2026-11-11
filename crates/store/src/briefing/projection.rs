@@ -49,7 +49,7 @@ impl BriefingProjection {
         let event = envelope.event.clone();
         match &event {
             DomainEvent::WorkOutcomeDeclared { task, item, .. } => {
-                let refs = load_work_evidence(transaction, project, *task, *item, envelope.cursor)?;
+                let refs = load_work_evidence(transaction, project, *task)?;
                 let (title, intent, outcome) =
                     work_briefing_context(transaction, project, *task, *item)?;
                 let mut item = candidate(
@@ -218,7 +218,7 @@ fn work_briefing_context(
     transaction: &rusqlite::Transaction<'_>,
     project: hull_core::ProjectId,
     task: TaskId,
-    item: hull_core::QueueItemId,
+    item: hull_core::TaskId,
 ) -> Result<WorkBriefingContext, StoreError> {
     transaction
         .query_row(

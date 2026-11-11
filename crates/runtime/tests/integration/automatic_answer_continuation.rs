@@ -4,8 +4,8 @@ use hull_core::{
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
     DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
     DecisionState, DecisionUrgency, Message, MessageId, PresenceMode, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, Scope, SeatId, SetPresenceInput, SourceRevision,
-    TaskId, Timestamp, WakeId,
+    ProjectRelativePath, Role, Scope, SeatId, SetPresenceInput, SourceRevision, TaskId, Timestamp,
+    WakeId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -68,7 +68,7 @@ async fn seed_project_work(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-    obligation: QueueItemId,
+    obligation: TaskId,
     prompt: &str,
 ) -> Message {
     runtime
@@ -144,13 +144,12 @@ async fn create_routed_block(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-    obligation: QueueItemId,
+    obligation: TaskId,
 ) -> (DecisionId, DecisionOptionId) {
     store
         .set_task_blocked(
             CommandId::new(),
             task,
-            1,
             seat,
             Some("Waiting for a routine decision".into()),
         )
@@ -197,7 +196,7 @@ struct DecisionFixture {
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-    obligation: QueueItemId,
+    obligation: TaskId,
     decision: DecisionId,
     option: DecisionOptionId,
     created_at: Timestamp,
@@ -279,7 +278,7 @@ async fn harness() -> Harness {
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
-    let obligation = QueueItemId::new();
+    let obligation = TaskId::new();
     let route = RouteId::from("automatic-answer-continuation-route");
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn(CONTINUATION_OUTPUT)]));
     let (runtime, store) = build_runtime(root.path(), &route, &provider);

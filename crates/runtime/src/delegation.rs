@@ -3,7 +3,7 @@ use crate::{
 };
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, EventCursor, Message, MessageId, ProjectRelativePath,
-    QueueItemId, Role, Scope, SeatId, TaskId, WakeId,
+    Role, Scope, SeatId, TaskId, WakeId,
 };
 use hull_store::{
     CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput,
@@ -37,7 +37,7 @@ impl Runtime {
             &command_id.as_uuid(),
             b"host-delegated-project-work",
         ));
-        let first_obligation = QueueItemId::from_uuid(uuid::Uuid::new_v5(
+        let first_obligation = TaskId::from_uuid(uuid::Uuid::new_v5(
             &command_id.as_uuid(),
             b"host-delegated-project-work-obligation",
         ));

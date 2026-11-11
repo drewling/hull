@@ -1,7 +1,7 @@
 use super::{CliError, ROSTER_LIMIT, parse_id};
 use hull_core::{
-    Actor, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId, RunState, Scope,
-    SeatId, SeatViewSnapshot, SourceRevision, TaskId, ViewAvailability,
+    Actor, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId,
+    SeatViewSnapshot, SourceRevision, TaskId, ViewAvailability,
 };
 use hull_runtime::ProviderEffort;
 use hull_runtime::{CreateWorkInput, QueueItemState};
@@ -48,7 +48,7 @@ pub(super) async fn work_create(
     };
     let title = task_title(prompt);
     let task = TaskId::new();
-    let obligation = QueueItemId::new();
+    let obligation = TaskId::new();
     runtime
         .submit(RuntimeCommand::CreateWork {
             input: CreateWorkInput {
@@ -231,7 +231,7 @@ fn queue_work_owner(
 struct CreatedWorkContext {
     project: ProjectId,
     task: TaskId,
-    obligation: QueueItemId,
+    obligation: TaskId,
     seat: SeatId,
     scope: Scope,
 }
@@ -311,7 +311,7 @@ async fn complete_created_work(
     runtime: &Runtime,
     project: ProjectId,
     task: TaskId,
-    obligation: QueueItemId,
+    obligation: TaskId,
     seat: SeatId,
     run: RunId,
 ) -> Result<&'static str, CliError> {

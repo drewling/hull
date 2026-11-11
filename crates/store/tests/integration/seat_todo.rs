@@ -1,20 +1,13 @@
 use hull_core::{
-    Actor, CommandId, ProjectId, QueueItemId, RunId, SeatId, TaskId, TodoItem, TodoItemId,
-    TodoPlanContent, TodoStatus,
+    Actor, CommandId, ProjectId, RunId, SeatId, TaskId, TodoItem, TodoItemId, TodoPlanContent,
+    TodoStatus,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 
 fn active_run(store: &Store, project: ProjectId, seat: SeatId) -> RunId {
     let task = TaskId::new();
     store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Work",
-            QueueItemId::new(),
-            seat,
-        )
+        .create_task(CommandId::new(), project, task, "Work", TaskId::new(), seat)
         .unwrap();
     let run = RunId::new();
     store

@@ -94,7 +94,6 @@ opaque_id!(
     SeatId,
     PodId,
     TaskId,
-    QueueItemId,
     RunId,
     CommandId,
     EventId,

@@ -2,8 +2,8 @@ use super::{RuntimeHost, RuntimeProjectData, WorkStartPlan};
 use futures_util::stream;
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
-    ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, TodoItem,
-    TodoItemId, TodoStatus, ToolCall, ToolOutcome, ToolSchema,
+    ProviderCallId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, TodoItem, TodoItemId,
+    TodoStatus, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
@@ -354,7 +354,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
                 title: "Use the app tool flow".into(),
                 outcome: "Read, update, search, list, run, and finish the plan".into(),
                 done_condition: "The file is updated and both plan items are complete".into(),
-                first_obligation: QueueItemId::new(),
+                first_obligation: TaskId::new(),
                 owner: candidate_seat,
                 source_revision: None,
             },
@@ -581,7 +581,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
                 title: text.into(),
                 outcome: text.into(),
                 done_condition: "The task completes".into(),
-                first_obligation: QueueItemId::new(),
+                first_obligation: TaskId::new(),
                 owner: seat,
                 source_revision: None,
             },
@@ -770,7 +770,7 @@ fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStar
             title: title.into(),
             outcome: "A configured prompt hook controls provider dispatch".into(),
             done_condition: "The applied hook result is visible in the transcript".into(),
-            first_obligation: QueueItemId::new(),
+            first_obligation: TaskId::new(),
             owner: SeatId::new(),
             source_revision: None,
         },

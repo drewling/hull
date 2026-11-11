@@ -196,7 +196,6 @@ CREATE TABLE tasks(
     item_id TEXT UNIQUE,
     owner TEXT,
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
-    version INTEGER NOT NULL DEFAULT 1 CHECK(version > 0),
     blocked_reason TEXT,
     blocked_event_cursor INTEGER REFERENCES events(cursor),
     mission_id TEXT,

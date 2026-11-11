@@ -1,6 +1,6 @@
 use hull_core::{
     Actor, ArtifactRef, CommandId, ContentHash, EventCursor, MissionId, ProjectId,
-    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId,
+    ProjectRelativePath, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId,
 };
 use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -34,9 +34,9 @@ fn create_project_and_owner(store: &Store) -> (ProjectId, SeatId) {
     (project, owner)
 }
 
-fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, QueueItemId) {
+fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, TaskId) {
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     store
         .create_work(CreateWorkInput {
             command_id: CommandId::new(),
@@ -62,7 +62,7 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
     let mission = MissionId::new();
     let slice = SliceId::new();
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     let work_command = CommandId::new();
     let create_work = CreateWorkInput {
         command_id: work_command,
@@ -154,7 +154,7 @@ fn foreign_scope_and_owner_rejections_leave_no_work_events() {
         .events
         .len();
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     let result = store.create_work(CreateWorkInput {
         command_id: CommandId::new(),
         task,
@@ -192,7 +192,6 @@ fn blocker_gates_run_admission() {
         .set_task_blocked(
             CommandId::new(),
             task,
-            1,
             owner,
             Some("Awaiting input".to_owned()),
         )
@@ -237,7 +236,7 @@ fn blocker_gates_run_admission() {
     ));
 
     store
-        .set_task_blocked(CommandId::new(), task, 2, owner, None)
+        .set_task_blocked(CommandId::new(), task, owner, None)
         .unwrap();
     let unblocked = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(unblocked.obligations[0].blocked_reason, None);
@@ -247,7 +246,6 @@ fn blocker_gates_run_admission() {
         .set_task_blocked(
             CommandId::new(),
             task,
-            3,
             owner,
             Some("Pause before provider attempt".to_owned()),
         )
@@ -257,6 +255,6 @@ fn blocker_gates_run_admission() {
         Err(StoreError::WorkBlocked)
     ));
     store
-        .set_task_blocked(CommandId::new(), task, 4, owner, None)
+        .set_task_blocked(CommandId::new(), task, owner, None)
         .unwrap();
 }
