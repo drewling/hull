@@ -799,6 +799,22 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             cx.notify();
         });
         window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        for (role, label) in [
+            (gpui::Role::Label, "Ship the result"),
+            (gpui::Role::Label, "The feature is complete"),
+            (
+                gpui::Role::Button,
+                "Accept completed result: Ship the result",
+            ),
+        ] {
+            assert!(
+                snapshots.iter().any(
+                    |snapshot| snapshot.role() == Some(role) && snapshot.label() == Some(label)
+                ),
+                "missing accessible {label}"
+            );
+        }
     });
 
     let button = window
@@ -832,6 +848,18 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         }),
         (true, Some("Accepted: Ship the result".to_owned()))
     );
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| {
+                    snapshot.role() == Some(gpui::Role::Status)
+                        && snapshot.label() == Some("Accepted: Ship the result")
+                        && snapshot.focused() == Some(true)
+                })
+        );
+    });
     assert!(
         executor
             .block_on(runtime.work_snapshot(project, task, 16))
@@ -995,6 +1023,21 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             cx.notify();
         });
         window.draw(cx).clear(cx);
+        let labels: Vec<_> = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|snapshot| snapshot.role() == Some(gpui::Role::Button))
+            .filter_map(|snapshot| snapshot.label().map(str::to_owned))
+            .filter(|label| label.starts_with("Accept completed result: "))
+            .collect();
+        assert_eq!(labels.len(), 5);
+        let mut unique = labels.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            5,
+            "each result has a distinct acceptance name"
+        );
     });
     window.update(|window, cx| {
         let focus = harness
