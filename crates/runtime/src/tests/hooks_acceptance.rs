@@ -1,6 +1,5 @@
 use super::*;
 use std::{fs, sync::Arc, time::Duration};
-use tokio::time::{sleep, timeout};
 
 fn hook_transcript_text(messages: &[Message]) -> String {
     messages
@@ -214,13 +213,9 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
                 .await
         })
     };
-    timeout(Duration::from_secs(5), async {
-        while !marker.exists() {
-            sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("PreToolUse hook should start before cancellation");
+    eventually(Duration::from_secs(5), || marker.exists())
+        .await
+        .expect("PreToolUse hook should start before cancellation");
     runtime
         .submit(RuntimeCommand::Cancel {
             command_id: CommandId::new(),
@@ -355,13 +350,9 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
                 .await
         })
     };
-    timeout(Duration::from_secs(5), async {
-        while !marker.exists() {
-            sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("Stop hook should start before cancellation");
+    eventually(Duration::from_secs(5), || marker.exists())
+        .await
+        .expect("Stop hook should start before cancellation");
     runtime
         .submit(RuntimeCommand::Cancel {
             command_id: CommandId::new(),

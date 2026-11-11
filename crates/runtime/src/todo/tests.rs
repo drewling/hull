@@ -236,7 +236,7 @@ async fn todo_store_calls_share_bounded_workers_and_drain_after_cancellation() {
     let second_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let second_started_in_worker = second_started.clone();
     let cancellation = CancellationToken::new();
-    let second = tokio::spawn(run_todo_store_call(
+    let second = run_todo_store_call(
         workers.clone(),
         store,
         cancellation.clone(),
@@ -244,24 +244,19 @@ async fn todo_store_calls_share_bounded_workers_and_drain_after_cancellation() {
             second_started_in_worker.store(true, Ordering::Release);
             Ok(())
         },
-    ));
-    tokio::time::timeout(std::time::Duration::from_secs(1), async {
-        while workers.in_flight() != 2 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    );
+    tokio::pin!(second);
+    assert!(futures_util::poll!(&mut second).is_pending());
+    assert_eq!(workers.in_flight(), 2);
     cancellation.cancel();
-    assert!(matches!(second.await.unwrap(), TodoStoreCall::Cancelled));
+    assert!(matches!(second.await, TodoStoreCall::Cancelled));
     assert!(!second_started.load(Ordering::Acquire));
     assert_eq!(workers.in_flight(), 1);
 
-    let drain_workers = workers.clone();
-    let drain = tokio::spawn(async move { drain_workers.wait_for_idle().await });
-    tokio::task::yield_now().await;
+    let drain = workers.wait_for_idle();
+    tokio::pin!(drain);
     assert!(
-        !drain.is_finished(),
+        futures_util::poll!(&mut drain).is_pending(),
         "drain must wait for the active Store worker"
     );
     release_tx.send(()).unwrap();
@@ -269,7 +264,7 @@ async fn todo_store_calls_share_bounded_workers_and_drain_after_cancellation() {
         first.await.unwrap(),
         TodoStoreCall::Completed(Ok(()))
     ));
-    drain.await.unwrap();
+    drain.await;
     assert_eq!(workers.in_flight(), 0);
 }
 

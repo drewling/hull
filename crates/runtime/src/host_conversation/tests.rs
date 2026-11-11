@@ -104,14 +104,11 @@ async fn host_turn_read_waits_for_previously_tracked_store_workers() {
     let command_id = CommandId::new();
     let read = runtime.host_conversation_turn_after_store_idle(command_id);
     tokio::pin!(read);
-    let early_read = tokio::select! {
-        result = &mut read => Some(result),
-        () = tokio::time::sleep(std::time::Duration::from_millis(20)) => None,
-    };
+    let early_read = futures_util::poll!(&mut read);
     release_tx.send(()).unwrap();
     worker.await.unwrap().unwrap();
     assert!(
-        early_read.is_none(),
+        early_read.is_pending(),
         "read returned before Store worker drained"
     );
     assert!(read.await.unwrap().is_none());
@@ -631,13 +628,14 @@ async fn host_conversation_stream_orders_deltas_and_persists_completed_turn() {
 #[tokio::test]
 async fn cancelling_host_stream_settles_with_durable_uncertainty() {
     let directory = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
     let provider = Arc::new(
         ScriptedProvider::new(vec![vec![
             Ok(ProviderEvent::TextDelta("partial".into())),
             Ok(ProviderEvent::Completed),
         ]])
         // The gate holds the stream open after the first delta and is never released.
-        .with_gate(Arc::default(), Arc::default()),
+        .with_gate(started.clone(), Arc::default()),
     );
     let runtime = configured_runtime(&directory, provider.clone());
     let command_id = CommandId::new();
@@ -653,13 +651,9 @@ async fn cancelling_host_stream_settles_with_durable_uncertainty() {
         })
     };
 
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while provider.request_count() == 0 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), started.notified())
+        .await
+        .unwrap();
     cancellation.cancel();
 
     let submitted = send.await.unwrap().unwrap();

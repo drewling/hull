@@ -12,6 +12,22 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize},
 };
 
+pub(super) async fn eventually(
+    timeout: std::time::Duration,
+    mut condition: impl FnMut() -> bool,
+) -> Result<(), tokio::time::error::Elapsed> {
+    tokio::time::timeout(timeout, async {
+        let mut interval = tokio::time::interval(std::time::Duration::from_millis(10));
+        loop {
+            interval.tick().await;
+            if condition() {
+                break;
+            }
+        }
+    })
+    .await
+}
+
 fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
     std::fs::write(
         directory.join("hooks.json"),

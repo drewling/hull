@@ -64,13 +64,9 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
         let runtime = runtime.clone();
         async move { runtime.submit(command()).await }
     });
-    tokio::time::timeout(Duration::from_secs(60), async {
-        while call_log_lines(&call_log) == 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("fixture must record tools/call before disconnect");
+    super::super::eventually(Duration::from_secs(60), || call_log_lines(&call_log) > 0)
+        .await
+        .expect("fixture must record tools/call before disconnect");
     child.kill().await.unwrap();
     let _ = child.wait().await;
     let result = tokio::time::timeout(Duration::from_secs(60), call)
@@ -175,13 +171,9 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
         let runtime = runtime.clone();
         async move { runtime.submit(make_generate()).await }
     });
-    tokio::time::timeout(Duration::from_secs(60), async {
-        while call_log_lines(&call_log) == 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("fixture must record tools/call before cancellation");
+    super::super::eventually(Duration::from_secs(60), || call_log_lines(&call_log) > 0)
+        .await
+        .expect("fixture must record tools/call before cancellation");
 
     runtime
         .submit(RuntimeCommand::Cancel {

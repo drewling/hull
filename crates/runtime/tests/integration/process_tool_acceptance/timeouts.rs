@@ -174,13 +174,9 @@ async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an
         let command = generate_command(&h, run);
         async move { runtime.submit(command).await }
     });
-    tokio::time::timeout(Duration::from_secs(20), async {
-        while !child_pid_path.exists() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("setsid descendant should start and record its pid");
+    super::super::eventually(Duration::from_secs(20), || child_pid_path.exists())
+        .await
+        .expect("setsid descendant should start and record its pid");
     let result = tokio::time::timeout(Duration::from_secs(20), generation)
         .await
         .expect("drain deadline must not wait for detached descendant to exit")

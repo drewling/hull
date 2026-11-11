@@ -143,13 +143,12 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
     let first_finished_before_mcp = tokio::select! {
         result = &mut first => Some(result),
         () = async {
-            while fs::read_to_string(&request_waiting_marker)
+            crate::tests::eventually(Duration::from_secs(60), || {
+                fs::read_to_string(&request_waiting_marker)
                 .map(|contents| contents.lines().count())
                 .unwrap_or_default()
-                < 1
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+                >= 1
+            }).await.expect("first registration reaches MCP");
         } => None,
     };
     let first_reached_mcp = first_finished_before_mcp.is_none();

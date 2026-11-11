@@ -145,7 +145,6 @@ fn absolute_home(home: Option<std::ffi::OsString>) -> io::Result<std::ffi::OsStr
 #[cfg(test)]
 mod tests {
     use super::OAuthFileLock;
-    use std::time::Duration;
     use tempfile::tempdir;
 
     #[cfg(unix)]
@@ -191,21 +190,20 @@ mod tests {
         let first = OAuthFileLock::acquire(root.path(), "openai", "profile-a")
             .await
             .expect("first process lock");
-        let lock_root = root.path().to_path_buf();
-        let second =
-            tokio::spawn(
-                async move { OAuthFileLock::acquire(&lock_root, "openai", "profile-a").await },
-            );
-        tokio::time::sleep(Duration::from_millis(30)).await;
+        let probe = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(super::lock_path(root.path(), "openai", "profile-a"))
+            .expect("open second lock descriptor");
         assert!(
-            !second.is_finished(),
+            matches!(probe.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
             "second lock waits while first is held"
         );
+        let second = OAuthFileLock::acquire(root.path(), "openai", "profile-a");
+        tokio::pin!(second);
+        assert!(futures_util::poll!(&mut second).is_pending());
         drop(first);
-        second
-            .await
-            .expect("second lock task")
-            .expect("second lock acquired");
+        second.await.expect("second lock acquired");
     }
 
     #[test]
