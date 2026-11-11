@@ -448,13 +448,13 @@ impl DecisionsView {
                 .find(|row| row.request.id == input.answer.decision)
                 .is_none_or(|row| changed_projects.contains(&row.request.scope.project()))
         });
+        let (completion, receiver) = oneshot::channel();
+        self.reload_with_completion(false, Some(completion), cx);
         if changed_confirmation {
             self.confirmation_focus = ConfirmationFocusState::Idle;
         } else {
             self.confirmation = confirmation;
         }
-        let (completion, receiver) = oneshot::channel();
-        self.reload_with_completion(false, Some(completion), cx);
         receiver
     }
 

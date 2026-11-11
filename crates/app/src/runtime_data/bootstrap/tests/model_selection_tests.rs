@@ -13,7 +13,7 @@ fn restarted_idle_project_can_save_its_seat_model_without_a_wake() {
     .expect("initial project snapshot");
     let seat = snapshot.seats.first().expect("default lead").seat;
     drop(data);
-    crate::runtime_data::bootstrap::shutdown_and_join(&mut first);
+    crate::runtime_data::shutdown_and_join(&mut first);
     drop(first);
 
     let mut restarted = RuntimeHost::start_at(root.path().to_path_buf()).expect("restarted host");
@@ -28,7 +28,7 @@ fn restarted_idle_project_can_save_its_seat_model_without_a_wake() {
     ));
     let after = block_on_without_tokio(data.seat_model_selection(seat));
     drop(data);
-    crate::runtime_data::bootstrap::shutdown_and_join(&mut restarted);
+    crate::runtime_data::shutdown_and_join(&mut restarted);
     drop(restarted);
 
     result.expect("idle project accepts a model setting before any wake or provider turn");

@@ -19,7 +19,10 @@ fn memory_store() -> KeychainOpenAiSiwcStore {
     KeychainOpenAiSiwcStore::with_store(backend)
 }
 
-fn manager(store: KeychainOpenAiSiwcStore, token_endpoint: Url) -> OpenAiSiwcSessionManager {
+fn manager(
+    store: KeychainOpenAiSiwcStore,
+    token_endpoint: Url,
+) -> (tempfile::TempDir, OpenAiSiwcSessionManager) {
     manager_with_discovery(
         store,
         token_endpoint,
@@ -32,7 +35,7 @@ fn manager_with_discovery(
     store: KeychainOpenAiSiwcStore,
     token_endpoint: Url,
     discovery_endpoint: Url,
-) -> OpenAiSiwcSessionManager {
+) -> (tempfile::TempDir, OpenAiSiwcSessionManager) {
     manager_with_jwks(
         store,
         token_endpoint,
@@ -46,22 +49,19 @@ fn manager_with_jwks(
     token_endpoint: Url,
     discovery_endpoint: Url,
     jwks_endpoint: Url,
-) -> OpenAiSiwcSessionManager {
+) -> (tempfile::TempDir, OpenAiSiwcSessionManager) {
     let temp_dir = tempfile::Builder::new()
         .prefix("hull-openai-siwc-test-locks-")
         .tempdir()
         .expect("isolated OpenAI SIWC lock root");
-    let mut manager = manager_with_jwks_at_lock_root(
+    let manager = manager_with_jwks_at_lock_root(
         store,
         token_endpoint,
         discovery_endpoint,
         jwks_endpoint,
         temp_dir.path().to_path_buf(),
     );
-    Arc::get_mut(&mut manager.inner)
-        .expect("manager is uniquely owned during test construction")
-        .test_lock_root = Some(Arc::new(temp_dir));
-    manager
+    (temp_dir, manager)
 }
 
 fn manager_with_jwks_at_lock_root(
@@ -88,7 +88,6 @@ fn manager_with_jwks_at_lock_root(
             },
             host_id_lock: AsyncMutex::new(()),
             lock_root,
-            test_lock_root: None,
         }),
     }
 }
@@ -264,7 +263,7 @@ async fn read_http_request(stream: &mut TcpStream) -> Vec<u8> {
 
 #[tokio::test]
 async fn sign_in_request_uses_pkce_required_scopes_and_a_stable_hull_host_id() {
-    let sessions = manager(
+    let (_lock_root, sessions) = manager(
         memory_store(),
         Url::parse("https://auth.openai.com/api/accounts/oauth/token").expect("token URL"),
     );
@@ -359,7 +358,7 @@ async fn complete_sign_in_validates_callback_and_signed_identity_before_persisti
     .expect("JWKS endpoint");
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let sessions = manager_with_jwks(
+    let (_lock_root, sessions) = manager_with_jwks(
         store.clone(),
         token_endpoint,
         Url::parse("https://auth.openai.com/.well-known/openid-configuration")
@@ -452,7 +451,7 @@ async fn complete_sign_in_rejects_wrong_state_and_client_id_before_token_exchang
             &stored_profile_for("oaiapp_state-test", &required_scopes(), unix_now() + 3600),
         )
         .expect("save existing registration");
-    let sessions = manager(
+    let (_lock_root, sessions) = manager(
         store.clone(),
         Url::parse("http://127.0.0.1:1/token").expect("unused token endpoint"),
     );
@@ -503,7 +502,7 @@ async fn id_token_validation_checks_claims_key_id_algorithm_and_signature() {
     ))
     .expect("JWKS endpoint");
     let server = tokio::spawn(serve_jwks(listener, 9));
-    let sessions = manager_with_jwks(
+    let (_lock_root, sessions) = manager_with_jwks(
         memory_store(),
         Url::parse("http://127.0.0.1:1/token").expect("token endpoint"),
         Url::parse("https://auth.openai.com/.well-known/openid-configuration")
@@ -647,7 +646,7 @@ async fn id_token_validation_checks_claims_key_id_algorithm_and_signature() {
 async fn explicit_consent_denial_is_reported_as_user_cancellation() {
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let sessions = manager(
+    let (_lock_root, sessions) = manager(
         store,
         Url::parse("http://127.0.0.1:1/token").expect("unused token endpoint"),
     );
@@ -679,7 +678,7 @@ async fn complete_sign_in_does_not_store_a_session_without_direct_use_scope() {
     .expect("token endpoint");
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let sessions = manager(store.clone(), endpoint);
+    let (_lock_root, sessions) = manager(store.clone(), endpoint);
     let attempt = sessions.begin_sign_in(None).await.expect("begin sign-in");
     let issued_client_id = "oaiapp_scope-test";
     let response = json!({
@@ -721,7 +720,8 @@ async fn complete_sign_in_does_not_store_a_session_without_direct_use_scope() {
 }
 
 #[tokio::test]
-async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details() {
+async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details()
+-> Result<(), url::ParseError> {
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
     let entry = backend
@@ -734,7 +734,7 @@ async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details
         .set_error(keyring_core::error::Error::NoStorageAccess(Box::new(
             std::io::Error::other("private platform detail"),
         )));
-    let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));
+    let (_lock_root, sessions) = manager(store, Url::parse(TOKEN_ENDPOINT)?);
 
     let Err(error) = sessions.begin_sign_in(None).await else {
         panic!("Keychain denial must block sign-in");
@@ -742,4 +742,5 @@ async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details
     assert!(error.is_keychain_denied());
     assert_eq!(error.to_string(), "sign-in failed");
     assert!(!format!("{error:?}").contains("private platform detail"));
+    Ok(())
 }

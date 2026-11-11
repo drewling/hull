@@ -317,7 +317,7 @@ fn runtime_data(
     project: ProjectId,
     name: &str,
 ) -> crate::runtime_data::RuntimeProjectData {
-    crate::runtime_data::bootstrap::test_support::runtime_project_data(
+    crate::runtime_data::test_support::runtime_project_data(
         runtime,
         executor.handle().clone(),
         project,
@@ -495,6 +495,10 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for FailedEventPageLog
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keeps the failed-page retry proof deterministic across consumer restart and repair."
+)]
 fn app_shell_retries_failed_event_page_from_last_acknowledged_cursor(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -548,7 +552,7 @@ fn app_shell_retries_failed_event_page_from_last_acknowledged_cursor(
     let (event_row, original_payload): (i64, String) = database
         .query_row(
             "SELECT cursor, payload FROM events WHERE project_id=?1 AND cursor>?2 ORDER BY cursor LIMIT 1",
-            rusqlite::params![project.to_string(), last_ack.get()],
+            rusqlite::params![project.to_string(), i64::try_from(last_ack.get()).unwrap_or(i64::MAX)],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .expect("second event payload is available for the transient failure");

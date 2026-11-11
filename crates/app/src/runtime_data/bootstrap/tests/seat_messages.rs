@@ -122,7 +122,7 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
         let authored_context = "Earlier grocery planning details. ".repeat(1_000);
         let started = fixture
             .data
-            .start_work(fixture.plan(&authored_context))
+            .start_work_with_progress(fixture.plan(&authored_context), None)
             .await
             .expect("New Work starts through the app facade");
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())

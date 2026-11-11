@@ -142,12 +142,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: delete the four Store fns with their tests in the units that own work tasks (P2-08) and decisions (P2-09), and delete the `route_plan` path or give it a producer when seat model selection is decided. Replace the remaining `RuntimeCommand` enum with direct typed methods.
 - Depends on: none.
 
-**P1-07 Test-only files, seams and ticket names out of production**, medium, fix, M
-- Merges: RT-22, RT-23, TC-16, TC-18, TC-24, APP-20, PRV-11.
-- Evidence: `src/host_config/provider_routes/acceptance.rs` and `src/fallback_shutdown_regression.rs` are test-only files that supply most of the runtime's "53 prod unwraps". `lib.rs:447-448` has a duplicated `#[cfg(test)]` and test hook fields in RuntimeInner. `app_tool_flow.rs` (877 lines), `bootstrap/fixtures.rs` and `cli/pipe_foreground_tests.rs` (566 lines) are test-only but look like production. There are 144 `#[cfg(test)]` in app production files, 18 `*_for_test` fns, and 6 fault hooks in `project_event_subscription.rs:30-73`. RuntimeHostData has 5 cfg(test) fields. `PROJECT_PAGE_SIZE = if cfg!(test){2}` sits at `shell.rs:55`. Env names include `HULL_F5C_*`, `slice05-*`, F5b and Slice04. `tests/user_model_learning.rs` is an `#[ignore]` private-data eval. `openai_siwc.rs:33-35` reads `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN` in production, and `shared.rs:24,205` has a cfg(test) task_local.
-- How: move test-only files to `tests.rs`, `tests/*.rs` or `test_support.rs`. Replace hooks with public-API tests using ScriptedProvider (P2-36). Rename ticket codes to behaviour names. Move the eval to `evals/` as `user_model_predicts_held_out_answers`. Replace the Keychain-disable env var with one `--profile` or `HULL_KEYCHAIN_SERVICE_SUFFIX` that namespaces every Keychain service. Rename `user_model/mod.rs`.
-- Depends on: P2-36 for the hook rewrites.
-
 **P1-08 Capture and fixture machinery out of production render paths**, high, delete, M
 - Merges: APP-07, TC-17, APP-26.
 - Evidence: there are 74 `offscreen-capture` cfg sites in 13 files. Env reads sit in render paths: `HULL_CAPTURE_PROJECT_HOME_STATE` (`project_home_rendering.rs:805-826`), `HULL_AWAY_CAPTURE`, `HULL_USER_MODEL_CAPTURE_ERROR` (under `debug_assertions`) and `HULL_VOICE_CAPTURE`. `voice_controls/fixture.rs` sniffs argv. There is a `theme.rs:355-375` CAPTURE_MODE static. The CLI's dotenv loader (`crates/cli/src/startup_env.rs`) falls back to `CARGO_MANIFEST_DIR` in release builds. Capture is load-bearing for UI review (commit `79b64a354`).

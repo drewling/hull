@@ -317,13 +317,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         .await
         .unwrap();
 
-    let mut data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
-        runtime.clone(),
-        tokio::runtime::Handle::current(),
-        project,
-        "App tool flow",
-    );
-    data.route_settings = HostProviderRouteSettings {
+    let route_settings = HostProviderRouteSettings {
         default_route: Some(route_id.clone()),
         route_source: Some(SourceRevision::new(
             ProjectRelativePath::new("routes/app-tool-flow.toml").unwrap(),
@@ -341,8 +335,18 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         }],
     };
     runtime
-        .set_initial_host_provider_route_settings(data.route_settings.clone())
+        .set_initial_host_provider_route_settings(route_settings.clone())
         .unwrap();
+    let data = RuntimeProjectData {
+        host: crate::runtime_data::test_support::runtime_host_data(
+            runtime.clone(),
+            tokio::runtime::Handle::current(),
+            project,
+            route_settings,
+        ),
+        project,
+        project_name: "App tool flow".into(),
+    };
     let task = TaskId::new();
     let run = RunId::new();
     let started = data
@@ -547,13 +551,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
             .unwrap();
     }
 
-    let mut data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
-        runtime.clone(),
-        tokio::runtime::Handle::current(),
-        project,
-        "Parallel seat test",
-    );
-    data.route_settings = HostProviderRouteSettings {
+    let route_settings = HostProviderRouteSettings {
         default_route: Some(route_id.clone()),
         route_source: Some(SourceRevision::new(
             ProjectRelativePath::new("routes/parallel-seat.toml").unwrap(),
@@ -571,8 +569,18 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
         }],
     };
     runtime
-        .set_initial_host_provider_route_settings(data.route_settings.clone())
+        .set_initial_host_provider_route_settings(route_settings.clone())
         .unwrap();
+    let data = RuntimeProjectData {
+        host: crate::runtime_data::test_support::runtime_host_data(
+            runtime.clone(),
+            tokio::runtime::Handle::current(),
+            project,
+            route_settings,
+        ),
+        project,
+        project_name: "Parallel seat test".into(),
+    };
 
     let make_plan = |seat: SeatId, text: &str| {
         let task = TaskId::new();
@@ -764,7 +772,7 @@ fn app_runtime_host_hook_veto_child_process() {
             assert!(transcript_dump.contains("hull_hook.UserPromptSubmitComplete: vetoed"));
         }
     });
-    crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
+    crate::runtime_data::shutdown_and_join(&mut host);
 }
 
 fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStartPlan {

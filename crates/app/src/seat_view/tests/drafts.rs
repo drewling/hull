@@ -25,7 +25,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
         project,
         seat: seat_id,
     };
-    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data_with_data_dir(
+    let data = crate::runtime_data::test_support::runtime_project_data_with_data_dir(
         runtime.clone(),
         tokio_runtime.handle().clone(),
         project,
@@ -152,7 +152,7 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
         project,
         seat: seat_id,
     };
-    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data_with_data_dir(
+    let data = crate::runtime_data::test_support::runtime_project_data_with_data_dir(
         runtime.clone(),
         tokio_runtime.handle().clone(),
         project,
@@ -252,22 +252,20 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
         project,
         seat: seat_id,
     };
-    let first_data =
-        crate::runtime_data::bootstrap::test_support::runtime_project_data_with_data_dir(
-            first_runtime.clone(),
-            tokio_runtime.handle().clone(),
-            project,
-            "Scratch one",
-            Some(first_data_dir.clone()),
-        );
-    let second_data =
-        crate::runtime_data::bootstrap::test_support::runtime_project_data_with_data_dir(
-            second_runtime.clone(),
-            tokio_runtime.handle().clone(),
-            project,
-            "Scratch two",
-            Some(second_data_dir.clone()),
-        );
+    let first_data = crate::runtime_data::test_support::runtime_project_data_with_data_dir(
+        first_runtime.clone(),
+        tokio_runtime.handle().clone(),
+        project,
+        "Scratch one",
+        Some(first_data_dir.clone()),
+    );
+    let second_data = crate::runtime_data::test_support::runtime_project_data_with_data_dir(
+        second_runtime.clone(),
+        tokio_runtime.handle().clone(),
+        project,
+        "Scratch two",
+        Some(second_data_dir.clone()),
+    );
     let mut seat = seat_view_with_route(ViewAvailability::Available(None));
     seat.project = project;
     seat.seat = seat_id;

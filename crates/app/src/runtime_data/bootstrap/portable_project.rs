@@ -49,7 +49,6 @@ fn map_import_error(error: &ProjectFolderImportError) -> PortableProjectFolderOu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime_data::RuntimeProjectData;
     use hull_core::{ProjectId, SeatId};
 
     #[test]
@@ -67,7 +66,7 @@ mod tests {
                 vec![],
             )
             .expect("test Runtime");
-            let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+            let data = crate::runtime_data::test_support::runtime_project_data(
                 runtime,
                 executor.handle().clone(),
                 ProjectId::new(),

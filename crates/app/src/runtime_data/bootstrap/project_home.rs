@@ -418,7 +418,7 @@ mod tests {
         assert_eq!(reconciled.folder_issue, None);
         assert_eq!(data.project_contexts.opened().await.len(), 2);
 
-        crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
+        crate::runtime_data::shutdown_and_join(&mut host);
     }
 
     #[tokio::test]
@@ -456,7 +456,7 @@ mod tests {
 
         assert_eq!(outcome.folder_issue, None);
         assert_eq!(outcome.recovery_issue, None);
-        crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
+        crate::runtime_data::shutdown_and_join(&mut host);
     }
 
     #[test]
@@ -495,11 +495,12 @@ mod tests {
             Vec::<hull_core::DecisionSnapshot>::new()
         );
 
-        block_on_without_tokio(
-            data.runtime
-                .revoke_project_lead(data.project(), original_lead),
-        )
-        .expect("lead revocation succeeds");
+        data.executor
+            .block_on(
+                data.runtime
+                    .revoke_project_lead(data.project(), original_lead),
+            )
+            .expect("lead revocation succeeds");
         let revoked = block_on_without_tokio(data.load_project_home(selection));
         assert_eq!(
             revoked.lead_designation.unwrap().state,
@@ -518,7 +519,7 @@ mod tests {
         let retained_seats = restored.seat_view.unwrap().seats;
         assert!(retained_seats.iter().any(|seat| seat.seat == original_lead));
         assert!(retained_seats.iter().any(|seat| seat.seat == restored_lead));
-        crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
+        crate::runtime_data::shutdown_and_join(&mut host);
         let _ = fs::remove_dir_all(root);
     }
 }

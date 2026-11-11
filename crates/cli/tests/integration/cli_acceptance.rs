@@ -44,10 +44,10 @@ fn unusable_data_directory_prints_one_plain_error_and_exits_nonzero() {
 fn keychain_service_suffix(scratch_dir: &Path) -> String {
     format!(
         "cli-acceptance-{}",
-        scratch_dir
-            .file_name()
-            .expect("temporary directory has a basename")
-            .to_string_lossy()
+        scratch_dir.file_name().map_or_else(
+            || std::process::id().to_string(),
+            |name| name.to_string_lossy().into_owned()
+        )
     )
 }
 

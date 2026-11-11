@@ -11,7 +11,7 @@ async fn cached_access_token_is_not_returned_without_direct_use_grants() {
             &stored_profile(&["resource.invoke"], unix_now() + 3600),
         )
         .expect("save profile fixture");
-    let sessions = manager(
+    let (_lock_root, sessions) = manager(
         KeychainOpenAiSiwcStore::with_store(backend),
         Url::parse("http://127.0.0.1:1/token").expect("token fixture URL"),
     );
@@ -50,7 +50,7 @@ async fn refresh_persists_new_access_token_and_retains_omitted_refresh_token() {
     store
         .save_profile(&reference, &stored_profile(&required_scopes(), 1))
         .expect("save expired profile");
-    let sessions = manager(store.clone(), endpoint);
+    let (_lock_root, sessions) = manager(store.clone(), endpoint);
 
     let token = sessions
         .valid_access_token(&reference)
@@ -118,7 +118,7 @@ async fn invalid_refresh_responses_do_not_replace_the_stored_session() {
         store
             .save_profile(&reference, &stored_profile(&required_scopes(), 1))
             .expect("save expired profile");
-        let sessions = manager(store.clone(), endpoint);
+        let (_lock_root, sessions) = manager(store.clone(), endpoint);
 
         assert!(sessions.valid_access_token(&reference).await.is_err());
         server.await.expect("refresh fixture task");
@@ -214,7 +214,7 @@ async fn sign_out_clears_tokens_but_retains_the_issued_registration_for_reauthen
             ),
         )
         .expect("save signed-in profile");
-    let sessions = manager_with_discovery(
+    let (_lock_root, sessions) = manager_with_discovery(
         store.clone(),
         Url::parse("http://127.0.0.1:1/token").expect("token endpoint"),
         endpoint,
@@ -295,7 +295,7 @@ async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
             ),
         )
         .expect("save existing registration");
-    let sessions = manager_with_jwks(
+    let (_lock_root, sessions) = manager_with_jwks(
         store.clone(),
         token_endpoint,
         discovery_endpoint,

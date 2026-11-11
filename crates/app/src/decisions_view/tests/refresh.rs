@@ -8,7 +8,7 @@ use super::*;
 fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::runtime_data::{RuntimeProjectData, test_support};
+    use crate::runtime_data::test_support;
     use hull_core::{CommandId, ProjectId};
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
 
@@ -37,7 +37,7 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
             root: root.path().to_owned(),
         }))
         .expect("test project");
-    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+    let data = crate::runtime_data::test_support::runtime_project_data(
         runtime.clone(),
         executor.handle().clone(),
         project,
@@ -205,7 +205,7 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
 async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use crate::runtime_data::{RuntimeProjectData, test_support};
+    use crate::runtime_data::test_support;
     use hull_core::{CommandId, DecisionState, ProjectId};
     use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
     use std::time::{Duration, Instant};
@@ -235,7 +235,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
             root: root.path().to_owned(),
         }))
         .expect("test project");
-    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+    let data = crate::runtime_data::test_support::runtime_project_data(
         runtime,
         executor.handle().clone(),
         project,

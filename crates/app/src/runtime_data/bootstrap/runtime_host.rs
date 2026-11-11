@@ -8,7 +8,7 @@ use std::{fs, path::Path, thread};
 use uuid::Uuid;
 
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 pub struct RuntimeHost {
     data: RuntimeHostData,
@@ -136,6 +136,14 @@ impl RuntimeHost {
         self.selected_project
             .as_ref()
             .map(|(project, name)| self.data.for_project(*project, name.clone()))
+    }
+
+    pub(crate) fn hull_conversation_controller(&self) -> super::super::HullConversationController {
+        super::super::HullConversationController::from_host(
+            self.data.runtime.clone(),
+            self.data.executor.clone(),
+            self.data.tracker.clone(),
+        )
     }
 }
 

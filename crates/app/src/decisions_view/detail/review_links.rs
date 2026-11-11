@@ -522,7 +522,6 @@ mod review_link_display_tests {
     fn url_requires_confirmation_and_late_result_after_resize_is_discarded(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        use crate::runtime_data::RuntimeProjectData;
         use gpui::{px, size};
         use hull_core::{CommandId, ProjectId, ReviewLink, Scope};
         use hull_runtime::{Runtime, RuntimeCommand, Store};
@@ -551,7 +550,7 @@ mod review_link_display_tests {
                 root: root.path().to_owned(),
             }))
             .expect("test project");
-        let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+        let data = crate::runtime_data::test_support::runtime_project_data(
             runtime,
             executor.handle().clone(),
             project,

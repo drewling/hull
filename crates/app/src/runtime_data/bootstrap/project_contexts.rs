@@ -137,10 +137,10 @@ impl ProjectRuntimeContexts {
         if let Some(context) = self.contexts.read().await.get(&project).cloned() {
             return Ok(context);
         }
-        let data_dir = self
-            .data_dir
-            .as_deref()
-            .ok_or(ProjectRecoveryIssue::ContextUnavailable)?;
+        if self.data_dir.as_os_str().is_empty() {
+            return Err(ProjectRecoveryIssue::ContextUnavailable);
+        }
+        let data_dir = &self.data_dir;
         let roster = self
             .root_runtime
             .project_roster(project, 1)
@@ -219,11 +219,12 @@ impl ProjectRuntimeContexts {
             Err(RootHealth::Unknown) => return ProjectRootRecoveryOutcome::CouldNotCheck,
         }
 
-        let Some(data_dir) = self.data_dir.as_deref() else {
+        if self.data_dir.as_os_str().is_empty() {
             self.record_reconciliation(project, Some(ProjectRecoveryIssue::ContextUnavailable))
                 .await;
             return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
-        };
+        }
+        let data_dir = self.data_dir.as_path();
         let registration = self
             .root_runtime
             .register_host_project_context(data_dir, project)

@@ -7,7 +7,7 @@ use super::{
     CompactionDivider, LoadedTranscriptRun, OlderRunLoadState, TranscriptHistoryLoadState,
     TranscriptPageLoadState, TranscriptRow, TranscriptRowKind, TranscriptView, compaction_divider,
 };
-use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
+use crate::seat_view::SeatViewTarget;
 use gpui::px;
 use hull_core::{
     CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, TaskId,
@@ -342,7 +342,7 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
         .into_iter()
         .next()
         .unwrap();
-    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+    let data = crate::runtime_data::test_support::runtime_project_data(
         runtime,
         executor.handle().clone(),
         project,

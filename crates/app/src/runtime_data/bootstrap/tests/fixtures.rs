@@ -102,6 +102,10 @@ pub(super) struct ComposerStartFixture {
 
 impl ComposerStartFixture {
     pub(super) fn new() -> Self {
+        Self::new_with_credential_metadata(true)
+    }
+
+    pub(super) fn new_with_credential_metadata(has_credential_metadata: bool) -> Self {
         let temp_dir = tempfile::Builder::new()
             .prefix("hull-start-proof-")
             .tempdir()
@@ -164,14 +168,14 @@ impl ComposerStartFixture {
                 model: "fixture-model".into(),
                 provider_name: "OpenAI",
                 oauth_provider: None,
-                has_credential_metadata: true,
+                has_credential_metadata,
             }],
         };
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .unwrap();
         let data = RuntimeProjectData {
-            host: crate::runtime_data::bootstrap::test_support::runtime_host_data(
+            host: crate::runtime_data::test_support::runtime_host_data(
                 runtime.clone(),
                 executor.handle().clone(),
                 project,

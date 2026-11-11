@@ -19,7 +19,7 @@ fn busy_read_keeps_the_original_selection_token() {
 
     drop(guards);
     drop(data);
-    crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
+    crate::runtime_data::shutdown_and_join(&mut host);
     drop(host);
     fs::remove_dir_all(root).expect("database is closed before cleanup");
 }
@@ -40,7 +40,7 @@ fn real_sqlite_snapshot_runs_from_a_non_tokio_executor_and_drains_on_shutdown() 
     assert_eq!(failed.selection, missing);
 
     drop(data);
-    crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
+    crate::runtime_data::shutdown_and_join(&mut host);
     drop(host);
     fs::remove_dir_all(root).expect("database is closed before cleanup");
 }

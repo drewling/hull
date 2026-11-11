@@ -112,7 +112,7 @@ impl KeychainService {
             return Err(OAuthError::Other);
         }
         self.store
-            .build(self.service, account, None)
+            .build(&self.service, account, None)
             .map_err(OAuthError::from_keyring_error)
     }
 

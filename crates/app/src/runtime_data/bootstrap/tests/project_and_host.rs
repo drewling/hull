@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn unavailable_model_update_is_project_only_and_creates_no_task() {
-    let mut fixture = ComposerStartFixture::new();
+    let fixture = ComposerStartFixture::new_with_credential_metadata(false);
     let model = UserModelId::new();
 
     let owner_global = fixture.executor.block_on(fixture.data.update_user_model(
@@ -19,7 +19,6 @@ fn unavailable_model_update_is_project_only_and_creates_no_task() {
         "Rebuilding is available for this project only."
     );
 
-    fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
     let missing_auth = fixture.executor.block_on(fixture.data.update_user_model(
         model,
         ModelScope::Project(fixture.project),
@@ -127,7 +126,7 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
     fixture.executor.block_on(async {
         let mut started = fixture
             .data
-            .start_work(fixture.plan(authored))
+            .start_work_with_progress(fixture.plan(authored), None)
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
@@ -145,7 +144,10 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
         let mut competing_plan = fixture.plan("A second prompt");
         competing_plan.create.task = TaskId::new();
         competing_plan.explicit_seat = Some(fixture.owner);
-        let competing_start = fixture.data.start_work(competing_plan).await;
+        let competing_start = fixture
+            .data
+            .start_work_with_progress(competing_plan, None)
+            .await;
         assert!(matches!(
             competing_start,
             Err(error) if error.to_string().contains("A seat could not be prepared")
@@ -256,7 +258,7 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
 
     drop(selected);
     drop(data);
-    host.shutdown_and_join();
+    crate::runtime_data::shutdown_and_join(&mut host);
     drop(host);
     fs::remove_dir_all(root).expect("database is closed before cleanup");
 }
@@ -275,7 +277,7 @@ fn empty_host_preserves_chat_draft_without_creating_a_project() {
     block_on_without_tokio(chat.save_draft(1, "Independent host draft".into())).unwrap();
     drop(chat);
     drop(data);
-    host.shutdown_and_join();
+    crate::runtime_data::shutdown_and_join(&mut host);
     drop(host);
 
     let mut reopened =
@@ -290,7 +292,7 @@ fn empty_host_preserves_chat_draft_without_creating_a_project() {
     assert_eq!(projects.projects.len(), 0);
     assert!(!root.path().join("project-id").exists());
     drop(chat);
-    reopened.shutdown_and_join();
+    crate::runtime_data::shutdown_and_join(&mut reopened);
 }
 
 #[test]
@@ -299,7 +301,7 @@ fn broken_project_mcp_leaves_host_chat_available() {
     let mut first = RuntimeHost::start_at(root.path().to_path_buf()).expect("host starts");
     let project = super::super::test_support::create_host_project(&first).project();
     fs::write(root.path().join("test-project/.mcp.json"), "{").unwrap();
-    first.shutdown_and_join();
+    crate::runtime_data::shutdown_and_join(&mut first);
     drop(first);
 
     let mut host = RuntimeHost::start_at(root.path().to_path_buf())
@@ -329,5 +331,5 @@ fn broken_project_mcp_leaves_host_chat_available() {
     );
     drop(chat);
     drop(selected);
-    host.shutdown_and_join();
+    crate::runtime_data::shutdown_and_join(&mut host);
 }

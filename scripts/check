@@ -71,7 +71,12 @@ metrics() {
   printf 'schema_tables %s\n' "$(grep -c '^CREATE TABLE' crates/store/src/current_schema.sql)"
   printf 'schema_tables_without_goal %s\n' \
     "$(awk '/^CREATE TABLE/ && prev !~ /^-- GOAL/ { n++ } { prev = $0 } END { print n + 0 }' crates/store/src/current_schema.sql)"
-  printf 'test_targets %s\n' "$(cat crates/*/Cargo.toml | grep -c '^\[\[test\]\]' || true)"
+  printf 'test_targets %s\n' "$(rg -l '^\[\[test\]\]' crates --glob 'Cargo.toml' | while read -r file; do awk '
+    /^\[\[test\]\]$/ { if (target && !eval_target) count++; target = 1; eval_target = 0; next }
+    /^\[/ { if (target && !eval_target) count++; target = 0; eval_target = 0 }
+    target && /^path *= *"evals\// { eval_target = 1 }
+    END { if (target && !eval_target) count++; print count + 0 }
+  ' "$file"; done | awk '{ total += $1 } END { print total + 0 }')"
   # Doc guard: docs were 38% of commits. Only these Markdown paths may exist.
   printf 'docs_unlisted_md %s\n' "$(git ls-files '*.md' | grep -vcE \
     '^(README|AGENTS|CLAUDE|GOAL|DECISIONS)\.md$|^docs/(architecture|usage|RUST|alpha-audit)\.md$|^docs/design/|^crates/[^/]+/(README\.md$|tests/fixtures/)|^scripts/.+/README\.md$|^vendor/|^\.github/' || true)"

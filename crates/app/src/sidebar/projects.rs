@@ -283,7 +283,7 @@ pub(crate) async fn load_consistent_project_window(
 #[cfg(test)]
 mod tests {
     use super::PROJECT_PAGE_SIZE;
-    use crate::{runtime_data::RuntimeProjectData, sidebar::Sidebar};
+    use crate::sidebar::Sidebar;
     use gpui::AppContext as _;
     use hull_core::{CommandId, ProjectId};
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
@@ -343,7 +343,7 @@ mod tests {
             .expect("executor starts");
         let selected = ProjectId::new();
         let runtime = runtime_with_projects(root.path(), selected, PROJECT_PAGE_SIZE);
-        let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+        let data = crate::runtime_data::test_support::runtime_project_data(
             runtime.clone(),
             executor.handle().clone(),
             selected,

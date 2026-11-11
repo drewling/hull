@@ -993,7 +993,7 @@ mod tests {
         ] {
             std::fs::write(model.join(name), b"fake").expect("model file");
         }
-        let data = crate::runtime_data::bootstrap::test_support::runtime_project_data_with_data_dir(
+        let data = crate::runtime_data::test_support::runtime_project_data_with_data_dir(
             runtime,
             executor.handle().clone(),
             project,
@@ -1010,6 +1010,7 @@ mod tests {
         Entity<ComposerCloseHarness>,
         &'a mut gpui::VisualTestContext,
     ) {
+        test_cx.executor().allow_parking();
         test_cx.add_window_view(|window, cx| {
             let shell = cx.new(|cx| {
                 AppShell::new(
@@ -1161,7 +1162,7 @@ mod tests {
             vec![],
         )
         .expect("voice keyboard test runtime");
-        let data = crate::runtime_data::bootstrap::test_support::runtime_project_data_with_data_dir(
+        let data = crate::runtime_data::test_support::runtime_project_data_with_data_dir(
             runtime,
             executor.handle().clone(),
             project,

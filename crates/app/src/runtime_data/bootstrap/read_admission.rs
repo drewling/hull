@@ -1,4 +1,6 @@
-use super::{Arc, CancellationToken, HashMap, MAX_ACTIVE_READS, Mutex, Notify};
+use super::{Arc, CancellationToken, HashMap, MAX_ACTIVE_READS};
+use std::sync::Mutex;
+use tokio::sync::Notify;
 
 pub(super) struct Reads {
     pub(super) accepting: bool,

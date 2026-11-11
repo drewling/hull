@@ -1,5 +1,4 @@
 use super::{RunId, SeatViewTarget, ToolActivityPhase, ToolActivitySnapshot, TranscriptView};
-use crate::runtime_data::RuntimeProjectData;
 use hull_core::{AttemptId, CommandId, ProjectId, SeatId};
 use hull_runtime::{Runtime, RuntimeCommand, Store};
 
@@ -51,7 +50,7 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
         .into_iter()
         .next()
         .expect("seat");
-    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+    let data = crate::runtime_data::test_support::runtime_project_data(
         runtime,
         executor.handle().clone(),
         project,

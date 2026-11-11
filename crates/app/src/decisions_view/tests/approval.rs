@@ -8,7 +8,6 @@ use super::*;
 fn focused_row_enter_shows_approval_confirmation_before_submission(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use crate::runtime_data::RuntimeProjectData;
     use hull_core::{CommandId, DecisionQuestionKind, ProjectId};
     use hull_runtime::{Runtime, RuntimeCommand, Store};
 
@@ -40,7 +39,7 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
             root: root.path().to_owned(),
         }))
         .expect("test project");
-    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+    let data = crate::runtime_data::test_support::runtime_project_data(
         runtime,
         executor.handle().clone(),
         project,
@@ -181,7 +180,7 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
     });
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            let _ = view.refresh_external_projects(&[ProjectId::new()], cx);
+            drop(view.refresh_external_projects(&[ProjectId::new()], cx));
         });
     });
     assert!(window.update(|_, cx| view.read(cx).confirmation.is_some()));
@@ -231,7 +230,6 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
 fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use crate::runtime_data::RuntimeProjectData;
     use hull_core::{
         CommandId, DecisionConstraint, DecisionResponsePayload, DecisionValue, ProjectId,
     };
@@ -262,7 +260,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
             root: root.path().to_owned(),
         }))
         .expect("test project");
-    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+    let data = crate::runtime_data::test_support::runtime_project_data(
         runtime,
         executor.handle().clone(),
         project,

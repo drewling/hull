@@ -494,7 +494,7 @@ pub(super) mod tests {
             0
         );
         drop(data);
-        crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
+        crate::runtime_data::shutdown_and_join(&mut host);
         drop(host);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -532,7 +532,7 @@ pub(super) mod tests {
         );
 
         drop(data);
-        crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
+        crate::runtime_data::shutdown_and_join(&mut host);
         drop(host);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -606,7 +606,7 @@ pub(super) mod tests {
             ))
         ));
         drop(guards);
-        crate::runtime_data::bootstrap::shutdown_and_join(&mut host);
+        crate::runtime_data::shutdown_and_join(&mut host);
         let stopped = block_on_without_tokio(data.load_inbox(
             request,
             projects,

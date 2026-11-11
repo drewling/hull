@@ -105,16 +105,19 @@ fn dropping_project_event_wait_releases_runtime_read_admission() {
     assert!(
         fixture
             .executor
-            .block_on(tokio::time::timeout(Duration::from_millis(20), wait))
+            .block_on(async { tokio::time::timeout(Duration::from_millis(20), wait).await })
             .is_err()
     );
 
     fixture
         .executor
-        .block_on(tokio::time::timeout(
-            Duration::from_secs(2),
-            fixture.data.tracker.close_and_drain(),
-        ))
+        .block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                fixture.data.tracker.close_and_drain(),
+            )
+            .await
+        })
         .expect("dropping the event wait releases Runtime read admission");
     fixture
         .executor

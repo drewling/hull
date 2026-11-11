@@ -1,5 +1,5 @@
 use super::*;
-use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
+use crate::seat_view::SeatViewTarget;
 use hull_core::{CommandId, ProjectId, RunTarget, SeatId};
 use hull_runtime::{NewRun, Runtime, RuntimeCommand, Store};
 
@@ -65,7 +65,7 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
         project,
         seat: SeatId::HULL_LEAD,
     };
-    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+    let data = crate::runtime_data::test_support::runtime_project_data(
         runtime,
         executor.handle().clone(),
         project,

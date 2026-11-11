@@ -2,7 +2,7 @@ use super::{
     TranscriptCopyTarget, TranscriptMessageBlock, TranscriptMessageKey, TranscriptRow,
     TranscriptRowKind, TranscriptView,
 };
-use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
+use crate::seat_view::SeatViewTarget;
 use hull_core::{CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId};
 use hull_runtime::{Runtime, RuntimeCommand, Store};
 use std::time::Duration;
@@ -47,7 +47,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         .into_iter()
         .next()
         .unwrap();
-    let data = crate::runtime_data::bootstrap::test_support::runtime_project_data(
+    let data = crate::runtime_data::test_support::runtime_project_data(
         runtime,
         executor.handle().clone(),
         project,
