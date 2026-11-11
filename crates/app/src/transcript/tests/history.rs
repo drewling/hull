@@ -240,6 +240,10 @@ async fn completed_stream_refreshes_empty_failed_and_stopped_runs(
                             &view.rows,
                             &view.loaded_runs,
                             index,
+                            &super::super::repeated_prompts::repeated_failed_prompts(
+                                &view.rows,
+                                &view.loaded_runs,
+                            ),
                         ) == Some(label)
                     })
             })
@@ -397,9 +401,17 @@ async fn retry_keeps_one_visible_prompt_and_preserves_the_failed_attempt(
             super::super::presentation::transcript_run_outcome(
                 &transcript.rows,
                 &transcript.loaded_runs,
-                1
+                1,
+                &super::super::repeated_prompts::repeated_failed_prompts(
+                    &transcript.rows,
+                    &transcript.loaded_runs,
+                ),
             ),
-            Some("Run failed")
+            Some("Earlier attempt failed · retried")
+        );
+        assert_eq!(
+            transcript.loaded_runs[0].metadata.state,
+            Some(RunState::Failed)
         );
     });
 }

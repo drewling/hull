@@ -334,12 +334,13 @@ impl TranscriptView {
                             return div().into_any();
                         };
                         let outcome =
-                            transcript_run_outcome(&rows, &loaded_runs, index).map(|label| {
-                                gpui::Text::new(
-                                    format!("transcript-outcome-{}", row.run).into(),
-                                    label.into(),
-                                )
-                            });
+                            transcript_run_outcome(&rows, &loaded_runs, index, &repeated_prompts)
+                                .map(|label| {
+                                    gpui::Text::new(
+                                        format!("transcript-outcome-{}", row.run).into(),
+                                        label.into(),
+                                    )
+                                });
                         let message = row
                             .message()
                             .filter(|_| !repeated_prompts.contains(&index))
@@ -468,6 +469,7 @@ pub(super) fn transcript_run_outcome(
     rows: &[TranscriptRow],
     loaded_runs: &[LoadedTranscriptRun],
     index: usize,
+    repeated_prompts: &HashSet<usize>,
 ) -> Option<&'static str> {
     let row = rows.get(index)?;
     if rows.get(index + 1).is_some_and(|next| next.run == row.run) {
@@ -480,6 +482,16 @@ pub(super) fn transcript_run_outcome(
         return None;
     }
     match loaded.metadata.state {
+        Some(hull_core::RunState::Failed)
+            if rows.get(index + 1).is_some_and(|next| {
+                repeated_prompts.iter().any(|prompt| {
+                    rows.get(*prompt)
+                        .is_some_and(|prompt| prompt.run == next.run)
+                })
+            }) =>
+        {
+            Some("Earlier attempt failed · retried")
+        }
         Some(hull_core::RunState::Failed) => Some("Run failed"),
         Some(hull_core::RunState::Cancelled) => Some("Run stopped"),
         _ => None,

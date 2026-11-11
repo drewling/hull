@@ -104,15 +104,22 @@ fn outcome_follows_only_the_final_loaded_row_of_its_run() {
         next_cursor: None,
         page_load_state: TranscriptPageLoadState::Loaded,
     }];
-    assert_eq!(transcript_run_outcome(&rows, &loaded, 0), None);
+    let repeated_prompts = super::repeated_prompts::repeated_failed_prompts(&rows, &loaded);
     assert_eq!(
-        transcript_run_outcome(&rows, &loaded, 1),
+        transcript_run_outcome(&rows, &loaded, 0, &repeated_prompts),
+        None
+    );
+    assert_eq!(
+        transcript_run_outcome(&rows, &loaded, 1, &repeated_prompts),
         Some("Run failed")
     );
-    assert_eq!(transcript_run_outcome(&rows, &loaded, 2), None);
+    assert_eq!(
+        transcript_run_outcome(&rows, &loaded, 2, &repeated_prompts),
+        None
+    );
     loaded[0].metadata.state = Some(RunState::Cancelled);
     assert_eq!(
-        transcript_run_outcome(&rows, &loaded, 1),
+        transcript_run_outcome(&rows, &loaded, 1, &repeated_prompts),
         Some("Run stopped")
     );
     for state in [
@@ -122,11 +129,92 @@ fn outcome_follows_only_the_final_loaded_row_of_its_run() {
         Some(RunState::Completed),
     ] {
         loaded[0].metadata.state = state;
-        assert_eq!(transcript_run_outcome(&rows, &loaded, 1), None);
+        assert_eq!(
+            transcript_run_outcome(&rows, &loaded, 1, &repeated_prompts),
+            None
+        );
     }
     loaded[0].metadata.state = Some(RunState::Failed);
     loaded[0].page_load_state = TranscriptPageLoadState::NotLoaded;
-    assert_eq!(transcript_run_outcome(&rows, &loaded, 1), None);
+    assert_eq!(
+        transcript_run_outcome(&rows, &loaded, 1, &repeated_prompts),
+        None
+    );
+}
+
+#[test]
+fn retried_failure_is_historical_without_hiding_the_latest_failure_or_stop() {
+    let previous = RunId::new();
+    let current = RunId::new();
+    for previous_state in [RunState::Failed, RunState::Cancelled] {
+        for (current_state, current_label) in [
+            (RunState::Completed, None),
+            (RunState::Failed, Some("Run failed")),
+            (RunState::Cancelled, Some("Run stopped")),
+        ] {
+            for prompt in ["same prompt", "different request"] {
+                let rows = [
+                    TranscriptRow {
+                        run: previous,
+                        kind: TranscriptRowKind::Prompt {
+                            task: TaskId::new(),
+                            index: 0,
+                            message: Message::new(
+                                MessageId::new(),
+                                Role::User,
+                                vec![ContentBlock::Text {
+                                    text: "same prompt".into(),
+                                }],
+                            ),
+                        },
+                    },
+                    TranscriptRow {
+                        run: current,
+                        kind: TranscriptRowKind::Prompt {
+                            task: TaskId::new(),
+                            index: 0,
+                            message: Message::new(
+                                MessageId::new(),
+                                Role::User,
+                                vec![ContentBlock::Text {
+                                    text: prompt.into(),
+                                }],
+                            ),
+                        },
+                    },
+                ];
+                let loaded = [(previous, previous_state, 1), (current, current_state, 0)].map(
+                    |(run, state, descriptor_index)| LoadedTranscriptRun {
+                        metadata: SeatTranscriptRun {
+                            run,
+                            state: Some(state),
+                            task: None,
+                            user_messages: vec![],
+                        },
+                        descriptor_index,
+                        next_cursor: None,
+                        page_load_state: TranscriptPageLoadState::Loaded,
+                    },
+                );
+                let repeated = super::repeated_prompts::repeated_failed_prompts(&rows, &loaded);
+                let previous_label = match previous_state {
+                    RunState::Failed if prompt == "same prompt" => {
+                        "Earlier attempt failed · retried"
+                    }
+                    RunState::Failed => "Run failed",
+                    _ => "Run stopped",
+                };
+                assert_eq!(
+                    transcript_run_outcome(&rows, &loaded, 0, &repeated),
+                    Some(previous_label)
+                );
+                assert_eq!(
+                    transcript_run_outcome(&rows, &loaded, 1, &repeated),
+                    current_label
+                );
+            }
+        }
+    }
 }
 
 #[test]
