@@ -147,7 +147,7 @@ async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation
             CommandId::new(),
             seat,
             crate::SeatMessageExecution {
-                run,
+                run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
                 route: RouteId::from("not-configured"),
                 max_output_tokens: Some(16),
