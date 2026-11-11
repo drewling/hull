@@ -417,13 +417,7 @@ async fn cancellation_stops_open_todo_continuation_without_a_later_provider_call
         &requests_at_cancel,
         &["Keep working until cancelled"]
     ));
-    runtime
-        .submit(RuntimeCommand::Cancel {
-            command_id: CommandId::new(),
-            run,
-        })
-        .await
-        .unwrap();
+    runtime.cancel(CommandId::new(), run).await.unwrap();
     assert!(matches!(
         generation.await.unwrap(),
         Err(RuntimeError::Provider(ProviderError::Cancelled))

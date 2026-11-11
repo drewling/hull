@@ -665,9 +665,6 @@ impl Runtime {
                 )
                 .await
                 .map(|_| ()),
-            RuntimeCommand::Cancel { command_id, run } => {
-                self.cancel(command_id, run).await.map(|_| ())
-            }
         }
         .map(|()| self.inner.routine_scheduler_changed.notify_one())
     }
