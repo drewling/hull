@@ -274,6 +274,12 @@ async fn claude_code_login_imports_wrapped_and_bare_shapes() {
     let bare = parse_claude_code_credentials(bare).unwrap();
     assert_eq!(bare.expires_at, 4_102_444_800);
     assert!(bare.scopes.iter().any(|scope| scope == "user:inference"));
+    let offset =
+        br#"{"accessToken":"a","refreshToken":"r","expiresAt":"2100-01-01T05:30:00+05:30"}"#;
+    assert_eq!(
+        parse_claude_code_credentials(offset).unwrap().expires_at,
+        bare.expires_at
+    );
     let no_scopes = br#"{"accessToken":"a","refreshToken":"r","expiresAt":1000}"#;
     assert!(parse_claude_code_credentials(no_scopes).is_some());
     let no_inference =
