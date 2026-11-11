@@ -185,7 +185,13 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
         .unwrap()
         .unwrap();
     let routine = RoutineId::new();
-    let at = Timestamp::now() + jiff::SignedDuration::from_mins(5);
+    let at = Timestamp::from_utc(
+        Timestamp::now()
+            .as_utc()
+            .checked_add(jiff::SignedDuration::from_mins(5))
+            .expect("future routine time fits Jiff's range"),
+    )
+    .expect("future routine time fits persisted timestamp range");
     let mut definition = existing.definition;
     definition.id = routine;
     definition.recurrence = Recurrence::OneOff { at };

@@ -560,12 +560,18 @@ impl Runtime {
             let activity_registry = self.inner.tool_activity.clone();
             let activity_run = context.run;
             let activity_call = call.id();
+            let deadline = Timestamp::now()
+                .as_utc()
+                .checked_add(jiff::SignedDuration::from_secs(30))
+                .ok()
+                .and_then(Timestamp::from_utc)
+                .ok_or(RuntimeError::McpCallRejected)?;
             let request = McpCall::new(
                 context.clone(),
                 call.clone(),
                 catalog_revision.clone(),
                 registration.schema().schema_hash.clone(),
-                Timestamp::now() + jiff::SignedDuration::from_secs(30),
+                deadline,
             );
             mcp::invoke_mcp_tool(&request, session, cancellation, move || {
                 activity_registry.begin(activity_run, attempt, activity_call)
