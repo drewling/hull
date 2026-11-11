@@ -4,6 +4,8 @@ mod catalog;
 mod provider;
 mod rate_limit;
 mod route;
+mod route_config;
+mod route_resolver;
 mod sse;
 #[cfg(feature = "test-support")]
 mod test_support;
@@ -21,6 +23,11 @@ pub use provider::{
 };
 pub(crate) use route::parse_retry_after;
 pub use route::{CredentialRef, FailureKind, ProviderId, Route, RouteId};
+pub use route_config::{
+    ProviderKind, RouteAuth, RouteEntry, RouteFile, configured_connect_timeout,
+    configured_stream_idle_timeout, valid_endpoint, valid_model_id,
+};
+pub use route_resolver::{RouteSession, resolve_route};
 pub(crate) use sse::SseDecoder;
 #[cfg(feature = "test-support")]
 pub mod testing {
@@ -30,6 +37,15 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use super::{CredentialRef, ProviderId, Route, RouteId};
+
+    #[test]
+    fn route_validation_keeps_openrouter_fixture_opt_in() {
+        let config = r#"{"default_route":"primary","routes":[{"id":"primary","provider_id":"router","provider":"openrouter","endpoint":"http://127.0.0.1:1234/v1","model":"vendor/model"}]}"#;
+        let mut routes: super::RouteFile = serde_json::from_str(config).unwrap();
+        assert!(routes.prepare().is_err());
+        #[cfg(feature = "test-support")]
+        assert!(routes.prepare_loopback_fixture().is_ok());
+    }
 
     #[test]
     fn route_debug_redacts_configured_secrets() {
