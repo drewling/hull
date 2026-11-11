@@ -3,9 +3,12 @@ use super::{AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection
 use crate::components::section_heading;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::FluentBuilder;
-use gpui::{InteractiveElement, IntoElement, ParentElement, Styled, div, px};
+use gpui::{
+    InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
+};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Disableable, Sizable, h_flex};
+use gpui_kit::TestSupportExt;
 
 pub(super) fn project_home_completed_work(
     model: &ProjectHomeModel,
@@ -16,14 +19,20 @@ pub(super) fn project_home_completed_work(
 ) -> gpui::AnyElement {
     let items = match &model.completed_work {
         ProjectHomeSection::Loading => {
-            return crate::theme::focus_ring(div().child("Loading results…"), focus, window, cx)
-                .into_any_element();
+            let status = model
+                .acceptance_notice
+                .clone()
+                .unwrap_or_else(|| "Loading results…".to_owned());
+            return completed_work_status(status, focus, window, cx).into_any_element();
         }
         ProjectHomeSection::Failed(_) => {
             return div()
                 .child(project_home_error_section("Completed results", shell, cx))
-                .child(crate::theme::focus_ring(
-                    div().child("Results could not be loaded"),
+                .child(completed_work_status(
+                    model.acceptance_notice.as_ref().map_or_else(
+                        || "Results could not be loaded".to_owned(),
+                        |notice| format!("{notice}. Results could not be loaded"),
+                    ),
                     focus,
                     window,
                     cx,
@@ -68,15 +77,23 @@ pub(super) fn project_home_completed_work(
                         .gap(px(spacing::XXXS))
                         .child(
                             div()
+                                .id(format!("completed-result-title-{task}"))
+                                .role(gpui::Role::Label)
+                                .aria_label(item.title.clone())
                                 .truncate()
                                 .text_size(px(BODY_SIZE))
-                                .child(item.title.clone()),
+                                .child(item.title.clone())
+                                .test_support(),
                         )
                         .child(
                             div()
+                                .id(format!("completed-result-summary-{task}"))
+                                .role(gpui::Role::Label)
+                                .aria_label(result.to_owned())
                                 .text_size(px(META_SIZE))
                                 .text_color(theme.text_muted)
-                                .child(result.to_owned()),
+                                .child(result.to_owned())
+                                .test_support(),
                         ),
                 )
                 .child(
@@ -93,9 +110,11 @@ pub(super) fn project_home_completed_work(
                         .ghost()
                         .disabled(accepted || pending)
                         .accessibility_label(if accepted {
-                            "Result accepted"
+                            format!("Accepted: {}", item.title)
+                        } else if pending {
+                            format!("Accepting: {}", item.title)
                         } else {
-                            "Accept completed result"
+                            format!("Accept completed result: {}", item.title)
                         })
                         .on_click(move |_, window, cx| {
                             weak.update(cx, |shell, cx| {
@@ -171,26 +190,42 @@ pub(super) fn project_home_completed_work(
                     }),
             ),
     );
-    if let Some(error) = &model.acceptance_error {
-        section = section.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(error.clone()),
-        );
-    }
-    let status = model.acceptance_notice.clone().unwrap_or_else(|| {
-        if model.accepting_work.is_some() {
-            "Accepting result…".to_owned()
-        } else {
-            "Completed results navigation".to_owned()
-        }
-    });
-    section = section.child(crate::theme::focus_ring(
-        div().text_size(px(META_SIZE)).child(status),
-        focus,
-        window,
-        cx,
-    ));
+    let status = model
+        .acceptance_error
+        .clone()
+        .or_else(|| model.acceptance_notice.clone())
+        .unwrap_or_else(|| {
+            if model.accepting_work.is_some() {
+                "Accepting result…".to_owned()
+            } else {
+                "Completed results navigation".to_owned()
+            }
+        });
+    section = section.child(completed_work_status(status, focus, window, cx));
     section.into_any_element()
+}
+
+fn completed_work_status(
+    status: String,
+    focus: &gpui::FocusHandle,
+    window: &gpui::Window,
+    cx: &gpui::App,
+) -> impl IntoElement {
+    let theme = cx.hull_theme();
+    div()
+        .id("completed-results-status")
+        .role(gpui::Role::Status)
+        .aria_label(status.clone())
+        .test_support()
+        .track_focus(&focus.clone().tab_stop(true))
+        .tab_stop(true)
+        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .border_1()
+        .border_color(if focus.is_focused(window) {
+            theme.focus
+        } else {
+            theme.border.opacity(0.)
+        })
+        .text_size(px(META_SIZE))
+        .child(status)
 }
