@@ -1,4 +1,4 @@
-use super::{AppDestination, AppScreen, AppShell, WideFocusTarget};
+use super::{AppDestination, AppShell, WideFocusTarget};
 use crate::decisions::InboxCountState;
 use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
 use crate::runtime_data::ProjectRecoveryIssue;
@@ -39,10 +39,14 @@ impl AppShell {
                 }
                 self.open_routines(window, cx);
             }
-            SidebarEvent::OpenSeat(index) => {
-                self.selected_index = Some(*index);
+            SidebarEvent::OpenSeat(id) => {
+                let Some(index) = self.snapshot.seats.iter().position(|seat| seat.seat == *id)
+                else {
+                    return;
+                };
+                self.selected_index = Some(index);
                 self.started_seat_to_select = None;
-                self.rail_index = *index;
+                self.rail_index = index;
                 self.set_destination(AppDestination::Seats, cx);
                 cx.notify();
             }
@@ -146,7 +150,6 @@ impl AppShell {
             .project_home
             .as_ref()
             .filter(|home| Some(home.project) == selected_project);
-        let screen = self.snapshot.screen;
         let seats = match home.map(|home| &home.seats) {
             None | Some(ProjectHomeSection::Loading) => SeatList::Loading,
             Some(ProjectHomeSection::Failed(_)) => SeatList::Unavailable,
@@ -155,7 +158,7 @@ impl AppShell {
                     home.folder_issue.is_some() || home.recovery_issue.is_some()
                 });
                 SeatList::Ready(
-                    if matches!(screen, AppScreen::Loading | AppScreen::NoSeats) {
+                    if self.snapshot.availability == hull_core::ViewAvailability::Unknown {
                         Vec::new()
                     } else {
                         self.snapshot
@@ -164,8 +167,8 @@ impl AppShell {
                             .cloned()
                             .map(|mut seat| {
                                 if unconfirmed {
-                                    seat.status = crate::fixtures::AppSeatStatus::Unknown;
-                                    "Live status unconfirmed".clone_into(&mut seat.activity_detail);
+                                    seat.attention = hull_core::SeatAttention::Unknown;
+                                    seat.last_activity = hull_core::LastActivity::Unknown;
                                 }
                                 seat
                             })
@@ -191,7 +194,11 @@ impl AppShell {
                 AppDestination::Settings => Active::Settings,
                 _ => Active::Other,
             },
-            selected_seat: self.selected_index.filter(|_| !destination.is_inbox()),
+            selected_seat: self
+                .selected_index
+                .filter(|_| !destination.is_inbox())
+                .and_then(|index| self.snapshot.seats.get(index))
+                .map(|seat| seat.seat),
             rail_index: self.rail_index,
             keyboard_navigation: roster.keyboard_navigation_active,
             narrow_detail_focus: roster.narrow_detail_focus_active,
@@ -203,8 +210,9 @@ impl AppShell {
             },
             roster_focus: self.overlay_focus_handle.clone(),
             seats,
-            no_seats: screen == AppScreen::NoSeats,
-            screen_loading: screen == AppScreen::Loading,
+            no_seats: self.snapshot.availability == hull_core::ViewAvailability::Available(())
+                && self.snapshot.seats.is_empty(),
+            screen_loading: self.snapshot.availability == hull_core::ViewAvailability::Unknown,
             root_issue: home.and_then(root_issue_copy),
             needs_you: home.and_then(ProjectHomeModel::exact_visible_needs_you_count),
             inbox: self.inbox_count,

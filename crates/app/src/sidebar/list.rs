@@ -1,3 +1,4 @@
+use crate::view_model::app_seat_status_for_view;
 use gpui::{
     AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, WeakEntity, div, prelude::*, px,
@@ -5,19 +6,20 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex};
+use hull_core::SeatView;
 use hull_runtime::ProjectListItem;
 
 use super::menu::{ProjectMenu, project_actions_button, project_actions_menu};
 use super::rows::status_dot;
 use super::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps};
 use crate::components::empty_state_note;
-use crate::fixtures::{AppSeat, AppSeatStatus};
 use crate::hull_row::HullRow;
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, LABEL_SIZE, META_SIZE, PROJECT_LIST_ROW_HEIGHT,
     SEAT_ROW_HEIGHT, SIDEBAR_DETAIL_ROW_HEIGHT, SIDEBAR_GROUP_PAD_X, SIDEBAR_ROW_PAD_X,
     SIDEBAR_STATUS_GAP, spacing,
 };
+use crate::view_model::AppSeatStatus;
 
 impl Sidebar {
     pub(super) fn project_list(
@@ -298,10 +300,10 @@ fn project_tree(
         SeatList::Ready(seats) => {
             tree.child(div().w_full().flex().flex_col().gap(px(2.)).children(
                 seats.iter().enumerate().map(|(index, seat)| {
-                    let selected = props.selected_seat == Some(index);
+                    let selected = props.selected_seat == Some(seat.seat);
                     let focused = ring && props.rail_index == index;
                     let handle = (focused && !props.overlay).then_some(&props.roster_focus);
-                    seat_row(index, seat, selected, focused, handle, weak, cx)
+                    seat_row(seat, selected, focused, handle, weak, cx)
                 }),
             ))
         }
@@ -309,8 +311,7 @@ fn project_tree(
 }
 
 fn seat_row(
-    index: usize,
-    seat: &AppSeat,
+    seat: &SeatView,
     selected: bool,
     keyboard_focused: bool,
     focus: Option<&FocusHandle>,
@@ -318,17 +319,24 @@ fn seat_row(
     cx: &gpui::App,
 ) -> impl IntoElement {
     let theme = cx.hull_theme();
-    let task = seat
-        .current_task
-        .as_deref()
-        .map(str::trim)
-        .filter(|task| !task.is_empty());
-    let mut label = vec![seat.name.as_str()];
+    let task = match &seat.current_task {
+        hull_core::ViewAvailability::Available(Some(task)) => {
+            Some(task.title.trim()).filter(|title| !title.is_empty())
+        }
+        _ => None,
+    };
+    let (_, activity_detail) =
+        crate::view_model::format_last_activity(seat.last_activity, hull_core::Timestamp::now());
+    let mut label = vec![seat.display_name.as_str()];
     label.extend(task);
-    label.extend([seat.status.label(), seat.activity_detail.as_str()]);
+    label.extend([
+        app_seat_status_for_view(seat).label(),
+        activity_detail.as_str(),
+    ]);
     let label = label.join(", ");
     let open = weak.clone();
-    let mut row = HullRow::new(("seat-row", index))
+    let seat_id = seat.seat;
+    let mut row = HullRow::new(format!("seat-row-{seat_id}"))
         .selected(selected)
         .keyboard_focused(keyboard_focused)
         .accessibility_label(label.clone())
@@ -351,9 +359,10 @@ fn seat_row(
                         .flex_none()
                         .flex()
                         .justify_center()
-                        .when(seat.status == AppSeatStatus::Running, |slot| {
-                            slot.child(status_dot(seat.status, cx))
-                        }),
+                        .when(
+                            app_seat_status_for_view(seat) == AppSeatStatus::Running,
+                            |slot| slot.child(status_dot(app_seat_status_for_view(seat), cx)),
+                        ),
                 )
                 .child(
                     div()
@@ -364,7 +373,7 @@ fn seat_row(
                         } else {
                             FontWeight::MEDIUM
                         })
-                        .child(seat.name.clone()),
+                        .child(seat.display_name.clone()),
                 )
                 .when_some(task, |line, task| {
                     line.child(
@@ -378,7 +387,7 @@ fn seat_row(
                     )
                 }),
         )
-        .on_click(move |_, _, cx| Sidebar::send(&open, SidebarEvent::OpenSeat(index), cx));
+        .on_click(move |_, _, cx| Sidebar::send(&open, SidebarEvent::OpenSeat(seat_id), cx));
     if let Some(focus) = focus {
         row = row.track_focus(focus);
     }

@@ -1,4 +1,17 @@
-use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot};
+use crate::view_model::SeatRoster;
+use hull_core::{
+    AttentionReason, ExecutionState, LastActivity, PodId, ProjectId, SeatAttention, SeatId,
+    SeatView, Timestamp, UsageSubject, UsageTotals, ViewAvailability,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CaptureState {
+    NoProject,
+    Loading,
+    LoadError,
+    NoSeats,
+    Populated,
+}
 
 #[cfg(feature = "offscreen-capture")]
 use gpui::{Context, Entity, Focusable, Render, Window, div, prelude::*, px};
@@ -12,61 +25,72 @@ use crate::{
     theme::{ActiveHullTheme as _, COMPOSER_MAX_WIDTH, TITLE_SIZE},
 };
 
-pub(crate) fn fixture_snapshot(screen: AppScreen) -> AppSnapshot {
-    let seats = if screen == AppScreen::Populated {
-        realistic_fixture_seats()
-    } else {
-        Vec::new()
-    };
-    AppSnapshot {
-        screen,
-        project_name: if screen == AppScreen::NoProject {
-            None
-        } else {
-            Some("Hull".to_owned())
+pub(crate) fn fixture_snapshot(state: CaptureState) -> SeatRoster {
+    SeatRoster {
+        availability: match state {
+            CaptureState::Loading => ViewAvailability::Unknown,
+            CaptureState::LoadError => ViewAvailability::Unavailable,
+            _ => ViewAvailability::Available(()),
         },
-        seats,
+        project_name: (state != CaptureState::NoProject).then(|| "Hull".to_owned()),
+        seats: if state == CaptureState::Populated {
+            realistic_fixture_seats()
+        } else {
+            Vec::new()
+        },
     }
 }
 
-fn realistic_fixture_seats() -> Vec<AppSeat> {
-    use AppSeatStatus::{Failed, Idle, Running, Stale, Waiting};
-
+fn realistic_fixture_seats() -> Vec<SeatView> {
+    use AttentionReason::{Failed, Stale, Waiting};
+    let project = ProjectId::from_uuid(uuid::Uuid::from_u128(100));
     [
-        ("seat-lead", "lead", Some("main"), Running, "12s"),
-        ("seat-architect", "architect", Some("design"), Idle, "18m"),
+        ("lead", Some(1), true, None, 12),
+        ("architect", Some(2), false, None, 1080),
+        ("researcher", Some(2), true, None, 40),
+        ("designer", Some(2), false, Some(Waiting), 180),
+        ("impl", Some(3), true, None, 4),
+        ("impl-2", Some(3), false, Some(Failed), 420),
+        ("qa", Some(3), true, None, 60),
+        ("impl", Some(4), false, None, 120),
+        ("reviewer", Some(5), false, None, 3600),
         (
-            "seat-researcher",
-            "researcher",
-            Some("design"),
-            Running,
-            "40s",
-        ),
-        ("seat-designer", "designer", Some("design"), Waiting, "3m"),
-        ("seat-impl-core", "impl", Some("core"), Running, "4s"),
-        ("seat-impl-core-2", "impl-2", Some("core"), Failed, "7m"),
-        ("seat-qa", "qa", Some("core"), Running, "1m"),
-        ("seat-impl-ui", "impl", Some("ui"), Idle, "2m"),
-        ("seat-reviewer", "reviewer", Some("review"), Idle, "1h"),
-        (
-            "seat-provider-smoke",
             "provider-smoke-20261021-a3f9",
             None,
-            Stale,
-            "3h",
+            false,
+            Some(Stale),
+            10800,
         ),
-        ("seat-docs-writer", "docs-writer", None, Idle, "2d"),
-        ("seat-release-notes", "release-notes", None, Running, "22s"),
+        ("docs-writer", None, false, None, 172800),
+        ("release-notes", None, true, None, 22),
     ]
     .into_iter()
-    .map(|(id, name, pod, status, age)| AppSeat {
-        id: id.to_owned(),
-        name: name.to_owned(),
-        current_task: None,
-        pod: pod.map(str::to_owned),
-        status,
-        age: age.to_owned(),
-        activity_detail: format!("Last active {age} ago"),
+    .zip(1_u128..)
+    .map(|((name, pod, running, attention, age), index)| {
+        let seat = SeatId::from_uuid(uuid::Uuid::from_u128(index));
+        SeatView {
+            project,
+            seat,
+            pod: ViewAvailability::Available(
+                pod.map(|id| PodId::from_uuid(uuid::Uuid::from_u128(id))),
+            ),
+            display_name: name.to_owned(),
+            execution: if running {
+                ExecutionState::Running
+            } else {
+                ExecutionState::Idle
+            },
+            attention: attention.map_or(SeatAttention::None, |reason| {
+                SeatAttention::NeedsAttention { reason }
+            }),
+            current_task: ViewAvailability::Available(None),
+            current_run: ViewAvailability::Available(None),
+            route_label: ViewAvailability::Unknown,
+            last_activity: LastActivity::At(Timestamp::from_utc(
+                Timestamp::now().as_utc() - chrono::Duration::seconds(age),
+            )),
+            usage: UsageTotals::empty(UsageSubject::Seat(seat)),
+        }
     })
     .collect()
 }

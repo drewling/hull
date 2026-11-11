@@ -230,8 +230,8 @@ fn shell_harness_view(
                 cx,
                 crate::launch::AppLaunch {
                     data_dir: None,
-                    fixture: Some(crate::fixtures::fixture_snapshot(
-                        crate::fixtures::AppScreen::NoSeats,
+                    fixture: Some(crate::view_model::fixture_snapshot(
+                        crate::view_model::CaptureState::NoSeats,
                     )),
                 },
             )
@@ -735,4 +735,42 @@ fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui:
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("Runtime drains after consumer cancellation");
+}
+
+#[gpui::test]
+fn sidebar_opens_seat_by_identity_after_roster_reorders(test_cx: &mut gpui::TestAppContext) {
+    use crate::sidebar::SidebarEvent;
+    use crate::view_model::{CaptureState, fixture_snapshot};
+
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let (sidebar, selected) = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, _| {
+            shell.snapshot = fixture_snapshot(CaptureState::Populated);
+            let selected = shell.snapshot.seats[4].seat;
+            shell.snapshot.seats.reverse();
+            (shell.sidebar.clone(), selected)
+        })
+    });
+    window.update(|_, cx| {
+        sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::OpenSeat(selected)));
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, _| {
+            let seat = shell
+                .selected_index
+                .and_then(|index| shell.snapshot.seats.get(index));
+            assert_eq!(seat.map(|seat| seat.seat), Some(selected));
+            shell.snapshot.seats.retain(|seat| seat.seat != selected);
+            shell.selected_index = None;
+        });
+        sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::OpenSeat(selected)));
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(harness.read(cx).shell.read(cx).selected_index.is_none());
+    });
 }

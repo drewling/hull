@@ -8,7 +8,6 @@ mod composer_pill;
 mod decisions;
 mod decisions_view;
 mod dictation;
-mod fixtures;
 #[cfg(test)]
 mod focus_test_support;
 mod focus_trap;
@@ -37,6 +36,7 @@ mod sidebar;
 mod theme;
 mod transcript;
 mod user_model_view;
+mod view_model;
 mod voice_controls;
 mod voice_preferences;
 

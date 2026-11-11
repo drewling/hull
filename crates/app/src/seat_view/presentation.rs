@@ -88,7 +88,7 @@ impl SeatView {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-        let seat_status = crate::fixtures::app_seat_status_for_view(&self.seat);
+        let seat_status = crate::view_model::app_seat_status_for_view(&self.seat);
         let status = div()
             .flex()
             .justify_center()

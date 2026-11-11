@@ -79,7 +79,7 @@ impl CommandPalette {
     pub(crate) fn open(
         &mut self,
         items: Vec<PaletteResult>,
-        running_seats: &[String],
+        running_seats: &[hull_core::SeatId],
         runtime_data: Option<RuntimeProjectData>,
         window: &mut Window,
         cx: &mut Context<Self>,
