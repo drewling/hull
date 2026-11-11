@@ -1,6 +1,4 @@
-#[path = "tests/request_errors.rs"]
 mod request_errors;
-#[path = "tests/streaming.rs"]
 mod streaming;
 
 use super::{AnthropicAdapter, AuthError, CredentialSource, OpenAiAdapter, Secret};

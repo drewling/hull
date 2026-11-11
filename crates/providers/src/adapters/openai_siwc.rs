@@ -794,5 +794,4 @@ fn validate_stored_profile(profile: &StoredProfile) -> Result<(), OAuthError> {
 }
 
 #[cfg(test)]
-#[path = "openai_siwc_tests.rs"]
 mod tests;
