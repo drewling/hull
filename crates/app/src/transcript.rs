@@ -442,8 +442,7 @@ impl TranscriptView {
     pub(crate) fn new(
         data: RuntimeProjectData,
         target: SeatViewTarget,
-        seat: &RuntimeSeatView,
-        _window: &mut Window,
+        seat: RuntimeSeatView,
         cx: &mut Context<Self>,
     ) -> Self {
         let selection_matches = selection_matches(data.project(), target, seat);
@@ -452,7 +451,7 @@ impl TranscriptView {
         let mut view = Self {
             data,
             target,
-            seat_name: seat.display_name.clone(),
+            seat_name: seat.display_name,
             run,
             history_lookup_allowed,
             run_descriptors: Vec::new(),
@@ -505,8 +504,7 @@ impl TranscriptView {
         &mut self,
         data: RuntimeProjectData,
         target: SeatViewTarget,
-        seat: &RuntimeSeatView,
-        _window: &mut Window,
+        seat: RuntimeSeatView,
         cx: &mut Context<Self>,
     ) {
         let selection_matches = selection_matches(data.project(), target, seat);

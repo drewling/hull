@@ -66,8 +66,8 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
         seat: SeatId::HULL_LEAD,
     };
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
-    let (view, window) = test_cx
-        .add_window_view(move |window, cx| TranscriptView::new(data, target, &seat, window, cx));
+    let (view, window) =
+        test_cx.add_window_view(move |_, cx| TranscriptView::new(data, target, seat, cx));
     for _ in 0..10_000 {
         window.run_until_parked();
         if window.update(|_, cx| !view.read(cx).rows.is_empty() || view.read(cx).error.is_some()) {
