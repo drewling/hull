@@ -17,11 +17,11 @@ pub(super) use message_content::{TranscriptSegment, transcript_segments};
 pub(super) use research::research_result_from_json;
 pub(super) use research::{
     InboxQuestionTranscript, ResearchTranscript, inbox_question_result_for_message,
-    research_result_for_message,
+    inbox_question_result_for_tool_result, research_result_for_message,
 };
 use research::{
-    inbox_question_result_for_tool_result, render_inbox_question_details,
-    render_research_result_details, research_result_from_content, result_details_button,
+    render_inbox_question_details, render_research_result_details, research_result_from_content,
+    result_details_button,
 };
 pub(super) use tool_calls::decode_provider_tool_name;
 use tool_calls::render_tool_call_row;
@@ -303,6 +303,7 @@ impl TranscriptView {
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
+        let question_answers = self.question_answers.clone();
         let find_results = self.find.as_ref().map(|find| find.results.clone());
         let mut content = div()
             .flex_1()
@@ -336,7 +337,7 @@ impl TranscriptView {
                                     return div().w_full().h(px(0.)).min_h_0().into_any();
                                 };
                                 let display_message = display_message.as_ref();
-                                match &row.kind {
+                                let message = match &row.kind {
                                     TranscriptRowKind::Prompt { task, index, .. } => {
                                         render_message_row(
                                             display_message,
@@ -364,7 +365,18 @@ impl TranscriptView {
                                         &render_context,
                                     )
                                     .into_any(),
-                                }
+                                };
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .child(message)
+                                    .child(super::questions::render_question_answers(
+                                        row,
+                                        &tool_pairs,
+                                        &question_answers,
+                                    ))
+                                    .into_any()
                             },
                         )
                     })

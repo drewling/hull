@@ -9,6 +9,15 @@ use super::{
 };
 
 impl DecisionsView {
+    pub(crate) fn refresh_inline_answer(&mut self, cx: &mut Context<Self>) {
+        if !self.inline || self.state.answer_in_flight || self.direct_decision_loading.is_some() {
+            return;
+        }
+        if let Some((project, decision)) = self.direct_decision_target {
+            self.load_direct_decision(project, decision, cx);
+        }
+    }
+
     pub(super) fn reload(&mut self, append: bool, cx: &mut Context<Self>) {
         self.reload_with_completion(append, None, cx);
     }
@@ -180,7 +189,7 @@ impl DecisionsView {
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
             let result = match load_workspace_projects(&data).await {
-                Ok((projects, _)) => {
+                Ok((projects, names)) => {
                     let candidates = project.map_or_else(|| projects.clone(), |id| vec![id]);
                     let mut snapshot = None;
                     let mut error = None;
@@ -202,10 +211,16 @@ impl DecisionsView {
                     }
                     match error {
                         Some(error) => Err(error),
-                        None => Ok((projects, snapshot)),
+                        None => Ok((projects, names, snapshot)),
                     }
                 }
                 Err(error) => Err(error),
+            };
+            let seat_names = match &result {
+                Ok((_, _, Some(snapshot))) => {
+                    load_project_seat_names(&data, [snapshot.request.scope.project()]).await
+                }
+                _ => HashMap::new(),
             };
             let _ = this.update(cx, |this, cx| {
                 if this.direct_decision_request_id != request_id
@@ -216,14 +231,17 @@ impl DecisionsView {
                 }
                 this.direct_decision_loading = None;
                 match result {
-                    Ok((projects, Some(snapshot))) => {
+                    Ok((projects, names, Some(snapshot))) => {
+                        this.state.project_names.extend(names);
+                        this.state.seat_names.extend(seat_names);
+                        this.state.authorized_projects.clone_from(&projects);
                         this.direct_decision_projects.clone_from(&projects);
                         if this.state.finish_direct_detail(decision, Some(snapshot)) {
                             this.notices.error = None;
                             this.refresh_history_with_projects(projects, cx);
                         }
                     }
-                    Ok((projects, None)) => {
+                    Ok((projects, _, None)) => {
                         this.direct_decision_projects = projects;
                         this.state.finish_direct_detail(decision, None);
                         this.notices.error =

@@ -13,6 +13,62 @@ mod list;
 mod review_links;
 
 impl DecisionsView {
+    pub(super) fn render_inline_answer(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut content = div()
+            .id("inline-question-content")
+            .debug_selector({
+                let decision = self.state.selected;
+                move || format!("inline-question-{decision:?}")
+            })
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::SM));
+        if let Some(message) = &self.state.answer_confirmation {
+            content = content.child(presentation::render_answer_confirmation(message, cx));
+        }
+        if let Some(snapshot) = self.state.selected().cloned() {
+            content = self.render_selected_detail(content, &snapshot, window, cx);
+            if !self.state.can_answer() && self.state.pending_answer.is_none() {
+                content = content.child(div().text_color(cx.hull_theme().text_muted).child(
+                    match snapshot.request.state {
+                        hull_core::DecisionState::Open => "Waiting elsewhere",
+                        hull_core::DecisionState::Answered => "Answered",
+                        hull_core::DecisionState::Cancelled => "Question cancelled",
+                    },
+                ));
+            }
+        } else if self.direct_decision_loading.is_some() {
+            content = content.child(loading_state("Loading question…", cx));
+        }
+        content = self.render_detail_status(content, cx);
+        div()
+            .w_full()
+            .key_context("Inbox")
+            .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.handle_inbox_key(event, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_up(cx.listener(|this, event, _, cx| {
+                if this
+                    .dictation
+                    .update(cx, |dictation, cx| dictation.key_up(event, cx))
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(content)
+            .when(self.state.can_answer(), |view| {
+                view.child(self.render_answer_footer(window, cx))
+            })
+    }
+
     pub(super) fn render_detail(
         &self,
         window: &Window,
@@ -274,6 +330,7 @@ impl DecisionsView {
         content = content.child(
             div()
                 .id("inbox-answer-editor-events")
+                .debug_selector(|| "inbox-answer-editor".to_owned())
                 .w_full()
                 .capture_key_down(cx.listener(|this, event, window, cx| {
                     if this.handle_inbox_editor_key(event, window, cx) {
@@ -448,31 +505,37 @@ impl DecisionsView {
             .items_center()
             .justify_between()
             .gap_3()
-            .child(
-                div()
-                    .id("inbox-keyboard-hint")
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .truncate()
-                    .child(inbox_keyboard_hint_for(
-                        cx.try_global::<crate::keymap::KeymapState>(),
-                        self.can_retry_selected(),
-                    )),
-            )
-            .child(
-                Button::new("snooze-decision-footer")
-                    .label(inbox_action_label(
-                        crate::keymap::ActionId::SnoozeInbox,
-                        "H",
-                        "Snooze",
-                        cx,
-                    ))
-                    .small()
-                    .disabled(self.state.answer_in_flight)
-                    .on_click(cx.listener(|this, _, window, cx| this.snooze_selected(window, cx))),
-            )
+            .when(!self.inline, |footer| {
+                footer.child(
+                    div()
+                        .id("inbox-keyboard-hint")
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .truncate()
+                        .child(inbox_keyboard_hint_for(
+                            cx.try_global::<crate::keymap::KeymapState>(),
+                            self.can_retry_selected(),
+                        )),
+                )
+            })
+            .when(!self.inline, |footer| {
+                footer.child(
+                    Button::new("snooze-decision-footer")
+                        .label(inbox_action_label(
+                            crate::keymap::ActionId::SnoozeInbox,
+                            "H",
+                            "Snooze",
+                            cx,
+                        ))
+                        .small()
+                        .disabled(self.state.answer_in_flight)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.snooze_selected(window, cx)),
+                        ),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -489,6 +552,7 @@ impl DecisionsView {
                             })
                             .child(
                                 Button::new("answer-decision-footer")
+                                    .debug_selector(|| "answer-decision-footer".to_owned())
                                     .label(if can_answer {
                                         inbox_action_label(
                                             crate::keymap::ActionId::AnswerInbox,

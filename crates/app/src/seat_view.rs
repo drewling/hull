@@ -261,7 +261,13 @@ impl SeatView {
             });
         let overflow_focus = cx.focus_handle().tab_stop(true);
         let transcript = cx.new(|cx| {
-            crate::transcript::TranscriptView::new(data.clone(), target, seat_name.clone(), cx)
+            crate::transcript::TranscriptView::new(
+                data.clone(),
+                target,
+                seat_name.clone(),
+                window,
+                cx,
+            )
         });
         cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
         let todo_view = project_seat.as_ref().map(|(project, seat)| {
@@ -469,6 +475,16 @@ impl SeatView {
         }
         self.transcript.update(cx, |transcript, cx| {
             transcript.refresh_from_durable_event(cx);
+        });
+    }
+
+    pub(crate) fn refresh_questions(
+        &mut self,
+        decisions: &[hull_core::DecisionId],
+        cx: &mut Context<Self>,
+    ) {
+        self.transcript.update(cx, |transcript, cx| {
+            transcript.refresh_questions(decisions, cx);
         });
     }
 

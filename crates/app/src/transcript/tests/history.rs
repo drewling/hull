@@ -67,8 +67,9 @@ async fn consecutive_host_turns_stay_chronological_after_admission(
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx
-        .add_window_view(move |_, cx| super::TranscriptView::new(data, target, "Hull".into(), cx));
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        super::TranscriptView::new(data, target, "Hull".into(), window, cx)
+    });
     window
         .condition(&view, |view, _| view.rows.len() == 2)
         .await;

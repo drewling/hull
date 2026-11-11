@@ -459,6 +459,11 @@ impl AppShell {
         let changed_decisions = project_event_decision_changes(project, events);
         if !changed_decisions.is_empty() {
             self.refresh_inbox_count(cx);
+            for view in self.seat_view.iter().chain(self.hull_conversation.iter()) {
+                view.update(cx, |view, cx| {
+                    view.refresh_questions(&changed_decisions, cx)
+                });
+            }
             if let Some(inbox) = &self.inbox {
                 inbox.update(cx, |inbox, cx| {
                     inbox.refresh_external(&changed_decisions, window, cx);

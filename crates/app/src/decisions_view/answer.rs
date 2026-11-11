@@ -92,6 +92,9 @@ impl DecisionsView {
         confirmed: bool,
         cx: &mut Context<Self>,
     ) {
+        if !self.state.can_answer() {
+            return;
+        }
         let Some(selected) = self.state.selected() else {
             return;
         };
@@ -263,7 +266,9 @@ impl DecisionsView {
     }
 
     pub(super) fn reload_after_answer(&mut self, cx: &mut Context<Self>) {
-        self.reload(false, cx);
+        if !self.inline {
+            self.reload(false, cx);
+        }
         if let Some((project, decision)) = self.direct_decision_target.filter(|(_, decision)| {
             self.state.selected == Some(*decision)
                 && self.state.direct_detail_id() == Some(*decision)

@@ -1,0 +1,105 @@
+use super::*;
+use crate::decisions_view::DecisionsView;
+use hull_core::DecisionId;
+
+#[cfg(test)]
+mod tests;
+
+impl TranscriptView {
+    pub(super) fn prepare_question_answers(&self, cx: &mut Context<Self>) {
+        let decisions: HashSet<_> = self
+            .rows
+            .iter()
+            .flat_map(|row| {
+                row.message()
+                    .content()
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::ToolResult(result) => question_decision(result),
+                        _ => None,
+                    })
+            })
+            .collect();
+        if decisions.is_empty() {
+            return;
+        }
+        let window = self.window;
+        let target = self.target;
+        let weak = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if this.target != target {
+                        return;
+                    }
+                    for decision in decisions {
+                        if this.question_answers.contains_key(&decision) {
+                            continue;
+                        }
+                        let data = this.data.clone();
+                        let answer = cx.new(|cx| {
+                            DecisionsView::new_inline(data, target.project, decision, window, cx)
+                        });
+                        cx.observe(&answer, move |this, _, cx| {
+                            let pairs = transcript_tool_pairs(&this.rows);
+                            for (index, row) in this.rows.iter().enumerate() {
+                                if row_question_decisions(row, &pairs).contains(&decision) {
+                                    this.list.splice(index..index + 1, 1);
+                                }
+                            }
+                            cx.notify();
+                        })
+                        .detach();
+                        this.question_answers.insert(decision, answer);
+                    }
+                    cx.notify();
+                });
+            });
+        });
+    }
+
+    pub(crate) fn refresh_questions(&mut self, decisions: &[DecisionId], cx: &mut Context<Self>) {
+        for decision in decisions {
+            if let Some(answer) = self.question_answers.get(decision) {
+                answer.update(cx, |answer, cx| answer.refresh_inline_answer(cx));
+            }
+        }
+    }
+}
+
+fn question_decision(result: &ToolResult) -> Option<DecisionId> {
+    presentation::inbox_question_result_for_tool_result(result)?.decision
+}
+
+pub(super) fn render_question_answers(
+    row: &TranscriptRow,
+    pairs: &TranscriptToolPairs,
+    answers: &HashMap<DecisionId, gpui::Entity<DecisionsView>>,
+) -> gpui::Div {
+    let mut content = div().w_full().flex().flex_col();
+    for decision in row_question_decisions(row, pairs) {
+        if let Some(answer) = answers.get(&decision) {
+            content = content.child(answer.clone());
+        }
+    }
+    content
+}
+
+fn row_question_decisions(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Vec<DecisionId> {
+    let mut decisions = Vec::new();
+    for block in row.message().content() {
+        let result = match block {
+            ContentBlock::ToolCall(call) => pairs.results.get(&(row.run, call.id())),
+            ContentBlock::ToolResult(result)
+                if !pairs.paired_results.contains(&(row.run, result.call_id())) =>
+            {
+                Some(result)
+            }
+            _ => None,
+        };
+        if let Some(decision) = result.and_then(question_decision) {
+            decisions.push(decision);
+        }
+    }
+    decisions
+}

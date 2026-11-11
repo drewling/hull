@@ -5,6 +5,7 @@ mod copy_tests;
 mod find;
 mod history;
 mod presentation;
+mod questions;
 #[cfg(test)]
 mod scroll_tests;
 mod toolbar;
@@ -51,6 +52,9 @@ fn chat_column() -> gpui::Div {
 }
 
 pub(crate) struct TranscriptView {
+    window: gpui::AnyWindowHandle,
+    question_answers:
+        HashMap<hull_core::DecisionId, gpui::Entity<crate::decisions_view::DecisionsView>>,
     data: RuntimeHostData,
     target: SeatViewTarget,
     seat_name: String,
@@ -451,9 +455,12 @@ impl TranscriptView {
         data: RuntimeHostData,
         target: SeatViewTarget,
         seat_name: String,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
+            window: window.window_handle(),
+            question_answers: HashMap::new(),
             data,
             target,
             seat_name,

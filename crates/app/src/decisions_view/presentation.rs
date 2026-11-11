@@ -205,6 +205,10 @@ impl Render for DecisionsView {
             self.editor
                 .update(cx, |editor, cx| editor.set_value(draft, window, cx));
         }
+        if self.inline {
+            self.focus_confirmation_if_pending(window, cx);
+            return self.render_inline_answer(window, cx).into_any_element();
+        }
         let theme = cx.hull_theme();
         let detail_visible = self.inbox_detail_is_visible(window);
         if self.detail_visible && !detail_visible {
@@ -274,10 +278,14 @@ impl Render for DecisionsView {
                     cx.stop_propagation();
                 }
             }))
+            .into_any_element()
     }
 }
 
-fn render_answer_confirmation(message: &str, cx: &gpui::App) -> impl IntoElement + use<> {
+pub(super) fn render_answer_confirmation(
+    message: &str,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
     div()
         .id("inbox-accepted-confirmation")
