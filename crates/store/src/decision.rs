@@ -225,7 +225,7 @@ fn validate_linked_work(
         return Err(StoreError::InvalidDecision);
     }
     let linked: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM queue_items WHERE id=?1 AND task_id=?2)",
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE item_id=?1 AND id=?2)",
         params![item.to_string(), task.to_string()],
         |row| row.get(0),
     )?;
@@ -245,9 +245,9 @@ fn load_blocker_pin(
     validate_linked_work(transaction, request, task, item)?;
     let row: Option<(String, String, Option<String>, i64)> = transaction
         .query_row(
-            "SELECT q.owner,q.state,q.blocked_reason,q.version FROM queue_items q WHERE q.id=?1 AND q.task_id=?2",
+            "SELECT owner,state,blocked_reason,version FROM tasks WHERE item_id=?1 AND id=?2",
             params![item.to_string(), task.to_string()],
-            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
     let Some((owner_text, state, reason, version)) = row else {
@@ -365,7 +365,7 @@ fn validate_pinned_blocker(
         .ok_or(StoreError::DecisionBlockerChanged)?;
     let current: Option<(String, String, Option<String>, i64)> = transaction
         .query_row(
-            "SELECT owner,state,blocked_reason,version FROM queue_items WHERE id=?1 AND task_id=?2",
+            "SELECT owner,state,blocked_reason,version FROM tasks WHERE item_id=?1 AND id=?2",
             params![pin.item.to_string(), pin.task.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )

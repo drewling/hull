@@ -60,7 +60,7 @@ pub(super) fn validate_scope_parents(
 pub(super) fn work_scope(transaction: &Transaction<'_>, task: TaskId) -> Result<Scope, StoreError> {
     let row: Option<(String, Option<String>, Option<String>)> = transaction
         .query_row(
-            "SELECT project_id,mission_id,slice_id FROM work_intents WHERE task_id=?1",
+            "SELECT project_id,mission_id,slice_id FROM tasks WHERE id=?1 AND outcome IS NOT NULL",
             [task.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
@@ -83,7 +83,7 @@ pub(super) fn validate_work_revision(
 ) -> Result<(), StoreError> {
     let revision: Option<i64> = transaction
         .query_row(
-            "SELECT revision FROM work_intents WHERE task_id=?1",
+            "SELECT revision FROM tasks WHERE id=?1 AND outcome IS NOT NULL",
             [task.to_string()],
             |row| row.get(0),
         )
@@ -92,7 +92,7 @@ pub(super) fn validate_work_revision(
         return Err(StoreError::WorkNotFound);
     };
     let accepted: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM work_acceptances WHERE task_id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND acceptance_revision IS NOT NULL)",
         [task.to_string()],
         |row| row.get(0),
     )?;
@@ -113,7 +113,7 @@ pub(super) fn validate_work_not_cancelled(
     task: TaskId,
 ) -> Result<(), StoreError> {
     let cancelled: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM work_cancellations WHERE task_id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND cancellation_revision IS NOT NULL)",
         [task.to_string()],
         |row| row.get(0),
     )?;
@@ -132,7 +132,7 @@ pub(super) fn validate_evidence_obligation(
 ) -> Result<(), StoreError> {
     let row: Option<(String, String, String, Option<String>)> = transaction
         .query_row(
-            "SELECT task_id,owner,state,blocked_reason FROM queue_items WHERE id=?1",
+            "SELECT id,owner,state,blocked_reason FROM tasks WHERE item_id=?1",
             [item.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
@@ -161,7 +161,7 @@ pub(super) fn validate_unblocked_pending_obligation(
     owner: SeatId,
 ) -> Result<(), StoreError> {
     let has_pending: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1 AND owner=?2 AND state='pending')",
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND owner=?2 AND state='pending')",
         params![task.to_string(), owner.to_string()],
         |row| row.get(0),
     )?;
@@ -169,7 +169,7 @@ pub(super) fn validate_unblocked_pending_obligation(
         return Err(StoreError::WrongOwner);
     }
     let is_blocked: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1 AND state='pending' AND blocked_reason IS NOT NULL)",
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND state='pending' AND blocked_reason IS NOT NULL)",
         [task.to_string()],
         |row| row.get(0),
     )?;
@@ -188,7 +188,7 @@ pub(super) fn increment_work_revision(
         .checked_add(1)
         .ok_or(StoreError::MalformedRecord)?;
     let changed = transaction.execute(
-        "UPDATE work_intents SET revision=?2 WHERE task_id=?1 AND revision=?3 AND NOT EXISTS(SELECT 1 FROM work_acceptances WHERE task_id=?1)",
+        "UPDATE tasks SET revision=?2 WHERE id=?1 AND revision=?3 AND outcome IS NOT NULL AND acceptance_revision IS NULL",
         params![
             task.to_string(),
             i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
@@ -212,16 +212,15 @@ pub(super) fn insert_work_evidence(
     actor: Actor,
 ) -> Result<EventCursor, StoreError> {
     let attached_at = Timestamp::now();
-    transaction.execute(
-        "INSERT INTO work_evidence(task_id,item_id,artifact_json,actor_json,attached_at,event_cursor) VALUES(?1,?2,?3,?4,?5,NULL)",
-        params![
-            task.to_string(),
-            item.to_string(),
-            serde_json::to_string(artifact)?,
-            serde_json::to_string(&actor)?,
-            timestamp_text(attached_at)
-        ],
+    let evidence_json: String = transaction.query_row(
+        "SELECT evidence_json FROM tasks WHERE id=?1",
+        [task.to_string()],
+        |row| row.get(0),
     )?;
+    let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
+    if evidence.iter().any(|record| record.artifact == *artifact) {
+        return Err(StoreError::WorkEvidenceMismatch);
+    }
     let aggregate_version = next_aggregate_version(transaction, "task", &task.to_string())?;
     let cursor = append_event(
         transaction,
@@ -236,9 +235,17 @@ pub(super) fn insert_work_evidence(
             artifact: artifact.clone(),
         },
     )?;
+    let evidence = serde_json::json!({
+        "task": task,
+        "item": item,
+        "artifact": artifact,
+        "actor": actor,
+        "attached_at": attached_at,
+        "event_cursor": cursor.get(),
+    });
     let updated = transaction.execute(
-        "UPDATE work_evidence SET event_cursor=?4 WHERE task_id=?1 AND item_id=?2 AND artifact_json=?3 AND event_cursor IS NULL",
-        params![task.to_string(), item.to_string(), serde_json::to_string(artifact)?, i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?],
+        "UPDATE tasks SET evidence_json=json_insert(evidence_json,'$[#]',json(?2)) WHERE id=?1",
+        params![task.to_string(), serde_json::to_string(&evidence)?],
     )?;
     if updated != 1 {
         return Err(StoreError::MalformedRecord);
@@ -250,10 +257,13 @@ pub(super) fn load_work_artifacts(
     transaction: &Transaction<'_>,
     task: TaskId,
 ) -> Result<Vec<ArtifactRef>, StoreError> {
-    let mut statement = transaction
-        .prepare("SELECT artifact_json FROM work_evidence WHERE task_id=?1 ORDER BY rowid")?;
-    let rows = statement.query_map([task.to_string()], |row| row.get::<_, String>(0))?;
-    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    let evidence_json: String = transaction.query_row(
+        "SELECT evidence_json FROM tasks WHERE id=?1",
+        [task.to_string()],
+        |row| row.get(0),
+    )?;
+    let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
+    Ok(evidence.into_iter().map(|record| record.artifact).collect())
 }
 
 pub(super) fn parse_queue_item_state(value: &str) -> Result<QueueItemState, StoreError> {

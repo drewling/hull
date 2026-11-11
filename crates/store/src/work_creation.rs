@@ -24,26 +24,14 @@ pub(super) fn persist_create_work(
     validate_scope_parents(transaction, &input.scope)?;
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title) VALUES(?1,?2,?3)",
+        "INSERT INTO tasks(id,project_id,title,item_id,owner,mission_id,slice_id,outcome,done_condition,source_revision_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![
             input.task.to_string(),
             input.scope.project().to_string(),
-            input.title
-        ],
-    )?;
-    transaction.execute(
-        "INSERT INTO queue_items(id,task_id,owner,state) VALUES(?1,?2,?3,'pending')",
-        params![
+            input.title,
             input.first_obligation.to_string(),
-            input.task.to_string(),
-            input.owner.to_string()
-        ],
-    )?;
-    transaction.execute(
-        "INSERT INTO work_intents(task_id,project_id,mission_id,slice_id,outcome,done_condition,source_revision_json,revision) VALUES(?1,?2,?3,?4,?5,?6,?7,1)",
-        params![
-            input.task.to_string(),
-            input.scope.project().to_string(),
+            input.owner.to_string(),
             input.scope.mission().map(|id| id.to_string()),
             input.scope.slice().map(|id| id.to_string()),
             input.outcome,
@@ -305,12 +293,14 @@ impl Store {
                 return Err(StoreError::ProjectNotFound);
             }
             transaction.execute(
-                "INSERT INTO tasks(id, project_id, title) VALUES (?1, ?2, ?3)",
-                params![task.to_string(), project.to_string(), title],
-            )?;
-            transaction.execute(
-                "INSERT INTO queue_items(id, task_id, owner, state) VALUES (?1, ?2, ?3, 'pending')",
-                params![queue_item.to_string(), task.to_string(), owner.to_string()],
+                "INSERT INTO tasks(id,project_id,title,item_id,owner) VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    task.to_string(),
+                    project.to_string(),
+                    title,
+                    queue_item.to_string(),
+                    owner.to_string()
+                ],
             )?;
             let scope = Scope::new(project, None, None)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
@@ -378,23 +368,11 @@ impl Store {
             validate_scope_parents(&transaction, &scope)?;
             validate_seat_membership(&transaction, project, owner)?;
             transaction.execute(
-                "INSERT INTO tasks(id, project_id, title) VALUES (?1, ?2, ?3)",
-                params![task.to_string(), project.to_string(), title],
-            )?;
-            if let Some(queue_item) = queue_item {
-                transaction.execute(
-                    "INSERT INTO queue_items(id, task_id, owner, state) VALUES (?1, ?2, ?3, 'pending')",
-                    params![queue_item.to_string(), task.to_string(), owner.to_string()],
-                )?;
-            }
-            transaction.execute(
-                "INSERT INTO work_execution_inputs(task_id,project_id,revision,artifact_json)
-                 VALUES(?1,?2,1,?3)",
-                params![
-                    task.to_string(),
-                    project.to_string(),
-                    serde_json::to_string(&input)?
-                ],
+                "INSERT INTO tasks(id,project_id,title,item_id,owner,execution_input_revision,execution_input_json)
+                 VALUES(?1,?2,?3,?4,?5,1,?6)",
+                params![task.to_string(), project.to_string(), title,
+                    queue_item.map(|item| item.to_string()),
+                    queue_item.map(|_| owner.to_string()), serde_json::to_string(&input)?],
             )?;
             append_event(
                 &transaction,
@@ -469,11 +447,12 @@ impl Store {
             }
             let artifact: Option<String> = connection
                 .query_row(
-                    "SELECT artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+                    "SELECT execution_input_json FROM tasks WHERE id=?1 AND project_id=?2",
                     params![task.to_string(), project.to_string()],
-                    |row| row.get(0),
+                    |row| row.get::<_, Option<String>>(0),
                 )
-                .optional()?;
+                .optional()?
+                .flatten();
             artifact
                 .map(|artifact| serde_json::from_str(&artifact).map_err(StoreError::from))
                 .transpose()
@@ -504,7 +483,7 @@ impl Store {
             }
             let input: Option<(i64, String)> = connection
                 .query_row(
-                    "SELECT revision,artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+                    "SELECT execution_input_revision,execution_input_json FROM tasks WHERE id=?1 AND project_id=?2 AND execution_input_json IS NOT NULL",
                     params![task.to_string(), project.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )

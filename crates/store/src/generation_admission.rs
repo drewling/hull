@@ -155,11 +155,12 @@ fn admit_wake(
     }
     let pin: Option<String> = transaction
         .query_row(
-            "SELECT artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+            "SELECT execution_input_json FROM tasks WHERE id=?1 AND project_id=?2",
             params![task.to_string(), project.to_string()],
-            |row| row.get(0),
+            |row| row.get::<_, Option<String>>(0),
         )
-        .optional()?;
+        .optional()?
+        .flatten();
     let artifact: ArtifactRef =
         serde_json::from_str(&pin.ok_or(StoreError::WorkExecutionInputNotFound)?)?;
     if artifact != wake.input

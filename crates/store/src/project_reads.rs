@@ -24,7 +24,7 @@ impl Store {
                 let (id, title) = row?;
                 let task_id = parse_id::<TaskId>(&id)?;
                 let mut queue_statement = transaction.prepare(
-                    "SELECT id,owner,state FROM queue_items WHERE task_id=?1 ORDER BY rowid",
+                    "SELECT item_id,owner,state FROM tasks WHERE id=?1 AND item_id IS NOT NULL",
                 )?;
                 let rows = queue_statement.query_map([id], |row| {
                     Ok((

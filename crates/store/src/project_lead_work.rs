@@ -163,39 +163,14 @@ fn insert_lead_work_rows(
     wake: WakeId,
 ) -> Result<(), StoreError> {
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title) VALUES(?1,?2,?3)",
+        "INSERT INTO tasks(id,project_id,title,item_id,owner,mission_id,slice_id,outcome,done_condition,source_revision_json,execution_input_revision,execution_input_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,?11)",
         params![
-            work.task.to_string(),
-            work.scope.project().to_string(),
-            work.title
-        ],
-    )?;
-    transaction.execute(
-        "INSERT INTO queue_items(id,task_id,owner,state) VALUES(?1,?2,?3,'pending')",
-        params![
-            work.first_obligation.to_string(),
-            work.task.to_string(),
-            work.owner.to_string()
-        ],
-    )?;
-    transaction.execute(
-        "INSERT INTO work_intents(task_id,project_id,mission_id,slice_id,outcome,done_condition,source_revision_json,revision) VALUES(?1,?2,?3,?4,?5,?6,?7,1)",
-        params![
-            work.task.to_string(),
-            work.scope.project().to_string(),
+            work.task.to_string(), work.scope.project().to_string(), work.title,
+            work.first_obligation.to_string(), work.owner.to_string(),
             work.scope.mission().map(|id| id.to_string()),
-            work.scope.slice().map(|id| id.to_string()),
-            work.outcome,
-            work.done_condition,
-            serde_json::to_string(&work.source_revision)?
-        ],
-    )?;
-    transaction.execute(
-        "INSERT INTO work_execution_inputs(task_id,project_id,revision,artifact_json) VALUES(?1,?2,1,?3)",
-        params![
-            work.task.to_string(),
-            work.scope.project().to_string(),
-            serde_json::to_string(artifact)?
+            work.scope.slice().map(|id| id.to_string()), work.outcome, work.done_condition,
+            serde_json::to_string(&work.source_revision)?, serde_json::to_string(artifact)?
         ],
     )?;
     transaction.execute(
@@ -322,6 +297,10 @@ mod tests {
                 lead,
             )
             .unwrap();
+        assert_eq!(
+            store.task_execution_input(project, lead_task).unwrap(),
+            None
+        );
 
         let run = start_lead_run(&store, project, lead, lead_task);
 

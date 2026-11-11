@@ -194,7 +194,7 @@ fn block_source_obligation(
     validate_linked_work(transaction, request, task, item)?;
     let row: Option<(String, String, i64, Option<String>)> = transaction
         .query_row(
-            "SELECT owner,state,version,blocked_reason FROM queue_items WHERE id=?1 AND task_id=?2",
+            "SELECT owner,state,version,blocked_reason FROM tasks WHERE item_id=?1 AND id=?2",
             rusqlite::params![item.to_string(), task.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
@@ -210,7 +210,7 @@ fn block_source_obligation(
     }
     let reason = format!("Waiting for an answer to decision {}", request.id);
     let changed = transaction.execute(
-        "UPDATE queue_items SET blocked_reason=?2,blocked_event_cursor=NULL,version=version+1 WHERE id=?1 AND task_id=?3 AND state='pending' AND blocked_reason IS NULL AND version=?4",
+        "UPDATE tasks SET blocked_reason=?2,blocked_event_cursor=NULL,version=version+1 WHERE item_id=?1 AND id=?3 AND state='pending' AND blocked_reason IS NULL AND version=?4",
         rusqlite::params![item.to_string(), reason, task.to_string(), version],
     )?;
     if changed != 1 {
@@ -228,7 +228,7 @@ fn block_source_obligation(
         DomainEvent::ObligationBlocked { task, item, reason },
     )?;
     transaction.execute(
-        "UPDATE queue_items SET blocked_event_cursor=?2 WHERE id=?1",
+        "UPDATE tasks SET blocked_event_cursor=?2 WHERE item_id=?1",
         rusqlite::params![
             item.to_string(),
             i64::try_from(cursor.get())

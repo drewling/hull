@@ -111,15 +111,6 @@ CREATE TABLE projects(
     lead_seat_id TEXT REFERENCES seats(id),
     CHECK((lead_state='designated' AND lead_seat_id IS NOT NULL) OR (lead_state IN ('uninitialized','revoked') AND lead_seat_id IS NULL))
 );
-CREATE TABLE queue_items(
-    id TEXT PRIMARY KEY,
-    task_id TEXT NOT NULL REFERENCES tasks(id),
-    owner TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('pending','completed','cancelled')),
-    version INTEGER NOT NULL DEFAULT 1,
-    blocked_reason TEXT,
-    blocked_event_cursor INTEGER REFERENCES events(cursor)
-);
 CREATE TABLE away_interval_blockers(
     interval_id TEXT NOT NULL,
     project_id TEXT NOT NULL REFERENCES projects(id),
@@ -162,7 +153,7 @@ CREATE TABLE runs(
     started_at TEXT NOT NULL,
     ended_at TEXT,
     error TEXT,
-    source_queue_item_id TEXT REFERENCES queue_items(id),
+    source_queue_item_id TEXT REFERENCES tasks(item_id),
     UNIQUE(project_id,id),
     CHECK((project_id IS NULL)=(task_id IS NULL))
 );
@@ -207,7 +198,50 @@ CREATE TABLE slices(
 CREATE TABLE tasks(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
-    title TEXT NOT NULL
+    title TEXT NOT NULL,
+    item_id TEXT UNIQUE,
+    owner TEXT,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
+    version INTEGER NOT NULL DEFAULT 1 CHECK(version > 0),
+    blocked_reason TEXT,
+    blocked_event_cursor INTEGER REFERENCES events(cursor),
+    mission_id TEXT,
+    slice_id TEXT,
+    outcome TEXT,
+    done_condition TEXT,
+    source_revision_json TEXT,
+    revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+    execution_input_revision INTEGER CHECK(execution_input_revision IS NULL OR execution_input_revision > 0),
+    execution_input_json TEXT,
+    evidence_json TEXT NOT NULL DEFAULT '[]',
+    outcome_revision INTEGER CHECK(outcome_revision IS NULL OR outcome_revision > 0),
+    outcome_source_item_id TEXT,
+    outcome_result TEXT,
+    outcome_actor_json TEXT,
+    outcome_declared_at TEXT,
+    outcome_evidence_json TEXT,
+    cancellation_source_item_id TEXT,
+    cancellation_source_run_id TEXT REFERENCES runs(id),
+    cancellation_source_attempt INTEGER CHECK(cancellation_source_attempt IS NULL OR cancellation_source_attempt > 0),
+    cancellation_revision INTEGER CHECK(cancellation_revision IS NULL OR cancellation_revision > 0),
+    cancellation_reason TEXT,
+    cancellation_actor_json TEXT,
+    cancellation_declared_at TEXT,
+    cancellation_evidence_json TEXT,
+    acceptance_revision INTEGER CHECK(acceptance_revision IS NULL OR acceptance_revision > 0),
+    acceptance_actor_json TEXT,
+    accepted_at TEXT,
+    acceptance_evidence_json TEXT,
+    acceptance_outcome_revision INTEGER CHECK(acceptance_outcome_revision IS NULL OR acceptance_outcome_revision > 0),
+    FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
+    FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id),
+    CHECK((outcome IS NULL)=(done_condition IS NULL)),
+    CHECK((owner IS NULL)=(item_id IS NULL)),
+    CHECK(json_valid(evidence_json)),
+    CHECK((execution_input_revision IS NULL)=(execution_input_json IS NULL)),
+    CHECK((outcome_revision IS NULL AND outcome_source_item_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL AND outcome_evidence_json IS NULL) OR (outcome_revision IS NOT NULL AND outcome_source_item_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL AND outcome_evidence_json IS NOT NULL)),
+    CHECK((cancellation_revision IS NULL AND cancellation_source_item_id IS NULL AND cancellation_source_run_id IS NULL AND cancellation_source_attempt IS NULL AND cancellation_reason IS NULL AND cancellation_actor_json IS NULL AND cancellation_declared_at IS NULL AND cancellation_evidence_json IS NULL) OR (cancellation_revision IS NOT NULL AND cancellation_source_item_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL AND cancellation_evidence_json IS NOT NULL)),
+    CHECK((acceptance_revision IS NULL AND acceptance_actor_json IS NULL AND accepted_at IS NULL AND acceptance_evidence_json IS NULL AND acceptance_outcome_revision IS NULL) OR (acceptance_revision IS NOT NULL AND acceptance_actor_json IS NOT NULL AND accepted_at IS NOT NULL AND acceptance_evidence_json IS NOT NULL))
 );
 CREATE TABLE transcripts(
     id INTEGER PRIMARY KEY,
@@ -300,66 +334,11 @@ CREATE TABLE wake_intents(
     stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted')),
     continuation_context TEXT
 );
-CREATE TABLE work_acceptances(
-    task_id TEXT PRIMARY KEY REFERENCES work_intents(task_id),
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    actor_json TEXT NOT NULL,
-    accepted_at TEXT NOT NULL,
-    evidence_json TEXT NOT NULL,
-    outcome_revision INTEGER CHECK(outcome_revision IS NULL OR outcome_revision > 0)
-);
-CREATE TABLE work_cancellations(
-    task_id TEXT PRIMARY KEY REFERENCES work_intents(task_id),
-    source_item_id TEXT NOT NULL REFERENCES queue_items(id),
-    source_run_id TEXT NOT NULL REFERENCES runs(id),
-    source_attempt INTEGER NOT NULL CHECK(source_attempt > 0),
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    reason TEXT NOT NULL,
-    actor_json TEXT NOT NULL,
-    declared_at TEXT NOT NULL,
-    evidence_json TEXT NOT NULL
-);
-CREATE TABLE work_evidence(
-    task_id TEXT NOT NULL REFERENCES work_intents(task_id),
-    item_id TEXT NOT NULL REFERENCES queue_items(id),
-    artifact_json TEXT NOT NULL,
-    actor_json TEXT NOT NULL,
-    attached_at TEXT NOT NULL,
-    event_cursor INTEGER REFERENCES events(cursor),
-    PRIMARY KEY(task_id,item_id,artifact_json)
-);
-CREATE TABLE work_execution_inputs(
-    task_id TEXT PRIMARY KEY REFERENCES tasks(id),
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    artifact_json TEXT NOT NULL
-);
-CREATE TABLE work_intents(
-    task_id TEXT PRIMARY KEY REFERENCES tasks(id),
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    mission_id TEXT,
-    slice_id TEXT,
-    outcome TEXT NOT NULL,
-    done_condition TEXT NOT NULL,
-    source_revision_json TEXT,
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
-    FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id)
-);
-CREATE TABLE work_outcomes(
-    task_id TEXT PRIMARY KEY REFERENCES work_intents(task_id),
-    source_item_id TEXT NOT NULL REFERENCES queue_items(id),
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    result TEXT NOT NULL,
-    actor_json TEXT NOT NULL,
-    declared_at TEXT NOT NULL,
-    evidence_json TEXT NOT NULL
-);
 CREATE INDEX decision_snapshots_by_inbox ON decision_snapshots(project_id,state,urgency,created_at,decision_id,cursor);
 CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_id,cursor,decision_id);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
 CREATE INDEX events_by_aggregate ON events(aggregate_kind,aggregate_id,cursor);
-CREATE UNIQUE INDEX one_pending_queue_item_per_task ON queue_items(task_id) WHERE state='pending';
+CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
 CREATE INDEX project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);
 CREATE INDEX project_mutation_snapshots_by_round ON project_mutation_snapshots(round_id,id);

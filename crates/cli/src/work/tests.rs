@@ -16,20 +16,16 @@ async fn work_list_continues_beyond_one_run_lookup_batch() {
             let title = format!("Listed task {index}");
             transaction
                 .execute(
-                    "INSERT INTO tasks(id,project_id,title) VALUES(?1,?2,?3)",
-                    rusqlite::params![task.to_string(), project.to_string(), title],
-                )
-                .expect("seed historical task");
-            transaction
-                .execute(
-                    "INSERT INTO queue_items(id,task_id,owner,state) VALUES(?1,?2,?3,'pending')",
+                    "INSERT INTO tasks(id,project_id,title,item_id,owner) VALUES(?1,?2,?3,?4,?5)",
                     rusqlite::params![
-                        hull_core::QueueItemId::new().to_string(),
                         task.to_string(),
-                        hull_core::SeatId::new().to_string(),
+                        project.to_string(),
+                        title,
+                        hull_core::QueueItemId::new().to_string(),
+                        hull_core::SeatId::new().to_string()
                     ],
                 )
-                .expect("seed historical work item");
+                .expect("seed historical task");
             expected.insert((task.to_string(), title));
         }
         transaction.commit().expect("commit task fixture");

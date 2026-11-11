@@ -229,11 +229,7 @@ fn work_briefing_context(
 ) -> Result<WorkBriefingContext, StoreError> {
     transaction
         .query_row(
-            "SELECT t.title,i.outcome,o.result
-             FROM tasks t
-             LEFT JOIN work_intents i ON i.task_id=t.id
-             LEFT JOIN work_outcomes o ON o.task_id=t.id AND o.source_item_id=?2
-             WHERE t.id=?1 AND t.project_id=?3",
+            "SELECT title,outcome,outcome_result FROM tasks WHERE id=?1 AND item_id=?2 AND project_id=?3",
             params![task.to_string(), item.to_string(), project.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )

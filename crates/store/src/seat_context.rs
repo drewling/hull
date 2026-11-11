@@ -181,12 +181,12 @@ fn load_chat_history(
 ) -> Result<Vec<ChatHistory>, StoreError> {
     let start = context_start(transaction, seat)?;
     let mut statement = transaction.prepare(
-        "SELECT r.id,t.id,wi.artifact_json,
+        "SELECT r.id,t.id,t.execution_input_json,
                 EXISTS(SELECT 1 FROM transcripts x WHERE x.run_id=r.id AND x.id<?3)
            FROM runs r
            JOIN tasks t ON t.id=r.task_id
-           JOIN work_execution_inputs wi ON wi.task_id=t.id AND wi.project_id=r.project_id
-          WHERE r.project_id=?1 AND r.seat_id=?2 AND r.state='completed'
+          WHERE t.execution_input_json IS NOT NULL AND t.project_id=r.project_id
+            AND r.project_id=?1 AND r.seat_id=?2 AND r.state='completed'
           ORDER BY r.rowid",
     )?;
     let rows = statement.query_map(

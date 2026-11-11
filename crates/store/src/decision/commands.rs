@@ -349,8 +349,8 @@ impl Store {
             if resolves_block {
                 let pin = snapshot.blocker_pin.ok_or(StoreError::DecisionBlockerChanged)?;
                 let changed = transaction.execute(
-                    "UPDATE queue_items SET blocked_reason=NULL,blocked_event_cursor=NULL,version=version+1
-                     WHERE id=?1 AND task_id=?2 AND state='pending' AND blocked_reason IS NOT NULL AND version=?3 AND owner=?4",
+                    "UPDATE tasks SET blocked_reason=NULL,blocked_event_cursor=NULL,version=version+1
+                     WHERE item_id=?1 AND id=?2 AND state='pending' AND blocked_reason IS NOT NULL AND version=?3 AND owner=?4",
                     params![
                         pin.item.to_string(), pin.task.to_string(),
                         i64::try_from(pin.queue_version).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
@@ -505,8 +505,8 @@ fn append_cancelled_block_wake(
         .ok_or(StoreError::DecisionBlockerChanged)?;
     let wake = wake.ok_or(StoreError::InvalidDecision)?;
     let changed = transaction.execute(
-        "UPDATE queue_items SET blocked_reason=NULL,blocked_event_cursor=NULL,version=version+1
-         WHERE id=?1 AND task_id=?2 AND state='pending' AND blocked_reason IS NOT NULL AND version=?3 AND owner=?4",
+        "UPDATE tasks SET blocked_reason=NULL,blocked_event_cursor=NULL,version=version+1
+         WHERE item_id=?1 AND id=?2 AND state='pending' AND blocked_reason IS NOT NULL AND version=?3 AND owner=?4",
         params![
             pin.item.to_string(),
             pin.task.to_string(),
