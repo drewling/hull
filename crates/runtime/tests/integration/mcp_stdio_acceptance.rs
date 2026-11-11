@@ -25,6 +25,16 @@ use tokio::{
     process::Command,
 };
 
+async fn shell_environment(root: &Path) -> hull_runtime::ShellEnvironment {
+    hull_runtime::capture_login_shell_environment(
+        Path::new("/bin/sh"),
+        vec![("HOME".into(), root.as_os_str().to_owned())],
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap()
+}
+
 const PROVIDER_CALL_ID: &str = "qa-mcp-call-1";
 const ROUTE: &str = "qa-mcp-route";
 const TOOL_TEXT: &str = "fixture round trip";
@@ -313,6 +323,7 @@ async fn exercise_successful_transport(
         vec![provider_registration],
         vec![],
         vec![registration],
+        Some(shell_environment(temp.path()).await),
     )
     .await
     .unwrap();
@@ -421,11 +432,13 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
     .unwrap();
 
     let project = ProjectId::new();
-    let runtime = Runtime::new(
+    let runtime = Runtime::new_with_tools(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
+        Some(shell_environment(root.path()).await),
     )
     .unwrap();
     runtime
@@ -507,6 +520,7 @@ async fn public_runtime_keeps_healthy_mcp_tools_when_another_server_cannot_start
         vec![provider_registration],
         Vec::new(),
         vec![registration, invalid_tool, healthy],
+        Some(shell_environment(root.path()).await),
     )
     .await
     .unwrap();
@@ -550,6 +564,7 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
         vec![provider_registration],
         vec![],
         vec![registration],
+        Some(shell_environment(temp.path()).await),
     )
     .await
     .unwrap();
@@ -612,6 +627,7 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
         vec![provider_registration],
         vec![],
         vec![server_a, server_b],
+        Some(shell_environment(runtime_dir.path()).await),
     )
     .await
     .expect("same tool name should be valid in different project scopes");

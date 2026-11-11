@@ -70,23 +70,40 @@ pub(crate) struct HookConfig {
 #[derive(Clone, Debug)]
 pub(crate) struct HookConfigPaths {
     pub(crate) user_data_dir: PathBuf,
-    pub(crate) project_root: PathBuf,
+    pub(crate) user_root: Option<PathBuf>,
+    pub(crate) scope: HookScope,
 }
 
-pub(crate) fn load_hook_config(user_data_dir: &Path, project_root: &Path) -> HookConfig {
-    let mut files = vec![("user hooks.json", user_data_dir.join("hooks.json"))];
-    if let Some(home) = std::env::var_os("HOME") {
+#[derive(Clone, Debug)]
+pub(crate) enum HookScope {
+    Host { cwd: PathBuf },
+    Project { root: PathBuf },
+}
+
+impl HookConfigPaths {
+    pub(crate) fn cwd(&self) -> &Path {
+        match &self.scope {
+            HookScope::Host { cwd } => cwd,
+            HookScope::Project { root } => root,
+        }
+    }
+}
+
+pub(crate) fn load_hook_config(paths: &HookConfigPaths) -> HookConfig {
+    let mut files = vec![("user hooks.json", paths.user_data_dir.join("hooks.json"))];
+    if let Some(home) = &paths.user_root {
         files.push((
             "user .claude/settings.json",
-            PathBuf::from(home).join(".claude/settings.json"),
+            home.join(".claude/settings.json"),
         ));
     }
-    files.push(("project hooks.json", project_root.join("hooks.json")));
-    files.push((
-        "project .claude/settings.json",
-        project_root.join(".claude/settings.json"),
-    ));
-
+    if let HookScope::Project { root } = &paths.scope {
+        files.push(("project hooks.json", root.join("hooks.json")));
+        files.push((
+            "project .claude/settings.json",
+            root.join(".claude/settings.json"),
+        ));
+    }
     load_hook_files(files)
 }
 

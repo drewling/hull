@@ -1,6 +1,42 @@
 use super::*;
 
 #[tokio::test]
+async fn missing_snapshot_denies_stdio_without_disabling_other_runtime_operations() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let calls = root.path().join("calls");
+    let registration = stdio_registration(project, root.path(), &calls, &root.path().join("exit"));
+    let runtime = Runtime::new_with_mcp_servers(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        vec![registration],
+        None,
+    )
+    .await
+    .unwrap();
+    let failures = runtime.project_mcp_failures(project).unwrap();
+    assert_eq!(failures.len(), 1);
+    assert!(
+        failures[0]
+            .reason
+            .contains("login shell environment unavailable")
+    );
+    assert!(!calls.exists());
+    assert!(
+        runtime
+            .list_projects(0, 10)
+            .await
+            .unwrap()
+            .projects
+            .is_empty()
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn project_registration_reports_collision_with_an_existing_project_tool() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
@@ -28,6 +64,7 @@ async fn project_registration_reports_collision_with_an_existing_project_tool() 
         Vec::new(),
         Vec::new(),
         vec![installed],
+        Some(shell_environment(root.path()).await),
     )
     .await
     .unwrap();

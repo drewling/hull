@@ -8,8 +8,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::shell;
 
+#[derive(Clone, Copy)]
+pub(super) enum ProcessAuthority {
+    Project(ProjectId),
+    HostHook,
+}
+
 pub(super) struct ProcessRunConfig {
-    pub(super) project: ProjectId,
+    pub(super) authority: ProcessAuthority,
     pub(super) root: PathBuf,
     pub(super) executable: PathBuf,
     pub(super) fixed_args: Arc<[String]>,
@@ -19,6 +25,126 @@ pub(super) struct ProcessRunConfig {
     pub(super) max_input_bytes: usize,
     pub(super) max_output_bytes: usize,
     pub(super) capture_error_output: bool,
+}
+
+enum ProcessScope<'a> {
+    Run {
+        authority: ProcessAuthority,
+        context: &'a RunContext,
+    },
+    StartupEnvironment,
+}
+
+enum ProcessSpawnError {
+    Unauthorized,
+    Failed,
+}
+
+fn spawn_sanitized_process(
+    mut command: TokioCommand,
+    environment: Vec<(OsString, OsString)>,
+    scope: ProcessScope<'_>,
+) -> Result<tokio::process::Child, ProcessSpawnError> {
+    use std::os::unix::process::CommandExt;
+    if let ProcessScope::Run { authority, context } = scope {
+        let authorized = match authority {
+            ProcessAuthority::Project(project) => context.project() == Some(project),
+            ProcessAuthority::HostHook => context.project().is_none(),
+        };
+        if !authorized {
+            return Err(ProcessSpawnError::Unauthorized);
+        }
+    }
+    command.env_clear().envs(environment).kill_on_drop(true);
+    command.as_std_mut().process_group(0);
+    command.spawn().map_err(|_| ProcessSpawnError::Failed)
+}
+
+struct StartupProcessGuard {
+    process_group: u32,
+    reader: tokio::task::AbortHandle,
+    armed: bool,
+}
+
+impl Drop for StartupProcessGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            kill_group_best_effort(self.process_group, libc::SIGKILL);
+            self.reader.abort();
+        }
+    }
+}
+
+/// Runs only the startup login-shell probe and never exposes its raw output in errors or logs.
+pub(super) async fn capture_login_output(
+    shell: PathBuf,
+    script: String,
+    environment: Vec<(OsString, OsString)>,
+    cancellation: CancellationToken,
+) -> Result<Vec<u8>, crate::RuntimeError> {
+    const OUTPUT_LIMIT: usize = 1024 * 1024;
+    if cancellation.is_cancelled() {
+        return Err(crate::RuntimeError::LoginShellEnvironment("cancelled"));
+    }
+    let mut command = TokioCommand::new(shell);
+    command
+        .args(["-l", "-c", &script])
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = spawn_sanitized_process(command, environment, ProcessScope::StartupEnvironment)
+        .map_err(|_| crate::RuntimeError::LoginShellEnvironment("could not start"))?;
+    let group = child
+        .id()
+        .ok_or(crate::RuntimeError::LoginShellEnvironment(
+            "process identity unavailable",
+        ))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or(crate::RuntimeError::LoginShellEnvironment(
+            "output unavailable",
+        ))?;
+    let mut reader = tokio::spawn(read_limited(stdout, OUTPUT_LIMIT, None));
+    let mut guard = StartupProcessGuard {
+        process_group: group,
+        reader: reader.abort_handle(),
+        armed: true,
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let status = tokio::select! {
+        status = child.wait() => status.map_err(|_| crate::RuntimeError::LoginShellEnvironment("could not wait"))?,
+        () = cancellation.cancelled() => {
+            terminate_process_group(&mut child, group).await;
+            return Err(crate::RuntimeError::LoginShellEnvironment("cancelled"));
+        }
+        () = tokio::time::sleep_until(deadline) => {
+            terminate_process_group(&mut child, group).await;
+            return Err(crate::RuntimeError::LoginShellEnvironment("timed out after 10 seconds"));
+        }
+    };
+    if process_group_exists(group) {
+        kill_group_best_effort(group, libc::SIGKILL);
+    }
+    let output = tokio::select! {
+        output = &mut reader => output.map_err(|_| crate::RuntimeError::LoginShellEnvironment("output unavailable"))?
+            .map_err(|_| crate::RuntimeError::LoginShellEnvironment("output unavailable"))?,
+        () = cancellation.cancelled() => return Err(crate::RuntimeError::LoginShellEnvironment("cancelled")),
+        () = tokio::time::sleep_until(deadline) => return Err(crate::RuntimeError::LoginShellEnvironment("timed out after 10 seconds")),
+    };
+    guard.armed = false;
+    if !status.success() {
+        return Err(crate::RuntimeError::LoginShellEnvironment(
+            "shell exited unsuccessfully",
+        ));
+    }
+    if output.1 {
+        return Err(crate::RuntimeError::LoginShellEnvironment(
+            "output exceeded 1 MiB",
+        ));
+    }
+    Ok(output.0)
 }
 
 enum ProcessWait {
@@ -38,7 +164,7 @@ pub(super) async fn run_bounded_process_with_output(
     task_output: Option<shell::ShellTaskOutput>,
 ) -> ToolOutcome {
     let ProcessRunConfig {
-        project,
+        authority,
         root,
         executable,
         fixed_args,
@@ -62,9 +188,11 @@ pub(super) async fn run_bounded_process_with_output(
         return ToolOutcome::Cancelled;
     }
     {
-        use std::os::unix::process::CommandExt;
-
-        if cancellation.is_cancelled() || Some(project) != context.project() {
+        let authorized = match authority {
+            ProcessAuthority::Project(project) => context.project() == Some(project),
+            ProcessAuthority::HostHook => context.project().is_none(),
+        };
+        if cancellation.is_cancelled() || !authorized {
             return ToolOutcome::Denied {
                 reason: "process execution is not authorized for this project".into(),
             };
@@ -86,14 +214,14 @@ pub(super) async fn run_bounded_process_with_output(
         command
             .args(fixed_args.iter())
             .current_dir(root)
-            .env_clear()
-            .envs(environment)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        command.as_std_mut().process_group(0);
-        let Ok(mut child) = command.spawn() else {
+            .stderr(Stdio::piped());
+        let Ok(mut child) = spawn_sanitized_process(
+            command,
+            environment,
+            ProcessScope::Run { authority, context },
+        ) else {
             return ToolOutcome::Error {
                 code: "process_start_failed".into(),
                 message: "authorized process could not be started".into(),
@@ -406,6 +534,41 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     #[tokio::test]
+    async fn process_authority_never_crosses_host_or_project_scope() {
+        let project = ProjectId::new();
+        let context = RunContext {
+            run: RunId::new(),
+            owner: SeatId::new(),
+            target: hull_core::RunTarget::Project {
+                project,
+                task: TaskId::new(),
+            },
+        };
+        let host = RunContext {
+            target: hull_core::RunTarget::Host,
+            ..context.clone()
+        };
+        for (authority, actual) in [
+            (super::ProcessAuthority::Project(ProjectId::new()), &context),
+            (super::ProcessAuthority::Project(project), &host),
+            (super::ProcessAuthority::HostHook, &context),
+        ] {
+            let result = super::spawn_sanitized_process(
+                tokio::process::Command::new("/bin/true"),
+                Vec::new(),
+                super::ProcessScope::Run {
+                    authority,
+                    context: actual,
+                },
+            );
+            assert!(matches!(
+                result,
+                Err(super::ProcessSpawnError::Unauthorized)
+            ));
+        }
+    }
+
+    #[tokio::test]
     async fn timeout_result_keeps_captured_stdout_and_stderr() {
         let project = ProjectId::new();
         let root = tempfile::tempdir().unwrap();
@@ -419,7 +582,7 @@ mod tests {
         };
         let outcome = run_bounded_process_with_output(
             ProcessRunConfig {
-                project,
+                authority: super::ProcessAuthority::Project(project),
                 root: root.path().to_path_buf(),
                 executable: PathBuf::from("/bin/sh"),
                 fixed_args: vec![

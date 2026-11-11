@@ -30,6 +30,7 @@ fn setup(root: &std::path::Path) -> (Runtime, Arc<ScriptedProvider>) {
             adapter: provider.clone(),
         }],
         vec![ToolRegistration::skill(root)],
+        None,
     )
     .unwrap();
     (runtime, provider)
@@ -132,6 +133,80 @@ async fn host_discovers_user_skill_and_pins_invoked_source_and_content() {
 }
 
 #[tokio::test]
+async fn host_model_can_load_user_skill_without_project_authority() {
+    let root = tempfile::tempdir().unwrap();
+    let skill = root.path().join(".agents/skills/review/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(
+        &skill,
+        "---\nname: review\ndescription: Review work\n---\nUser instructions\n",
+    )
+    .unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("call", "skill", serde_json::json!({"name":"review"})),
+        tool_turn(
+            "invalid",
+            "skill",
+            serde_json::json!({"name":"review","extra":true}),
+        ),
+        text_turn("done"),
+    ]));
+    let route = Route::new(
+        RouteId::from("route"),
+        ProviderId::from("provider"),
+        "https://example.invalid",
+        "model",
+        None,
+    );
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: ProviderId::from("provider"),
+            name: "provider".into(),
+            adapter: provider.clone(),
+        }],
+        vec![ToolRegistration::skill(root.path())],
+        None,
+    )
+    .unwrap();
+    let run = RunId::new();
+    runtime
+        .send_to_seat(input("Use the review skill", run))
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        let names: Vec<_> = requests[0]
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect();
+        assert!(names.contains(&"skill"));
+        assert!(!names.iter().any(|name| name.starts_with("project.")));
+    });
+    let transcript = runtime
+        .transcript_content_page(None, run, None, 100, 65536)
+        .await
+        .unwrap();
+    let result = transcript
+        .blocks
+        .iter()
+        .flat_map(|block| block.message.content())
+        .find_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(result.outcome()),
+            _ => None,
+        })
+        .unwrap();
+    let ToolOutcome::Success { content } = result else {
+        panic!("host skill should load")
+    };
+    assert!(content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("User instructions") && text.contains(skill.to_str().unwrap()))));
+    assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_tool_arguments"))));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -169,6 +244,7 @@ async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
             adapter: provider.clone(),
         }],
         vec![ToolRegistration::skill(root.path())],
+        None,
     )
     .unwrap();
     let project = ProjectId::new();

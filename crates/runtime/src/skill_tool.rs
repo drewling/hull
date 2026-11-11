@@ -27,7 +27,12 @@ pub(super) fn load(
     match registry.load_for_model(name) {
         Ok(skill) => ToolOutcome::Success {
             content: vec![ContentBlock::Text {
-                text: format!("# {}\n\n{}", skill.metadata.name, skill.body),
+                text: format!(
+                    "# {}\nSource: {}\n\n{}",
+                    skill.metadata.name,
+                    skill.metadata.source.display(),
+                    skill.body
+                ),
             }],
         },
         Err(SkillLoadError::Disabled) => {

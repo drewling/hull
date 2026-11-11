@@ -91,6 +91,7 @@ async fn garden(root: &std::path::Path) -> Garden {
             ToolRegistration::project_send_message(project),
             ToolRegistration::project_file_read(project, project_root.clone()),
         ],
+        None,
     )
     .unwrap();
     let source = SourceRevision::new(

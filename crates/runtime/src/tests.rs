@@ -417,6 +417,7 @@ fn test_runtime_with_tools(
         vec![route],
         vec![provider],
         tools,
+        None,
     )
     .unwrap()
 }
@@ -439,6 +440,13 @@ async fn test_runtime_with_hooks_and_tools(
 ) -> Runtime {
     let store = Store::open(root.join("store.sqlite")).unwrap();
     let (route, provider) = test_route_and_provider(adapter);
+    let environment = crate::capture_login_shell_environment(
+        Path::new("/bin/sh"),
+        vec![("HOME".into(), root.as_os_str().to_owned())],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     Runtime::new_with_mcp_servers_and_hooks(
         store,
         root.join("artifacts"),
@@ -448,8 +456,12 @@ async fn test_runtime_with_hooks_and_tools(
         Vec::new(),
         Some(crate::hooks::HookConfigPaths {
             user_data_dir: user_data_dir.to_path_buf(),
-            project_root: project_root.to_path_buf(),
+            user_root: environment.user_root.clone(),
+            scope: crate::hooks::HookScope::Project {
+                root: project_root.to_path_buf(),
+            },
         }),
+        Some(environment),
     )
     .await
     .unwrap()
