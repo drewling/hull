@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, AggregateId, AnswerOrigin, CommandId, DecisionHopState, DecisionQuestionKind,
-    DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, RunState, Scope, Timestamp,
+    Actor, AggregateId, AnswerOrigin, DecisionHopState, DecisionQuestionKind, DecisionRevision,
+    DecisionSnapshot, DecisionState, DomainEvent, RunState, Scope, Timestamp,
 };
 use rusqlite::{TransactionBehavior, params};
 

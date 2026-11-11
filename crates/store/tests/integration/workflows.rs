@@ -1,6 +1,5 @@
 use hull_core::{
-    Actor, CommandId, EventCursor, MissionId, ProjectId, QueueItemId, Scope, SeatId, SliceId,
-    TaskId,
+    CommandId, EventCursor, MissionId, ProjectId, QueueItemId, Scope, SeatId, SliceId, TaskId,
 };
 use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -24,25 +23,6 @@ fn create_project_and_owner(store: &Store) -> (ProjectId, SeatId) {
         .create_seat(CommandId::new(), project, owner, "Owner", "worker")
         .unwrap();
     (project, owner)
-}
-
-fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, QueueItemId) {
-    let task = TaskId::new();
-    let item = QueueItemId::new();
-    store
-        .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Implement a feature".to_owned(),
-            outcome: "Feature is usable".to_owned(),
-            done_condition: "Public behavior is verified".to_owned(),
-            first_obligation: item,
-            owner,
-            source_revision: None,
-        })
-        .unwrap();
-    (task, item)
 }
 
 #[test]
