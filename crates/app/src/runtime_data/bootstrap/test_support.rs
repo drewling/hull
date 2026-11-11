@@ -1,6 +1,37 @@
 use super::RuntimeProjectData;
 use hull_runtime::{AnswerDecisionInput, Runtime, Store};
 
+fn controlled_shell() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir()?;
+    let shell = directory.path().join("login-shell");
+    std::fs::write(&shell, b"#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 9\nexec /bin/sh -c \"$3\"\n")?;
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700))?;
+    Ok((directory, shell))
+}
+
+fn test_environment(root: &std::path::Path) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    vec![
+        ("HOME".into(), root.as_os_str().to_owned()),
+        ("PATH".into(), "/usr/bin:/bin".into()),
+        ("SHELL".into(), "/bin/sh".into()),
+    ]
+}
+
+/// Starts a scratch host using a controlled login shell, without reading the developer's shell.
+pub(crate) fn start_test_host(root: std::path::PathBuf) -> Result<super::RuntimeHost, String> {
+    let (_directory, shell) = controlled_shell().map_err(|error| error.to_string())?;
+    let environment = test_environment(&root);
+    super::RuntimeHost::start_at(root, shell, environment, tokio_util::sync::CancellationToken::new())
+}
+
+pub(crate) async fn test_shell_environment(root: &std::path::Path) -> hull_runtime::ShellEnvironment {
+    let (_directory, shell) = controlled_shell().expect("controlled shell");
+    hull_runtime::capture_login_shell_environment(&shell, test_environment(root), tokio_util::sync::CancellationToken::new())
+        .await.expect("capture controlled shell environment")
+}
+
 /// Creates a real project for tests whose subject is project work, not empty-host startup.
 pub(crate) fn create_host_project(host: &super::RuntimeHost) -> RuntimeProjectData {
     use hull_core::{CommandId, ProjectId};

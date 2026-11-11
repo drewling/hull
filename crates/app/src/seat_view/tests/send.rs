@@ -274,6 +274,47 @@ async fn choosing_a_discovered_command_inserts_it_without_starting_a_run(
 }
 
 #[gpui::test]
+#[expect(clippy::too_many_lines, reason = "Exercises discovery and selection on the mounted project-free composer.")]
+async fn hull_chat_discovers_user_commands_without_sending_on_selection(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let commands = root.path().join(".agents/commands");
+    let skill = root.path().join(".agents/skills/review");
+    std::fs::create_dir_all(&commands).unwrap();
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(commands.join("review.md"), "---\ndescription: User review\n---\nReview the work").unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: review\ndescription: Lower priority skill\n---\nReview skill").unwrap();
+    let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let target = SeatViewTarget { project: None, seat: hull_core::SeatId::HULL_LEAD };
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+    });
+    window.simulate_input("/rev");
+    window.condition(&view, |view, _| view.command_registry.is_some()).await;
+    let bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window).iter()
+            .find(|snapshot| snapshot.label().is_some_and(|label| label.contains("/review") && label.contains("User command") && label.contains("User review")))
+            .expect("user command wins over same-name skill").bounds()
+    });
+    window.simulate_click(bounds.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "/review "));
+    assert!(data.load_seat_transcript_runs(target).await.unwrap().is_empty());
+    drop(view);
+    drop(data);
+    host.shutdown_and_join();
+}
+
+#[gpui::test]
 fn focusing_a_seat_opens_keyboard_focus_in_the_composer(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().expect("test data directory");

@@ -93,6 +93,7 @@ pub struct RuntimeHostData {
     project_contexts: Arc<ProjectRuntimeContexts>,
     executor: Handle,
     tracker: Arc<ReadTracker>,
+    user_root: Option<PathBuf>,
     #[cfg(test)]
     event_page_wait_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     #[cfg(test)]
@@ -232,6 +233,7 @@ impl RuntimeHostData {
             event_projection_barrier: Arc::new(Mutex::new(None)),
             event_apply_result: Arc::new(Mutex::new(None)),
             tracker: Arc::new(ReadTracker::new()),
+            user_root: None,
         }
     }
 }

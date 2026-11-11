@@ -23,6 +23,7 @@ struct InitializedRuntime {
     route_settings: HostProviderRouteSettings,
     selected_project: Option<(ProjectId, String)>,
     data_reset: Option<String>,
+    user_root: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -43,7 +44,12 @@ impl RuntimeHost {
         self.root == other.root
     }
 
-    pub(crate) fn start_at(root: PathBuf) -> Result<Self, String> {
+    pub(crate) fn start_at(
+        root: PathBuf,
+        shell_path: PathBuf,
+        inherited_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+        cancellation: tokio_util::sync::CancellationToken,
+    ) -> Result<Self, String> {
         let host_root = root.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = oneshot::channel();
@@ -70,7 +76,8 @@ impl RuntimeHost {
                     route_settings,
                     selected_project,
                     data_reset,
-                } = match initialize_runtime(&tokio, &root) {
+                    user_root,
+                } = match initialize_runtime(&tokio, &root, &shell_path, inherited_environment, cancellation) {
                     Ok(initialized) => initialized,
                     Err(error) => {
                         if ready_tx.send(Err(error)).is_err() {
@@ -93,6 +100,7 @@ impl RuntimeHost {
                     project_contexts: project_contexts.clone(),
                     executor: tokio.handle().clone(),
                     tracker: tracker.clone(),
+                    user_root,
                     #[cfg(test)]
                     event_page_wait_started: Arc::new(Mutex::new(None)),
                     #[cfg(test)]
@@ -256,10 +264,17 @@ fn host_runtime_startup_error(
 fn initialize_runtime(
     tokio: &tokio::runtime::Runtime,
     root: &Path,
+    shell_path: &Path,
+    inherited_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    cancellation: tokio_util::sync::CancellationToken,
 ) -> Result<InitializedRuntime, String> {
     fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
+    let shell_environment = tokio.block_on(hull_runtime::capture_login_shell_environment(
+        shell_path, inherited_environment, cancellation,
+    )).map_err(|_| "Hull could not load your login shell environment.".to_owned())?;
+    let user_root = shell_environment.user_root().map(Path::to_owned);
     let opened = tokio
-        .block_on(open_project_free_host_runtime(root))
+        .block_on(open_project_free_host_runtime(root, shell_environment))
         .map_err(|error| {
             let (category, message) = host_runtime_startup_error(&error);
             tracing::error!(category, "host Runtime startup failed");
@@ -299,6 +314,7 @@ fn initialize_runtime(
         route_settings,
         selected_project,
         data_reset: opened.data_reset,
+        user_root,
     })
 }
 
@@ -358,7 +374,7 @@ mod tests {
         fs::create_dir(&data_dir).unwrap();
         let existing_store = hull_runtime::Store::open(data_dir.join("hull.sqlite"))
             .expect("first Hull owns the Store coordinator");
-        let Err(message) = RuntimeHost::start_at(data_dir) else {
+        let Err(message) = crate::runtime_data::test_support::start_test_host(data_dir) else {
             panic!("second Hull startup must fail while the first owns the Store");
         };
         assert_eq!(

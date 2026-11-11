@@ -199,7 +199,7 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
         "Review $ARGUMENTS",
     )
     .expect("project command exists");
-    let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
+    let mut host = crate::runtime_data::test_support::start_test_host(root.clone()).expect("runtime host starts");
     let data = host.data();
     let initial = block_on_without_tokio(data.load_projects(0, 10))
         .unwrap()
@@ -262,7 +262,7 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
 #[test]
 fn empty_host_exposes_shared_hull_seat_without_creating_a_project() {
     let root = tempfile::tempdir().expect("isolated host directory");
-    let mut host = RuntimeHost::start_at(root.path().to_path_buf()).expect("empty host starts");
+    let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_path_buf()).expect("empty host starts");
     let data = host.data();
     let target = crate::seat_view::SeatViewTarget {
         project: None,
@@ -292,13 +292,13 @@ fn empty_host_exposes_shared_hull_seat_without_creating_a_project() {
 #[test]
 fn broken_project_mcp_leaves_host_chat_available() {
     let root = tempfile::tempdir().expect("isolated host directory");
-    let mut first = RuntimeHost::start_at(root.path().to_path_buf()).expect("host starts");
+    let mut first = crate::runtime_data::test_support::start_test_host(root.path().to_path_buf()).expect("host starts");
     let project = super::super::test_support::create_host_project(&first).project();
     fs::write(root.path().join("test-project/.mcp.json"), "{").unwrap();
     first.shutdown_and_join();
     drop(first);
 
-    let mut host = RuntimeHost::start_at(root.path().to_path_buf())
+    let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_path_buf())
         .expect("bad project MCP cannot block host startup");
     let selected = host
         .selected_project_data()
