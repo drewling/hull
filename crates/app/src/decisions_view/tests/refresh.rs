@@ -416,6 +416,9 @@ fn snoozing_a_question_displays_and_edits_only_the_next_questions_draft(
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.load_task = None;
+            let (dictation, microphone) =
+                crate::dictation::tests::recording_fixture(view.editor.clone(), window, cx);
+            view.dictation = dictation;
             let (mut first, _) = crate::decisions::test_support::fixture();
             let (mut second, _) = crate::decisions::test_support::fixture();
             first.request.scope =
@@ -433,7 +436,13 @@ fn snoozing_a_question_displays_and_edits_only_the_next_questions_draft(
             view.editor.update(cx, |editor, cx| {
                 editor.set_value("First answer", window, cx)
             });
+            view.dictation
+                .update(cx, |dictation, cx| dictation.begin(cx));
+            assert!(*microphone.capturing.borrow());
             view.snooze_selected(window, cx);
+            assert!(!*microphone.capturing.borrow());
+            view.dictation
+                .update(cx, |dictation, cx| dictation.stop(cx));
             assert_eq!(view.state.selected, Some(second_id));
             assert_eq!(view.editor_decision, Some(second_id));
             assert_eq!(view.editor.read(cx).value(), "Second answer");
