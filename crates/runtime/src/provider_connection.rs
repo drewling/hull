@@ -132,7 +132,10 @@ impl HostProviderRouteSettings {
             && !route.has_credential_metadata
         {
             return ProviderRecoveryStatus::CredentialsMissing {
-                route_id: route.id.clone(),
+                route_id: route
+                    .credential_route
+                    .clone()
+                    .unwrap_or_else(|| route.id.clone()),
                 provider,
                 provider_name: route.provider_name,
             };
@@ -253,8 +256,14 @@ impl Runtime {
     ) -> Result<ProviderConnectOutcome, ProviderConnectionError> {
         let profile = find_profile(data_dir, &route_id)?;
         auth::login(data_dir, profile.provider, &profile.route_id, false).await?;
+        let Ok(_guard) = self.inner.provider_config_writes.lock() else {
+            return Ok(ProviderConnectOutcome::ConnectedButRefreshFailed {
+                connected_route: route_id,
+                reason: "Provider sign-in completed, but settings could not be updated. Refresh settings and retry.",
+            });
+        };
         let selected = select_route(data_dir, &route_id);
-        let refreshed = self.refresh_host_provider_routes(data_dir);
+        let refreshed = self.refresh_host_provider_routes_locked(data_dir);
         Ok(match (selected, refreshed) {
             (Err(ProviderConnectionError::ProfileUnavailable), Ok(settings)) => {
                 ProviderConnectOutcome::ConnectedButProfileChanged {
@@ -297,8 +306,14 @@ impl Runtime {
             import_claude_code,
         )
         .await?;
+        let Ok(_guard) = self.inner.provider_config_writes.lock() else {
+            return Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
+                route_id,
+                reason: "Sign-in completed, but settings could not be updated. Refresh settings and try again.",
+            });
+        };
         let selected = !first_sign_in || select_route(data_dir, &route_id).is_ok();
-        if !selected || self.refresh_host_provider_routes(data_dir).is_err() {
+        if !selected || self.refresh_host_provider_routes_locked(data_dir).is_err() {
             return Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
                 route_id,
                 reason: "Sign-in completed, but settings could not be updated. Refresh settings and try again.",
@@ -321,7 +336,12 @@ impl Runtime {
     ) -> Result<(), ProviderConnectionError> {
         let profile = find_profile(data_dir, &route_id)?;
         let sign_out_result = auth::logout(data_dir, profile.provider, &profile.route_id).await;
-        let refresh_result = self.refresh_host_provider_routes(data_dir);
+        let _guard = self
+            .inner
+            .provider_config_writes
+            .lock()
+            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
+        let refresh_result = self.refresh_host_provider_routes_locked(data_dir);
         sign_out_result?;
         refresh_result
             .map(|_| ())
@@ -339,8 +359,13 @@ impl Runtime {
         data_dir: &Path,
         route_id: RouteId,
     ) -> Result<ProviderRouteSelectionOutcome, ProviderConnectionError> {
+        let _guard = self
+            .inner
+            .provider_config_writes
+            .lock()
+            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
         select_connected_route(data_dir, &route_id)?;
-        match self.refresh_host_provider_routes(data_dir) {
+        match self.refresh_host_provider_routes_locked(data_dir) {
             Ok(settings) if settings.default_route.as_ref() == Some(&route_id) => {
                 Ok(ProviderRouteSelectionOutcome::Selected { route_id })
             }
@@ -366,8 +391,13 @@ impl Runtime {
         data_dir: &Path,
         route_id: &RouteId,
     ) -> Result<HostProviderRouteSettings, ProviderConnectionError> {
+        let _guard = self
+            .inner
+            .provider_config_writes
+            .lock()
+            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
         select_connected_route(data_dir, route_id)?;
-        self.refresh_host_provider_routes(data_dir)
+        self.refresh_host_provider_routes_locked(data_dir)
             .map_err(ProviderConnectionError::Configuration)
     }
 
@@ -378,6 +408,18 @@ impl Runtime {
     /// Returns an error when configuration is invalid, Runtime is shutting down, or the registry
     /// lock is unavailable.
     pub fn refresh_host_provider_routes(
+        &self,
+        data_dir: &Path,
+    ) -> Result<HostProviderRouteSettings, HostProviderConfigError> {
+        let _guard = self
+            .inner
+            .provider_config_writes
+            .lock()
+            .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
+        self.refresh_host_provider_routes_locked(data_dir)
+    }
+
+    pub(crate) fn refresh_host_provider_routes_locked(
         &self,
         data_dir: &Path,
     ) -> Result<HostProviderRouteSettings, HostProviderConfigError> {
@@ -469,6 +511,31 @@ mod tests {
     }
 
     #[test]
+    fn signed_out_alias_recovers_through_its_base_profile() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(host_provider_routes_path(directory.path()), r#"{"default_route":"alias","routes":[{"id":"base","provider_id":"openai-base","provider":"openai","endpoint":"https://api.openai.com/v1","model":"test-base","auth":"openai_siwc"},{"id":"alias","provider_id":"openai-alias","provider":"openai","endpoint":"https://api.openai.com/v1","model":"test-other","auth":"openai_siwc","credential_route":"base"}]}"#).unwrap();
+        let auth = directory.path().join("provider-auth.json");
+        fs::write(&auth, r#"{"version":1,"profiles":{"base":{"provider":"openai","credential_ref":"opaque-ref"}}}"#).unwrap();
+        let before = load_host_provider_routes(directory.path())
+            .unwrap()
+            .settings();
+        assert!(matches!(
+            before.provider_recovery_status(),
+            ProviderRecoveryStatus::Configured { .. }
+        ));
+        fs::remove_file(auth).unwrap();
+        let after = load_host_provider_routes(directory.path())
+            .unwrap()
+            .settings();
+        assert!(
+            matches!(after.provider_recovery_status(), ProviderRecoveryStatus::CredentialsMissing { route_id, .. } if route_id == RouteId::from("base"))
+        );
+        let profiles = configured_oauth_profiles(directory.path()).unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].route_id, "base");
+    }
+
+    #[test]
     fn selecting_a_route_keeps_edits_made_to_other_keys() {
         let directory = tempfile::tempdir().unwrap();
         initialize_host_provider_routes(directory.path()).unwrap();
@@ -484,6 +551,122 @@ mod tests {
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["default_route"], "anthropic_subscription_oauth");
         assert_eq!(saved["routes"][0]["model"], "edited-model");
+    }
+
+    async fn concurrent_fixture(
+        directory: &std::path::Path,
+    ) -> (
+        Runtime,
+        std::path::PathBuf,
+        HostProviderRouteSettings,
+        hull_core::ProjectId,
+        hull_core::SeatId,
+    ) {
+        let data_dir = directory.join("data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let document = serde_json::json!({"default_route":"base","routes":[
+            {"id":"base","provider_id":"openai-base","provider":"openai","endpoint":"https://api.openai.com/v1","model":hull_providers::DEFAULT_OPENAI_MODEL},
+            {"id":"anthropic","provider_id":"anthropic-base","provider":"anthropic","endpoint":"https://api.anthropic.com","model":hull_providers::DEFAULT_ANTHROPIC_MODEL,"auth":"anthropic_subscription_oauth"}
+        ]});
+        fs::write(
+            host_provider_routes_path(&data_dir),
+            serde_json::to_vec(&document).unwrap(),
+        )
+        .unwrap();
+        fs::write(data_dir.join("provider-auth.json"), r#"{"version":1,"profiles":{"anthropic":{"provider":"anthropic","credential_ref":"opaque-ref"}}}"#).unwrap();
+        let runtime = Runtime::new_with_tools(
+            crate::Store::open(directory.join("store.sqlite")).unwrap(),
+            directory.join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            None,
+        )
+        .unwrap();
+        let settings = runtime.refresh_host_provider_routes(&data_dir).unwrap();
+        let project = hull_core::ProjectId::new();
+        let seat = hull_core::SeatId::new();
+        runtime
+            .create_project(
+                hull_core::CommandId::new(),
+                project,
+                "Concurrent".into(),
+                directory.to_path_buf(),
+            )
+            .await
+            .unwrap();
+        runtime
+            .create_seat(
+                hull_core::CommandId::new(),
+                project,
+                seat,
+                "Builder".into(),
+                "worker".into(),
+            )
+            .await
+            .unwrap();
+        (runtime, data_dir, settings, project, seat)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn concurrent_catalog_and_default_writes_preserve_both_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, data_dir, settings, project, seat) =
+            concurrent_fixture(directory.path()).await;
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let holder = runtime.clone();
+        let guard_thread = std::thread::spawn(move || {
+            let _guard = holder.inner.provider_config_writes.lock().unwrap();
+            ready_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        });
+        ready_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let catalog_runtime = runtime.clone();
+        let catalog_dir = data_dir.clone();
+        let catalog = tokio::spawn(async move {
+            catalog_runtime
+                .request_catalog_model_change(
+                    &catalog_dir,
+                    hull_core::CommandId::new(),
+                    crate::CatalogModelRequest {
+                        project,
+                        seat,
+                        expected_revision: 0,
+                        source_route: RouteId::from("base"),
+                        model: hull_providers::models_for_provider("openai")
+                            .nth(1)
+                            .unwrap()
+                            .id
+                            .to_owned(),
+                        route_source: settings.route_source.unwrap(),
+                    },
+                )
+                .await
+        });
+        tokio::task::yield_now().await;
+        let default_runtime = runtime.clone();
+        let default_dir = data_dir.clone();
+        let change_default = tokio::task::spawn_blocking(move || {
+            default_runtime.use_provider_route(&default_dir, RouteId::from("anthropic"))
+        });
+        release_tx.send(()).unwrap();
+        guard_thread.join().unwrap();
+        catalog.await.unwrap().unwrap();
+        change_default.await.unwrap().unwrap();
+        let settings = runtime
+            .active_host_provider_route_settings()
+            .unwrap()
+            .unwrap();
+        assert_eq!(settings.default_route, Some(RouteId::from("anthropic")));
+        assert_eq!(settings.route_summaries.len(), 3);
+        let selection = runtime.seat_model_selection(project, seat).await.unwrap();
+        assert!(
+            matches!(selection.current_route, crate::SeatModelRouteStatus::Configured { ref model, .. } if model == hull_providers::models_for_provider("openai").nth(1).unwrap().id)
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
     #[tokio::test]
