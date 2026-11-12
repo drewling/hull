@@ -293,7 +293,7 @@ impl NewWorkComposer {
                                 editor.set_value(String::new(), window, cx);
                             });
                             this.status.started_work = Some(started_work(project_name, run, None));
-                            this.close(window, cx);
+                            this.close(cx);
                         }
                         Ok((_, SeatMessageResult::Compacted)) => {
                             this.status.error = Some(format!(
@@ -414,10 +414,10 @@ impl NewWorkComposer {
                 None => start.await,
             };
             // The view or window may already be closed.
-            cx.update_window(window_handle, |_, window, app| {
+            cx.update_window(window_handle, |_, _, app| {
                 // The view or window may already be closed.
                 this.update(app, |this, cx| {
-                    this.complete_start(result, task, project_name, window, cx);
+                    this.complete_start(result, task, project_name, cx);
                 })
                 .ok();
             })
@@ -432,7 +432,6 @@ impl NewWorkComposer {
         result: Result<crate::runtime_data::StartedRun, String>,
         task: TaskId,
         project_name: String,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.status.submitting = false;
@@ -444,7 +443,7 @@ impl NewWorkComposer {
                 self.status.pending = None;
                 self.status.seat_ready_for_pending = false;
                 self.status.started_work = Some(started_work(project_name, run, authored_message));
-                self.close(window, cx);
+                self.close(cx);
             }
             Err(error) => {
                 self.status.error = Some(error.to_string());

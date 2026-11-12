@@ -69,7 +69,7 @@ impl NewWorkComposer {
             return;
         }
         if event.keystroke.key.eq_ignore_ascii_case("escape") {
-            self.close(window, cx);
+            self.close(cx);
             window.prevent_default();
             cx.stop_propagation();
         }

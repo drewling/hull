@@ -36,7 +36,6 @@ use crate::{
     dictation::Dictation,
     keymap::KeymapState,
     runtime_data::{RuntimeProjectData, StartedRun, WorkStartPlan},
-    shell::AppShell,
     theme::{COMPOSER_MAX_WIDTH, TITLE_SIZE, spacing},
 };
 
@@ -153,9 +152,12 @@ struct ComposerPresentation {
     progress: Option<String>,
 }
 
+pub(crate) struct NewWorkClosed;
+
+impl gpui::EventEmitter<NewWorkClosed> for NewWorkComposer {}
+
 pub(crate) struct NewWorkComposer {
     data: RuntimeProjectData,
-    shell: gpui::WeakEntity<AppShell>,
     editor: Entity<TextareaState>,
     window_handle: gpui::AnyWindowHandle,
     focus_group: FocusHandle,
@@ -276,21 +278,19 @@ impl NewWorkComposer {
 
     pub(crate) fn new(
         data: RuntimeProjectData,
-        shell: gpui::WeakEntity<AppShell>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(data, shell, window, cx, true)
+        Self::build(data, window, cx, true)
     }
 
     #[cfg(test)]
     pub(crate) fn new_closed_for_test(
         data: RuntimeProjectData,
-        shell: gpui::WeakEntity<AppShell>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(data, shell, window, cx, false)
+        Self::build(data, window, cx, false)
     }
 
     #[expect(
@@ -299,7 +299,6 @@ impl NewWorkComposer {
     )]
     fn build(
         data: RuntimeProjectData,
-        shell: gpui::WeakEntity<AppShell>,
         window: &mut Window,
         cx: &mut Context<Self>,
         load_projects: bool,
@@ -367,7 +366,6 @@ impl NewWorkComposer {
         let pill_subscription = cx.subscribe_in(&pill, window, Self::on_pill_event);
         let mut composer = Self {
             data,
-            shell,
             editor,
             window_handle: window.window_handle(),
             focus_group: cx.focus_handle(),
@@ -433,16 +431,13 @@ impl NewWorkComposer {
         });
     }
 
-    pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         self.cancel_dictation(cx);
-        self.open = false;
+        let was_open = std::mem::replace(&mut self.open, false);
         self.status.error = None;
-        // The view or window may already be closed.
-        self.shell
-            .update(cx, |shell, cx| {
-                shell.restore_focus_after_new_work(window, cx);
-            })
-            .ok();
+        if was_open {
+            cx.emit(NewWorkClosed);
+        }
         cx.notify();
     }
 
@@ -531,7 +526,7 @@ impl NewWorkComposer {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ComposerEvent::Close => self.close(window, cx),
+            ComposerEvent::Close => self.close(cx),
             ComposerEvent::Example(index) => {
                 self.fill_example(NEW_WORK_EXAMPLES[*index].1, window, cx);
             }
@@ -762,6 +757,8 @@ mod tests {
         });
     }
 
+    use crate::shell::AppShell;
+
     pub(super) struct ComposerCloseHarness {
         shell: Entity<AppShell>,
         pub(super) composer: Entity<NewWorkComposer>,
@@ -837,13 +834,21 @@ mod tests {
                     },
                 )
             });
-            let shell_ref = shell.downgrade();
             let composer = cx.new(|cx| {
-                let mut composer =
-                    NewWorkComposer::new_closed_for_test(data.clone(), shell_ref, window, cx);
+                let mut composer = NewWorkComposer::new_closed_for_test(data.clone(), window, cx);
                 composer.open = true;
                 composer.focus_editor(window, cx);
                 composer
+            });
+            shell.update(cx, |_, cx| {
+                cx.subscribe_in(
+                    &composer,
+                    window,
+                    |shell, _, _: &NewWorkClosed, window, cx| {
+                        shell.restore_focus_after_new_work(window, cx);
+                    },
+                )
+                .detach();
             });
             ComposerCloseHarness { shell, composer }
         })
@@ -1338,7 +1343,7 @@ mod tests {
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
 
-        window.update(|window, cx| {
+        window.update(|_, cx| {
             let composer = harness.read(cx).composer.clone();
             composer.update(cx, |composer, cx| {
                 let task = TaskId::new();
@@ -1358,10 +1363,11 @@ mod tests {
                     }),
                     task,
                     "Focus test".to_owned(),
-                    window,
                     cx,
                 );
             });
+        });
+        window.update(|window, cx| {
             let harness = harness.read(cx);
             assert!(!harness.composer.read(cx).is_open());
             assert!(
