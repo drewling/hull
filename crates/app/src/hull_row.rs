@@ -5,6 +5,7 @@ use gpui::{
 };
 use gpui_component::StyledExt;
 use gpui_component::tooltip::Tooltip;
+use std::rc::Rc;
 
 type RowClickHandler = dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static;
 type RowMouseMoveHandler = dyn Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static;
@@ -17,7 +18,7 @@ pub(crate) struct HullRow {
     radio_checked: Option<bool>,
     accessibility_label: Option<SharedString>,
     tooltip: Option<SharedString>,
-    on_click: Option<Box<RowClickHandler>>,
+    on_click: Option<Rc<RowClickHandler>>,
     on_mouse_move: Option<Box<RowMouseMoveHandler>>,
     focus_handle: Option<FocusHandle>,
     focusable: bool,
@@ -70,7 +71,7 @@ impl HullRow {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_click = Some(Box::new(handler));
+        self.on_click = Some(Rc::new(handler));
         self
     }
 
@@ -117,17 +118,18 @@ impl Styled for HullRow {
 
 impl RenderOnce for HullRow {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let button = self.on_click.is_some() && self.radio_checked.is_none();
+        let keyboard_activatable = button && (self.focusable || self.focus_handle.is_some());
         let theme = cx.hull_theme();
         let mut row = theme.list_row(div().id(self.id).flex().items_start(), self.selected);
         if let Some(checked) = self.radio_checked {
             row = row
                 .role(gpui::Role::RadioButton)
-                .aria_toggled(if checked {
-                    gpui::Toggled::True
-                } else {
-                    gpui::Toggled::False
-                })
+                .aria_toggled(gpui::Toggled::from(checked))
                 .aria_selected(checked);
+        }
+        if button {
+            row = row.role(gpui::Role::Button);
         }
         if let Some(group) = self.group {
             row = row.group(group);
@@ -153,6 +155,22 @@ impl RenderOnce for HullRow {
             row = row.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
         }
         if let Some(on_click) = self.on_click {
+            if keyboard_activatable {
+                let enter_click = on_click.clone();
+                row = row.on_key_down(move |event, window, cx| {
+                    if !event.is_held
+                        && !event.keystroke.modifiers.modified()
+                        && matches!(
+                            event.keystroke.key.to_ascii_lowercase().as_str(),
+                            "enter" | "space"
+                        )
+                    {
+                        enter_click(&ClickEvent::default(), window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            }
             row = row.on_click(move |event, window, cx| on_click(event, window, cx));
         }
         row = row.children(self.children);

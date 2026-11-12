@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, WeakEntity,
-    Window, div, prelude::*, px,
+    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled,
+    WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
@@ -27,7 +27,9 @@ pub(super) fn hull_chat_row(
         "sidebar-hull-conversation"
     };
     let focus = window
-        .use_keyed_state(format!("{id}-focus"), cx, |_, cx| cx.focus_handle())
+        .use_keyed_state(format!("{id}-focus"), cx, |_, cx| {
+            cx.focus_handle().tab_stop(true)
+        })
         .read(cx)
         .clone();
     let label = if props.chat_unread {
@@ -185,28 +187,31 @@ fn nav_icon(icon: IconName, color: impl Into<gpui::Hsla>) -> impl IntoElement {
 pub(super) fn settings_row(
     active: bool,
     compact: bool,
+    focus: Option<&FocusHandle>,
     weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
 ) -> impl IntoElement {
     let theme = cx.hull_theme();
     let weak = weak.clone();
     if compact {
+        let mut item = rail::rail_item(
+            "rail-settings",
+            "Settings and shortcuts",
+            active,
+            false,
+            Icon::new(IconName::Settings)
+                .size(px(ICON_SIZE))
+                .text_color(theme.text_muted),
+        )
+        .on_click(move |_, _, cx| Sidebar::send(&weak, SidebarEvent::OpenSettings, cx));
+        if let Some(focus) = focus {
+            item = item.track_focus(focus);
+        }
         return div()
             .w_full()
             .flex()
             .justify_center()
-            .child(
-                rail::rail_item(
-                    "rail-settings",
-                    "Settings and shortcuts",
-                    active,
-                    false,
-                    Icon::new(IconName::Settings)
-                        .size(px(ICON_SIZE))
-                        .text_color(theme.text_muted),
-                )
-                .on_click(move |_, _, cx| Sidebar::send(&weak, SidebarEvent::OpenSettings, cx)),
-            )
+            .child(item)
             .into_any_element();
     }
     let row = HullRow::new("sidebar-settings")
@@ -230,13 +235,9 @@ pub(super) fn settings_row(
 
 pub(super) fn away_footer(
     state: AwayFooterState,
-    compact: bool,
     weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
 ) -> impl IntoElement {
-    if compact {
-        return rail::away_footer(state, weak, cx).into_any_element();
-    }
     let toggle = weak.clone();
     let open = weak.clone();
     crate::away::footer::render(
