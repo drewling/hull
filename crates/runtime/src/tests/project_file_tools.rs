@@ -157,21 +157,38 @@ async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
 }
 
 #[tokio::test]
-async fn project_patch_installs_files_and_undo_restores_previous_contents() {
+async fn project_patch_accepts_paged_read_of_large_file_and_undo_restores_it() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
-    fs::write(project_root.join("updated.txt"), "before\n").unwrap();
+    let suffix = "unchanged\n".repeat(120_000);
+    fs::write(
+        project_root.join("updated.txt"),
+        format!("before\n{suffix}"),
+    )
+    .unwrap();
     let project = ProjectId::new();
     let patch = "*** Begin Patch\n*** Add File: created.txt\n+created\n*** Update File: updated.txt\n@@\n-before\n+after\n*** End Patch";
-    let provider = tool_then_done("project.apply_patch", serde_json::json!({"patch": patch}));
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "read",
+            "project.read_file",
+            serde_json::json!({"path":"updated.txt"}),
+        ),
+        tool_turn(
+            "patch",
+            "project.apply_patch",
+            serde_json::json!({"patch":patch}),
+        ),
+        text_turn("done"),
+    ]));
     let runtime = test_runtime_with_tools(
         root.path(),
         provider.clone(),
-        vec![ToolRegistration::project_apply_patch(
-            project,
-            project_root.clone(),
-        )],
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_apply_patch(project, project_root.clone()),
+        ],
     );
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -205,9 +222,12 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
     .unwrap();
 
     assert_file_contents(&project_root.join("created.txt"), "created\n");
-    assert_file_contents(&project_root.join("updated.txt"), "after\n");
-    assert_eq!(provider.request_count(), 2);
-    assert!(provider.requests(|requests| has_tool_result(&requests[1])));
+    assert_file_contents(
+        &project_root.join("updated.txt"),
+        &format!("after\n{suffix}"),
+    );
+    assert_eq!(provider.request_count(), 3);
+    assert!(provider.requests(|requests| has_tool_result(&requests[2])));
     let (first, second) = tokio::join!(
         runtime.undo_latest_project_turn(project, seat),
         runtime.undo_latest_project_turn(project, seat),
@@ -231,7 +251,137 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
             .contains(&ProjectRelativePath::new("updated.txt").unwrap())
     );
     assert!(!project_root.join("created.txt").exists());
-    assert_file_contents(&project_root.join("updated.txt"), "before\n");
+    assert_file_contents(
+        &project_root.join("updated.txt"),
+        &format!("before\n{suffix}"),
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn project_patch_requires_a_prior_read_for_an_existing_file() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("notes.txt");
+    fs::write(&path, "before\n").unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let patch = "*** Begin Patch\n*** Update File: notes.txt\n@@\n-before\n+after\n*** End Patch";
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        tool_then_done("project.apply_patch", serde_json::json!({"patch":patch})),
+        vec![ToolRegistration::project_apply_patch(project, project_root)],
+    );
+    create_project_and_task(&runtime, project, seat, task).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "patch the file",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    assert_file_contents(&path, "before\n");
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|message| message.content().iter().any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "read_required")
+    ))));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Drive the read, external change, patch, and transcript through public Runtime calls."
+)]
+async fn project_patch_rejects_file_changed_after_paged_read() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("large.txt");
+    let contents = format!("before\n{}", "unchanged\n".repeat(120_000));
+    fs::write(&path, &contents).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let patch = "*** Begin Patch\n*** Update File: large.txt\n@@\n-before\n+after\n*** End Patch";
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "read",
+                "project.read_file",
+                serde_json::json!({"path":"large.txt"}),
+            ),
+            tool_turn(
+                "patch",
+                "project.apply_patch",
+                serde_json::json!({"patch": patch}),
+            ),
+            text_turn("done"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_apply_patch(project, project_root.clone()),
+        ],
+    );
+    create_project_and_task(&runtime, project, seat, task).await;
+    let worker = runtime.clone();
+    let generation = tokio::spawn(async move {
+        generate_command(
+            &worker,
+            CommandId::new(),
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "patch the file",
+            Some(64),
+        )
+        .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    fs::write(&path, format!("{contents}external change\n")).unwrap();
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), generation)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        format!("{contents}external change\n")
+    );
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|message| message.content().iter().any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "file_changed")
+    ))));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
