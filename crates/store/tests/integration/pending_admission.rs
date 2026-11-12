@@ -87,6 +87,7 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     );
 
     for wrong_turn in [
+        initial.clone().with_sender_label("Impostor".into()),
         Message::new(MessageId::new(), Role::User, vec![]),
         Message::new(pending.id, Role::Assistant, vec![]),
         Message::new(

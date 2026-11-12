@@ -1,5 +1,6 @@
 use super::*;
 use crate::decisions_view::DecisionsView;
+use crate::theme::ActiveHullTheme as _;
 use hull_core::DecisionId;
 
 #[cfg(test)]
@@ -105,15 +106,34 @@ fn question_decision(result: &ToolResult) -> Option<DecisionId> {
     presentation::inbox_question_result_for_tool_result(result)?.decision
 }
 
+/// Each question sits in its own raised card inside the message column, so it lines up with the
+/// messages above and below it.
 pub(super) fn render_question_answers(
     row: &TranscriptRow,
     pairs: &TranscriptToolPairs,
     answers: &HashMap<DecisionId, gpui::Entity<DecisionsView>>,
+    cx: &gpui::App,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     let mut content = div().w_full().flex().flex_col();
     for decision in row_question_decisions(row, pairs) {
         if let Some(answer) = answers.get(&decision) {
-            content = content.child(answer.clone());
+            content = content.child(
+                div()
+                    .w_full()
+                    .px(px(crate::theme::spacing::MD))
+                    .py(px(crate::theme::spacing::XS))
+                    .child(
+                        div()
+                            .w_full()
+                            .p(px(crate::theme::spacing::MD))
+                            .rounded(px(crate::theme::SURFACE_RADIUS))
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.raised)
+                            .child(answer.clone()),
+                    ),
+            );
         }
     }
     content

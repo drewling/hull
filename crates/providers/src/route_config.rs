@@ -77,12 +77,38 @@ impl RouteFile {
             }
         }
 
+        self.validate_credential_routes()?;
         if !self
             .routes
             .iter()
             .any(|route| route.id == self.default_route)
         {
             return Err(crate::ProviderError::InvalidRequest);
+        }
+        Ok(())
+    }
+
+    fn validate_credential_routes(&self) -> Result<(), crate::ProviderError> {
+        for route in &self.routes {
+            if let Some(credential_route) = &route.credential_route {
+                let Some(source) = self
+                    .routes
+                    .iter()
+                    .find(|source| &source.id == credential_route)
+                else {
+                    return Err(crate::ProviderError::InvalidRequest);
+                };
+                if source.id == route.id
+                    || source.credential_route.is_some()
+                    || source.provider != route.provider
+                    || source.endpoint != route.endpoint
+                    || source.api_key_env != route.api_key_env
+                    || source.auth.unwrap_or(RouteAuth::ApiKey)
+                        != route.auth.unwrap_or(RouteAuth::ApiKey)
+                {
+                    return Err(crate::ProviderError::InvalidRequest);
+                }
+            }
         }
         Ok(())
     }
@@ -93,6 +119,9 @@ impl RouteFile {
 pub struct RouteEntry {
     pub id: String,
     pub provider_id: String,
+    /// Shares the credential profile of another route with the same provider and auth kind.
+    #[serde(default)]
+    pub credential_route: Option<String>,
     pub provider: ProviderKind,
     #[serde(default)]
     pub endpoint: String,
@@ -188,7 +217,7 @@ pub enum RouteAuth {
     AnthropicSubscriptionOauth,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
     Openai,

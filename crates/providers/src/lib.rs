@@ -14,7 +14,7 @@ pub mod adapters;
 
 pub use catalog::{
     DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, ModelInfo, PRICE_CATALOG_REVISION,
-    calculate_usage_cost, model_info, model_info_for,
+    calculate_usage_cost, model_info, model_info_for, models_for_provider,
 };
 pub use provider::{
     Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,

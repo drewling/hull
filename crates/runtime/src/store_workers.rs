@@ -31,18 +31,6 @@ impl StoreWorkerPool {
         T: Send + 'static,
         F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
     {
-        self.call_inner(store_handle, operation).await
-    }
-
-    async fn call_inner<T, F>(
-        self: &Arc<Self>,
-        store_handle: Arc<Mutex<Option<Store>>>,
-        operation: F,
-    ) -> Result<T, RuntimeError>
-    where
-        T: Send + 'static,
-        F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
-    {
         let guard = self.begin();
         let permit = self
             .permits
@@ -52,7 +40,7 @@ impl StoreWorkerPool {
             .map_err(|_| RuntimeError::ShuttingDown)?;
         let store = store_handle
             .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .map_err(|_| RuntimeError::StoreWorkerAdmissionFailed)?
             .as_ref()
             .cloned()
             .ok_or(RuntimeError::ShuttingDown)?;

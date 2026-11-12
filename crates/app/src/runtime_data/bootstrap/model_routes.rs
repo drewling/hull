@@ -4,6 +4,32 @@ use hull_runtime::{HostProviderRouteSettings, SeatModelSelection, SeatModelSelec
 use super::{ReadAdmission, RuntimeProjectData};
 
 impl RuntimeProjectData {
+    pub(crate) async fn request_catalog_model_change(
+        &self,
+        request: hull_runtime::CatalogModelRequest,
+    ) -> Result<SeatModelSelection, String> {
+        let data_dir = self
+            .project_contexts
+            .data_dir()
+            .ok_or_else(|| "Provider configuration is unavailable".to_owned())?
+            .to_path_buf();
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or_else(|| "Hull stopped. Reopen the project and try again.".to_owned())?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .request_catalog_model_change(&data_dir, CommandId::new(), request)
+                    .await
+                    .map_err(|error| error.to_string())
+            })
+            .await
+            .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
+    }
+
     pub(crate) async fn observe_seat_model_credentials(
         &self,
         seat: SeatId,

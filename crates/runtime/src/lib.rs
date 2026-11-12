@@ -134,7 +134,10 @@ pub use seat_credentials::{
     SeatModelCredentialObservation, SeatModelCredentialRoute, SeatModelCredentialStatus,
     SeatModelCredentialUnknownReason,
 };
-pub use seat_model::{SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason};
+pub use seat_model::{
+    CatalogModelRequest, SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason,
+    catalog_models,
+};
 pub use seat_view::{
     DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatMessageDelivery, SeatMessageExecution,
     SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
@@ -325,6 +328,7 @@ struct RuntimeInner {
     hook_config_paths: Option<hooks::HookConfigPaths>,
     host_project: Mutex<Option<ProjectId>>,
     route_registry: RwLock<RouteRegistry>,
+    provider_config_writes: Mutex<()>,
     provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
@@ -480,48 +484,6 @@ impl Runtime {
     #[must_use]
     pub fn subscribe_run_admitted(&self) -> broadcast::Receiver<RunAdmitted> {
         self.inner.admitted.subscribe()
-    }
-
-    /// Sets the tool-round limit used for unattended work dispatched to this seat.
-    ///
-    /// A missing configuration leaves unattended work unlimited. Interactive user-to-seat messages
-    /// remain unlimited regardless of this setting. `SeatTurnLimit::Limited` opts this seat into a
-    /// tool-round cap, while `SeatTurnLimit::Unlimited` explicitly clears that cap.
-    ///
-    /// # Errors
-    /// Returns [`RuntimeError::InvalidSeatTurnLimit`] for a zero-round limit, or
-    /// [`RuntimeError::StoreWorkerFailed`] if Runtime configuration is poisoned.
-    pub async fn set_seat_turn_limit(
-        &self,
-        seat: SeatId,
-        limit: SeatTurnLimit,
-    ) -> Result<(), RuntimeError> {
-        if matches!(limit, SeatTurnLimit::Limited(0)) {
-            return Err(RuntimeError::InvalidSeatTurnLimit);
-        }
-        self.store_call(move |store| store.set_seat_turn_limit(seat, limit))
-            .await
-    }
-
-    /// Clears a seat's explicit unattended turn limit so unattended work is unlimited again.
-    ///
-    /// # Errors
-    /// Returns [`RuntimeError::Store`] if the seat is missing or persistence fails.
-    pub async fn clear_seat_turn_limit(&self, seat: SeatId) -> Result<(), RuntimeError> {
-        self.store_call(move |store| store.clear_seat_turn_limit(seat))
-            .await
-    }
-
-    /// Reads a seat's explicit unattended turn limit. `None` means unattended work is unlimited.
-    ///
-    /// # Errors
-    /// Returns [`RuntimeError::Store`] if reading the setting fails.
-    pub async fn seat_turn_limit(
-        &self,
-        seat: SeatId,
-    ) -> Result<Option<SeatTurnLimit>, RuntimeError> {
-        self.store_call(move |store| store.seat_turn_limit(seat))
-            .await
     }
 
     /// Reads wall time from the clock shared by scheduled routines and host wake dispatch.

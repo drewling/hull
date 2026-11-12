@@ -158,6 +158,11 @@ const MODELS: &[ModelInfo] = &[
     },
 ];
 
+/// Lists Hull's catalog for a provider, not the models available to any particular account.
+pub fn models_for_provider(provider: &str) -> impl Iterator<Item = &'static ModelInfo> + '_ {
+    MODELS.iter().filter(move |info| info.provider == provider)
+}
+
 /// Returns the catalog entry for the exact canonical `Route.model` id.
 ///
 /// Unknown ids deliberately return `None`. Callers that need a provider-mandated limit must

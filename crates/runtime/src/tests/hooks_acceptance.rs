@@ -1,6 +1,19 @@
 use super::*;
 use std::{fs, sync::Arc, time::Duration};
-use tokio::time::timeout;
+use tokio::{io::AsyncReadExt, time::timeout};
+
+async fn wait_for_hook_readiness(listener: &tokio::net::TcpListener, message: &str) {
+    let (mut connection, _) = timeout(Duration::from_secs(30), listener.accept())
+        .await
+        .expect(message)
+        .unwrap();
+    let mut signal = [0; 1];
+    timeout(Duration::from_secs(30), connection.read_exact(&mut signal))
+        .await
+        .expect(message)
+        .unwrap();
+    assert_eq!(signal, [b'x']);
+}
 
 fn hook_transcript_text(messages: &[Message]) -> String {
     messages
@@ -165,7 +178,8 @@ async fn cancelling_prompt_hook_cancels_the_run_without_provider_dispatch() {
     fs::create_dir_all(&user_data_dir).unwrap();
     let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = started.local_addr().unwrap().port();
-    let command = format!("printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30");
+    let command =
+        format!("cat >/dev/null; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30");
     write_hook_config(
         &user_data_dir,
         &serde_json::json!({"hooks":{
@@ -194,10 +208,7 @@ async fn cancelling_prompt_hook_cancels_the_run_without_provider_dispatch() {
             .await
         })
     };
-    timeout(Duration::from_secs(5), started.accept())
-        .await
-        .unwrap()
-        .unwrap();
+    wait_for_hook_readiness(&started, "Prompt hook should start before cancellation").await;
     runtime.cancel(CommandId::new(), run).await.unwrap();
     assert!(matches!(
         generation.await.unwrap(),
@@ -514,15 +525,10 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
     let user_data_dir = root.path().join("user-data");
     fs::create_dir_all(&project_root).unwrap();
     fs::create_dir_all(&user_data_dir).unwrap();
-    let ready = root.path().join("pre-tool-use-ready");
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(&ready)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let command = format!("cat >/dev/null; printf x > '{}'; sleep 30", ready.display());
+    let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = started.local_addr().unwrap().port();
+    let command =
+        format!("cat >/dev/null; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30");
     write_hook_config(
         &user_data_dir,
         &serde_json::json!({
@@ -575,11 +581,7 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
             .await
         })
     };
-    let notice = tokio::time::timeout(Duration::from_secs(5), tokio::fs::read(&ready))
-        .await
-        .expect("PreToolUse hook should start before cancellation")
-        .unwrap();
-    assert_eq!(notice, b"x");
+    wait_for_hook_readiness(&started, "PreToolUse hook should start before cancellation").await;
     runtime.cancel(CommandId::new(), run).await.unwrap();
     assert!(generation.await.unwrap().is_err());
 
@@ -671,18 +673,11 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
     fs::create_dir_all(&project_root).unwrap();
     fs::create_dir_all(&user_data_dir).unwrap();
     let marker = root.path().join("stop-hook-started");
-    let ready = root.path().join("stop-hook-ready");
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(&ready)
-            .status()
-            .unwrap()
-            .success()
-    );
+    let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = started.local_addr().unwrap().port();
     let command = format!(
-        "cat >/dev/null; printf started > '{}'; printf x > '{}'; sleep 30; printf '%s' '{{\"hookSpecificOutput\":{{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the acceptance test.\"}}}}'; printf finished >> '{}'",
+        "cat >/dev/null; printf started > '{}'; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; sleep 30; printf '%s' '{{\"hookSpecificOutput\":{{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the acceptance test.\"}}}}'; printf finished >> '{}'",
         marker.display(),
-        ready.display(),
         marker.display()
     );
     write_hook_config(
@@ -717,11 +712,7 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
             .await
         })
     };
-    let notice = tokio::time::timeout(Duration::from_secs(5), tokio::fs::read(&ready))
-        .await
-        .expect("Stop hook should start before cancellation")
-        .unwrap();
-    assert_eq!(notice, b"x");
+    wait_for_hook_readiness(&started, "Stop hook should start before cancellation").await;
     runtime.cancel(CommandId::new(), run).await.unwrap();
     let result = generation.await.unwrap();
 
