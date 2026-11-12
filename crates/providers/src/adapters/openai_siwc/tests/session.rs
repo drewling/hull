@@ -131,14 +131,115 @@ async fn invalid_refresh_responses_do_not_replace_the_stored_session() {
     }
 }
 
+struct ProfileReadObservation {
+    initial_read: Option<tokio::sync::oneshot::Sender<()>>,
+    rotation_done: Option<tokio::sync::oneshot::Receiver<()>>,
+    lock_probe: std::fs::File,
+}
+
+struct ObservedProfileStore {
+    backend: Arc<CredentialStore>,
+    read: Arc<std::sync::Mutex<ProfileReadObservation>>,
+}
+
+impl keyring_core::api::CredentialStoreApi for ObservedProfileStore {
+    fn vendor(&self) -> String {
+        self.backend.vendor()
+    }
+    fn id(&self) -> String {
+        self.backend.id()
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn build(
+        &self,
+        service: &str,
+        user: &str,
+        modifiers: Option<&HashMap<&str, &str>>,
+    ) -> keyring_core::Result<keyring_core::Entry> {
+        let entry = self.backend.build(service, user, modifiers)?;
+        Ok(keyring_core::Entry::new_with_credential(Arc::new(
+            ObservedProfile {
+                entry,
+                read: Arc::clone(&self.read),
+            },
+        )))
+    }
+}
+
+struct ObservedProfile {
+    entry: keyring_core::Entry,
+    read: Arc<std::sync::Mutex<ProfileReadObservation>>,
+}
+
+impl keyring_core::api::CredentialApi for ObservedProfile {
+    fn set_secret(&self, secret: &[u8]) -> keyring_core::Result<()> {
+        self.entry.set_secret(secret)
+    }
+    fn get_secret(&self) -> keyring_core::Result<Vec<u8>> {
+        // Capture the old value before allowing the other process to rotate it.
+        let secret = self.entry.get_secret()?;
+        let mut observation = self.read.lock().expect("profile-read observation");
+        if let Some(read) = observation.initial_read.take() {
+            read.send(()).expect("signal the captured expired profile");
+        } else if let Some(rotation_done) = observation.rotation_done.take() {
+            rotation_done
+                .blocking_recv()
+                .expect("external lock released");
+            assert!(
+                matches!(
+                    observation.lock_probe.try_lock(),
+                    Err(std::fs::TryLockError::WouldBlock)
+                ),
+                "refresh must own the file lock while reloading the profile"
+            );
+        }
+        Ok(secret)
+    }
+    fn delete_credential(&self) -> keyring_core::Result<()> {
+        self.entry.delete_credential()
+    }
+    fn get_credential(&self) -> keyring_core::Result<Option<Arc<keyring_core::api::Credential>>> {
+        Ok(None)
+    }
+    fn get_specifiers(&self) -> Option<(String, String)> {
+        self.entry.get_specifiers()
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
 #[tokio::test]
-async fn refresh_waiter_uses_keychain_profile_rotated_by_another_process() {
+async fn refresh_reloads_profile_rotated_after_its_initial_read() {
     use super::super::super::oauth_file_lock::OAuthFileLock;
 
     let root = tempfile::tempdir().expect("temporary lock root");
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
     let reference = CredentialRef::from("oaiapp_cross-process-refresh-test");
+    let process_a_lock = OAuthFileLock::acquire(root.path(), "openai", reference.as_str())
+        .await
+        .expect("hold the other process lock");
+    let lock_path = std::fs::read_dir(root.path().join("openai"))
+        .expect("credential lock directory")
+        .next()
+        .expect("one credential lock")
+        .expect("credential lock path")
+        .path();
+    let lock_probe =
+        std::fs::File::open(lock_path).expect("independent credential lock descriptor");
+    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
+    let (read_tx, read_rx) = tokio::sync::oneshot::channel();
+    let (rotated_tx, rotated_rx) = tokio::sync::oneshot::channel();
+    let backend: Arc<CredentialStore> = Arc::new(ObservedProfileStore {
+        backend,
+        read: Arc::new(std::sync::Mutex::new(ProfileReadObservation {
+            initial_read: Some(read_tx),
+            rotation_done: Some(rotated_rx),
+            lock_probe,
+        })),
+    });
+    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
     store
         .save_profile(&reference, &stored_profile(&required_scopes(), 1))
         .expect("save expired profile");
@@ -150,21 +251,12 @@ async fn refresh_waiter_uses_keychain_profile_rotated_by_another_process() {
         Url::parse("https://auth.openai.com/.well-known/jwks.json").expect("JWKS endpoint"),
         root.path().to_path_buf(),
     );
-    let process_a_lock = OAuthFileLock::acquire(root.path(), "openai", reference.as_str())
-        .await
-        .expect("hold the other process lock");
-    let waiting_sessions = sessions.clone();
     let waiting_reference = reference.clone();
-    let waiter = tokio::spawn(async move {
-        waiting_sessions
-            .valid_access_token(&waiting_reference)
-            .await
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-    assert!(
-        !waiter.is_finished(),
-        "refresh waits for the other process lock"
-    );
+    let waiter = tokio::spawn(async move { sessions.valid_access_token(&waiting_reference).await });
+    tokio::time::timeout(std::time::Duration::from_secs(2), read_rx)
+        .await
+        .expect("refresh reads the expired profile")
+        .expect("initial profile read signal");
 
     let mut rotated = stored_profile(&required_scopes(), unix_now().saturating_add(3600));
     rotated.access_token = "rotated-access-from-other-process".to_owned();
@@ -173,6 +265,7 @@ async fn refresh_waiter_uses_keychain_profile_rotated_by_another_process() {
         .save_profile(&reference, &rotated)
         .expect("save profile rotated by the other process");
     drop(process_a_lock);
+    rotated_tx.send(()).expect("release reload");
 
     let token = waiter
         .await
