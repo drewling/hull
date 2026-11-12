@@ -1,11 +1,9 @@
-use crate::{
-    CommandId, ContentBlock, CreateRoutineInput, RoutineLastRunState, RoutineListItem,
-    RoutineListPage, Runtime, RuntimeError, ToolExecutionContext, ToolOutcome,
-};
+use crate::{CommandId, ContentBlock, Runtime, RuntimeError, ToolExecutionContext, ToolOutcome};
 use hull_core::{
-    ArtifactRef, MessageId, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, PausedRange,
-    PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId,
-    Timestamp, ValidatedZone,
+    ArtifactRef, CreateRoutineInput, MessageId, MissedRunPolicy, NextDue,
+    NominalScheduledOccurrenceKey, PausedRange, PinnedRoutineWork, Recurrence, RoutineDefinition,
+    RoutineId, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineRevision, Scope,
+    SeatId, Timestamp, ValidatedZone,
 };
 use serde::Deserialize;
 use std::future::Future;
@@ -191,7 +189,7 @@ pub(crate) async fn cancel_own_routine(
             message: "routine cancellation did not start; no change was applied".into(),
         };
     }
-    let input = hull_store::DeleteOwnRoutineInput {
+    let input = hull_core::DeleteOwnRoutineInput {
         command_id: CommandId::from_uuid(call.id().as_uuid()),
         project,
         seat,
@@ -586,12 +584,13 @@ mod tests {
         CreateRoutineArguments, created_without_readback, format_own_routines,
         persisted_confirmation, pin_then_submit_own_routine, recurrence,
     };
-    use crate::{ContentBlock, RoutineListItem, RoutineListPage, ToolOutcome};
+    use crate::{ContentBlock, ToolOutcome};
     use hull_core::{
         ArtifactRef, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
         PinnedRoutineWork, ProjectId, ProjectRelativePath, Recurrence, RoutineDefinition,
         RoutineId, RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
     };
+    use hull_core::{RoutineListItem, RoutineListPage};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},

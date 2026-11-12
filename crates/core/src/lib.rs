@@ -7,6 +7,7 @@ pub mod ids;
 pub mod mcp;
 pub mod messages;
 pub mod paths;
+pub mod routine_commands;
 pub mod scope;
 pub mod seat_model;
 pub mod seat_view;
@@ -40,14 +41,19 @@ pub use paths::{
     ArtifactRef, ContentHash, InvalidContentHash, InvalidProjectRelativePath, ProjectRelativePath,
     SourceRevision,
 };
+pub use routine_commands::{
+    AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
+    EditRoutineInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
+    RoutineSchedulerPage, RunRoutineNowInput, ScheduledOccurrenceHistory, SetRoutinePausedInput,
+};
 pub use scope::{Scope, ScopeError};
 pub use seat_model::{
     InvalidSeatModelRoute, MAX_SEAT_MODEL_ROUTE_ID_BYTES, SeatModelRoute, SeatModelSelection,
     SeatModelSelectionOutcome, SeatModelTarget,
 };
 pub use seat_view::{
-    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatView,
-    SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, ViewError,
+    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatTurnLimit,
+    SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, ViewError,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{

@@ -1,10 +1,10 @@
 use super::*;
+use hull_core::CreateRoutineInput;
 use hull_core::{
     ArtifactRef, ContentHash, DomainEvent, EventCursor, MissedRunPolicy, NextDue,
     NominalScheduledOccurrenceKey, PinnedRoutineWork, ProjectRelativePath, Recurrence,
     RoutineDefinition, RoutineId, RoutineRevision, Timestamp,
 };
-use hull_store::CreateRoutineInput;
 
 #[tokio::test]
 async fn seat_can_cancel_only_its_routine_without_dispatching_or_leaking_foreign_data() {

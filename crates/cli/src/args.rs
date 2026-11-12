@@ -2,7 +2,8 @@
 
 use super::{AuthCommand, CliCommand, CliError, CliRequest, PipeOutputFormat};
 use clap::{Parser, Subcommand, error::ErrorKind};
-use hull_runtime::{SeatTurnLimit, auth::AuthProvider};
+use hull_core::SeatTurnLimit;
+use hull_runtime::auth::AuthProvider;
 
 /// Why arguments did not become a request.
 #[derive(Debug, thiserror::Error)]

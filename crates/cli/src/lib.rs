@@ -1,11 +1,12 @@
 //! Headless command surface over the public Runtime facade.
 
+use hull_core::SeatTurnLimit;
 use hull_core::{
     CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId,
     SeatModelRoute, SeatModelTarget, TaskId, Timestamp,
 };
 use hull_runtime::ProviderEffort;
-use hull_runtime::{ProviderRequestDefaults, SeatTurnLimit, auth::AuthProvider};
+use hull_runtime::{ProviderRequestDefaults, auth::AuthProvider};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{

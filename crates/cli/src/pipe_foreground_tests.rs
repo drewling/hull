@@ -110,7 +110,7 @@ async fn create_routine(
         .expect("author routine input");
     let routine = RoutineId::new();
     runtime
-        .create_routine(hull_runtime::CreateRoutineInput {
+        .create_routine(hull_core::CreateRoutineInput {
             command_id: CommandId::new(),
             scheduled_at,
             definition: RoutineDefinition {
