@@ -45,7 +45,7 @@ impl Store {
                     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             );
             let mut missions = load_missions(&transaction, project)?;
-            let counts = load_needs_you_counts(&transaction, project, cursor)?;
+            let counts = load_needs_you_counts(&transaction, project)?;
             for mission in &mut missions {
                 let mut mission_count =
                     counts.mission_direct.get(&mission.id).copied().unwrap_or(0);
@@ -134,23 +134,16 @@ struct NeedsYouCounts {
 fn load_needs_you_counts(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
-    cursor: EventCursor,
 ) -> Result<NeedsYouCounts, StoreError> {
     let holder = serde_json::to_string(&Actor::User)?;
     let mut statement = transaction.prepare(
         "SELECT d.snapshot_json FROM decisions d
-         WHERE d.project_id=?1 AND d.updated_cursor<=?2 AND d.state='open' AND d.current_holder_json=?3
-         ORDER BY d.updated_cursor,d.decision_id",
+         WHERE d.project_id=?1 AND d.state='open' AND d.current_holder_json=?2
+         ORDER BY d.created_at,d.decision_id",
     )?;
-    let rows = statement.query_map(
-        params![
-            project.to_string(),
-            i64::try_from(cursor.get())
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-            holder,
-        ],
-        |row| row.get::<_, String>(0),
-    )?;
+    let rows = statement.query_map(params![project.to_string(), holder,], |row| {
+        row.get::<_, String>(0)
+    })?;
     let mut counts = NeedsYouCounts::default();
     for row in rows {
         let snapshot: DecisionSnapshot = serde_json::from_str(&row?)?;
