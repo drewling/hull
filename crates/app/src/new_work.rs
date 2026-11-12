@@ -862,7 +862,6 @@ mod tests {
         });
         window.simulate_click(recovery.center(), gpui::Modifiers::default());
         window.run_until_parked();
-
         window.update(|window, cx| {
             let harness = harness.read(cx);
             let shell = harness.shell.clone();
@@ -1051,6 +1050,77 @@ mod tests {
                     .read(cx)
                     .focus_handle
                     .contains_focused(window, cx)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn delayed_voice_error_does_not_move_provider_recovery(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(crate::theme::init_test_app);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        let bounds = |window: &mut gpui::Window, cx: &mut gpui::App| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.label() == Some("Connect"))
+                .expect("provider recovery")
+                .bounds()
+        };
+        let before = window.update(|window, cx| {
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, _| {
+                composer.status.selected_project = Some(project);
+                composer.status.roster_authority = RosterAuthority::Authoritative;
+            });
+            bounds(window, cx)
+        });
+        let after = window.update(|window, cx| {
+            harness.read(cx).composer.clone().update(cx, |composer, _| {
+                composer.status.error =
+                    Some(crate::voice_controls::MODEL_MISSING_MESSAGE.to_owned());
+            });
+            bounds(window, cx)
+        });
+        assert_eq!(before, after);
+    }
+
+    #[gpui::test]
+    fn tab_from_close_reaches_provider_recovery(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(crate::theme::init_test_app);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| {
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| {
+                composer.status.selected_project = Some(project);
+                composer.status.roster_authority = RosterAuthority::Authoritative;
+                composer.sync_pill(cx);
+            });
+            window.draw(cx).clear(cx);
+            let close = composer
+                .read(cx)
+                .pill
+                .read(cx)
+                .focus_handles()
+                .close
+                .clone();
+            close.focus(window, cx);
+        });
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert!(
+                harness
+                    .read(cx)
+                    .composer
+                    .read(cx)
+                    .pill
+                    .read(cx)
+                    .recovery_action_focused(window)
             );
         });
     }
