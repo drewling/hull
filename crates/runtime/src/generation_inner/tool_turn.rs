@@ -191,6 +191,7 @@ pub(super) async fn run(
         if effective_call.name() == "project.ask_user"
             && matches!(outcome, ToolOutcome::Success { .. })
         {
+            crate::ask_user::route_away_question(runtime, context, &effective_call).await;
             *awaiting_user_answer = true;
             final_text.clear();
             final_text.push_str("Waiting for your answer before continuing this work.");

@@ -2,6 +2,7 @@
 
 mod pending_admission;
 mod pending_pin;
+mod user_profile_api;
 
 use hull_core::{CommandId, DomainEvent, EventCursor, JournalScope, ProjectId, Scope, SeatId};
 use hull_store::{Store, StoreError};
@@ -335,7 +336,6 @@ mod seat_todo;
 mod seat_view_acceptance;
 mod transaction_replay;
 mod transactions;
-mod user_model;
 mod workflows;
 
 mod completed_results;

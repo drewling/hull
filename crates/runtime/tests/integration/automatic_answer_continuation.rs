@@ -12,7 +12,7 @@ use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DecisionReadContext, ProviderRegistration, Runtime, WakeDispatchInput, WakeDispatchOutcome,
     WorkExecutionInputV1,
-    testing::{ScriptedProvider, text_turn},
+    testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, Store,
@@ -454,18 +454,12 @@ async fn assert_dispatched_continuation(h: &Harness) {
 async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation() {
     let h = Box::pin(harness()).await;
     let answer = automatic_answer(&h);
-    h.runtime
-        .answer_decision_with_learning(answer.clone())
-        .await
-        .unwrap();
-    h.runtime
-        .answer_decision_with_learning(answer.clone())
-        .await
-        .unwrap();
+    h.runtime.answer_decision(answer.clone()).await.unwrap();
+    h.runtime.answer_decision(answer.clone()).await.unwrap();
     let mut altered = answer.clone();
     altered.answer.note = Some("changed after commit".into());
     assert!(matches!(
-        h.runtime.answer_decision_with_learning(altered).await,
+        h.runtime.answer_decision(altered).await,
         Err(hull_runtime::RuntimeError::Store(
             hull_runtime::StoreError::CommandPayloadConflict
         ))
@@ -473,7 +467,7 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
     let mut altered_owner = answer.clone();
     altered_owner.owner = Some(h.seat);
     assert!(matches!(
-        h.runtime.answer_decision_with_learning(altered_owner).await,
+        h.runtime.answer_decision(altered_owner).await,
         Err(hull_runtime::RuntimeError::Store(
             hull_runtime::StoreError::CommandPayloadConflict
         ))
@@ -481,7 +475,7 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
     let mut altered_wake = answer;
     altered_wake.continuation_wake = Some(WakeId::new());
     assert!(matches!(
-        h.runtime.answer_decision_with_learning(altered_wake).await,
+        h.runtime.answer_decision(altered_wake).await,
         Err(hull_runtime::RuntimeError::Store(
             hull_runtime::StoreError::CommandPayloadConflict
         ))
@@ -510,6 +504,248 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
     )));
     assert_dispatched_continuation(&h).await;
     h.runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing() {
+    let root = tempfile::tempdir().unwrap();
+    let route = RouteId::from("automatic-answer-continuation-route");
+    let setup_provider = Arc::new(ScriptedProvider::new(vec![text_turn("unused")]));
+    let (setup, store) = build_runtime(root.path(), &route, &setup_provider);
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    seed_project_work(
+        &setup,
+        &root.path().join("artifacts"),
+        project,
+        seat,
+        task,
+        "Continue the work",
+    )
+    .await;
+    let (decision, option) = create_routed_block(&store, project, seat, task);
+    let other_task = TaskId::new();
+    setup
+        .create_task(
+            CommandId::new(),
+            project,
+            other_task,
+            "Other question".into(),
+            seat,
+        )
+        .await
+        .unwrap();
+    let (other_decision, _) = create_routed_block(&store, project, seat, other_task);
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let waiting = setup
+        .get_decision(&context, project, decision)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(waiting.request.id, decision);
+    setup
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+
+    let host_route = RouteId::from("away-lead");
+    let host_id = ProviderId::from("away-lead-provider");
+    let worker_id = ProviderId::from("away-worker-provider");
+    let host = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "present-answer",
+            "answer_decision",
+            serde_json::json!({
+                "project_id": project.to_string(), "decision_id": waiting.request.id.to_string(),
+                "option_id": option.to_string(), "answer": "Use the reversible option", "basis": "Reversible and low risk"
+            }),
+        ),
+        text_turn("Left in the Inbox"),
+        tool_turn(
+            "answer",
+            "answer_decision",
+            serde_json::json!({
+                "project_id": project.to_string(), "decision_id": waiting.request.id.to_string(),
+                "option_id": option.to_string(), "answer": "Use the reversible option", "basis": "Reversible and low risk"
+            }),
+        ),
+        text_turn("Answered the routine question"),
+    ]));
+    let worker = Arc::new(ScriptedProvider::new(vec![text_turn(CONTINUATION_OUTPUT)]));
+    let runtime = Runtime::new(
+        store.clone(),
+        root.path().join("artifacts"),
+        vec![
+            Route::new(
+                host_route.clone(),
+                host_id.clone(),
+                "https://example.invalid",
+                "host",
+                None,
+            ),
+            Route::new(
+                route.clone(),
+                worker_id.clone(),
+                "https://example.invalid",
+                "worker",
+                None,
+            ),
+        ],
+        vec![
+            ProviderRegistration {
+                id: host_id,
+                name: "host".into(),
+                adapter: host.clone(),
+            },
+            ProviderRegistration {
+                id: worker_id,
+                name: "worker".into(),
+                adapter: worker.clone(),
+            },
+        ],
+    )
+    .unwrap();
+    runtime
+        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Handle the waiting ordinary decision".into(),
+                }],
+            ),
+            execution: hull_runtime::SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: host_route.clone(),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime
+            .get_decision(&context, project, decision)
+            .await
+            .unwrap()
+            .unwrap()
+            .request
+            .state,
+        DecisionState::Open
+    );
+    assert!(
+        runtime
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(host_route),
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let revision = runtime
+        .seat_model_selection(project, seat)
+        .await
+        .unwrap()
+        .selection
+        .revision;
+    runtime
+        .request_seat_model_change(
+            CommandId::new(),
+            project,
+            seat,
+            revision,
+            hull_core::SeatModelTarget::Explicit(
+                hull_core::SeatModelRoute::new(route.as_str()).unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+    let mut feed = runtime
+        .subscribe_project_events(project, hull_core::EventCursor::ZERO)
+        .unwrap();
+    enable_away(&runtime).await;
+    let interval = runtime
+        .away_policy()
+        .await
+        .unwrap()
+        .active_interval
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let page = feed.next_page().await.unwrap();
+            let answered = page.events.iter().any(|event| matches!(&event.event,
+                hull_core::DomainEvent::DecisionAnswered { answer, .. } if answer.decision == decision));
+            assert!(feed.acknowledge(page.next_cursor));
+            if answered { break; }
+        }
+    }).await.expect("Away should route and answer the waiting question");
+    host.requests(|requests| {
+        let text = format!("{:?}", requests[2].messages);
+        assert!(text.contains(&decision.to_string()));
+        assert!(text.contains(&other_decision.to_string()));
+    });
+    let other = runtime
+        .get_decision(&context, project, other_decision)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(other.request.state, DecisionState::Open);
+    let answered = runtime
+        .get_decision(&context, project, decision)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(answered.request.state, DecisionState::Answered);
+    let wakes = runtime
+        .pending_wakes_due(project, Timestamp::now(), 10)
+        .await
+        .unwrap();
+    assert_eq!(wakes.len(), 1);
+    let outcome = runtime
+        .dispatch_wake(WakeDispatchInput {
+            project,
+            wake: wakes[0].clone(),
+            generate_command_id: CommandId::new(),
+            route: Some(route),
+            effort: None,
+            max_output_tokens: None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { .. }));
+    worker.requests(|requests| {
+        assert!(format!("{:?}", requests[0].messages).contains("Use the reversible option"))
+    });
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Present,
+            interval: Some(interval),
+        })
+        .await
+        .unwrap();
+    let briefing = runtime.away_briefing(&context, interval).await.unwrap();
+    assert!(
+        briefing
+            .items
+            .iter()
+            .any(|item| item.decision == Some(decision)
+                && item.reason.as_deref() == Some("Reversible and low risk"))
+    );
+    runtime
         .shutdown(hull_runtime::ShutdownMode::Drain)
         .await
         .unwrap();

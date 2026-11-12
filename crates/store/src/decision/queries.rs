@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{Store, StoreError};
 use hull_core::{Actor, DecisionId, EventEnvelope, ProjectId};
-use rusqlite::{OptionalExtension as _, Transaction, params};
+use rusqlite::{Transaction, params};
 
 fn load_inbox_candidates(
     transaction: &Transaction<'_>,
@@ -58,32 +58,6 @@ fn load_inbox_candidates(
 }
 
 impl Store {
-    /// Resolves the project scope for a local-user decision command before Runtime prepares
-    /// related work. The answer command still performs authoritative state and actor checks in
-    /// its own transaction.
-    ///
-    /// # Errors
-    /// Returns `DecisionNotFound` when no snapshot exists, or a Store error for malformed data.
-    pub fn decision_project_for_answer(
-        &self,
-        decision: DecisionId,
-    ) -> Result<ProjectId, StoreError> {
-        self.with_connection(|connection| {
-            let snapshot_json: Option<String> = connection
-                .query_row(
-                    "SELECT snapshot_json FROM decisions WHERE decision_id=?1",
-                    [decision.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(snapshot_json) = snapshot_json else {
-                return Err(StoreError::DecisionNotFound);
-            };
-            let snapshot: hull_core::DecisionSnapshot = serde_json::from_str(&snapshot_json)?;
-            Ok(snapshot.request.scope.project())
-        })
-    }
-
     /// Reads an authorized decision snapshot and its creation/update cursors.
     ///
     /// # Errors

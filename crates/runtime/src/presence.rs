@@ -40,8 +40,15 @@ impl Runtime {
     pub async fn set_presence(&self, mut input: SetPresenceInput) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         input.actor = Actor::User;
+        let previous = self.store_call(|store| store.away_policy()).await?;
         self.store_call(move |store| store.set_presence(input))
-            .await
+            .await?;
+        if previous.mode != hull_core::PresenceMode::Away
+            && input.mode == hull_core::PresenceMode::Away
+        {
+            crate::ask_user::route_waiting_away_questions(self).await;
+        }
+        Ok(())
     }
 
     /// Reads the briefing for the host-authorized local-user project scope.

@@ -32,7 +32,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 
 ## User model and autonomy
 
-- **2026-10-22 User model caps.** 16 KiB and 64 active beliefs; keep active plus one previous revision.
+- **2026-11-12 User model.** One rewritten plain-prose profile, targeting about 2 KiB, plus up to 64 evidence rows tied to inbox answers or overrides, with a 16 KiB total cap; retain the current and one previous revision. Profile edits are top-weight evidence. Reset clears profile and evidence with one confirmation; forgetting evidence triggers a rewrite. No import, seed or per-project gating.
 - **2026-10-25 One autonomy switch.** Seats do ordinary project and machine work without approval prompts. Shell and configured MCP are ordinary tools. The user's request authorizes the work. Spending money and client-facing sends are not default approval gates. Discourage irreversible harm outside the project. No ask-first list or per-action approval gate. Keep project-root checks and a transcript record of everything.
 - **2026-10-25 Away and return.** The app-wide switch enables ordinary automatic decisions. The return briefing uses actual transcript/events, including decisions and basis, results, failures and anything still waiting.
 

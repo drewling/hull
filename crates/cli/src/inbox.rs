@@ -4,7 +4,7 @@ use hull_core::{
     DecisionResponseKind, DecisionResponsePayload, DecisionValue, ProjectId, WakeId,
 };
 use hull_runtime::AnswerDecisionInput;
-use hull_runtime::{DecisionInboxFilter, DecisionReadContext, ManualAnswerLearningStatus};
+use hull_runtime::{DecisionInboxFilter, DecisionReadContext};
 use serde_json::{Value, json};
 
 pub(super) async fn inbox(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
@@ -77,18 +77,12 @@ pub(super) async fn answer_inbox(
             DecisionResponsePayload::ResolveBlock { .. }
         ))
     .then(WakeId::new);
-    let learning = runtime
-        .answer_decision_with_learning(AnswerDecisionInput {
+    runtime
+        .answer_decision(AnswerDecisionInput {
             answer,
             owner: None,
             continuation_wake,
         })
         .await?;
-    let learning = match learning {
-        ManualAnswerLearningStatus::NotApplicable => "not_applicable",
-        ManualAnswerLearningStatus::Disabled => "disabled",
-        ManualAnswerLearningStatus::Drained => "drained",
-        ManualAnswerLearningStatus::Unavailable => "unavailable",
-    };
-    Ok(json!({ "decision": decision_id, "answered": true, "learning": learning }))
+    Ok(json!({ "decision": decision_id, "answered": true }))
 }

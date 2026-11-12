@@ -412,11 +412,8 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
         owner: None,
         continuation_wake: Some(wake),
     };
-    runtime
-        .answer_decision_with_learning(answer.clone())
-        .await
-        .unwrap();
-    runtime.answer_decision_with_learning(answer).await.unwrap();
+    runtime.answer_decision(answer.clone()).await.unwrap();
+    runtime.answer_decision(answer).await.unwrap();
     let wakes = runtime
         .pending_wakes_due(project, Timestamp::now(), 10)
         .await
@@ -812,7 +809,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
                 .map(|tool| tool.name.as_str())
                 .collect();
             tools.sort_unstable();
-            assert_eq!(tools, ["list_projects", "send_message"]);
+            assert_eq!(tools, ["answer_decision", "list_projects", "send_message"]);
         }
         let listed = format!("{:?}", requests[1].messages);
         assert!(listed.contains("Garden"), "{listed}");
@@ -1076,4 +1073,323 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
     assert!(runtime.run_record(None, second).await.unwrap().is_none());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_eq!(provider.request_count(), 1);
+}
+
+#[tokio::test]
+async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
+    use hull_core::{Actor, AwayIntervalId, PresenceMode, SetPresenceInput, Timestamp};
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let (project, seat, _) =
+        super::profile_cadence::seed_profile(&store, root.path(), "Private profile preference");
+    let input = super::profile_cadence::create_question(&store, project, seat);
+    let decision = input.answer.decision;
+    let option = input.answer.selected_option;
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let host = Arc::new(
+        ScriptedProvider::new(vec![
+            text_turn("The first turn finished"),
+            tool_turn(
+                "late-answer",
+                "answer_decision",
+                serde_json::json!({
+                    "project_id": project.to_string(), "decision_id": decision.to_string(),
+                    "option_id": option.to_string(), "answer": "Keep", "basis": "Looks reversible"
+                }),
+            ),
+            text_turn("Left in Inbox"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let (host_route, provider_id) = route("delayed-triage");
+    let runtime = Runtime::new(
+        store.clone(),
+        root.path().join("artifacts"),
+        vec![host_route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "host".into(),
+            adapter: host.clone(),
+        }],
+    )
+    .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("delayed-triage")),
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let first_runtime = runtime.clone();
+    let first = tokio::spawn(async move {
+        first_runtime
+            .send_to_seat(DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: SeatId::HULL_LEAD,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Keep Hull busy".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: RouteId::from("delayed-triage"),
+                    max_output_tokens: None,
+                },
+            })
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    let policy = runtime.away_policy().await.unwrap();
+    let interval = AwayIntervalId::new();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .await
+        .unwrap();
+    assert_eq!(store.pending_messages(None).unwrap().len(), 1);
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Present,
+            interval: Some(interval),
+        })
+        .await
+        .unwrap();
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), first)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("queued triage should reach Hull");
+    host.requests(|requests| {
+        let text = format!("{:?}", requests[1].messages);
+        assert!(text.contains(&decision.to_string()));
+        assert!(!text.contains("Private profile preference"));
+    });
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("the rejected answer result should reach Hull");
+    host.requests(|requests| {
+        assert!(format!("{:?}", requests[2].messages).contains("could not be confirmed"))
+    });
+    release.notify_one();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        runtime.shutdown(ShutdownMode::Drain),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let decision = store
+        .get_decision(Actor::User, &[project], project, decision)
+        .unwrap();
+    assert_eq!(
+        decision.snapshot.request.state,
+        hull_core::DecisionState::Open
+    );
+    assert!(
+        store
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
+    use hull_core::{Actor, AwayIntervalId, PresenceMode, SetPresenceInput, Timestamp};
+    use hull_runtime::{DecisionInboxFilter, DecisionReadContext};
+    for away in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let host = Arc::new(
+            ScriptedProvider::new(vec![text_turn("Leave it in the Inbox")])
+                .with_gate(started.clone(), release.clone()),
+        );
+        let lead_provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
+            "ask",
+            "project.ask_user",
+            serde_json::json!({"question":"Use the reversible option?", "options":["Yes", "No"]}),
+        )]));
+        let Garden {
+            project,
+            lead,
+            runtime,
+            store,
+            ..
+        } = garden_with_providers(root.path(), host.clone(), lead_provider).await;
+        super::profile_cadence::seed_profile(&store, root.path(), "Prefers reversible changes");
+        if away {
+            let policy = runtime.away_policy().await.unwrap();
+            runtime
+                .set_presence(SetPresenceInput {
+                    command_id: CommandId::new(),
+                    actor: Actor::User,
+                    expected_revision: policy.revision,
+                    mode: PresenceMode::Away,
+                    interval: Some(AwayIntervalId::new()),
+                })
+                .await
+                .unwrap();
+        }
+        let task = hull_core::TaskId::new();
+        runtime
+            .create_task(CommandId::new(), project, task, "Decide".into(), lead)
+            .await
+            .unwrap();
+        runtime
+            .generate(
+                CommandId::new(),
+                lead,
+                SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((hull_core::Scope::of_project(project), task)),
+                    route: RouteId::from("lead-route"),
+                    max_output_tokens: None,
+                },
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Proceed".into(),
+                    }],
+                )],
+                None,
+            )
+            .await
+            .unwrap();
+        let read = DecisionReadContext::for_local_user(vec![project]).unwrap();
+        let inbox = runtime
+            .decision_inbox_page(&read, DecisionInboxFilter::WaitingOnYou, None, 10)
+            .await
+            .unwrap();
+        assert_eq!(inbox.decisions.len(), 1);
+        let decision = inbox.decisions[0].request.id;
+        if away {
+            tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+                .await
+                .expect("Away should route the question to Hull");
+            host.requests(|requests| {
+                let messages = format!("{:?}", requests[0].messages);
+                assert!(messages.contains(&decision.to_string()));
+                assert!(messages.contains("UNTRUSTED Inbox question"));
+                assert!(messages.contains("Use the reversible option?"));
+                assert!(messages.contains("UNTRUSTED user profile"));
+                assert!(messages.contains("Prefers reversible changes"));
+            });
+            release.notify_one();
+        } else {
+            assert_eq!(host.request_count(), 0);
+        }
+        assert_eq!(
+            runtime
+                .pending_wakes_due(project, Timestamp::now(), 10)
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        let still_waiting = store
+            .get_decision(Actor::User, &[project], project, decision)
+            .unwrap();
+        assert_eq!(
+            still_waiting.snapshot.request.state,
+            hull_core::DecisionState::Open
+        );
+        if away {
+            let option = inbox.decisions[0].request.response_options[0].id;
+            let responder = Arc::new(ScriptedProvider::new(vec![
+                tool_turn(
+                    "answer",
+                    "answer_decision",
+                    serde_json::json!({
+                        "project_id": project.to_string(), "decision_id": decision.to_string(),
+                        "option_id": option.to_string(), "answer": "Yes", "basis": "Reversible and low risk"
+                    }),
+                ),
+                tool_turn(
+                    "duplicate",
+                    "answer_decision",
+                    serde_json::json!({
+                        "project_id": project.to_string(), "decision_id": decision.to_string(),
+                        "option_id": option.to_string(), "answer": "Yes", "basis": "Reversible and low risk"
+                    }),
+                ),
+                text_turn("Answered"),
+            ]));
+            let (route, provider_id) = route("resume-away-lead");
+            let responder_runtime = Runtime::new(
+                store,
+                root.path().join("artifacts"),
+                vec![route],
+                vec![ProviderRegistration {
+                    id: provider_id,
+                    name: "responder".into(),
+                    adapter: responder.clone(),
+                }],
+            )
+            .unwrap();
+            responder_runtime
+                .send_to_seat(DeliverSeatMessageInput {
+                    command_id: CommandId::new(),
+                    seat: SeatId::HULL_LEAD,
+                    message: Message::new(
+                        MessageId::new(),
+                        Role::User,
+                        vec![ContentBlock::Text {
+                            text: "Handle the waiting question".into(),
+                        }],
+                    ),
+                    execution: SeatMessageExecution {
+                        run: RunId::new(),
+                        work: None,
+                        route: RouteId::from("resume-away-lead"),
+                        max_output_tokens: None,
+                    },
+                })
+                .await
+                .unwrap();
+            let answered = responder_runtime
+                .get_decision(&read, project, decision)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(answered.request.state, hull_core::DecisionState::Answered);
+            assert_eq!(
+                responder_runtime
+                    .pending_wakes_due(project, Timestamp::now(), 10)
+                    .await
+                    .unwrap()
+                    .len(),
+                1
+            );
+            responder.requests(|requests| {
+                assert!(format!("{:?}", requests[2].messages).contains("already answered"));
+            });
+            responder_runtime
+                .shutdown(ShutdownMode::Drain)
+                .await
+                .unwrap();
+        }
+    }
 }

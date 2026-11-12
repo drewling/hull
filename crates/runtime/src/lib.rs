@@ -80,7 +80,7 @@ mod tool_dispatch;
 mod tool_schema;
 mod transcript_artifacts;
 mod turn_loop;
-mod user_model;
+mod user_profile;
 mod web_fetch;
 mod web_search;
 mod workflows;
@@ -94,10 +94,9 @@ pub use host_config::{
     open_host_runtime, open_project_free_host_runtime,
 };
 pub use hull_core::{
-    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, EventCursor,
-    LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode, SeatModelRoute,
-    SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SetPresenceInput, UserModelId,
-    WorkExecutionInputPin, WorkExecutionInputV1,
+    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, EventCursor, PodId,
+    PresenceMode, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget,
+    SetPresenceInput, WorkExecutionInputPin, WorkExecutionInputV1,
 };
 #[cfg(feature = "test-support")]
 pub use hull_providers::testing;
@@ -125,7 +124,6 @@ pub use provider_connection::{
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use routine_scheduler_task::SchedulerClock;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
-pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
 pub use runtime_read::{ReviewLinkActivation, ReviewLinkUnavailableReason};
 pub use seat_credentials::{
     SeatModelCredentialObservation, SeatModelCredentialRoute, SeatModelCredentialStatus,
@@ -142,20 +140,15 @@ pub use seat_view::{
 };
 pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
 pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
-pub use user_model::{
-    BehaviorIngestionProgress, ManualAnswerLearningRegistration, ManualAnswerLearningStatus,
-    RewriteUserModelInput, RewriteUserModelOutcome,
-};
 mod tools;
 mod wake_runtime;
 
 pub use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CommitReceipt, CorrectUserModelEvidenceInput,
-    CreateDecisionInput, DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DueWakePage,
-    EventPage, EvidenceEpisodePage, EvidencePageCursor, MAX_DUE_WAKE_PAGE_SIZE,
-    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor, NewRun,
-    PROJECT_COMPLETED_WORK_PAGE_SIZE, ProjectLeadProvision, RemoveModelSourceInput,
-    ReplaceSeatTodoPlanInput, Store, StoreError, UserModelSnapshot, WakeFailure, WakeIntent,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CommitReceipt, CreateDecisionInput,
+    DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DueWakePage, EventPage,
+    MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, NewRun,
+    PROJECT_COMPLETED_WORK_PAGE_SIZE, ProjectLeadProvision, ReplaceSeatTodoPlanInput, Store,
+    StoreError, WakeFailure, WakeIntent,
 };
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
@@ -327,7 +320,6 @@ struct RuntimeInner {
     active: Mutex<HashMap<RunId, ActiveRun>>,
     queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
     reservations: Mutex<HashSet<RunId>>,
-    user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
@@ -384,15 +376,6 @@ struct PreToolUseSpec<'a> {
     schema: &'a serde_json::Value,
     call: ToolCall,
     cancellation: CancellationToken,
-}
-
-struct UserModelRewriteDispatchPin {
-    model: UserModelId,
-    scope: hull_core::ModelScope,
-    state_revision: hull_core::ModelStateRevision,
-    evidence_cursor: hull_core::EvidenceCursor,
-    source_set_revision: u64,
-    sources: Vec<hull_core::ModelSource>,
 }
 
 /// The only owner of the initial headless run loop.
