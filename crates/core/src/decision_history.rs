@@ -1,4 +1,4 @@
-use crate::Timestamp;
+use crate::{DecisionAnswer, DecisionSnapshot, Timestamp};
 use serde::{Deserialize, Serialize};
 
 /// A compact decision-history kind, not a copy of decision state.
@@ -19,6 +19,13 @@ pub struct DecisionActivity {
     pub kind: DecisionActivityKind,
     pub answer_label: Option<String>,
     pub reason: Option<String>,
+}
+
+/// Current decision state and the exact answer accepted by the Store, if any.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DecisionRecord {
+    pub snapshot: DecisionSnapshot,
+    pub answer: Option<DecisionAnswer>,
 }
 
 /// A bounded page of decision activity in chronological display order.
