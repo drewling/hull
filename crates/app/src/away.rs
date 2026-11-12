@@ -1,8 +1,7 @@
 use gpui::{Context, EventEmitter, Task};
 use hull_core::ProjectListItem;
 use hull_core::{
-    AwayInterval, AwayIntervalId, AwayPolicy, BriefingItem, DecisionId, EventCursor, PresenceMode,
-    ProjectId,
+    AwayInterval, AwayIntervalId, AwayPolicy, BriefingItem, DecisionId, PresenceMode, ProjectId,
 };
 use hull_runtime::DecisionReadContext;
 
@@ -62,7 +61,7 @@ pub(crate) struct AwayView {
     pub(crate) briefing_failed: bool,
     /// The user asked to return; cleared when they navigate elsewhere before the return lands.
     returning: bool,
-    open_on_return: Option<(AwayIntervalId, EventCursor)>,
+    open_on_return: Option<AwayIntervalId>,
     pub(crate) focus_done_pending: bool,
     task: Option<Task<()>>,
 }
@@ -150,12 +149,8 @@ impl AwayView {
 
     /// Only the interval the user just returned from may open the briefing by itself.
     fn matches_return(&self, interval: &AwayInterval) -> bool {
-        self.open_on_return.is_none_or(|(id, cursor)| {
-            interval.id == id
-                && interval
-                    .ended
-                    .is_some_and(|ended| ended.end_cursor == cursor)
-        })
+        self.open_on_return
+            .is_none_or(|id| interval.id == id && interval.ended.is_some())
     }
 }
 
