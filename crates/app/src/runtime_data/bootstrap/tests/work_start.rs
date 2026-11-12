@@ -161,7 +161,7 @@ fn cancel_run_is_not_blocked_by_full_foreground_read_admission() {
                 _ => panic!("foreground read slot should be available"),
             })
             .collect();
-        let cancellation = fixture.data.cancel_run(CommandId::new(), started.run).await;
+        let cancellation = fixture.data.cancel_run(started.run).await;
         drop(guards);
 
         assert!(

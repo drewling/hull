@@ -209,7 +209,7 @@ async fn cancelling_prompt_hook_cancels_the_run_without_provider_dispatch() {
         })
     };
     wait_for_hook_readiness(&started, "Prompt hook should start before cancellation").await;
-    runtime.cancel(CommandId::new(), run).await.unwrap();
+    runtime.cancel(run).await.unwrap();
     assert!(matches!(
         generation.await.unwrap(),
         Err(RuntimeError::Provider(ProviderError::Cancelled))
@@ -486,7 +486,7 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
         })
     };
     wait_for_hook_readiness(&started, "PreToolUse hook should start before cancellation").await;
-    runtime.cancel(CommandId::new(), run).await.unwrap();
+    runtime.cancel(run).await.unwrap();
     assert!(generation.await.unwrap().is_err());
 
     assert_eq!(provider.request_count(), 1);
@@ -617,7 +617,7 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
         })
     };
     wait_for_hook_readiness(&started, "Stop hook should start before cancellation").await;
-    runtime.cancel(CommandId::new(), run).await.unwrap();
+    runtime.cancel(run).await.unwrap();
     let result = generation.await.unwrap();
 
     assert!(result.is_err());

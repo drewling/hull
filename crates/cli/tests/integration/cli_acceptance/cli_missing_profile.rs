@@ -160,29 +160,35 @@ fn assert_send_remains_saved(fixture: &MissingProfileFixture) {
         1,
         "the request must remain saved exactly once"
     );
-    for entry in &events.events {
-        assert_only_hook_notes(&entry.event);
+    if let Some(run) = store
+        .latest_run_for_seat(Some(fixture.project), fixture.seat)
+        .unwrap()
+    {
+        let transcript = store
+            .transcript_page(Some(fixture.project), run, None, 100, 64 * 1024)
+            .unwrap();
+        for record in transcript.records {
+            assert_only_hook_notes(&record.message);
+        }
     }
     drop(store);
     assert!(!fixture.data.join("provider-auth.json").exists());
     assert!(!fixture.data.join("oauth-refresh-locks").exists());
 }
 
-fn assert_only_hook_notes(event: &DomainEvent) {
-    if let DomainEvent::TranscriptCommitted { message, .. } = event {
-        // Real CLI startup registers hooks. Their durable completion audit is not a model reply.
-        assert_eq!(
-            message.role(),
-            Role::HookNote,
-            "unexpected generated transcript: {message:?}"
-        );
-        assert!(
-            matches!(message.content(), [ContentBlock::Text { text }]
-            if text.starts_with("SessionStart: completed")
-                || text.starts_with("UserPromptSubmit: ")),
-            "unexpected transcript content: {message:?}"
-        );
-    }
+fn assert_only_hook_notes(message: &hull_core::Message) {
+    // Real CLI startup registers hooks. Their durable completion audit is not a model reply.
+    assert_eq!(
+        message.role(),
+        Role::HookNote,
+        "unexpected generated transcript: {message:?}"
+    );
+    assert!(
+        matches!(message.content(), [ContentBlock::Text { text }]
+        if text.starts_with("SessionStart: completed")
+            || text.starts_with("UserPromptSubmit: ")),
+        "unexpected transcript content: {message:?}"
+    );
 }
 
 fn assert_missing_profile(output: &std::process::Output) {

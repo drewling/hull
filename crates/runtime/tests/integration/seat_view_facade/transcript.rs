@@ -51,7 +51,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     };
     for sequence in 0..2 {
         store
-            .append_transcript(run, attempt, message(sequence))
+            .append_transcript(run, attempt, &message(sequence))
             .unwrap();
     }
     let events_before_read = runtime
@@ -94,7 +94,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         content_first.blocks[0].message.content(),
         [ContentBlock::Text { text }] if text == "transcript message 0"
     ));
-    store.append_transcript(run, attempt, message(2)).unwrap();
+    store.append_transcript(run, attempt, &message(2)).unwrap();
 
     let second = runtime
         .transcript_page(Some(project), run, Some(continuation), 1, 4096)
@@ -122,10 +122,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         .events_after(project, EventCursor::ZERO)
         .await
         .unwrap();
-    assert_eq!(
-        events_after_read.events.len(),
-        events_before_read.events.len() + 1
-    );
+    assert_eq!(events_after_read.events, events_before_read.events);
     assert!(matches!(
         runtime
             .transcript_page(Some(ProjectId::new()), run, None, 1, 4096)
@@ -135,13 +132,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         ))
     ));
     store
-        .finish_run(
-            CommandId::new(),
-            run,
-            hull_core::RunState::Completed,
-            seat,
-            None,
-        )
+        .finish_run(run, hull_core::RunState::Completed, seat, None)
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);

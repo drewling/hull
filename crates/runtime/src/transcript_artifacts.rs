@@ -72,8 +72,19 @@ impl Runtime {
         attempt: hull_core::AttemptId,
         message: Message,
     ) -> Result<(), RuntimeError> {
-        self.store_call(move |store| store.append_transcript(run, attempt, message))
-            .await
+        let changes = self.inner.run_changes.clone();
+        self.store_call(move |store| {
+            let context = store.append_transcript(run, attempt, &message)?;
+            // Publish inside the tracked worker so a dropped waiter cannot lose the hint.
+            drop(changes.send(crate::RunChange {
+                project: context.project(),
+                owner: context.owner,
+                run,
+                state: None,
+            }));
+            Ok(())
+        })
+        .await
     }
 
     pub async fn write_work_evidence_artifact(

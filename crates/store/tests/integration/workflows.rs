@@ -296,7 +296,7 @@ fn blocker_gates_run_admission() {
             run,
             "route",
             "model",
-            hull_core::Message::new(
+            &hull_core::Message::new(
                 hull_core::MessageId::new(),
                 hull_core::Role::Assistant,
                 vec![]
