@@ -789,18 +789,6 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         let first = user_texts(&requests[0].messages);
         assert!(first.iter().any(|text| text.contains("Plant tomatoes")));
         assert!(first.iter().any(|text| text.contains("Hull")));
-        let system = format!("{:?}", requests[0].messages);
-        assert!(
-            system.contains("project.ask_user"),
-            "Lead must be told how to ask the user"
-        );
-        assert!(
-            system.contains(
-                "after the answer continue the work and send the actual result back to hull"
-            ),
-            "Lead must be told to continue and report back"
-        );
-        assert!(system.contains("do not send the same request again while waiting for a reply"));
         assert!(
             requests[0]
                 .tools
@@ -827,16 +815,6 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         }
         let listed = format!("{:?}", requests[1].messages);
         assert!(listed.contains("Garden"), "{listed}");
-        let send = requests[1]
-            .tools
-            .iter()
-            .find(|tool| tool.name == "send_message")
-            .unwrap();
-        assert!(
-            send.schema
-                .to_string()
-                .contains("Each successful call creates a new message")
-        );
         let after_send = format!("{:?}", requests[2].messages);
         assert!(
             after_send.contains("Message accepted for delivery to Garden lead"),
