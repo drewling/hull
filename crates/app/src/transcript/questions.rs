@@ -93,9 +93,13 @@ impl TranscriptView {
         });
     }
 
-    pub(crate) fn refresh_questions(&mut self, decisions: &[DecisionId], cx: &mut Context<Self>) {
-        for decision in decisions {
-            if let Some(answer) = self.question_answers.get(decision) {
+    pub(crate) fn refresh_questions(
+        &mut self,
+        decisions: Option<&[DecisionId]>,
+        cx: &mut Context<Self>,
+    ) {
+        for (decision, answer) in &self.question_answers {
+            if decisions.is_none_or(|decisions| decisions.contains(decision)) {
                 answer.update(cx, |answer, cx| answer.refresh_inline_answer(cx));
             }
         }

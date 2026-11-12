@@ -738,7 +738,7 @@ impl SeatView {
 
     pub(crate) fn refresh_questions(
         &mut self,
-        decisions: &[hull_core::DecisionId],
+        decisions: Option<&[hull_core::DecisionId]>,
         cx: &mut Context<Self>,
     ) {
         self.transcript.update(cx, |transcript, cx| {

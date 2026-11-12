@@ -6,16 +6,34 @@ impl AppShell {
         data: &crate::runtime_data::RuntimeHostData,
         cx: &mut Context<Self>,
     ) {
-        let mut changes = data.subscribe_run_changes();
+        let mut changes = data.subscribe_changes();
         self.run_change_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let change = match changes.recv().await {
                     Ok(change) => Some(change),
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        this.update(cx, |shell, cx| {
+                            shell.new_work_notice =
+                                Some("Updates are unavailable. Reopen Hull to refresh.".to_owned());
+                            cx.notify();
+                        })
+                        .ok();
+                        break;
+                    }
                 };
-                let Ok(refresh) = this.update(cx, |shell, cx| shell.refresh_run_change(change, cx))
-                else {
+                let Ok(refresh) = this.update(cx, |shell, cx| match change {
+                    Some(hull_runtime::RuntimeChange::Run(change)) => {
+                        shell.refresh_run_change(Some(change), cx)
+                    }
+                    Some(hull_runtime::RuntimeChange::Data { project, decision }) => {
+                        shell.refresh_data_change(project, decision, cx)
+                    }
+                    None => {
+                        shell.refresh_data_change(None, None, cx);
+                        shell.refresh_run_change(None, cx)
+                    }
+                }) else {
                     break;
                 };
                 if let Some((data, generation, window)) = refresh {
@@ -23,11 +41,23 @@ impl AppShell {
                     let selection =
                         crate::runtime_data::ProjectSelection::new(project, CommandId::new());
                     loop {
-                        let mut changes = data.subscribe_run_changes();
+                        let mut changes = data.subscribe_changes();
                         let outcome = data.load_project_home(selection).await;
                         let applied = cx.update_window(window, |_, window, app| {
-                            if data.run_changes_since(&mut changes) {
-                                return false;
+                            match data.changes_since(&mut changes) {
+                                Ok(true) => return false,
+                                Ok(false) => {}
+                                Err(_) => {
+                                    this.update(app, |shell, cx| {
+                                        shell.new_work_notice = Some(
+                                            "Updates are unavailable. Reopen Hull to refresh."
+                                                .to_owned(),
+                                        );
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                    return true;
+                                }
                             }
                             this.update(app, |shell, cx| {
                                 shell.apply_run_change_home(
@@ -47,6 +77,41 @@ impl AppShell {
                 }
             }
         }));
+    }
+
+    fn refresh_data_change(
+        &mut self,
+        project: Option<ProjectId>,
+        decision: Option<hull_core::DecisionId>,
+        cx: &mut Context<Self>,
+    ) -> Option<(RuntimeProjectData, u64, gpui::AnyWindowHandle)> {
+        self.refresh_inbox_count(cx);
+        let projects = project.map(|project| [project]);
+        if let Some(inbox) = &self.inbox {
+            drop(inbox.update(cx, |inbox, cx| {
+                inbox.refresh_external_projects(projects.as_ref().map(|ids| ids.as_slice()), cx)
+            }));
+        }
+        let decisions = decision.map(|decision| [decision]);
+        if let Some((target, view)) = self.seat_view_target.zip(self.seat_view.as_ref())
+            && project.is_none_or(|project| target.project == Some(project))
+        {
+            view.update(cx, |view, cx| {
+                view.refresh_questions(decisions.as_ref().map(|ids| ids.as_slice()), cx)
+            });
+        }
+        if project.is_none()
+            && let Some(view) = &self.hull_conversation
+        {
+            view.update(cx, |view, cx| {
+                view.refresh_questions(decisions.as_ref().map(|ids| ids.as_slice()), cx)
+            });
+        }
+        let data = self.runtime_data.clone()?;
+        if project.is_some_and(|project| data.project() != project) {
+            return None;
+        }
+        Some((data, self.project_event_generation, self.window_handle))
     }
 
     fn refresh_run_change(

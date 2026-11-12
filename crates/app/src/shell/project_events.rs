@@ -195,13 +195,25 @@ impl AppShell {
                 tracing::warn!("Could not open project context before loading its home");
             }
             loop {
-                let mut changes = data.subscribe_run_changes();
+                let mut changes = data.subscribe_changes();
                 let outcome = data.load_project_home(selection).await;
                 #[cfg(test)]
                 tests::wait_for_request(selection.project(), tests::RequestKind::Home).await;
                 let applied = cx.update_window(window_handle, |_, window, app| {
-                    if data.run_changes_since(&mut changes) {
-                        return false;
+                    match data.changes_since(&mut changes) {
+                        Ok(true) => return false,
+                        Ok(false) => {}
+                        Err(_) => {
+                            this.update(app, |shell, cx| {
+                                shell.new_work_notice = Some(
+                                    "Updates are unavailable. Reopen Hull to refresh.".to_owned(),
+                                );
+                                drop(shell.project_home_task.take());
+                                cx.notify();
+                            })
+                            .ok();
+                            return true;
+                        }
                     }
                     this.update(app, |shell, cx| {
                         let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
@@ -349,7 +361,7 @@ impl AppShell {
 
                 let (home_outcome, mut changes) = loop {
                     let selection = ProjectSelection::new(project, CommandId::new());
-                    let changes = data.subscribe_run_changes();
+                    let changes = data.subscribe_changes();
                     let outcome = data.load_project_home(selection).await;
                     #[cfg(test)]
                     data.wait_event_projection_barrier_for_test().await;
@@ -371,8 +383,18 @@ impl AppShell {
                     page: &page,
                 };
                 let applied = cx.update_window(window_handle, |_, window, app| {
-                    if data.run_changes_since(&mut changes) {
-                        return None;
+                    match data.changes_since(&mut changes) {
+                        Ok(true) => return None,
+                        Ok(false) => {}
+                        Err(_) => {
+                            return Some(this.update(app, |shell, cx| {
+                                shell.new_work_notice = Some(
+                                    "Updates are unavailable. Reopen Hull to refresh.".to_owned(),
+                                );
+                                cx.notify();
+                                false
+                            }));
+                        }
                     }
                     Some(this.update(app, |shell, cx| {
                         shell.apply_project_event_snapshot(&projection, window, cx)
@@ -490,7 +512,7 @@ impl AppShell {
             self.refresh_inbox_count(cx);
             if let Some(view) = &self.seat_view {
                 view.update(cx, |view, cx| {
-                    view.refresh_questions(&changed_decisions, cx)
+                    view.refresh_questions(Some(&changed_decisions), cx)
                 });
             }
             if let Some(inbox) = &self.inbox {

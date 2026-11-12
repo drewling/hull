@@ -7,7 +7,7 @@ use crate::sidebar::{
     load_consistent_project_window,
 };
 use gpui::{Context, Entity, Window};
-use hull_core::{CommandId, EventCursor, ProjectId};
+use hull_core::{CommandId, ProjectId};
 
 impl AppShell {
     pub(super) fn on_sidebar_event(
@@ -78,7 +78,7 @@ impl AppShell {
             SidebarEvent::ProjectsChanged(projects) => {
                 if let Some(inbox) = &self.inbox {
                     drop(inbox.update(cx, |inbox, cx| {
-                        inbox.refresh_external_projects(projects, cx)
+                        inbox.refresh_external_projects(Some(projects), cx)
                     }));
                 }
                 self.refresh_inbox_count(cx);
@@ -114,8 +114,7 @@ impl AppShell {
             return;
         };
         self.inbox_count_task = Some(cx.spawn(async move |this, cx| {
-            let result = match load_consistent_project_window(&data, None, EventCursor::ZERO).await
-            {
+            let result = match load_consistent_project_window(&data, None).await {
                 Ok(window) => Some(
                     data.load_inbox_count(
                         window.projects.iter().map(|project| project.id).collect(),
