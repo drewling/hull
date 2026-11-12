@@ -278,8 +278,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-47 View code out of the data layer**, high, split, M
 - Merges: APP-05, UX-20.
-- Evidence: NewWorkComposer has `impl Render` in `runtime_data/new_work.rs:821` (1,835 lines). `model_picker.rs` (617) and 7 runtime_data files import gpui. User copy lives in `runtime_data/new_work.rs:64-75` and `802-928`.
-- How: move the views into `new_work_view/` and put model_picker next to the composer. `runtime_data` returns typed states, views own their strings, and the host module contains no gpui.
+- Evidence: `runtime_data/bootstrap/runtime_host.rs` imports `gpui::Global`; the runtime host is still coupled to the app framework.
+- How: keep views and user copy outside `runtime_data`, return typed states, and remove the host module's GPUI dependency.
 - Depends on: P2-14.
 
 **P2-49 Child views emit events instead of calling AppShell**, low, fix, S
