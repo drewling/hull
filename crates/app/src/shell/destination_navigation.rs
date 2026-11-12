@@ -69,6 +69,11 @@ impl AppShell {
             self.settings_return = None;
         }
         if self.destination != destination {
+            if let Some((notice, _task)) = self.lead_notice_task.take()
+                && self.new_work_notice.as_deref() == Some(notice.as_str())
+            {
+                self.new_work_notice = None;
+            }
             self.pending_lead_chat = None;
             self.destination_generation = self.destination_generation.wrapping_add(1);
             self.no_project_open_folder_focus_pending = self.snapshot.project_name.is_none()
@@ -156,6 +161,27 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn show_lead_notice(&mut self, message: &str, cx: &mut Context<Self>) {
+        let notice = message.to_owned();
+        self.new_work_notice = Some(notice.clone());
+        let expected = notice.clone();
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(5))
+                .await;
+            this.update(cx, |shell, cx| {
+                if shell.new_work_notice.as_deref() == Some(expected.as_str()) {
+                    shell.new_work_notice = None;
+                    cx.notify();
+                }
+                shell.lead_notice_task = None;
+            })
+            .ok();
+        });
+        self.lead_notice_task = Some((notice, task));
+        cx.notify();
+    }
+
     pub(super) fn open_lead_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.runtime_data.as_ref().map(|data| data.project()) else {
             self.open_hull_conversation(window, cx);
@@ -201,15 +227,14 @@ impl AppShell {
                 .iter()
                 .position(|seat| seat.project == project && seat.seat == lead)
         }) else {
-            self.new_work_notice = Some(
+            self.show_lead_notice(
                 if no_lead {
                     "This project has no lead. Restore the default lead from Project Home."
                 } else {
                     "The project lead could not be confirmed. Try again after the project loads."
-                }
-                .to_owned(),
+                },
+                cx,
             );
-            cx.notify();
             return;
         };
         self.selected_index = Some(index);
