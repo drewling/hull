@@ -30,7 +30,6 @@ use crate::{
     view_model::{AppSeatStatus, SeatRoster},
 };
 
-use crate::hull_conversation::HullConversationView;
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{
     NEEDS_YOU_PREVIEW_COUNT, ProjectCostSummary, ProjectHomeModel, ProjectHomeRow,
@@ -44,6 +43,8 @@ mod palette_events;
 mod render;
 mod seat_selection;
 mod sidebar_events;
+#[cfg(test)]
+mod startup_tests;
 mod widgets;
 use crate::sidebar::{Sidebar, status_dot};
 use helpers::{
@@ -103,7 +104,7 @@ pub struct AppShell {
     inbox_subscription: Option<Subscription>,
     routines_view: Option<gpui::Entity<RoutinesView>>,
     routines_subscription: Option<gpui::Subscription>,
-    hull_conversation: Option<gpui::Entity<HullConversationView>>,
+    hull_conversation: Option<gpui::Entity<SeatViewEntity>>,
     hull_conversation_subscription: Option<Subscription>,
     hull_conversation_unread: bool,
     user_model_view: Option<gpui::Entity<UserModelView>>,
@@ -123,6 +124,9 @@ pub struct AppShell {
     away_return_destination: Option<AppDestination>,
     away_return_focus: Option<FocusHandle>,
     runtime_data_dir: Option<std::path::PathBuf>,
+    shell_path: Option<std::path::PathBuf>,
+    inherited_shell_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    startup_cancellation: tokio_util::sync::CancellationToken,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_startup_error: Option<String>,
     runtime_data: Option<RuntimeProjectData>,
@@ -199,6 +203,12 @@ enum WideSidebarVisibility {
     #[default]
     Visible,
     Hidden,
+}
+
+impl Drop for AppShell {
+    fn drop(&mut self) {
+        self.startup_cancellation.cancel();
+    }
 }
 
 impl AppShell {
@@ -379,6 +389,9 @@ impl AppShell {
             away_return_destination: None,
             away_return_focus: None,
             runtime_data_dir: launch.data_dir,
+            shell_path: launch.shell_path,
+            inherited_shell_environment: launch.inherited_shell_environment,
+            startup_cancellation: tokio_util::sync::CancellationToken::new(),
             runtime_host: None,
             runtime_startup_error: None,
             runtime_data: None,
@@ -464,9 +477,10 @@ impl AppShell {
                 shell.window_title_is_settings = settings_title;
             }
             shell.sync_sidebar(cx);
+            shell.ensure_hull_view(window, cx);
             let away = shell.away.read(cx).is_away();
             if let Some(chat) = &shell.hull_conversation {
-                chat.update(cx, |chat, _| chat.set_away(away));
+                chat.update(cx, |chat, cx| chat.set_away(away, cx));
             }
             if shell.destination == AppDestination::AwayBriefing {
                 let projects = shell.sidebar.read(cx).projects().to_vec();
@@ -500,9 +514,15 @@ impl AppShell {
             view.update(cx, |view, cx| view.set_runtime_state(None, true, cx));
         }
         let data_dir = self.runtime_data_dir.clone();
+        let shell_path = self.shell_path.clone();
+        let inherited_environment = self.inherited_shell_environment.clone();
+        let cancellation = self.startup_cancellation.clone();
         let bootstrap = cx.background_spawn(async move {
             let root = data_dir.map_or_else(RuntimeHost::app_data_dir, Ok)?;
-            RuntimeHost::start_at(root).map(Arc::new)
+            let shell_path = shell_path
+                .ok_or_else(|| "Hull could not determine your login shell.".to_owned())?;
+            RuntimeHost::start_at(root, shell_path, inherited_environment, cancellation)
+                .map(Arc::new)
         });
         self.runtime_bootstrap_task = Some(cx.spawn(async move |this, cx| {
             let result = bootstrap.await;
@@ -627,80 +647,85 @@ impl AppShell {
         };
         let shell = cx.entity().downgrade();
         let composer = cx.new(|cx| NewWorkComposer::new(data, shell, window, cx));
-        self.new_work_subscription =
-            Some(
-                cx.observe_in(&composer, window, |shell, composer, window, cx| {
-                    let started = composer.update(cx, |composer, _| composer.take_started_work());
-                    let queued_routine =
-                        composer.update(cx, |composer, _| composer.take_queued_routine());
-                    let routine_notice =
-                        composer.update(cx, |composer, _| composer.take_routine_notice());
-                    if let Some(notice) = routine_notice {
-                        shell.new_work_notice = Some(notice.clone());
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(Duration::from_secs(6)).await;
-                            this.update(cx, |shell, cx| {
-                                if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
-                                    shell.new_work_notice = None;
-                                    cx.notify();
-                                }
-                            })
-                            .ok();
-                        })
-                        .detach();
-                        cx.notify();
-                    } else if let Some(started) = started {
-                        let project = started.run.project;
-                        let owner = started.run.owner;
-                        let notice = format!("Run started in {}", started.project_name);
-                        shell.new_work_notice = Some(notice.clone());
-                        if shell
-                            .runtime_data
-                            .as_ref()
-                            .is_none_or(|data| data.project() != project)
-                        {
-                            shell.reset_project_event_consumer();
-                            if let Some(host) = shell.runtime_host.as_ref() {
-                                shell.runtime_data = Some(
-                                    host.data()
-                                        .for_project(project, started.project_name.clone()),
-                                );
-                                shell.request_project_entry_load(cx);
+        self.new_work_subscription = Some(cx.observe_in(
+            &composer,
+            window,
+            |shell, composer, window, cx| {
+                let started = composer.update(cx, |composer, _| composer.take_started_work());
+                let queued_routine =
+                    composer.update(cx, |composer, _| composer.take_queued_routine());
+                let routine_notice =
+                    composer.update(cx, |composer, _| composer.take_routine_notice());
+                if let Some(notice) = routine_notice {
+                    shell.new_work_notice = Some(notice.clone());
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_secs(6)).await;
+                        this.update(cx, |shell, cx| {
+                            if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
+                                shell.new_work_notice = None;
+                                cx.notify();
                             }
-                        }
-                        shell.set_destination(AppDestination::Seats, cx);
-                        shell.pending_run_stream = Some(PendingRunStream {
-                            run: started.run,
-                            authored_message: started.authored_message,
-                        });
-                        shell.started_seat_to_select = Some(owner);
-                        shell.selected_index = shell
-                            .snapshot
-                            .seats
-                            .iter()
-                            .position(|seat| seat.seat == owner);
-                        shell.sync_seat_view(window, cx);
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(Duration::from_secs(4)).await;
-                            this.update(cx, |shell, cx| {
-                                if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
-                                    shell.new_work_notice = None;
-                                    cx.notify();
-                                }
-                            })
-                            .ok();
                         })
-                        .detach();
+                        .ok();
+                    })
+                    .detach();
+                    cx.notify();
+                } else if let Some(started) = started {
+                    let Some(project) = started.run.project else {
+                        shell.new_work_notice = Some("The work started without a project.".into());
                         cx.notify();
-                    } else if let Some(queued) = queued_routine {
-                        shell.new_work_notice = Some(format!(
-                            "Routine request queued for the lead in {}",
-                            queued.project_name
-                        ));
-                        shell.navigate_to_queued_seat(queued, window, cx);
+                        return;
+                    };
+                    let owner = started.run.owner;
+                    let notice = format!("Run started in {}", started.project_name);
+                    shell.new_work_notice = Some(notice.clone());
+                    if shell
+                        .runtime_data
+                        .as_ref()
+                        .is_none_or(|data| data.project() != project)
+                    {
+                        shell.reset_project_event_consumer();
+                        if let Some(host) = shell.runtime_host.as_ref() {
+                            shell.runtime_data = Some(
+                                host.data()
+                                    .for_project(project, started.project_name.clone()),
+                            );
+                            shell.request_project_entry_load(cx);
+                        }
                     }
-                }),
-            );
+                    shell.set_destination(AppDestination::Seats, cx);
+                    shell.pending_run_stream = Some(PendingRunStream {
+                        run: started.run,
+                        authored_message: started.authored_message,
+                    });
+                    shell.started_seat_to_select = Some(owner);
+                    shell.selected_index = shell
+                        .snapshot
+                        .seats
+                        .iter()
+                        .position(|seat| seat.seat == owner);
+                    shell.sync_seat_view(window, cx);
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_secs(4)).await;
+                        this.update(cx, |shell, cx| {
+                            if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
+                                shell.new_work_notice = None;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    })
+                    .detach();
+                    cx.notify();
+                } else if let Some(queued) = queued_routine {
+                    shell.new_work_notice = Some(format!(
+                        "Routine request queued for the lead in {}",
+                        queued.project_name
+                    ));
+                    shell.navigate_to_queued_seat(queued, window, cx);
+                }
+            },
+        ));
         self.new_work = Some(composer);
     }
 

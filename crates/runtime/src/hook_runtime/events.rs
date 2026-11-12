@@ -45,6 +45,11 @@ impl Runtime {
                 )
                 .await?;
             transcript.append(&mut messages);
+            if cancellation.is_cancelled() || matches!(outcome, ToolOutcome::Cancelled) {
+                return Err(RuntimeError::Provider(
+                    hull_providers::ProviderError::Cancelled,
+                ));
+            }
             match decision {
                 Ok(hooks::BeforeDispatchDecision::Continue {
                     additional_context: Some(text),
@@ -78,14 +83,26 @@ impl Runtime {
             }
         }
         let status = if veto.is_some() { "vetoed" } else { "accepted" };
-        self.persist_hook_completion(context, attempt, format!("UserPromptSubmit: {status}"))
-            .await?;
         let decision = match veto {
             Some(reason) => hooks::BeforeDispatchDecision::Veto { reason },
             None => hooks::BeforeDispatchDecision::Continue {
                 additional_context: (!contexts.is_empty()).then(|| contexts.join("\n\n")),
             },
         };
+        if let Some(context_text) = decision.additional_context() {
+            let message = Message::new(
+                MessageId::new(),
+                Role::System,
+                vec![ContentBlock::Text {
+                    text: format!("Context from UserPromptSubmit hooks:\n{context_text}"),
+                }],
+            );
+            self.persist_transcript(context.run, attempt, message.clone())
+                .await?;
+            transcript.push(message);
+        }
+        self.persist_hook_completion(context, attempt, format!("UserPromptSubmit: {status}"))
+            .await?;
         Ok((transcript, decision))
     }
 
@@ -97,10 +114,7 @@ impl Runtime {
         tool_outcome: &ToolOutcome,
         cancellation: CancellationToken,
     ) -> Result<Vec<Message>, RuntimeError> {
-        let Some(paths) = context
-            .project()
-            .and_then(|project| self.hook_paths_for_project(project))
-        else {
+        let Some(paths) = self.hook_paths_for_run(context.project()) else {
             return Ok(Vec::new());
         };
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;

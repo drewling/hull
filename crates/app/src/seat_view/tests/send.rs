@@ -47,10 +47,360 @@ fn send_test_fixture(
         "Seat view test project",
     );
     let target = SeatViewTarget {
-        project,
+        project: Some(project),
         seat: seat_id,
     };
     (runtime, data, target, seat)
+}
+
+struct RecoverySettingsHarness {
+    view: Entity<SeatView>,
+    opened: bool,
+}
+
+impl Render for RecoverySettingsHarness {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .on_action(cx.listener(|this, _: &crate::keymap::OpenSettings, _, cx| {
+                this.opened = true;
+                cx.notify();
+            }))
+            .child(self.view.clone())
+    }
+}
+
+#[gpui::test]
+async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("hull.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    assert!(matches!(
+        runtime.provider_recovery_status(root.path()),
+        hull_runtime::ProviderRecoveryStatus::NoRoute
+    ));
+    let data = RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        hull_core::ProjectId::new(),
+        "scratch",
+        root.path().to_owned(),
+    )
+    .host_data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data, target, None, window, cx).unwrap();
+        RecoverySettingsHarness {
+            view,
+            opened: false,
+        }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| {
+            assert!(
+                view.provider_recovery
+                    .as_ref()
+                    .is_some_and(|notice| notice.blocks_send)
+            );
+            view.focus_composer(window, cx);
+        });
+    });
+    window.update(|_, cx| {
+        let composer = view.read(cx).composer.clone();
+        composer.update(cx, |_, cx| {
+            cx.emit(crate::composer_pill::ComposerEvent::RecoveryAction(0))
+        });
+    });
+    window.run_until_parked();
+    let opened = window.update(|_, cx| harness.read(cx).opened);
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    assert!(opened, "provider recovery should open Settings");
+}
+
+#[gpui::test]
+async fn externally_configured_non_oauth_route_recovery_opens_settings(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    assert!(matches!(
+        data.provider_recovery_status(),
+        hull_runtime::ProviderRecoveryStatus::NoRoute
+    ));
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        r#"{"default_route":"local","routes":[{"id":"local","provider_id":"ollama","provider":"chat_completions","preset":"ollama","model":"llama3.2:latest"}]}"#,
+    ).unwrap();
+    let configured = hull_runtime::load_host_provider_routes(root.path()).unwrap();
+    assert_eq!(configured.routes.len(), 1);
+    assert!(data.provider_connection_options().unwrap().is_empty());
+    assert!(matches!(
+        data.provider_recovery_status(),
+        hull_runtime::ProviderRecoveryStatus::NoRoute
+    ));
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
+        RecoverySettingsHarness {
+            view,
+            opened: false,
+        }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let composer = view.read(cx).composer.clone();
+        composer.update(cx, |_, cx| {
+            cx.emit(crate::composer_pill::ComposerEvent::RecoveryAction(0))
+        });
+    });
+    window.run_until_parked();
+    let opened = window.update(|_, cx| harness.read(cx).opened);
+    drop(data);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+    assert!(
+        opened,
+        "the recovery action should open Settings for the empty-profile state"
+    );
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises real project discovery and selection through the mounted composer."
+)]
+async fn choosing_a_discovered_command_inserts_it_without_starting_a_run(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let commands = root.path().join(".agents/commands");
+    let skills = root.path().join(".agents/skills/review");
+    let inspect_skill = root.path().join(".agents/skills/inspect");
+    std::fs::create_dir_all(&commands).unwrap();
+    std::fs::create_dir_all(&skills).unwrap();
+    std::fs::create_dir_all(&inspect_skill).unwrap();
+    std::fs::write(
+        commands.join("review.md"),
+        "---\ndescription: Review project changes\n---\nReview the work",
+    )
+    .unwrap();
+    std::fs::write(
+        skills.join("SKILL.md"),
+        "---\nname: review\ndescription: Lower priority skill\n---\nReview skill",
+    )
+    .unwrap();
+    std::fs::write(
+        inspect_skill.join("SKILL.md"),
+        "---\nname: inspect\ndescription: Inspect project\n---\nInspect the work",
+    )
+    .unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+    });
+    window.simulate_input("/");
+    window
+        .condition(&view, |view, _| view.command_registry.is_some())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots.iter().any(|snapshot| snapshot
+                .label()
+                .is_some_and(|label| label.contains("/inspect")
+                    && label.contains("Project skill")
+                    && label.contains("Inspect project"))),
+            "project skill with source and description is visible"
+        );
+        view.update(cx, |view, cx| {
+            view.editor
+                .update(cx, |editor, cx| editor.replace_all("/rev", window, cx));
+        });
+        window.draw(cx).clear(cx);
+    });
+    let bounds = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|snapshot| {
+                snapshot.label().is_some_and(|label| {
+                    label.contains("/review")
+                        && label.contains("Project command")
+                        && label.contains("Review project changes")
+                })
+            })
+            .expect("project command wins over the skill and exposes its source and description")
+            .bounds()
+    });
+    window.simulate_click(bounds.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "/review "));
+    window.simulate_input("file");
+    window.update(|window, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "/review file");
+        view.update(cx, |view, cx| {
+            view.editor
+                .update(cx, |editor, cx| editor.replace_all("/rev", window, cx));
+            view.focus_composer(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let mut focused = false;
+    for _ in 0..6 {
+        window.simulate_keystrokes("shift-tab");
+        focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|snapshot| {
+                    snapshot.label().is_some_and(|label| {
+                        label.contains("/review") && label.contains("Project command")
+                    })
+                })
+                .expect("filtered command remains visible")
+                .focused()
+                == Some(true)
+        });
+        if focused {
+            break;
+        }
+    }
+    assert!(focused, "keyboard traversal reaches the command");
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    window.run_until_parked();
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "/review "));
+    assert!(
+        executor
+            .block_on(runtime.seat_transcript_runs(target.project, target.seat))
+            .unwrap()
+            .is_empty()
+    );
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises discovery and selection on the mounted project-free composer."
+)]
+async fn hull_chat_discovers_user_commands_without_sending_on_selection(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let commands = root.path().join(".agents/commands");
+    let skill = root.path().join(".agents/skills/review");
+    std::fs::create_dir_all(&commands).unwrap();
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        commands.join("review.md"),
+        "---\ndescription: User review\n---\nReview the work",
+    )
+    .unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: review\ndescription: Lower priority skill\n---\nReview skill",
+    )
+    .unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+    });
+    window.simulate_input("/rev");
+    window
+        .condition(&view, |view, _| view.command_registry.is_some())
+        .await;
+    let bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|snapshot| {
+                snapshot.label().is_some_and(|label| {
+                    label.contains("/review")
+                        && label.contains("User command")
+                        && label.contains("User review")
+                })
+            })
+            .expect("user command wins over same-name skill")
+            .bounds()
+    });
+    window.simulate_click(bounds.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "/review "));
+    assert!(
+        data.load_seat_transcript_runs(target)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    drop(view);
+    drop(data);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
 #[gpui::test]
@@ -63,7 +413,7 @@ fn focusing_a_seat_opens_keyboard_focus_in_the_composer(test_cx: &mut gpui::Test
         .expect("test executor starts");
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SeatView::new(data, None, target, seat, window, cx));
+        let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
@@ -104,7 +454,14 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
         .unwrap();
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SeatView::new(data.clone(), None, target, seat.clone(), window, cx));
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat.clone())),
+            window,
+            cx,
+        )
+        .unwrap();
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
@@ -196,14 +553,21 @@ fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppCo
         .unwrap();
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SeatView::new(data.clone(), None, target, seat.clone(), window, cx));
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat.clone())),
+            window,
+            cx,
+        )
+        .unwrap();
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.seat.current_run = Err(ViewError::Unknown);
+            view.current_run = Err(ViewError::Unknown);
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
             });
@@ -232,25 +596,39 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
         .unwrap();
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SeatView::new(data.clone(), None, target, seat.clone(), window, cx));
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat.clone())),
+            window,
+            cx,
+        )
+        .unwrap();
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            let data = view.data.clone();
+            let data = view.project_seat.as_ref().unwrap().0.clone();
             let seat = view.target.seat;
-            view.model_picker.update(cx, |picker, cx| {
-                picker.set_target(data.clone(), None, cx);
-                picker.set_target(data, Some(seat), cx);
-            });
+            view.model_picker
+                .as_ref()
+                .unwrap()
+                .update(cx, |picker, cx| {
+                    picker.set_target(data.clone(), None, cx);
+                    picker.set_target(data, Some(seat), cx);
+                });
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
             });
 
             assert_eq!(
-                view.model_picker.read(cx).first_load_blocker(),
+                view.model_picker
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .first_load_blocker(),
                 Some("Waiting for the model to load.")
             );
             view.send_message(cx);
@@ -392,7 +770,7 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         .seats
         .remove(0);
     let target = SeatViewTarget {
-        project,
+        project: Some(project),
         seat: seat_id,
     };
     let data = RuntimeProjectData::for_test(
@@ -402,7 +780,7 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         "Seat stop test",
     );
     let (_harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SeatView::new(data, None, target, seat, window, cx));
+        let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
         SeatViewFocusHarness { view }
     });
     window.update(|window, cx| window.draw(cx).clear(cx));

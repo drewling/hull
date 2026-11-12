@@ -50,6 +50,8 @@ impl Sidebar {
                     header.child(
                         Button::new("new-project")
                             .icon(IconName::Plus)
+                            .accessibility_label("Add project")
+                            .tooltip("Add project")
                             .small()
                             .ghost()
                             .opacity(0.)

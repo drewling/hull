@@ -1,0 +1,176 @@
+use super::*;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the real 401 and both review actions form one mounted scenario"
+)]
+async fn provider_rejection_is_visible_and_the_sent_composer_is_cleared(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let routes = serde_json::json!({"default_route":"local", "routes":[{
+        "id":"local", "provider_id":"local", "provider":"chat_completions", "endpoint":endpoint, "api_key_env":"PATH", "model":"fixture"
+    }]});
+    std::fs::write(
+        root.path().join("provider-routes.json"),
+        serde_json::to_vec(&routes).unwrap(),
+    )
+    .unwrap();
+    let request_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let server_seen = request_seen.clone();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        let mut buffer = [0_u8; 4096];
+        loop {
+            let count = socket.read(&mut buffer).unwrap();
+            assert_ne!(count, 0);
+            bytes.extend_from_slice(&buffer[..count]);
+            let request = String::from_utf8_lossy(&bytes);
+            if let Some((head, body)) = request.split_once("\r\n\r\n") {
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")?
+                            .trim()
+                            .parse::<usize>()
+                            .ok()
+                    })
+                    .unwrap_or(0);
+                if body.len() >= length {
+                    break;
+                }
+            }
+        }
+        let body = r#"{"error":{"message":"fixture authentication rejected"}}"#;
+        write!(socket, "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        server_seen.store(true, std::sync::atomic::Ordering::Release);
+    });
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    assert!(matches!(
+        data.provider_recovery_status(),
+        hull_runtime::ProviderRecoveryStatus::Configured { .. }
+    ));
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+    });
+    window.simulate_input("Hello Hull");
+    window.update(|_, cx| {
+        let composer = view.read(cx).composer.clone();
+        composer.update(cx, |_, cx| {
+            cx.emit(crate::composer_pill::ComposerEvent::Send)
+        });
+    });
+    window
+        .condition(&view, |view, _| {
+            let seen = request_seen.load(std::sync::atomic::Ordering::Acquire);
+            !view.composer_sending && seen && matches!(view.current_run, Ok(None))
+        })
+        .await;
+    server.join().unwrap();
+    let runs = data.load_seat_transcript_runs(target).await.unwrap();
+    assert_eq!(runs.len(), 1);
+    let page = data
+        .load_transcript_content_page(target, runs[0].run, None)
+        .await
+        .unwrap();
+    assert!(page.blocks.iter().any(|block| block.message.role() == hull_core::Role::User && block.message.content().iter().any(|content| matches!(content, hull_core::ContentBlock::Text { text } if text == "Hello Hull"))), "admitted message remains in durable transcript");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert_eq!(
+            view.editor.read(cx).value(),
+            "",
+            "admitted text must leave the composer"
+        );
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots.iter().any(|item| item
+                .label()
+                .is_some_and(|label| label.contains("could not verify your provider sign-in"))),
+            "sanitized authentication failure must be visible"
+        );
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label().is_some_and(|label| label == "Edit and resend")),
+            "failure offers a review action"
+        );
+        assert!(
+            !snapshots.iter().any(|item| item
+                .label()
+                .is_some_and(|label| label == "Response failed.")),
+            "live failure is not duplicated in the transcript"
+        );
+    });
+    window.simulate_input("A newer draft");
+    let copy = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label().is_some_and(|label| label == "Copy message"))
+            .expect("newer draft changes review to copy")
+            .bounds()
+    });
+    window.simulate_click(copy.center(), Modifiers::default());
+    window.update(|window, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "A newer draft");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("Hello Hull".to_owned())
+        );
+        let editor = view.read(cx).editor.clone();
+        editor.update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
+        window.draw(cx).clear(cx);
+    });
+    let edit = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label().is_some_and(|label| label == "Edit and resend"))
+            .expect("review action returns when composer is empty")
+            .bounds()
+    });
+    window.simulate_click(edit.center(), Modifiers::default());
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "Hello Hull");
+        assert!(
+            matches!(view.read(cx).current_run, Ok(None)),
+            "review does not dispatch"
+        );
+    });
+    let after_review = data.load_seat_transcript_runs(target).await.unwrap();
+    assert_eq!(
+        after_review.len(),
+        1,
+        "copy and edit actions must not create a run"
+    );
+    assert_eq!(after_review[0].run, runs[0].run);
+    drop(data);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}

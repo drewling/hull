@@ -2,9 +2,10 @@
 //! it lists projects and messages their leads.
 
 use super::{schema, tool_error};
-use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
+use crate::{ContentBlock, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::{ProjectId, SeatId, ToolCall, ToolOutcome, ToolSchema};
 use serde::Serialize;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) const HULL_LEAD_PROMPT: &str = include_str!("../prompts/hull_lead.txt");
 
@@ -48,11 +49,108 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
 pub(crate) async fn dispatch(
     runtime: &Runtime,
     context: ToolExecutionContext,
+    mut call: ToolCall,
+    cancellation: CancellationToken,
+) -> Result<(ToolCall, ToolOutcome), RuntimeError> {
+    let schema = tool_schemas()
+        .into_iter()
+        .find(|schema| schema.name == call.name())
+        .or_else(|| {
+            runtime
+                .inner
+                .tools
+                .get(&(None, call.name().to_owned()))
+                .filter(|tool| {
+                    matches!(
+                        tool.backend,
+                        crate::ToolBackend::Skill {
+                            project_root: None,
+                            ..
+                        }
+                    )
+                })
+                .map(|tool| tool.schema().clone())
+        });
+    let Some(schema) = schema else {
+        let name = call.name();
+        let outcome = tool_error("unknown_tool", format!("`{name}` is not a Hull lead tool."));
+        return Ok((call, outcome));
+    };
+    if !crate::tool_schema::tool_arguments_match(&schema.schema, call.arguments()) {
+        return Ok((
+            call,
+            tool_error(
+                "invalid_tool_arguments",
+                "tool arguments are invalid; correct them and try again",
+            ),
+        ));
+    }
+    if let Some(paths) = runtime.hook_paths_for_run(None) {
+        match runtime
+            .run_pre_tool_use_hooks(PreToolUseSpec {
+                paths: &paths,
+                context: &context.run,
+                attempt: context.attempt,
+                schema: &schema.schema,
+                call: call.clone(),
+                cancellation: cancellation.clone(),
+            })
+            .await
+        {
+            Ok(Ok(transformed)) => call = transformed,
+            Ok(Err(outcome)) => return Ok((call, outcome)),
+            Err(RuntimeError::Provider(hull_providers::ProviderError::Cancelled)) => {
+                return Ok((call, ToolOutcome::Cancelled));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if cancellation.is_cancelled() {
+        return Ok((call, ToolOutcome::Cancelled));
+    }
+    let outcome = execute(runtime, context, &call, cancellation).await;
+    Ok((call, outcome))
+}
+
+async fn execute(
+    runtime: &Runtime,
+    context: ToolExecutionContext,
     call: &ToolCall,
+    cancellation: CancellationToken,
 ) -> ToolOutcome {
     match call.name() {
         "list_projects" => list_projects(runtime).await,
         "send_message" => super::messaging::send_message(runtime, context, call).await,
+        "skill" => {
+            let Some(crate::ToolBackend::Skill {
+                project_root: None,
+                user_root,
+            }) = runtime
+                .inner
+                .tools
+                .get(&(None, "skill".to_owned()))
+                .map(|tool| &tool.backend)
+            else {
+                return tool_error("unknown_tool", "skill is unavailable");
+            };
+            let user_root = user_root.clone();
+            let name = call
+                .arguments()
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            crate::skill_tool::dispatch(
+                cancellation,
+                runtime.blocking_call(move || {
+                    Ok(crate::skill_tool::invoke(
+                        None,
+                        user_root.as_deref(),
+                        name.as_deref(),
+                    ))
+                }),
+            )
+            .await
+        }
         name => tool_error("unknown_tool", format!("`{name}` is not a Hull lead tool.")),
     }
 }

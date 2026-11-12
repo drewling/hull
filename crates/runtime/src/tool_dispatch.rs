@@ -60,7 +60,8 @@ impl Runtime {
         let attempt = execution_context.attempt;
         let call_id = call.id();
         let Some(project) = context.project() else {
-            let outcome = crate::tools::host::dispatch(self, execution_context, &call).await;
+            let (call, outcome) =
+                crate::tools::host::dispatch(self, execution_context, call, cancellation).await?;
             return not_dispatched(&call, outcome);
         };
         let pending_mutation_snapshots = self
@@ -82,24 +83,23 @@ impl Runtime {
                         .get(&project)
                         .and_then(|context| context.tools.get(call.name()).cloned())
                 });
-        let registration = project_registration
-            .or_else(|| {
-                self.inner
-                    .tools
-                    .get(&(Some(project), call.name().to_owned()))
-                    .cloned()
-            })
-            .or_else(|| {
-                self.inner
-                    .tools
-                    .get(&(None, call.name().to_owned()))
-                    .cloned()
-            });
+        let registration = project_registration.or_else(|| {
+            self.inner
+                .tools
+                .get(&(Some(project), call.name().to_owned()))
+                .cloned()
+        });
         let registration = if registration.is_none() && call.name() == "skill" {
             self.project_skill_registration(project).await
         } else {
             registration
         };
+        let registration = registration.or_else(|| {
+            self.inner
+                .tools
+                .get(&(None, call.name().to_owned()))
+                .cloned()
+        });
         let Some(registration) = registration else {
             let context_has_other_tool =
                 self.inner
@@ -523,9 +523,19 @@ impl Runtime {
             max_output_bytes,
         } = &registration.backend
         {
+            let Some(environment) = self.inner.shell_environment.as_ref() else {
+                return not_dispatched(
+                    &call,
+                    ToolOutcome::Error {
+                        code: "shell_environment_unavailable".into(),
+                        message: "Login shell environment is unavailable; command was not started."
+                            .into(),
+                    },
+                );
+            };
             run_bounded_process_with_output(
                 ProcessRunConfig {
-                    project: *project,
+                    authority: super::bounded_process::ProcessAuthority::Project(*project),
                     root: root.clone(),
                     executable: executable.clone(),
                     fixed_args: fixed_args.clone(),
@@ -536,7 +546,7 @@ impl Runtime {
                             .to_owned(),
                     ),
                     timeout: Some(*timeout),
-                    environment: Vec::new(),
+                    environment: environment.values.clone(),
                     max_input_bytes: *max_input_bytes,
                     max_output_bytes: *max_output_bytes,
                     capture_error_output: false,

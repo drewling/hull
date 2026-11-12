@@ -3,7 +3,8 @@ use super::*;
 #[test]
 fn busy_read_keeps_the_original_selection_token() {
     let root = std::env::temp_dir().join(format!("hull-u2b-busy-{}", Uuid::now_v7()));
-    let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
+    let mut host = crate::runtime_data::test_support::start_test_host(root.clone())
+        .expect("runtime host starts");
     let data = super::super::test_support::create_host_project(&host);
     let guards: Vec<_> = (0..MAX_ACTIVE_READS)
         .map(|_| match data.tracker.begin() {
@@ -27,7 +28,8 @@ fn busy_read_keeps_the_original_selection_token() {
 #[test]
 fn real_sqlite_snapshot_runs_from_a_non_tokio_executor_and_drains_on_shutdown() {
     let root = std::env::temp_dir().join(format!("hull-u2b-{}", Uuid::now_v7()));
-    let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
+    let mut host = crate::runtime_data::test_support::start_test_host(root.clone())
+        .expect("runtime host starts");
     let data = super::super::test_support::create_host_project(&host);
     let selection = ProjectSelection::new(data.project(), CommandId::new());
     let loaded = block_on_without_tokio(data.load_project(selection));
@@ -52,7 +54,7 @@ fn app_runtime_does_not_start_with_invalid_provider_routes() {
     fs::write(root.join("provider-routes.json"), b"not valid route config")
         .expect("invalid provider routes are written");
 
-    let Err(error) = RuntimeHost::start_at(root.clone()) else {
+    let Err(error) = crate::runtime_data::test_support::start_test_host(root.clone()) else {
         panic!("invalid routes must prevent Runtime startup");
     };
     assert_eq!(error, "Provider route configuration could not be loaded");

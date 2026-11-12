@@ -44,6 +44,7 @@ async fn plain_seat_send_completes_a_project_tool_call() {
             project,
             project_root.clone(),
         )],
+        None,
     )
     .unwrap();
     runtime

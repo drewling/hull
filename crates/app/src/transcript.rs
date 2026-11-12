@@ -2,6 +2,7 @@
 mod activity;
 #[cfg(test)]
 mod copy_tests;
+mod find;
 mod history;
 mod presentation;
 #[cfg(test)]
@@ -35,7 +36,7 @@ use tokio::sync::broadcast;
 
 use self::presentation::transcript_truncation_notice;
 use crate::{
-    runtime_data::{ProjectLoadError, RuntimeProjectData, StartedRun},
+    runtime_data::{ProjectLoadError, RuntimeHostData, StartedRun},
     seat_view::SeatViewTarget,
     theme::CHAT_COLUMN_MAX_WIDTH,
 };
@@ -48,12 +49,13 @@ fn chat_column() -> gpui::Div {
 }
 
 pub(crate) struct TranscriptView {
-    data: RuntimeProjectData,
+    data: RuntimeHostData,
     target: SeatViewTarget,
     seat_name: String,
     run: Option<RunId>,
     history_lookup_allowed: bool,
     run_descriptors: Vec<SeatTranscriptRun>,
+    pub(crate) live_failure: Option<RunId>,
     loaded_runs: Vec<LoadedTranscriptRun>,
     rows: Vec<TranscriptRow>,
     next_older_run_index: usize,
@@ -80,6 +82,7 @@ pub(crate) struct TranscriptView {
     tool_activity: Option<hull_runtime::ToolActivitySnapshot>,
     tool_activity_task: Option<Task<()>>,
     tool_activity_generation: u64,
+    find: Option<find::FindState>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -261,6 +264,29 @@ fn transcript_message_for_display(message: &Message) -> Option<Cow<'_, Message>>
     if hull_runtime::is_default_seat_system_message(message) {
         return None;
     }
+    if message.role() == Role::HookNote
+        && let [ContentBlock::Text { text }] = message.content()
+        && let Some((event, detail)) = text.split_once(": ")
+        && matches!(
+            event,
+            "SessionStart"
+                | "UserPromptSubmit"
+                | "PreToolUse"
+                | "PostToolUse"
+                | "PreCompact"
+                | "Stop"
+        )
+        && (detail == "completed"
+            || (detail.starts_with("started (") && detail.ends_with(')'))
+            || (event == "UserPromptSubmit" && detail == "accepted")
+            || (event == "SessionStart"
+                && detail
+                    .strip_prefix("completed (")
+                    .and_then(|count| count.strip_suffix(" handler(s))"))
+                    .is_some_and(|count| count.parse::<usize>().is_ok())))
+    {
+        return None;
+    }
     Some(Cow::Borrowed(message))
 }
 
@@ -278,13 +304,15 @@ fn merge_run_descriptor(
 
 fn run_metadata_with_authored_message(
     run: RunId,
-    task: TaskId,
+    task: Option<TaskId>,
     authored_message: Option<Message>,
 ) -> SeatTranscriptRun {
     SeatTranscriptRun {
         run,
-        task: Some(task),
+        state: Some(hull_core::RunState::Running),
+        task,
         user_messages: authored_message
+            .filter(|_| task.is_some())
             .filter(|message| message.role() == Role::User)
             .into_iter()
             .collect(),
@@ -369,21 +397,22 @@ impl TranscriptPageLoadState {
 
 impl TranscriptView {
     pub(crate) fn new(
-        data: RuntimeProjectData,
+        data: RuntimeHostData,
         target: SeatViewTarget,
-        seat: RuntimeSeatView,
+        seat_name: String,
+        seat: Option<&RuntimeSeatView>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let selection_matches = selection_matches(data.project(), target, &seat);
-        let run = selection_matches.then(|| current_run(&seat)).flatten();
-        let history_lookup_allowed = selection_matches;
+        let selection_matches = selection_matches(target, seat);
+        let run = seat.filter(|_| selection_matches).and_then(current_run);
         let mut view = Self {
             data,
             target,
-            seat_name: seat.display_name,
+            seat_name,
             run,
-            history_lookup_allowed,
+            history_lookup_allowed: selection_matches,
             run_descriptors: Vec::new(),
+            live_failure: None,
             loaded_runs: Vec::new(),
             rows: Vec::new(),
             next_older_run_index: 0,
@@ -411,20 +440,23 @@ impl TranscriptView {
             tool_activity: None,
             tool_activity_task: None,
             tool_activity_generation: 0,
+            find: None,
         };
         view.list.set_follow_mode(FollowMode::Tail);
         let weak = cx.entity().downgrade();
-        view.list.set_scroll_handler(move |event, _, cx| {
-            // Runs are newest first, so older runs come after the visible history.
-            if event.visible_range.end >= event.count {
-                // ListState invokes this while its RefCell is mutably borrowed. Loading an older
-                // run can splice the same state, so defer the update until the callback returns.
-                let weak = weak.clone();
-                cx.defer(move |cx| {
-                    // The view or window may already be closed.
-                    weak.update(cx, TranscriptView::request_older_run).ok();
-                });
-            }
+        view.list.set_scroll_handler(move |_, _, cx| {
+            // The callback holds the list borrow and reports the pre-scroll visible range.
+            // Read the updated top after it returns before loading older history.
+            let weak = weak.clone();
+            cx.defer(move |cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |view, cx| {
+                    if view.list.logical_scroll_top().item_ix == 0 {
+                        view.request_older_run(cx);
+                    }
+                })
+                .ok();
+            });
         });
         view.load_history(cx);
         view
@@ -432,21 +464,17 @@ impl TranscriptView {
 
     pub(crate) fn set_target(
         &mut self,
-        data: RuntimeProjectData,
+        data: RuntimeHostData,
         target: SeatViewTarget,
-        seat: &RuntimeSeatView,
+        seat_name: String,
+        seat: Option<&RuntimeSeatView>,
         cx: &mut Context<Self>,
     ) {
-        let selection_matches = selection_matches(data.project(), target, seat);
-        let run = selection_matches.then(|| current_run(seat)).flatten();
-        let history_lookup_allowed = selection_matches;
-        if selection_matches
-            && self.target == target
-            && self.run == run
-            && self.history_lookup_allowed == history_lookup_allowed
-        {
+        let selection_matches = selection_matches(target, seat);
+        let run = seat.filter(|_| selection_matches).and_then(current_run);
+        if selection_matches && self.target == target && self.run == run {
             self.data = data;
-            self.seat_name.clone_from(&seat.display_name);
+            self.seat_name = seat_name;
             return;
         }
 
@@ -461,10 +489,11 @@ impl TranscriptView {
         self.expanded_tool_calls.clear();
         self.data = data;
         self.target = target;
-        self.seat_name.clone_from(&seat.display_name);
+        self.seat_name = seat_name;
         self.run = run;
-        self.history_lookup_allowed = history_lookup_allowed;
+        self.history_lookup_allowed = selection_matches;
         self.run_descriptors.clear();
+        self.live_failure = None;
         self.loaded_runs.clear();
         self.rows.clear();
         self.next_older_run_index = 0;
@@ -545,7 +574,6 @@ impl TranscriptView {
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
         self.run = Some(started.run);
-        self.history_lookup_allowed = true;
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refresh = None;
         self.history_reload_pending = false;
@@ -581,6 +609,7 @@ impl TranscriptView {
         self.copy_task = None;
         self.copy_generation = self.copy_generation.wrapping_add(1);
         self.provisional_text.clear();
+        self.remeasure_provisional_row();
         self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
         self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
@@ -597,7 +626,7 @@ impl TranscriptView {
     fn watch_run_stream(
         &mut self,
         mut provisional: broadcast::Receiver<hull_runtime::ProvisionalOutput>,
-        mut completion: tokio::sync::oneshot::Receiver<Result<(), RuntimeError>>,
+        mut completion: tokio::sync::oneshot::Receiver<Result<hull_core::RunState, RuntimeError>>,
         provisional_activity: Option<
             tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
         >,
@@ -683,6 +712,7 @@ impl TranscriptView {
         if !event.text.is_empty() {
             self.active_run_waiting = false;
         }
+        self.remeasure_provisional_row();
         cx.notify();
     }
 
@@ -696,6 +726,7 @@ impl TranscriptView {
             return;
         }
         self.provisional_text.clear();
+        self.remeasure_provisional_row();
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
         self.active_run_waiting = false;
@@ -725,8 +756,15 @@ impl TranscriptView {
         self.tool_activity_task = None;
         self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
         self.provisional_text.clear();
+        self.remeasure_provisional_row();
         self.provisional_attempt = None;
         self.refresh_run_content(run, cx);
+    }
+
+    fn remeasure_provisional_row(&self) {
+        if let Some(index) = self.rows.len().checked_sub(1) {
+            self.list.remeasure_items(index..index + 1);
+        }
     }
 
     fn run_waiting(&self) -> bool {
@@ -773,6 +811,13 @@ fn current_run(seat: &RuntimeSeatView) -> Option<RunId> {
         | Err(ViewError::Unavailable)
         | Err(ViewError::Unsupported)
         | Err(ViewError::Unknown) => None,
+    }
+}
+
+fn selection_matches(target: SeatViewTarget, seat: Option<&RuntimeSeatView>) -> bool {
+    match seat {
+        Some(seat) => target.project == Some(seat.project) && target.seat == seat.seat,
+        None => target.project.is_none() && target.seat == hull_core::SeatId::HULL_LEAD,
     }
 }
 
@@ -860,14 +905,6 @@ fn apply_activity_attempt_change(
     }
     *displayed_attempt = Some(active_attempt);
     *last_sequence = 0;
-}
-
-fn selection_matches(
-    project: hull_core::ProjectId,
-    target: SeatViewTarget,
-    seat: &RuntimeSeatView,
-) -> bool {
-    project == target.project && seat.project == target.project && seat.seat == target.seat
 }
 
 fn transcript_error_copy(error: &ProjectLoadError) -> &'static str {

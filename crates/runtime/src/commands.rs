@@ -388,17 +388,27 @@ impl CommandRegistry {
             body
         };
         let expanded = context_files::expand_context_files(&expanded, project_root)?;
+        let source_path = if invocation.entry.kind == CommandKind::Skill {
+            let path = source.and_then(Path::to_str).ok_or(CommandError::Changed)?;
+            format!(
+                " path={}",
+                serde_json::to_string(path).map_err(|_| CommandError::Changed)?
+            )
+        } else {
+            String::new()
+        };
         Ok(ExpandedCommand {
             entry: invocation.entry.clone(),
             original_message: invocation.original_message.clone(),
             instruction_layer: format!(
-                "<hull-command name=\"/{}\" source=\"{}\">\n{}\n</hull-command>",
+                "<hull-command name=\"/{}\" source=\"{}\"{}>\n{}\n</hull-command>",
                 invocation.entry.name,
                 match invocation.entry.scope {
                     Some(CommandScope::Project) => "project",
                     Some(CommandScope::User) => "user",
                     None => "built-in",
                 },
+                source_path,
                 expanded.trim()
             ),
         })

@@ -1,4 +1,4 @@
-use super::{RuntimeHost, RuntimeProjectData, WorkStartPlan};
+use super::{RuntimeProjectData, WorkStartPlan};
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
     RunId, Scope, SeatId, SourceRevision, TaskId, TodoItem, TodoItemId, TodoStatus, ToolCall,
@@ -186,6 +186,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
             adapter: provider.clone(),
         }],
         tools,
+        Some(crate::runtime_data::test_support::test_shell_environment(temp.path()).await),
     )
     .unwrap();
     runtime
@@ -436,6 +437,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
             ])),
         }],
         host_tool_registrations(project, &project_root, &data_dir),
+        Some(crate::runtime_data::test_support::test_shell_environment(temp.path()).await),
     )
     .unwrap();
     runtime
@@ -632,7 +634,7 @@ fn app_runtime_host_hook_veto_child_process() {
     let project = ProjectId::from_uuid(
         uuid::Uuid::parse_str(&fs::read_to_string(data_dir.join("project-id")).unwrap()).unwrap(),
     );
-    let mut host = RuntimeHost::start_at(data_dir).unwrap();
+    let mut host = crate::runtime_data::test_support::start_test_host(data_dir).unwrap();
     let data = host
         .selected_project_data()
         .expect("saved hook test project");

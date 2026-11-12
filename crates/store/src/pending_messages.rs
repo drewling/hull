@@ -78,20 +78,6 @@ impl Store {
         })
     }
 
-    /// Removes a message once it has been handed to its seat's turn.
-    ///
-    /// # Errors
-    /// Returns an error if the write fails.
-    pub fn delete_pending_message(&self, id: MessageId) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            connection.execute(
-                "DELETE FROM pending_messages WHERE id = ?1",
-                [id.to_string()],
-            )?;
-            Ok(())
-        })
-    }
-
     /// Lists undelivered messages for a project's seats, or for the Hull lead when `project` is
     /// None, oldest first.
     ///

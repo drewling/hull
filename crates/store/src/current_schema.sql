@@ -25,20 +25,6 @@ CREATE TABLE events(
         0
     ))
 );
-CREATE TABLE host_conversation_draft(
-    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-    revision INTEGER NOT NULL CHECK(revision>0),
-    text TEXT NOT NULL
-);
-CREATE TABLE host_conversation_turns(
-    command_id TEXT PRIMARY KEY,
-    user_text TEXT NOT NULL,
-    assistant_text TEXT,
-    state TEXT NOT NULL CHECK(state IN ('pending','completed','failed','uncertain')),
-    failure TEXT,
-    created_at TEXT NOT NULL,
-    CHECK((state='completed' AND assistant_text IS NOT NULL AND failure IS NULL) OR (state='failed' AND assistant_text IS NULL AND failure IS NOT NULL) OR (state IN ('pending','uncertain') AND assistant_text IS NULL AND failure IS NULL))
-);
 CREATE TABLE missions(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),

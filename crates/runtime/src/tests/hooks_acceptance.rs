@@ -15,6 +15,306 @@ fn hook_transcript_text(messages: &[Message]) -> String {
 }
 
 #[tokio::test]
+async fn hook_context_never_exposes_sensitive_values_to_provider_or_transcript() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    let start = r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"safe start\nCookie:\nfixture-session-value"}}'"#;
+    let prompt = r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"safe prompt\nCredential:\nfixture-prompt-value"}}'"#;
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({"hooks":{
+            "SessionStart":[{"hooks":[{"type":"command","command":start}]}],
+            "UserPromptSubmit":[{"hooks":[{"type":"command","command":prompt}]}]
+        }}),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("done")]));
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::of_project(project),
+        seat,
+        MessageId::new(),
+        "use hook context",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    let provider_text = provider.requests(|requests| hook_transcript_text(&requests[0].messages));
+    let persisted = hook_transcript_text(&transcript);
+    assert!(
+        persisted
+            .find("Context from UserPromptSubmit hooks:")
+            .unwrap()
+            < persisted.find("UserPromptSubmit: accepted").unwrap()
+    );
+    for text in [&provider_text, &persisted] {
+        assert!(text.contains("[redacted sensitive hook context]"));
+        assert!(!text.contains("fixture-session-value") && !text.contains("fixture-prompt-value"));
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
+    for (reason, expected) in [
+        (
+            "Cookie:\nfixture-veto-value",
+            "[redacted sensitive hook output]",
+        ),
+        (
+            "Please add a project summary",
+            "Please add a project summary",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let project_root = root.path().join("project");
+        let user_data_dir = root.path().join("user-data");
+        fs::create_dir_all(&project_root).unwrap();
+        fs::create_dir_all(&user_data_dir).unwrap();
+        let output = serde_json::json!({"decision":"block", "reason": reason}).to_string();
+        let command = format!("printf '%s' '{output}'");
+        write_hook_config(
+            &user_data_dir,
+            &serde_json::json!({"hooks":{
+                "UserPromptSubmit":[{"hooks":[{"type":"command","command":command}]}]
+            }}),
+        );
+        let provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
+        let runtime =
+            test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone())
+                .await;
+        let (project, seat, task, run) =
+            (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+        create_project_and_task(&runtime, project, seat, task).await;
+        generate_command(
+            &runtime,
+            CommandId::new(),
+            run,
+            task,
+            Scope::of_project(project),
+            seat,
+            MessageId::new(),
+            "submit prompt",
+            Some(64),
+        )
+        .await
+        .unwrap();
+        let transcript = runtime.load_transcript_history(run).await.unwrap();
+        let text = hook_transcript_text(&transcript);
+        assert!(text.contains(expected));
+        assert!(!text.contains("fixture-veto-value"));
+        assert_eq!(provider.request_count(), 0);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn failing_hook_never_exposes_command_or_stderr_credentials() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({"hooks":{
+            "UserPromptSubmit":[{"hooks":[{"type":"command","command":"printf 'Cookie: fixture-cookie-value' >&2; exit 9"}]}]
+        }}),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    let error = generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::of_project(project),
+        seat,
+        MessageId::new(),
+        "fail safely",
+        Some(64),
+    )
+    .await
+    .unwrap_err();
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(!error.to_string().contains("fixture-cookie-value"));
+    assert!(!hook_transcript_text(&transcript).contains("fixture-cookie-value"));
+    assert_eq!(provider.request_count(), 0);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_prompt_hook_cancels_the_run_without_provider_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = started.local_addr().unwrap().port();
+    let command = format!("printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30");
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({"hooks":{
+            "UserPromptSubmit":[{"hooks":[{"type":"command","command":command}]}]
+        }}),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    let generation = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move {
+            generate_command(
+                &runtime,
+                CommandId::new(),
+                run,
+                task,
+                Scope::of_project(project),
+                seat,
+                MessageId::new(),
+                "cancel prompt hook",
+                Some(64),
+            )
+            .await
+        })
+    };
+    timeout(Duration::from_secs(5), started.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    runtime.cancel(CommandId::new(), run).await.unwrap();
+    assert!(matches!(
+        generation.await.unwrap(),
+        Err(RuntimeError::Provider(ProviderError::Cancelled))
+    ));
+    assert_eq!(
+        runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        RunState::Cancelled
+    );
+    assert_eq!(provider.request_count(), 0);
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(!hook_transcript_text(&transcript).contains("UserPromptSubmit: failed"));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise hook side effects across the public interrupted-run retry lifecycle."
+)]
+async fn retrying_a_stopped_run_does_not_replay_user_prompt_hooks() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    let marker = root.path().join("prompt-hook-runs");
+    let command = format!(
+        "printf x >> '{}'; printf '%s' '{{\"hookSpecificOutput\":{{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":\"retained guidance\"}}}}'",
+        marker.display()
+    );
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({"hooks":{
+            "UserPromptSubmit":[{"hooks":[{"type":"command","command":command}]}]
+        }}),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("list", "project.list_dir", serde_json::json!({"path":"."})),
+        text_turn("turn limit reached"),
+        text_turn("continued"),
+    ]));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        provider.clone(),
+        vec![ToolRegistration::project_list_dir(
+            project,
+            project_root.clone(),
+        )],
+    )
+    .await;
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
+        .await
+        .unwrap();
+    let prompt = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "list files".into(),
+        }],
+    );
+    let result = runtime
+        .generate(
+            CommandId::new(),
+            seat,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(64),
+            },
+            vec![prompt.clone()],
+            None,
+        )
+        .await;
+    assert!(matches!(result, Err(RuntimeError::ToolRoundLimit)));
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "x");
+    let decision = DecisionId::from_uuid(uuid::Uuid::new_v5(
+        &run.as_uuid(),
+        &AttemptId::FIRST.get().to_be_bytes(),
+    ));
+    let pin = runtime
+        .interrupted_run_for_decision(project, decision)
+        .await
+        .unwrap()
+        .unwrap();
+    runtime
+        .retry_stopped_decision(crate::RetryStoppedDecision {
+            command_id: CommandId::new(),
+            project,
+            pin,
+            messages: vec![prompt],
+            max_output_tokens: Some(64),
+            effort: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "x");
+    assert_eq!(provider.request_count(), 3);
+    assert!(provider.requests(|requests| {
+        hook_transcript_text(&requests[2].messages).contains("retained guidance")
+    }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn session_start_preserves_context_diagnostics_and_matching_handler_count() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -188,11 +488,7 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
     let Err(RuntimeError::HookFailed(detail)) = result else {
         panic!("expected timed-out UserPromptSubmit hook failure");
     };
-    assert!(
-        detail.contains(
-            "UserPromptSubmit hook 'printf 'partial output'; sleep 3' timed out after 1s"
-        )
-    );
+    assert!(detail.contains("UserPromptSubmit hook timed out after 1s"));
     assert!(detail.contains("provider was not dispatched"));
     assert_eq!(provider.request_count(), 0);
     let transcript = runtime.load_transcript_history(run).await.unwrap();

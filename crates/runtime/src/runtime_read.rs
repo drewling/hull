@@ -120,6 +120,28 @@ impl Runtime {
             .await
     }
 
+    /// Returns the newest run and state for a seat in its validated scope.
+    ///
+    /// # Errors
+    /// Returns an error if the seat is outside the requested scope or the store cannot be read.
+    pub async fn seat_run_state(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<Option<(RunId, hull_core::RunState)>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| {
+            let Some(run) = store.latest_run_for_seat(project, seat)? else {
+                return Ok(None);
+            };
+            Ok(store
+                .run_record(project, run)?
+                .filter(|record| record.context.owner == seat)
+                .map(|record| (run, record.state)))
+        })
+        .await
+    }
+
     /// Reads a bounded, coherent project roster through the blocking Store boundary.
     ///
     /// # Errors

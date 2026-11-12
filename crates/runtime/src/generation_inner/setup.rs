@@ -1,3 +1,4 @@
+use crate::message_helpers::hook_event_notes;
 use crate::{
     ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, generation_activation,
     has_hook_completion, hooks, latest_user_prompt,
@@ -8,19 +9,10 @@ async fn prepare_session_start(
     runtime: &Runtime,
     activation: &mut generation_activation::GenerationActivation,
 ) -> Result<(), RuntimeError> {
-    let hooks_already_ran = activation.transcript_history.iter().any(|message| {
-        message.role() == Role::HookNote
-            && message.content().iter().any(|block| {
-                matches!(
-                    block,
-                    ContentBlock::Text { text } if text.starts_with("SessionStart:")
-                )
-            })
-    });
-    if let Some(paths) = activation
-        .context
-        .project()
-        .and_then(|project| runtime.hook_paths_for_project(project))
+    let hooks_already_ran = hook_event_notes(&activation.transcript_history, "SessionStart")
+        .next()
+        .is_some();
+    if let Some(paths) = runtime.hook_paths_for_run(activation.context.project())
         && !hooks_already_ran
     {
         let event_matcher = if activation.retry_interrupted {
@@ -69,11 +61,20 @@ pub(super) async fn prepare(
 
     let mut prompt_veto = None;
     let mut pre_dispatch_error = None;
-    if let Some(paths) = activation
-        .context
-        .project()
-        .and_then(|project| runtime.hook_paths_for_project(project))
-    {
+    if activation.retry_interrupted {
+        let previous =
+            hook_event_notes(&activation.transcript_history, "UserPromptSubmit").rfind(|text| {
+                text.starts_with("started (") || matches!(*text, "accepted" | "vetoed" | "failed")
+            });
+        match previous {
+            Some("accepted") => return Ok((None, None)),
+            Some("vetoed") => return Ok((Some("prompt was blocked by a configured hook".into()), None)),
+            Some("failed") => return Ok((None, Some(RuntimeError::HookFailed("The previous prompt hook failed; start a new turn.".into())))),
+            Some(_) => return Ok((None, Some(RuntimeError::HookFailed("The previous prompt hook was interrupted; its outcome is unknown and it was not replayed.".into())))),
+            None => {}
+        }
+    }
+    if let Some(paths) = runtime.hook_paths_for_run(activation.context.project()) {
         let prompt = latest_user_prompt(&activation.messages);
         if let Some(prompt) = prompt {
             match runtime
@@ -92,23 +93,6 @@ pub(super) async fn prepare(
                             activation.prior_transcript_sequence.saturating_add(1);
                     }
                     activation.transcript_history.extend(hook_messages);
-                    if let Some(context_text) = decision.additional_context() {
-                        let message = Message::new(
-                            MessageId::new(),
-                            Role::System,
-                            vec![ContentBlock::Text {
-                                text: format!(
-                                    "Context from UserPromptSubmit hooks:\n{context_text}"
-                                ),
-                            }],
-                        );
-                        runtime
-                            .persist_transcript(activation.run, activation.attempt, message.clone())
-                            .await?;
-                        activation.prior_transcript_sequence =
-                            activation.prior_transcript_sequence.saturating_add(1);
-                        activation.transcript_history.push(message);
-                    }
                     if let hooks::BeforeDispatchDecision::Veto { reason } = decision {
                         prompt_veto = Some(reason);
                     }
@@ -130,11 +114,24 @@ pub(super) async fn prepare_tool_schemas(
     owner: SeatId,
 ) -> Result<Vec<ToolSchema>, RuntimeError> {
     let Some(project) = project else {
-        return Ok(if has_tools {
+        let mut schemas = if has_tools {
             crate::tools::host::tool_schemas()
         } else {
             Vec::new()
-        });
+        };
+        if has_tools
+            && let Some(tool) = runtime.inner.tools.get(&(None, "skill".to_owned()))
+            && matches!(
+                tool.backend,
+                crate::ToolBackend::Skill {
+                    project_root: None,
+                    ..
+                }
+            )
+        {
+            schemas.push(tool.schema().clone());
+        }
+        return Ok(schemas);
     };
     let has_project_team_tools = has_tools
         && (runtime
@@ -163,6 +160,18 @@ pub(super) async fn prepare_tool_schemas(
     } else {
         false
     };
+    let project_has_skill = runtime
+        .inner
+        .project_host_contexts
+        .read()
+        .is_ok_and(|contexts| {
+            contexts.get(&project).is_some_and(|context| {
+                context
+                    .tools
+                    .get("skill")
+                    .is_some_and(|tool| matches!(tool.backend, crate::ToolBackend::Skill { .. }))
+            })
+        });
     let mut tool_schemas = runtime
         .inner
         .tools
@@ -170,7 +179,9 @@ pub(super) async fn prepare_tool_schemas(
         .filter(|_| has_tools)
         .filter(|((tool_project, _), _)| tool_project.is_none() || *tool_project == Some(project))
         .filter(|(_, registration)| {
-            registration.backend.requires_project_lead().is_none() || project_lead_matches
+            (registration.backend.requires_project_lead().is_none() || project_lead_matches)
+                && !(project_has_skill
+                    && matches!(registration.backend, crate::ToolBackend::Skill { .. }))
         })
         .map(|(_, registration)| registration)
         .map(|registration| registration.schema().clone())

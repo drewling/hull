@@ -21,7 +21,6 @@ mod briefing;
 mod decision;
 mod events;
 mod generation_admission;
-mod host_conversation;
 mod pending_messages;
 mod persistence;
 mod project_active_work;
@@ -64,10 +63,6 @@ pub(crate) use events::{append_event, append_event_with_scope, current_cursor};
 pub use generation_admission::{
     GenerateAdmission, GenerateAdmissionOptions, WakeGenerateAdmission,
 };
-pub use host_conversation::{
-    HostConversationDraft, HostConversationTurn, HostConversationTurnState,
-    MAX_HOST_CONVERSATION_TEXT_BYTES,
-};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use pending_messages::PendingMessage;
 pub use project_active_work::{
@@ -80,7 +75,7 @@ pub use project_definition::{
     PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
-pub use project_lead_work::{CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput};
+pub use project_lead_work::CreateProjectLeadWorkInput;
 pub use project_list_events::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ProjectListChangePage};
 pub use project_mutation::{
     ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
@@ -135,7 +130,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 83;
+pub const CURRENT_SCHEMA_VERSION: i64 = 84;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -174,8 +169,6 @@ pub enum StoreError {
     Poisoned,
     #[error("command ID was previously used with a different payload")]
     CommandPayloadConflict,
-    #[error("host conversation turn is invalid or has an incompatible state")]
-    InvalidHostConversation,
     #[error("project does not exist")]
     ProjectNotFound,
     #[error(

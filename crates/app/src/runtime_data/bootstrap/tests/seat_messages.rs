@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn unconfirmed_host_submission_has_safe_copy_and_does_not_claim_admission() {
+    let fixture = ComposerStartFixture::new();
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    let result = fixture
+        .executor
+        .block_on(fixture.data.host_data().send_seat_message(
+            crate::seat_view::SeatViewTarget {
+                project: None,
+                seat: hull_core::SeatId::HULL_LEAD,
+            },
+            None,
+            "saved draft".to_owned(),
+            hull_core::RunId::new(),
+        ));
+    assert!(
+        matches!(result, Err(error) if error == "Couldn't confirm the message. Check the transcript before sending again.")
+    );
+}
+
+#[test]
 fn seat_prompt_command_expansion_precedes_the_preserved_invocation() {
     let invocation = "  /review src/main.rs";
     assert!(is_prompt_command(invocation));

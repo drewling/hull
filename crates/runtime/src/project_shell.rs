@@ -40,15 +40,22 @@ impl Runtime {
                         message: "project root could not be resolved".into(),
                     };
                 };
+                let Some(environment) = self.inner.shell_environment.as_ref() else {
+                    return ToolOutcome::Error {
+                        code: "shell_environment_unavailable".into(),
+                        message: "Login shell environment is unavailable; command was not started."
+                            .into(),
+                    };
+                };
                 run_bounded_process_with_output(
                     ProcessRunConfig {
-                        project,
+                        authority: super::bounded_process::ProcessAuthority::Project(project),
                         root,
                         executable: PathBuf::from("/bin/sh"),
                         fixed_args: vec!["-c".into(), command.to_owned()].into(),
                         stdin_data: None,
                         timeout: project_shell_timeout_seconds(arguments),
-                        environment: project_shell_environment(std::env::vars_os()),
+                        environment: environment.values.clone(),
                         max_input_bytes: 0,
                         max_output_bytes: 64 * 1024,
                         capture_error_output: false,
@@ -73,6 +80,14 @@ impl Runtime {
                         message: "project root could not be resolved".into(),
                     };
                 };
+                let Some(environment) = self.inner.shell_environment.as_ref() else {
+                    return ToolOutcome::Error {
+                        code: "shell_environment_unavailable".into(),
+                        message: "Login shell environment is unavailable; command was not started."
+                            .into(),
+                    };
+                };
+                let environment = environment.values.clone();
                 let timeout = project_shell_timeout_seconds(arguments);
                 if cancellation.is_cancelled() {
                     return ToolOutcome::Cancelled;
@@ -101,13 +116,16 @@ impl Runtime {
                             Ok(()) => {
                                 run_bounded_process_with_output(
                                     ProcessRunConfig {
-                                        project,
+                                        authority:
+                                            super::bounded_process::ProcessAuthority::Project(
+                                                project,
+                                            ),
                                         root,
                                         executable: PathBuf::from("/bin/sh"),
                                         fixed_args: vec!["-c".into(), command].into(),
                                         stdin_data: None,
                                         timeout,
-                                        environment: project_shell_environment(std::env::vars_os()),
+                                        environment,
                                         max_input_bytes: 0,
                                         max_output_bytes: 64 * 1024,
                                         capture_error_output: false,
@@ -284,8 +302,7 @@ pub(super) fn project_shell_environment(
         path_entries
             .extend(std::env::split_paths(&path).filter(|entry| !entry.as_os_str().is_empty()));
     }
-    // ponytail: fixed dir list, capture the login shell env if users hit a missing tool
-    // A Finder-launched app has no shell PATH, so add the usual tool directories that exist.
+    // Keep the existing standard tool directories in addition to the captured PATH.
     let home = inherited
         .get(OsString::from("HOME").as_os_str())
         .map(PathBuf::from);

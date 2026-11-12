@@ -403,6 +403,7 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
                 selection: None,
                 wake: None,
                 initial_user_turn: Some(&initial_user_turn),
+                pending_message: None,
             },
         )
         .unwrap();

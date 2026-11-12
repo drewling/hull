@@ -64,16 +64,35 @@ async fn open_runtime_inner(
     })
     .await
     .map_err(|_| CliError("initialize CLI workspace: blocking worker failed".into()))??;
-    let opened =
-        match hull_runtime::open_host_runtime(&runtime_data_dir, project, &launch_root).await {
-            Ok(opened) => opened,
-            Err(hull_runtime::OpenHostRuntimeError::Store(
-                hull_runtime::StoreError::CoordinatorAlreadyRunning,
-            )) if let Some(message) = coordinator_busy_message => {
-                return Err(CliError(message.to_owned()));
-            }
-            Err(error) => return Err(CliError(format!("open Hull Runtime: {error}"))),
-        };
+    let inherited: Vec<_> = env::vars_os().collect();
+    let shell = inherited
+        .iter()
+        .find(|(key, _)| key == "SHELL")
+        .map(|(_, value)| PathBuf::from(value))
+        .ok_or_else(|| CliError("Login shell environment is unavailable.".into()))?;
+    let shell_environment = hull_runtime::capture_login_shell_environment(
+        &shell,
+        inherited,
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .map_err(|_| CliError("Login shell environment is unavailable.".into()))?;
+    let opened = match hull_runtime::open_host_runtime(
+        &runtime_data_dir,
+        project,
+        &launch_root,
+        shell_environment,
+    )
+    .await
+    {
+        Ok(opened) => opened,
+        Err(hull_runtime::OpenHostRuntimeError::Store(
+            hull_runtime::StoreError::CoordinatorAlreadyRunning,
+        )) if let Some(message) = coordinator_busy_message => {
+            return Err(CliError(message.to_owned()));
+        }
+        Err(error) => return Err(CliError(format!("open Hull Runtime: {error}"))),
+    };
     if let Some(backup) = &opened.data_reset {
         eprintln!("Hull started with fresh data. Old data is kept in the data folder as {backup}.");
     }
