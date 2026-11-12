@@ -84,6 +84,7 @@ fn lead_chat_shortcut_explains_a_revoked_lead(test_cx: &mut gpui::TestAppContext
         .build()
         .unwrap();
     let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let clock = test_cx.executor();
     let (shell, window) = test_cx.add_window_view(fixture);
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -93,6 +94,7 @@ fn lead_chat_shortcut_explains_a_revoked_lead(test_cx: &mut gpui::TestAppContext
                     state: hull_core::ProjectLeadState::Revoked,
                     seat: None,
                 });
+            shell.set_destination(AppDestination::ProjectHome, cx);
             shell.focus_handle.focus(window, cx);
         });
         window.draw(cx).clear(cx);
@@ -104,6 +106,24 @@ fn lead_chat_shortcut_explains_a_revoked_lead(test_cx: &mut gpui::TestAppContext
             Some("This project has no lead. Restore the default lead from Project Home.")
         )
     });
+    window.run_until_parked();
+    clock.advance_clock(std::time::Duration::from_secs(6));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(
+            shell.read(cx).new_work_notice.is_none(),
+            "notice: {:?}",
+            shell.read(cx).new_work_notice
+        )
+    });
+    window.simulate_keystrokes("cmd-n");
+    window.update(|_, cx| assert!(shell.read(cx).new_work_notice.is_some()));
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(AppDestination::Seats, cx)
+        })
+    });
+    window.update(|_, cx| assert!(shell.read(cx).new_work_notice.is_none()));
 }
 
 #[test]
