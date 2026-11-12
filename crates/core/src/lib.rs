@@ -27,7 +27,7 @@ pub use away::{
 };
 pub use context::{RunContext, RunTarget};
 pub use decision_history::{
-    DecisionActivity, DecisionActivityKind, DecisionHistoryPage, DecisionRecord,
+    DecisionActivity, DecisionActivityKind, DecisionHistoryPage, DecisionOverride, DecisionRecord,
 };
 pub use events::{
     Actor, DecisionBlockerPin, DecisionSnapshot, DomainEvent, EventEnvelope, JournalScope, RunState,
