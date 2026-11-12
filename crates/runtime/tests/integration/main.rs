@@ -16,4 +16,6 @@ mod project_roster_acceptance;
 mod route_fallback;
 mod routine_work_acceptance;
 mod seat_view_facade;
-mod user_model_facade;
+mod user_profile;
+mod user_profile_limits;
+mod user_profile_races;

@@ -116,7 +116,7 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
         "Inline answers",
     );
     recovered
-        .block_on(runtime.answer_decision_with_learning(pending.clone()))
+        .block_on(runtime.answer_decision(pending.clone()))
         .unwrap();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {

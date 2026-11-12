@@ -133,7 +133,6 @@ pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
 };
 use prompt_commands::{expand_registered_prompt_command, is_prompt_command, message_blocks};
-use provider_routes::ResolvedStartRoute;
 
 impl RuntimeProjectData {
     pub fn project(&self) -> ProjectId {

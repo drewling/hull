@@ -454,18 +454,12 @@ async fn assert_dispatched_continuation(h: &Harness) {
 async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation() {
     let h = Box::pin(harness()).await;
     let answer = automatic_answer(&h);
-    h.runtime
-        .answer_decision_with_learning(answer.clone())
-        .await
-        .unwrap();
-    h.runtime
-        .answer_decision_with_learning(answer.clone())
-        .await
-        .unwrap();
+    h.runtime.answer_decision(answer.clone()).await.unwrap();
+    h.runtime.answer_decision(answer.clone()).await.unwrap();
     let mut altered = answer.clone();
     altered.answer.note = Some("changed after commit".into());
     assert!(matches!(
-        h.runtime.answer_decision_with_learning(altered).await,
+        h.runtime.answer_decision(altered).await,
         Err(hull_runtime::RuntimeError::Store(
             hull_runtime::StoreError::CommandPayloadConflict
         ))
@@ -473,7 +467,7 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
     let mut altered_owner = answer.clone();
     altered_owner.owner = Some(h.seat);
     assert!(matches!(
-        h.runtime.answer_decision_with_learning(altered_owner).await,
+        h.runtime.answer_decision(altered_owner).await,
         Err(hull_runtime::RuntimeError::Store(
             hull_runtime::StoreError::CommandPayloadConflict
         ))
@@ -481,7 +475,7 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
     let mut altered_wake = answer;
     altered_wake.continuation_wake = Some(WakeId::new());
     assert!(matches!(
-        h.runtime.answer_decision_with_learning(altered_wake).await,
+        h.runtime.answer_decision(altered_wake).await,
         Err(hull_runtime::RuntimeError::Store(
             hull_runtime::StoreError::CommandPayloadConflict
         ))
