@@ -23,3 +23,4 @@ mod drafts;
 mod live_failure;
 mod queued_failure;
 mod send;
+mod two_failures;
