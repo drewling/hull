@@ -530,35 +530,25 @@ pub(crate) fn redact_hook_outcome(mut outcome: ToolOutcome) -> ToolOutcome {
 }
 
 pub(crate) fn redact_sensitive_text(text: &str) -> String {
-    let has_trailing_newline = text.ends_with('\n');
-    let mut redacted = text
-        .lines()
-        .map(|line| {
-            let lower = line.to_ascii_lowercase();
-            if [
-                "api_key",
-                "api-key",
-                "token",
-                "secret",
-                "password",
-                "authorization",
-                "cookie",
-                "credential",
-            ]
-            .iter()
-            .any(|marker| lower.contains(marker))
-            {
-                "[redacted sensitive hook output]"
-            } else {
-                line
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    if has_trailing_newline {
-        redacted.push('\n');
+    let lower = text.to_ascii_lowercase();
+    if [
+        "api_key",
+        "api-key",
+        "token",
+        "secret",
+        "password",
+        "authorization",
+        "cookie",
+        "credential",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+    {
+        // A credential header can place its value on any following line.
+        "[redacted sensitive hook output]".to_owned()
+    } else {
+        text.to_owned()
     }
-    redacted
 }
 
 pub(crate) const SESSION_START_CONTEXT_LABEL: &str = "Context from SessionStart hooks:\n";
@@ -602,7 +592,7 @@ mod tests {
         assert!(session_start_context(&wrong_event).is_err());
         assert_eq!(
             redact_sensitive_text("safe output\nOPENAI_API_KEY=secret-value"),
-            "safe output\n[redacted sensitive hook output]"
+            "[redacted sensitive hook output]"
         );
         let framed_output = "stdout:\n{}\nstderr:\n";
         assert_eq!(redact_sensitive_text(framed_output), framed_output);
@@ -611,9 +601,7 @@ mod tests {
                 "Context from SessionStart hooks:\nHOOK_SECRET_CONTEXT_MARKER\nKeep this line"
             )
             .as_deref(),
-            Some(
-                "Context from SessionStart hooks:\n[redacted sensitive hook output]\nKeep this line"
-            )
+            Some("Context from SessionStart hooks:\n[redacted sensitive hook output]")
         );
     }
 

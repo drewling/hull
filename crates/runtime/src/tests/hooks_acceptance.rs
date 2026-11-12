@@ -65,6 +65,60 @@ async fn hook_context_never_exposes_sensitive_values_to_provider_or_transcript()
 }
 
 #[tokio::test]
+async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
+    for (reason, expected) in [
+        (
+            "Cookie:\nfixture-veto-value",
+            "[redacted sensitive hook output]",
+        ),
+        (
+            "Please add a project summary",
+            "Please add a project summary",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let project_root = root.path().join("project");
+        let user_data_dir = root.path().join("user-data");
+        fs::create_dir_all(&project_root).unwrap();
+        fs::create_dir_all(&user_data_dir).unwrap();
+        let output = serde_json::json!({"decision":"block", "reason": reason}).to_string();
+        let command = format!("printf '%s' '{output}'");
+        write_hook_config(
+            &user_data_dir,
+            &serde_json::json!({"hooks":{
+                "UserPromptSubmit":[{"hooks":[{"type":"command","command":command}]}]
+            }}),
+        );
+        let provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
+        let runtime =
+            test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone())
+                .await;
+        let (project, seat, task, run) =
+            (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+        create_project_and_task(&runtime, project, seat, task).await;
+        generate_command(
+            &runtime,
+            CommandId::new(),
+            run,
+            task,
+            Scope::of_project(project),
+            seat,
+            MessageId::new(),
+            "submit prompt",
+            Some(64),
+        )
+        .await
+        .unwrap();
+        let transcript = runtime.load_transcript_history(run).await.unwrap();
+        let text = hook_transcript_text(&transcript);
+        assert!(text.contains(expected));
+        assert!(!text.contains("fixture-veto-value"));
+        assert_eq!(provider.request_count(), 0);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn failing_hook_never_exposes_command_or_stderr_credentials() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
