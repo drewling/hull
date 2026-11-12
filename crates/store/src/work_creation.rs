@@ -1,9 +1,9 @@
 use super::{
-    Actor, ArtifactRef, CommandId, CommitReceipt, CreateMissionInput, CreateSliceInput,
-    CreateWorkInput, DomainEvent, ProjectId, RunId, Scope, SeatId, Store, StoreError, TaskId,
-    append_event, parse_id, validate_project_exists, validate_scope_parents,
-    validate_seat_membership,
+    Actor, ArtifactRef, CommandId, CommitReceipt, CreateWorkInput, DomainEvent, ProjectId, RunId,
+    Scope, SeatId, Store, StoreError, TaskId, append_event, parse_id, validate_project_exists,
+    validate_scope_parents, validate_seat_membership,
 };
+use hull_core::{CreateMissionInput, CreateSliceInput};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 /// Input for atomically creating a task and its pinned user message.

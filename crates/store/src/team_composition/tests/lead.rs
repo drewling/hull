@@ -238,7 +238,7 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
         .unwrap();
     let other_mission = hull_core::MissionId::new();
     store
-        .create_mission(crate::CreateMissionInput {
+        .create_mission(hull_core::CreateMissionInput {
             command_id: CommandId::new(),
             project: other_project,
             mission: other_mission,

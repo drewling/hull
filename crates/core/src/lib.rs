@@ -7,6 +7,7 @@ pub mod ids;
 pub mod mcp;
 pub mod messages;
 pub mod paths;
+pub mod project;
 pub mod routine_commands;
 pub mod scope;
 pub mod seat_model;
@@ -40,6 +41,12 @@ pub use messages::{
 pub use paths::{
     ArtifactRef, ContentHash, InvalidContentHash, InvalidProjectRelativePath, ProjectRelativePath,
     SourceRevision,
+};
+pub use project::{
+    CreateMissionInput, CreatePodInput, CreateSliceInput, PodRecord, ProjectLeadDesignation,
+    ProjectLeadState, ProjectListChangePage, ProjectListItem, ProjectListPage, ProjectListSnapshot,
+    ProjectMission, ProjectMissionSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor,
+    ProjectSeatPage, ProjectSlice, RenamePodInput, RenameSeatInput, SeatRecord, SetSeatPodInput,
 };
 pub use routine_commands::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,

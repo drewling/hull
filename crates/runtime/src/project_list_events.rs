@@ -1,5 +1,6 @@
 use crate::{EventCursor, Runtime, RuntimeError};
-use hull_store::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ProjectListChangePage, ProjectListSnapshot};
+use hull_core::{ProjectListChangePage, ProjectListSnapshot};
+use hull_store::MAX_PROJECT_LIST_CHANGE_PAGE_SIZE;
 use std::time::Duration;
 
 const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(250);

@@ -1,38 +1,10 @@
 use crate::{Store, StoreError};
-use hull_core::{Actor, DecisionSnapshot, EventCursor, MissionId, ProjectId, SliceId};
+use hull_core::{
+    Actor, DecisionSnapshot, EventCursor, MissionId, ProjectId, ProjectMission,
+    ProjectMissionSnapshot, ProjectSlice, SliceId,
+};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-
-/// One mission and its slices for the project sidebar.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectMission {
-    pub id: MissionId,
-    pub name: String,
-    pub goal: Option<String>,
-    pub done_condition: Option<String>,
-    /// Open decisions routed to the user in this mission or any of its slices.
-    pub needs_you_count: u64,
-    pub slices: Vec<ProjectSlice>,
-}
-
-/// One slice in a project sidebar mission row.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectSlice {
-    pub id: SliceId,
-    pub name: String,
-    /// Open decisions routed to the user in this exact slice scope.
-    pub needs_you_count: u64,
-}
-
-/// Coherent, restart-safe mission tree and its project event cursor.
-/// Mission order and slice order follow durable insertion order; mission counts include slices.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectMissionSnapshot {
-    pub project: ProjectId,
-    pub cursor: EventCursor,
-    pub missions: Vec<ProjectMission>,
-}
 
 impl Store {
     /// Reads the project's mission tree and current user-routed open-decision counts atomically.

@@ -74,37 +74,28 @@ pub use project_definition::{
     ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, PortableDefinitionEntity,
     PortableSourceReference, ProjectDefinitionImportOutcome,
 };
-pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
+pub use project_lead::ProjectLeadProvision;
 pub use project_lead_work::CreateProjectLeadWorkInput;
-pub use project_list_events::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ProjectListChangePage};
+pub use project_list_events::MAX_PROJECT_LIST_CHANGE_PAGE_SIZE;
 pub use project_mutation::{
     ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState, ReplaceLeadSeatInstruction,
     atomic_replace_project_file,
+};
+use project_work::MAX_PROJECT_ROSTER_LIMIT;
+pub use project_work::{
+    CreateWorkInput, TaskState, WorkCancellationRecord, WorkEvidenceRecord, WorkOutcomeRecord,
+    WorkSnapshot,
 };
 pub use runs::NewRun;
 pub(crate) use runs::{
     RUN_COLUMNS, append_run_event, load_run, load_run_context, parse_run, raw_run,
     validate_run_attempt_owner, validate_run_owner,
 };
-pub(crate) use work_validation::{
-    increment_work_revision, parse_task_state, validate_evidence_obligation,
-    validate_scope_parents, validate_seat_membership, validate_work_not_cancelled, work_scope,
-};
-// Stable read DTOs for the project mission and slice tree.
-pub use project_tree::{ProjectMission, ProjectMissionSnapshot, ProjectSlice};
-use project_work::MAX_PROJECT_ROSTER_LIMIT;
-pub use project_work::{
-    CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
-    ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor,
-    ProjectSeatPage, SeatRecord, TaskState, WorkCancellationRecord, WorkEvidenceRecord,
-    WorkOutcomeRecord, WorkSnapshot,
-};
 pub use seat_model::SeatModelAdmission;
 pub use seat_view::{EnsureNativeSeatInput, SeatTranscriptRunSource};
 use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
-pub use team_composition::{CreatePodInput, RenamePodInput, RenameSeatInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use user_model::{
     AdvanceUserBehaviorCursorInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
@@ -118,6 +109,10 @@ pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
 pub use work_outcome::{
     MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES,
+};
+pub(crate) use work_validation::{
+    increment_work_revision, parse_task_state, validate_evidence_obligation,
+    validate_scope_parents, validate_seat_membership, validate_work_not_cancelled, work_scope,
 };
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;

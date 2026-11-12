@@ -1,7 +1,7 @@
 use super::*;
 use crate::project_home::{ProjectHomeSection, ProjectLeadRestoreState};
 use crate::theme::ActiveHullTheme as _;
-use hull_runtime::ProjectLeadState;
+use hull_core::ProjectLeadState;
 
 pub(super) fn project_lead_recovery(
     model: &ProjectHomeModel,
