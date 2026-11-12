@@ -210,6 +210,8 @@ impl AppShell {
             keyboard_navigation: roster.keyboard_navigation_active,
             narrow_detail_focus: roster.narrow_detail_focus_active,
             overlay: roster.sidebar_overlay,
+            collapsed: roster.wide_sidebar_visibility == super::WideSidebarVisibility::Hidden
+                && !roster.sidebar_overlay,
             wide_focus: match roster.wide_focus_target {
                 Some(WideFocusTarget::ProjectSwitcher) => WideFocus::Switcher,
                 Some(WideFocusTarget::Roster) => WideFocus::Roster,

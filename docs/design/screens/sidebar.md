@@ -17,7 +17,7 @@ v Hull                                4   [...]
 I'm away                          [switch]
 Settings
 ```
-A single 38px title row holds traffic lights, sidebar toggle and the project switcher (project name chip from 960px, mark and chevron only below); the switcher never moves into the rail or overlay; sidebar fill and divider start below it, with page headers in the content. Drag the edge from 220px to 360px while leaving 480px for content; double-click resets. Display only: agents manage pods, seats and missions, so there are no New or manage buttons and no row dragging. Missions are Active work rows on Project Home. Routines is in the project "..." menu and the palette; What Hull has learned is in the palette.
+A single 38px title row holds traffic lights, sidebar toggle and the project switcher (project name chip from 960px, mark and chevron only below); the switcher never moves into the rail or overlay; sidebar fill and divider start below it, with page headers in the content. The sidebar is either expanded or collapsed to the 48px rail, at every width, and never hides entirely. Drag the expanded edge from 220px to 360px while leaving 480px for content; double-click resets; the width is kept for the session while collapsed. Display only: agents manage pods, seats and missions, so there are no New or manage buttons and no row dragging. Missions are Active work rows on Project Home. Routines is in the project "..." menu and the palette; What Hull has learned is in the palette.
 
 ## States
 
@@ -26,10 +26,10 @@ A single 38px title row holds traffic lights, sidebar toggle and the project swi
 | Counts | Inbox: global open-question count; the open project row: one rolled-up count. Zero or unknown shows nothing. |
 | Seat row | One 30px line: seat role, then the current task in muted text when there is one. A dot only when Runtime confirms working. |
 | Loading / error | Project rows real, seats "Loading seats...". Error: "Seats unavailable"; the project list shows "Could not load projects" with Retry. |
-| Hidden / resized / narrow | Wide sidebar can hide or use a clamped in-session width, reset on launch. Below 960px the toggle opens or closes the overlay; the rail shows Hull, Inbox, seat initials, Away, Settings (the project switcher stays in the title row). Every rail item is the same 32px rounded box for hover, selected and focus; Away on is a filled box with the dot inside it. |
+| Expanded / collapsed / narrow | Collapsed is always the 48px rail (Hull, Inbox, seat initials, Away, Settings); expanded is the full sidebar, inline from 960px and an overlay over the rail below it. The toggle collapses or expands at any width; its tooltip and accessibility label read "Collapse sidebar (⌘\\)" while expanded and "Expand sidebar (⌘\\)" while collapsed (never "Hide"). Resizing applies to the expanded inline sidebar only. Every rail item is the same 32px rounded box for hover, selected and focus; Away on is a filled box with the dot inside it. |
 | Project actions "..." | Tooltip "Project actions". Items: Routines, Rename, divider, Archive (Restore if archived). Disabled with a loader while a project command runs. |
 
 ## Keys
 
-Up/Down move between seats, Enter opens, Esc closes the narrow overlay, Cmd-Shift-O opens the project switcher, Cmd-\ toggles the sidebar or overlay; edge resize is mouse only. Focus is the ring, selection is the fill. Project menu: Up/Down, Enter runs, Esc closes.
+Up/Down move between seats, Enter opens, Esc closes the overlay and returns focus to the toggle, Cmd-Shift-O opens the project switcher, Cmd-\ collapses or expands the sidebar at any width and leaves focus where it was; edge resize is mouse only. Focus is the ring, selection is the fill. Project menu: Up/Down, Enter runs, Esc closes.
 Reference: [Writer agents](../references/mobbin/17-writer-agent-list.webp), [Gorgias overview](../references/mobbin/13-gorgias-project-overview.webp)

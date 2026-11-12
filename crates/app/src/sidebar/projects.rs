@@ -336,6 +336,7 @@ mod tests {
                 keyboard_navigation: false,
                 narrow_detail_focus: false,
                 overlay: false,
+                collapsed: false,
                 wide_focus: WideFocus::Other,
                 roster_focus: cx.focus_handle(),
                 seats: SeatList::Ready(Vec::new()),
