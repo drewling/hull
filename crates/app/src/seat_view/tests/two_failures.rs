@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
     clippy::too_many_lines,
     reason = "one real gated run and queued follow-up form the scenario"
 )]
-async fn two_failed_runs_keep_both_recovery_actions_without_resending(test_cx: &mut gpui::TestAppContext) {
+async fn two_failed_runs_keep_both_recovery_actions_without_resending(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -152,19 +154,38 @@ async fn two_failed_runs_keep_both_recovery_actions_without_resending(test_cx: &
         editor.update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
         window.draw(cx).clear(cx);
     });
-    let edit = window.update(|window, _| gpui_kit::base::test_support::snapshots(window).iter().find(|item| item.label().is_some_and(|label| label == "Edit and resend")).expect("first failure offers edit").bounds());
+    let edit = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label().is_some_and(|label| label == "Edit and resend"))
+            .expect("first failure offers edit")
+            .bounds()
+    });
     window.simulate_click(edit.center(), Modifiers::default());
     window.update(|window, cx| {
         assert_eq!(view.read(cx).editor.read(cx).value(), "first message");
         window.draw(cx).clear(cx);
     });
-    let copy_second = window.update(|window, _| gpui_kit::base::test_support::snapshots(window).iter().find(|item| item.label().is_some_and(|label| label == "Copy message")).expect("second failure remains reviewable").bounds());
+    let copy_second = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label().is_some_and(|label| label == "Copy message"))
+            .expect("second failure remains reviewable")
+            .bounds()
+    });
     window.simulate_click(copy_second.center(), Modifiers::default());
     window.update(|_, cx| {
         assert_eq!(view.read(cx).editor.read(cx).value(), "first message");
-        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()), Some("queued message".to_owned()));
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("queued message".to_owned())
+        );
     });
-    assert_eq!(requests.load(Ordering::Acquire), 2, "review must not start another request");
+    assert_eq!(
+        requests.load(Ordering::Acquire),
+        2,
+        "review must not start another request"
+    );
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
