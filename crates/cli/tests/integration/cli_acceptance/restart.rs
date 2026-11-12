@@ -3,8 +3,7 @@ use std::{
     fs::TryLockError,
     io::{Read, Seek, SeekFrom},
     process::Child,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 struct RunningHull {
@@ -18,7 +17,10 @@ impl RunningHull {
         let child = Command::new(env!("CARGO_BIN_EXE_hull"))
             .arg("run")
             .env("HULL_DATA_DIR", data_dir)
-            .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+            .env(
+                "HULL_KEYCHAIN_SERVICE_SUFFIX",
+                format!("hull-cli-restart-{}", std::process::id()),
+            )
             .stdout(output.try_clone().expect("share output file"))
             .stderr(output.try_clone().expect("share output file"))
             .spawn()
@@ -36,8 +38,7 @@ impl RunningHull {
     }
 
     fn wait_until_store_is_owned(&mut self, data_dir: &Path) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
+        let acquired = crate::eventually(Duration::from_secs(10), || {
             if let Some(status) = self.child.try_wait().expect("check hull run process") {
                 panic!(
                     "hull run exited before taking the Store: {status}\n{}",
@@ -47,16 +48,13 @@ impl RunningHull {
             // `hull status` opens the Store, so probing with it can hold the lock the starting
             // `hull run` is waiting for. Taking only the lock file never outlasts its retry wait.
             let lock = fs::File::open(data_dir.join("hull.sqlite.lock"));
-            if lock.is_ok_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock))) {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "hull run did not take Store ownership\n{}",
-                self.output()
-            );
-            thread::sleep(Duration::from_millis(25));
-        }
+            lock.is_ok_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock)))
+        });
+        assert!(
+            acquired,
+            "hull run did not take Store ownership\n{}",
+            self.output()
+        );
     }
 
     fn kill(mut self) {
@@ -108,7 +106,10 @@ async fn headless_run_reopens_the_store_and_keeps_seats_after_process_kill() {
     let seats = Command::new(env!("CARGO_BIN_EXE_hull"))
         .args(["seats", "--json"])
         .env("HULL_DATA_DIR", data_dir.path())
-        .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+        .env(
+            "HULL_KEYCHAIN_SERVICE_SUFFIX",
+            format!("hull-cli-restart-{}", std::process::id()),
+        )
         .output()
         .expect("list seats after restarting hull run");
     assert!(
