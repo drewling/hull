@@ -238,7 +238,13 @@ impl Runtime {
                 reason: "Sign-in completed, but settings could not be updated. Refresh settings and try again.",
             });
         };
-        let selected = select_connected_route(data_dir, &route_id).is_ok();
+        let default_is_configured = load_host_provider_routes(data_dir).is_ok_and(|routes| {
+            matches!(
+                routes.settings().provider_recovery_status(),
+                ProviderRecoveryStatus::Configured { .. }
+            )
+        });
+        let selected = default_is_configured || select_connected_route(data_dir, &route_id).is_ok();
         if !selected || self.refresh_host_provider_routes_locked(data_dir).is_err() {
             return Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
                 route_id,
@@ -380,14 +386,7 @@ fn select_connected_route(
     if auth::route_credential_reference(data_dir, profile.provider, &profile.route_id)?.is_none() {
         return Err(ProviderConnectionError::ProfileUnavailable);
     }
-    let routes = load_host_provider_routes(data_dir)?;
-    if !matches!(
-        routes.settings().provider_recovery_status(),
-        ProviderRecoveryStatus::Configured { .. }
-    ) {
-        set_default_route(data_dir, route_id).map_err(ProviderConnectionError::Configuration)?;
-    }
-    Ok(())
+    set_default_route(data_dir, route_id).map_err(ProviderConnectionError::Configuration)
 }
 
 #[cfg(test)]
