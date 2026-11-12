@@ -192,7 +192,7 @@ impl Runtime {
             None
         };
         let stored = message.clone();
-        self.store_call(move |store| {
+        self.store_change(project, None, move |store| {
             store.insert_pending_message(&stored, work.as_ref(), input.as_ref())
         })
         .await

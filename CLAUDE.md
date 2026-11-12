@@ -1,6 +1,7 @@
 @AGENTS.md
 
 ## Lessons
+- Check whether each Runtime project argument is optional before passing it to a scoped invalidation API.
 - When deleting a journal event, update count-based assertions as well as direct variant matches and keep the underlying behavior checks.
 - Stop a multi-command merge sequence on fetch failure; do not proceed using a locally available commit by accident.
 - Refresh project-home projections without resetting the view model or cancelling an in-flight user navigation load.
