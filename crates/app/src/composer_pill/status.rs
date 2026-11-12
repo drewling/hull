@@ -212,6 +212,7 @@ impl Composer {
                     .w_full()
                     .min_w_0()
                     .role(gpui::Role::Status)
+                    .aria_label(notice.clone())
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .when(loading_notice, |this| {
@@ -221,6 +222,7 @@ impl Composer {
                             .child(hull_spinner(HULL_SPINNER_INLINE_SIZE, true, cx))
                     })
                     .child(notice)
+                    .test_support()
                     .into_any_element(),
             );
         }
