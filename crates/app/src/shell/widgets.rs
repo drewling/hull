@@ -124,8 +124,8 @@ fn loading_main(
                                     .child(page_title(project_name.to_owned()).min_w_0().truncate())
                                     .child(
                                         h_flex().items_center().gap(px(spacing::XS)).child(
-                                            Button::new("project-loading-new-work")
-                                                .label("New work")
+                                            Button::new("project-loading-message-lead")
+                                                .label("Message lead")
                                                 .small()
                                                 .primary()
                                                 .h(px(CONTROL_HEIGHT))
@@ -133,7 +133,7 @@ fn loading_main(
                                                 .on_click(move |_, window, cx| {
                                                     // The view or window may already be closed.
                                                     weak.update(cx, |shell, cx| {
-                                                        shell.open_new_work(window, cx);
+                                                        shell.open_lead_chat(window, cx);
                                                     })
                                                     .ok();
                                                 }),
@@ -353,7 +353,7 @@ pub(super) fn no_project_empty_state(
                     // The view or window may already be closed.
                     settings
                         .update(cx, |shell, cx| {
-                            shell.open_settings_from_interaction(window, cx);
+                            shell.open_settings(window, cx);
                         })
                         .ok();
                 })

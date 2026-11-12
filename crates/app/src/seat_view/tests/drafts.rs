@@ -1,6 +1,64 @@
 use super::*;
 
 #[gpui::test]
+fn palette_command_preserves_draft_without_sending(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let directory = TempDir::new().unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let project = hull_core::ProjectId::new();
+    let seat_id = hull_core::SeatId::new();
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat: seat_id,
+    };
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Draft proof",
+        directory.path().to_path_buf(),
+    );
+    let mut seat = seat_view_with_route(Ok(None));
+    seat.project = project;
+    seat.seat = seat_id;
+    let preferences = directory.path().join("preferences.json");
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat.clone())),
+            preferences.clone(),
+            window,
+            cx,
+        )
+    });
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("existing draft");
+    window.update(|window, cx| {
+        let send_generation = view.read(cx).composer_send_generation;
+        view.update(cx, |view, cx| {
+            view.insert_palette_command("/review", window, cx)
+        });
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "/review\nexisting draft");
+        assert_eq!(view.composer_send_generation, send_generation);
+        assert!(view.pending_sent_drafts.is_empty());
+        assert!(!view.composer_sending);
+    });
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "a subprocess protects the owner HOME while exercising public view actions"

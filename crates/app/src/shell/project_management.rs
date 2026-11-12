@@ -168,6 +168,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.pending_lead_chat = None;
+        self.pending_lead_command = None;
         let keep_hull = preserve_hull && self.destination == AppDestination::HullConversation;
         if self
             .runtime_data

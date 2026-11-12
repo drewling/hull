@@ -41,7 +41,6 @@ impl Render for AppShell {
         {
             self.open_hull_conversation(window, cx);
         }
-        self.initialize_new_work(window, cx);
         let body = self.render_body(layout, window, cx);
         let mut root = div()
             .size_full()
@@ -50,9 +49,6 @@ impl Render for AppShell {
             .bg(theme.bg)
             .child(titlebar)
             .child(body);
-        if let Some(composer) = &self.new_work {
-            root = root.child(composer.clone());
-        }
         if let Some(palette) = self
             .palette
             .as_ref()
@@ -95,7 +91,7 @@ impl Render for AppShell {
         )
         .on_action(
             cx.listener(|this, _: &crate::keymap::OpenSettings, window, cx| {
-                this.open_settings_from_interaction(window, cx);
+                this.open_settings(window, cx);
             }),
         )
         .track_focus(&self.focus_handle)
@@ -523,7 +519,7 @@ impl AppShell {
                         .small()
                         .outline()
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_settings_from_interaction(window, cx);
+                            this.open_settings(window, cx);
                         })),
                 ),
             )

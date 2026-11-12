@@ -31,5 +31,5 @@ Reached from the sidebar footer, Cmd-comma, and the palette ("Open settings", "O
 | Providers failure | Cause when known (e.g. "Sign-in was not completed") with Try again; else "Sign in failed. Try again." Cancel changes nothing and shows no error. |
 
 ## Keys
-Tab: Filter then list. Up/Down, Home/End move rows. Enter or Space records; Escape cancels; Backspace/Delete clears. Cmd-F filters, Cmd-comma opens Settings. Not rebindable: Cmd-Q, text editing, Ctrl-P/N, Tab. Providers is the only place that signs in; seat and New work routes return with draft and model unchanged, and never swap a route silently.
+Tab: Filter then list. Up/Down, Home/End move rows. Enter or Space records; Escape cancels; Backspace/Delete clears. Cmd-F filters, Cmd-comma opens Settings. Not rebindable: Cmd-Q, text editing, Ctrl-P/N, Tab. Providers is the only place that signs in; seat and lead-chat routes return with draft and model unchanged, and never swap a route silently.
 Reference: [Gorgias overview](../references/mobbin/13-gorgias-project-overview.webp), [Writer agents](../references/mobbin/17-writer-agent-list.webp)

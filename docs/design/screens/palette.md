@@ -25,7 +25,7 @@ First result is selected on open and after each keystroke. Enter chip reads Run,
 | Skipped definitions | One muted row, "{n} definition(s) skipped", second text "Check the command and skill definitions." Enter chip "Details". |
 | Details open | Enter expands lines inline under the row: file path (cut in the middle, full text in tooltip), then stored reason after a dot. Only stored text, no inferred reasons or raw errors. Chip reads "Hide"; Enter again or Left collapses. Up and Down skip the detail lines. |
 | Many skipped | First 5 lines, then plain muted "{k} more" with no action. |
-| No project open | "Open folder" is listed first, runnable, Enter chip "Open", same picker as the empty-state button. "New work" and other project-bound commands are listed muted with "Open a project folder first." Searching "folder", "open" or "project" finds Open folder. |
+| No project open | "Open folder" is listed first, runnable, Enter chip "Open", same picker as the empty-state button. "Open lead chat" opens Hull chat; project-bound commands are listed muted with "Open a project folder first." Searching "folder", "open" or "project" finds Open folder. |
 | Long content | Names truncate with a tooltip; footer and chips stay visible. |
 
 ## Keys

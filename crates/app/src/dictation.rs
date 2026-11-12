@@ -318,15 +318,7 @@ impl Dictation {
     }
 
     /// The Dictate shortcut, and Escape while dictating. Returns whether the key was used.
-    ///
-    /// `stop_on_escape` is New Work: Escape ends the recording and keeps the words. Everywhere
-    /// else Escape discards it.
-    pub(crate) fn key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        stop_on_escape: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(crate) fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         if self.control_state(cx) == VoiceControlState::Hidden {
             return false;
         }
@@ -351,9 +343,7 @@ impl Dictation {
             return true;
         }
         match self.control_state(cx) {
-            VoiceControlState::Recording if stop_on_escape => self.stop(cx),
             VoiceControlState::Starting => self.cancel(cx),
-            VoiceControlState::Transcribing if stop_on_escape => {}
             VoiceControlState::Recording | VoiceControlState::Transcribing => {
                 self.cancel(cx);
                 self.notice = Some("Dictation discarded".to_owned());

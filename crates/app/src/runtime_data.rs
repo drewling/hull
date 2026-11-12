@@ -6,7 +6,7 @@ pub(crate) use bootstrap::TodoPlanLoadState;
 pub(crate) use bootstrap::test_support;
 pub(crate) use bootstrap::{
     PortableProjectFolderOutcome, ProjectCommandError, ProjectListSnapshotLoadOutcome,
-    SeatMessageResult, StartedRun, WorkStartPlan, routines, user_model,
+    SeatMessageResult, StartedRun, routines, user_model,
 };
 pub(crate) use bootstrap::{
     ProjectHomeLoadOutcome, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,

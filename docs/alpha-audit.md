@@ -319,8 +319,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-07 New work: move scheduling into lead chat**, high, simplify, M
 - Merges: UX-07.
-- Evidence: New Work remains a separate modal for project, text, Run now/Schedule, Dictate and Send. Q8 directs Cmd-N to the lead chat.
-- How: add Schedule to ComposerPill, route Cmd-N to the lead chat, and delete the modal once one-off scheduling is proven there. Preserve project drafts, provider recovery and no-replay behavior.
+- Evidence: Cmd-N and Schedule now use lead chat and the separate modal is removed. The one-off scheduler proof exercises Runtime wake dispatch but not the mounted app wake consumer.
+- How: verify the one-off path through the app wake consumer, preserve project drafts, provider recovery and no-replay behavior, and obtain native design acceptance.
 - Depends on: P2-47.
 
 **P3-09 "What Hull has learned" becomes a Settings section**, high, simplify, M
