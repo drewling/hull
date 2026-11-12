@@ -215,6 +215,36 @@ async fn signed_out_model_menu_offers_both_providers_and_restores_chip_focus(
         .unwrap();
 }
 
+fn assert_model_load_error(
+    window: &mut gpui::VisualTestContext,
+    picker: &gpui::Entity<crate::model_picker::ModelPicker>,
+) {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            picker.read(cx).menu_status().is_none(),
+            "error is not repeated in popup status"
+        );
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| {
+                    snapshot.label().is_some_and(|label| {
+                        label.starts_with("Couldn't load saved selection. Retry")
+                    })
+                })
+        );
+    });
+    assert!(
+        window
+            .debug_bounds("model-choice-disabled-reason")
+            .is_none(),
+        "load error is not repeated below choices"
+    );
+}
+
 #[gpui::test]
 async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
@@ -255,30 +285,7 @@ async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::T
             picker.open && picker.error.is_some() && !picker.is_loading()
         })
         .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        assert!(
-            picker.read(cx).menu_status().is_none(),
-            "error is not repeated in popup status"
-        );
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|snapshot| {
-                    snapshot.label().is_some_and(|label| {
-                        label.starts_with("Couldn't load saved selection. Retry")
-                    })
-                })
-        );
-    });
-    assert!(
-        window
-            .debug_bounds("model-choice-disabled-reason")
-            .is_none(),
-        "load error is not repeated below choices"
-    );
+    assert_model_load_error(window, &picker);
     let retry = window
         .debug_bounds("model-selection-retry")
         .expect("retry button");
