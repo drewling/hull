@@ -74,7 +74,7 @@ impl NewWorkComposer {
             )
         } else if route.has_credential_metadata {
             (
-                "Choose which provider to use in Settings.",
+                "No provider is selected for new work. Open Settings to reconnect a provider.",
                 "Open Settings",
                 "Choose a provider first",
             )
