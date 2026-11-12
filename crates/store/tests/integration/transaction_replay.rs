@@ -83,7 +83,7 @@ fn opening_schema_77_quarantines_unknown_hook_tool_calls_before_prompt_history()
         .append_transcript(
             run,
             attempt,
-            hull_core::Message::new(
+            &hull_core::Message::new(
                 hull_core::MessageId::new(),
                 hull_core::Role::Assistant,
                 vec![hull_core::ContentBlock::ToolCall(

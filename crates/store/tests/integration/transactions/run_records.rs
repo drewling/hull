@@ -18,9 +18,7 @@ fn transcript_messages_survive_reopen_in_order() {
             text: "durable assistant output".to_owned(),
         }],
     );
-    let committed = store
-        .append_transcript(run, attempt, first.clone())
-        .unwrap();
+    let committed = store.append_transcript(run, attempt, &first).unwrap();
     assert_eq!(committed.run, run);
     assert_eq!(committed.owner, owner);
     assert_eq!(committed.project(), Some(project));
@@ -35,9 +33,7 @@ fn transcript_messages_survive_reopen_in_order() {
         }],
     )
     .with_covered_up_to(first.id());
-    let compacted = store
-        .append_transcript(run, attempt, summary.clone())
-        .unwrap();
+    let compacted = store.append_transcript(run, attempt, &summary).unwrap();
     assert_eq!(compacted, committed);
     drop(store);
 

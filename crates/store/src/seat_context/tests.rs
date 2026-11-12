@@ -108,9 +108,7 @@ fn source_fixture(completed: bool) -> SourceFixture {
         ),
     ];
     for message in &messages {
-        store
-            .append_transcript(run, attempt, message.clone())
-            .unwrap();
+        store.append_transcript(run, attempt, message).unwrap();
     }
 
     if completed {

@@ -151,7 +151,7 @@ fn create_routed_block(
         .append_transcript(
             run,
             AttemptId::FIRST,
-            Message::new(
+            &Message::new(
                 MessageId::new(),
                 Role::Assistant,
                 vec![ContentBlock::Text {

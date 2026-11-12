@@ -52,7 +52,7 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
         .append_transcript(
             run,
             attempt,
-            Message::new(MessageId::new(), Role::Assistant, calls.to_vec()),
+            &Message::new(MessageId::new(), Role::Assistant, calls.to_vec()),
         )
         .unwrap();
     let finished = ContentBlock::ToolResult(ToolResult::new(
@@ -63,7 +63,7 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
         .append_transcript(
             run,
             attempt,
-            Message::new(MessageId::new(), Role::Tool, vec![finished]),
+            &Message::new(MessageId::new(), Role::Tool, vec![finished]),
         )
         .unwrap();
     drop(store);

@@ -544,7 +544,7 @@ fn seed_transcript(
     })?;
     let attempt = AttemptId::FIRST;
     let commit_message = |message: Message| -> Result<(), Box<dyn std::error::Error>> {
-        store.append_transcript(run, attempt, message)?;
+        store.append_transcript(run, attempt, &message)?;
         Ok(())
     };
     let mut last_message = None;

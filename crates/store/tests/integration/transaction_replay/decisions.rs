@@ -83,7 +83,7 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
             run,
             "route",
             "model",
-            hull_core::Message::new(
+            &hull_core::Message::new(
                 hull_core::MessageId::new(),
                 hull_core::Role::Assistant,
                 vec![]

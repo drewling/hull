@@ -3,7 +3,7 @@ use super::*;
 impl AppShell {
     pub(super) fn start_run_change_consumer(
         &mut self,
-        data: crate::runtime_data::RuntimeHostData,
+        data: &crate::runtime_data::RuntimeHostData,
         cx: &mut Context<Self>,
     ) {
         let mut changes = data.subscribe_run_changes();

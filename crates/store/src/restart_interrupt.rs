@@ -76,7 +76,7 @@ fn append_missing_tool_results(
             transaction,
             context,
             attempt,
-            Message::new(MessageId::new(), Role::Tool, vec![result]),
+            &Message::new(MessageId::new(), Role::Tool, vec![result]),
         )?;
     }
     Ok(())

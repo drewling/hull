@@ -74,7 +74,7 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let changes = self.inner.run_changes.clone();
         self.store_call(move |store| {
-            let context = store.append_transcript(run, attempt, message)?;
+            let context = store.append_transcript(run, attempt, &message)?;
             // Publish inside the tracked worker so a dropped waiter cannot lose the hint.
             drop(changes.send(crate::RunChange {
                 project: context.project(),

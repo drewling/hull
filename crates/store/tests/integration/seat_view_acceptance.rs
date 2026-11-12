@@ -248,7 +248,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     };
     for sequence in 0..=1 {
         store
-            .append_transcript(run, attempt, message(sequence))
+            .append_transcript(run, attempt, &message(sequence))
             .unwrap();
     }
 
@@ -269,7 +269,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         .next_cursor
         .expect("second record remains in this snapshot");
 
-    store.append_transcript(run, attempt, message(2)).unwrap();
+    store.append_transcript(run, attempt, &message(2)).unwrap();
     drop(store);
 
     let reopened = Store::open(&database).unwrap();

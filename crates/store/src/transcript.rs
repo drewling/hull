@@ -18,7 +18,7 @@ impl Store {
         &self,
         run: RunId,
         attempt: AttemptId,
-        message: Message,
+        message: &Message,
     ) -> Result<RunContext, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -88,7 +88,7 @@ pub(crate) fn insert_transcript(
     transaction: &Transaction<'_>,
     context: &RunContext,
     attempt: AttemptId,
-    message: Message,
+    message: &Message,
 ) -> Result<(), StoreError> {
     let run = context.run;
     let sequence: Option<i64> = transaction.query_row(
@@ -107,7 +107,7 @@ pub(crate) fn insert_transcript(
             sequence,
             attempt.get(),
             crate::seat_view::timestamp_text(Timestamp::now()),
-            serde_json::to_string(&message)?,
+            serde_json::to_string(message)?,
         ],
     )?;
     Ok(())

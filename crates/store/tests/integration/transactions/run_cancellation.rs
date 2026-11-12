@@ -24,7 +24,7 @@ fn cancelling_a_running_run_ends_it_once() {
             run,
             "route",
             "model",
-            hull_core::Message::new(
+            &hull_core::Message::new(
                 hull_core::MessageId::new(),
                 hull_core::Role::Assistant,
                 vec![]
@@ -129,7 +129,7 @@ fn route_switch_cannot_restart_an_interrupted_run_while_its_seat_is_busy() {
             first_id,
             "route",
             "model",
-            hull_core::Message::new(
+            &hull_core::Message::new(
                 hull_core::MessageId::new(),
                 hull_core::Role::Assistant,
                 vec![]

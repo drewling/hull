@@ -135,7 +135,7 @@ fn reopened_short_history_loads_three_runs_in_chronological_order(
             .append_transcript(
                 run,
                 AttemptId::FIRST,
-                Message::new(
+                &Message::new(
                     MessageId::new(),
                     Role::User,
                     vec![ContentBlock::Text {
@@ -265,7 +265,7 @@ fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestAppCont
             .append_transcript(
                 run,
                 AttemptId::FIRST,
-                Message::new(
+                &Message::new(
                     MessageId::new(),
                     Role::User,
                     vec![ContentBlock::Text { text }],
@@ -369,7 +369,7 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
         .append_transcript(
             run,
             AttemptId::FIRST,
-            Message::new(
+            &Message::new(
                 MessageId::new(),
                 Role::Assistant,
                 vec![ContentBlock::Text {

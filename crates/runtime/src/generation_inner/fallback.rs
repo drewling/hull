@@ -21,7 +21,7 @@ pub(super) async fn advance(
     let route_id = next.id.as_str().to_owned();
     let model = next.model.clone();
     let attempt = runtime
-        .store_call(move |store| store.switch_route(run, &route_id, &model, notice))
+        .store_call(move |store| store.switch_route(run, &route_id, &model, &notice))
         .await?;
     runtime.inner.tool_activity.set_attempt(run, attempt);
     Ok(attempt)

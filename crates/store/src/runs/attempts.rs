@@ -15,7 +15,7 @@ impl Store {
         run: RunId,
         route_id: &str,
         model: &str,
-        notice: Message,
+        notice: &Message,
     ) -> Result<AttemptId, StoreError> {
         self.with_connection(|connection| {
             let transaction =
