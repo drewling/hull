@@ -1,5 +1,45 @@
 use super::*;
 
+#[tokio::test]
+async fn send_message_reports_unknown_outcome_when_store_worker_is_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider::new(Vec::new())),
+        Vec::new(),
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let context = crate::ToolExecutionContext {
+        run: hull_core::RunContext {
+            run: RunId::new(),
+            owner: SeatId::HULL_LEAD,
+            target: hull_core::RunTarget::Host,
+        },
+        attempt: hull_core::AttemptId::from_number(1).unwrap(),
+    };
+    let call = hull_core::ToolCall::new(
+        hull_core::ToolCallId::new(),
+        "send_message",
+        serde_json::json!({"to":"Garden lead", "text":"Plant tomatoes"}),
+    )
+    .unwrap();
+    let outcome = crate::tools::messaging::send_message(&runtime, context.clone(), &call).await;
+    assert!(
+        matches!(outcome, ToolOutcome::Error { ref code, ref message }
+        if code == "send_outcome_unknown" && message.contains("may or may not have been saved") && message.contains("before resending"))
+    );
+    let invalid = hull_core::ToolCall::new(
+        hull_core::ToolCallId::new(),
+        "send_message",
+        serde_json::json!({"to":"Garden lead", "text":" "}),
+    )
+    .unwrap();
+    assert!(
+        matches!(crate::tools::messaging::send_message(&runtime, context, &invalid).await,
+        ToolOutcome::Error { ref code, .. } if code == "invalid_message")
+    );
+}
+
 /// Bespoke: two seats interleave their turns, so it answers by request content, not call order.
 /// Alpha messages Bravo, Bravo replies, and Alpha's next turn sees the reply.
 struct MessagingProvider {
