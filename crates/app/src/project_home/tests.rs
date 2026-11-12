@@ -241,7 +241,7 @@ fn queued_work_is_waiting_not_idle_and_unknown_pages_do_not_claim_idle() {
     let seat = snapshot(project, hull_core::EventCursor::ZERO, vec![usage(0, 0, 0)])
         .seats
         .remove(0);
-    let seat = ProjectHomeSeat {
+    let mut seat = ProjectHomeSeat {
         view: seat,
         role: None,
         pod: None,
@@ -264,6 +264,12 @@ fn queued_work_is_waiting_not_idle_and_unknown_pages_do_not_claim_idle() {
     let mut home = ProjectHomeModel::new(selection, "Project");
     home.active_work = ProjectHomeSection::Ready(work);
     assert_eq!(home.seat_status(&seat), ProjectSeatStatus::Queued);
+    seat.view.current_task = Ok(Some(hull_core::SeatTaskSummary {
+        id: hull_core::TaskId::new(),
+        title: "Queued".into(),
+    }));
+    assert_eq!(home.seat_status(&seat), ProjectSeatStatus::Queued);
+    seat.view.current_task = Ok(None);
     if let ProjectHomeSection::Ready(work) = &mut home.active_work {
         work.items.clear();
         work.has_more = true;

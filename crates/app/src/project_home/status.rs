@@ -17,10 +17,8 @@ impl ProjectHomeModel {
         match status {
             AppSeatStatus::Running => return ProjectSeatStatus::Running,
             AppSeatStatus::Waiting => return ProjectSeatStatus::Waiting,
-            AppSeatStatus::Failed | AppSeatStatus::Stale | AppSeatStatus::Unknown => {
-                return ProjectSeatStatus::Unknown;
-            }
-            AppSeatStatus::Idle => {}
+            AppSeatStatus::Failed | AppSeatStatus::Stale => return ProjectSeatStatus::Unknown,
+            AppSeatStatus::Idle | AppSeatStatus::Unknown => {}
         }
         let ProjectHomeSection::Ready(work) = &self.active_work else {
             return ProjectSeatStatus::Unknown;
@@ -32,7 +30,8 @@ impl ProjectHomeModel {
         }) {
             return ProjectSeatStatus::Queued;
         }
-        if work.has_more
+        if status == AppSeatStatus::Unknown
+            || work.has_more
             || work
                 .items
                 .iter()

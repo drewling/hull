@@ -321,12 +321,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: one "Learn from my answers" switch (default per Q7). Use follows away mode. One global profile with per-belief Correct and Forget. Move it under Settings. About 1.5K LOC.
 - Depends on: P2-12.
 
-**P3-11 Project home: consistent status and less duplication**, medium, fix, M
-- Merges: UX-21, UX-M6.
-- Evidence: the header says "0 working · 4 idle · 1 status unknown" next to three "Pending · 1 queued request" rows. Needs you duplicates the Inbox (`project_home_rendering.rs:498-612`), and ia.md:66 keeps it deliberately. Project home is about 3.2K LOC.
-- How: derive the header counts and Active work from one per-seat status value, add a test that queued work is never counted as idle, and drop "Some scopes unavailable". Then propose replacing Needs you with "N waiting in Inbox", editing ia.md:66 in the same PR (Q5).
-- Depends on: P2-13.
-
 **P3-13 Recapture README screenshots from the pinned build**, medium, fix, S
 - Merges: UX-22.
 - Evidence: screenshots show a sidebar "Needs you" list that no code renders and grey dots on idle seats (the code draws Running only). There is no Hull chat shot. They were last changed at `41630279a`.
@@ -455,7 +449,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 | Q2 | Which licence? | A permissive licence (MIT or Apache-2.0) fits the "others install it" alpha and the GPL look-only policy for references. Block release.yml until it is chosen. |
 | Q3 | Get a paid Apple Developer ID for notarisation now? | Yes. Without it there is no alpha other people can install. |
 | Q4 | Approve the gate bundle (PR nextest, ratchet script, staged lint denies, cargo-deny at release). After that, collapse staging and dev to main only? | Approve the bundle now. Keep staging and dev until PR test time is measured under about 15 minutes, then collapse. A merge queue is not available on a private personal repo, so manual owner merge is the gate. |
-| Q5 | Cut missions and pods from the sidebar, and replace Project home's "Needs you" with an Inbox link (reversing ia.md:66)? | Yes to both. Missions stay in the runtime as Active work rows with cost. One place for questions (Inbox plus inline in the thread). |
 | Q6 | Undo: keep `hull undo` with a single-phase `undo_files` table, or rely on git? | Rely on git for alpha (GOAL 14 says "undo only if trivial"). Delete the CLI subcommand. Add a single-phase table only if users ask. |
 | Q7 | Should user-model learning default to on? | On by default, with a visible off switch in Settings. "Use" follows away mode. A model that does nothing by default cannot deliver away mode. |
 | Q8 | Keep the New work modal, or make Cmd-N focus the lead's chat with Schedule in the composer? | Make it the lead's chat. Schedule moves into the composer. Delete the modal once one-off scheduling is proven there. |
