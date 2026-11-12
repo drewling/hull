@@ -169,39 +169,31 @@ async fn openai_http_auth_rejection_preserves_status_and_the_provider_message() 
 #[tokio::test]
 async fn cross_host_redirect_is_not_followed_or_forwarded_credentials_and_prompt() {
     let target_listener = TcpListener::bind("127.0.0.1:0").expect("bind target fixture");
-    target_listener
-        .set_nonblocking(true)
-        .expect("set target fixture nonblocking");
     let target_address = target_listener
         .local_addr()
         .expect("target fixture address");
     let target_url = format!("http://localhost:{}/collect", target_address.port());
     let (forwarded_sender, forwarded_receiver) = mpsc::channel::<String>();
-    let received = Arc::new(AtomicBool::new(false));
-    let target_received = Arc::clone(&received);
     let target_server = thread::spawn(move || {
-        while !target_received.load(Ordering::Relaxed) {
-            match target_listener.accept() {
-                Ok((mut stream, _)) => {
-                    stream
-                        .set_read_timeout(Some(Duration::from_secs(5)))
-                        .expect("set target request timeout");
-                    let request = read_http_request(&mut stream);
-                    forwarded_sender
-                        .send(String::from_utf8(request).expect("target request is UTF-8"))
-                        .expect("send target request");
-                    stream
-                        .write_all(
-                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                        )
-                        .expect("reply to redirected request");
-                    target_received.store(true, Ordering::Relaxed);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(1));
-                }
-                Err(error) => panic!("target fixture accept failed: {error}"),
+        loop {
+            let (mut stream, _) = target_listener.accept().expect("accept target connection");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("set target request timeout");
+            let mut first_byte = [0];
+            stream
+                .peek(&mut first_byte)
+                .expect("read target connection");
+            if first_byte[0] == 0 {
+                break;
             }
+            let request = read_http_request(&mut stream);
+            forwarded_sender
+                .send(String::from_utf8(request).expect("target request is UTF-8"))
+                .expect("send target request");
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .expect("reply to redirected request");
         }
     });
     let (endpoint, captured, server) = redirect_fixture(&target_url);
@@ -220,16 +212,16 @@ async fn cross_host_redirect_is_not_followed_or_forwarded_credentials_and_prompt
             CancellationToken::new(),
         )
         .await;
+    server.join().expect("redirect fixture joined");
+    let original_request = captured.recv().expect("captured original request");
+    drop(TcpStream::connect(target_address).expect("close target fixture connection"));
+    target_server.join().expect("target fixture joined");
     let Err(error) = result else {
         panic!("redirect response must be rejected");
     };
-    server.join().expect("redirect fixture joined");
-    let original_request = captured.recv().expect("captured original request");
     assert!(original_request.contains("x-api-key: test-key"));
     assert!(original_request.contains("private prompt marker"));
     assert!(matches!(error, ProviderError::Protocol));
-    received.store(true, Ordering::Relaxed);
-    target_server.join().expect("target fixture joined");
     assert!(
         forwarded_receiver.try_recv().is_err(),
         "redirect target must not receive the request"

@@ -3,8 +3,7 @@ use std::{
     fs::TryLockError,
     io::{Read, Seek, SeekFrom},
     process::Child,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 struct RunningHull {
@@ -39,8 +38,7 @@ impl RunningHull {
     }
 
     fn wait_until_store_is_owned(&mut self, data_dir: &Path) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
+        let acquired = crate::eventually(Duration::from_secs(10), || {
             if let Some(status) = self.child.try_wait().expect("check hull run process") {
                 panic!(
                     "hull run exited before taking the Store: {status}\n{}",
@@ -50,16 +48,13 @@ impl RunningHull {
             // `hull status` opens the Store, so probing with it can hold the lock the starting
             // `hull run` is waiting for. Taking only the lock file never outlasts its retry wait.
             let lock = fs::File::open(data_dir.join("hull.sqlite.lock"));
-            if lock.is_ok_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock))) {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "hull run did not take Store ownership\n{}",
-                self.output()
-            );
-            thread::sleep(Duration::from_millis(25));
-        }
+            lock.is_ok_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock)))
+        });
+        assert!(
+            acquired,
+            "hull run did not take Store ownership\n{}",
+            self.output()
+        );
     }
 
     fn kill(mut self) {
