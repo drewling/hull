@@ -388,6 +388,12 @@ pub(crate) fn init_test_app(cx: &mut gpui::App) {
     Theme::set_active(WindowAppearance::Light, false, cx);
 }
 
+#[cfg(test)]
+pub(crate) fn prepare_test_app_context(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(init_test_app);
+}
+
 pub const TITLEBAR_HEIGHT: f32 = 38.0;
 pub const TITLEBAR_SWITCHER_WIDTH: f32 = 240.0;
 pub const TITLEBAR_TOP_PAD: f32 = 4.0;

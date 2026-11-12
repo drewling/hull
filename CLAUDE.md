@@ -14,3 +14,5 @@
 - Hull Chat provider-send fixtures need a scratch data directory; RuntimeHostData::for_test has none and provider recovery blocks submission.
 - For multiline rig payloads containing Markdown, use a single-quoted heredoc; double quotes do not protect backticks from shell command substitution.
 - Project-home status copy is in `shell/project_home_rendering.rs`; locate symbols before guessing module paths.
+- Close handed-off queue work through `rig queue handoff` or `handoff-and-complete` to create a successor qitem; a PR URL is evidence, not a successor ID.
+- Keep newly added mounted GPUI tests and fixture constructors within the 60-line ratchet; inspect the metric before pushing, never raise its baseline.

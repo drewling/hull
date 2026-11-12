@@ -665,8 +665,6 @@ struct HullChatResponseFixture {
     runtime: Runtime,
     executor: tokio::runtime::Runtime,
     data: crate::runtime_data::RuntimeHostData,
-    provider_started: Arc<Notify>,
-    provider_release: Arc<Notify>,
 }
 
 impl HullChatResponseFixture {
@@ -676,6 +674,19 @@ impl HullChatResponseFixture {
             .enable_all()
             .build()
             .unwrap();
+        let (runtime, data) = Self::host_runtime(&root, &executor);
+        Self {
+            root,
+            runtime,
+            executor,
+            data,
+        }
+    }
+
+    fn host_runtime(
+        root: &TempDir,
+        executor: &tokio::runtime::Runtime,
+    ) -> (Runtime, crate::runtime_data::RuntimeHostData) {
         let route_id = RouteId::from("hull-chat-focus-route");
         let provider_id = ProviderId::from("hull-chat-focus-provider");
         let routes = serde_json::json!({
@@ -694,12 +705,7 @@ impl HullChatResponseFixture {
             serde_json::to_vec(&routes).unwrap(),
         )
         .unwrap();
-        let provider_started = Arc::new(Notify::new());
-        let provider_release = Arc::new(Notify::new());
-        let provider = Arc::new(
-            ScriptedProvider::new(vec![text_turn("Hull replied")])
-                .with_gate(provider_started.clone(), provider_release.clone()),
-        );
+        let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Hull replied")]));
         let runtime = Runtime::new(
             Store::open(root.path().join("hull.sqlite")).unwrap(),
             root.path().join("artifacts"),
@@ -717,10 +723,23 @@ impl HullChatResponseFixture {
             }],
         )
         .unwrap();
-        let route_settings = hull_runtime::HostProviderRouteSettings {
+        runtime
+            .set_initial_host_provider_route_settings(Self::host_route_settings(route_id))
+            .unwrap();
+        let data = RuntimeProjectData::for_test_with_data_dir(
+            runtime.clone(),
+            executor.handle().clone(),
+            hull_core::ProjectId::new(),
+            "Hull focus fixture",
+            root.path().to_path_buf(),
+        )
+        .host_data();
+        (runtime, data)
+    }
+
+    fn host_route_settings(route_id: RouteId) -> hull_runtime::HostProviderRouteSettings {
+        hull_runtime::HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
-            route_source: None,
-            request_defaults: Vec::new(),
             configured_routes: vec![route_id.clone()],
             route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
                 id: route_id,
@@ -731,27 +750,29 @@ impl HullChatResponseFixture {
                 oauth_provider: None,
                 has_credential_metadata: true,
             }],
-            provider_config_unavailable: false,
-        };
-        runtime
-            .set_initial_host_provider_route_settings(route_settings.clone())
-            .unwrap();
-        let data = RuntimeProjectData::for_test_with_data_dir(
-            runtime.clone(),
-            executor.handle().clone(),
-            hull_core::ProjectId::new(),
-            "Hull focus fixture",
-            root.path().to_path_buf(),
-        )
-        .host_data();
-        Self {
-            root,
-            runtime,
-            executor,
-            data,
-            provider_started,
-            provider_release,
+            ..Default::default()
         }
+    }
+
+    fn assert_reply_persisted(&self, target: SeatViewTarget) {
+        let runs = self
+            .executor
+            .block_on(self.data.load_seat_transcript_runs(target))
+            .unwrap();
+        assert_eq!(runs.len(), 1);
+        let page = self
+            .executor
+            .block_on(
+                self.data
+                    .load_transcript_content_page(target, runs[0].run, None),
+            )
+            .unwrap();
+        assert!(page.blocks.iter().any(|block| {
+            block.message.role() == hull_core::Role::Assistant
+                && block.message.content().iter().any(|content| {
+                    matches!(content, hull_core::ContentBlock::Text { text } if text == "Hull replied")
+                })
+        }));
     }
 }
 
@@ -767,8 +788,7 @@ fn seat_stop_test_route() -> Route {
 
 #[gpui::test]
 async fn hull_chat_keeps_composer_focus_after_a_scripted_reply(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
+    crate::theme::prepare_test_app_context(test_cx);
     let fixture = HullChatResponseFixture::new();
     let target = SeatViewTarget {
         project: None,
@@ -796,17 +816,6 @@ async fn hull_chat_keeps_composer_focus_after_a_scripted_reply(test_cx: &mut gpu
         .debug_bounds("seat-chat.send")
         .expect("the Hull composer renders its Send control");
     window.simulate_click(send_bounds.center(), Modifiers::default());
-    fixture
-        .executor
-        .block_on(async {
-            tokio::time::timeout(
-                std::time::Duration::from_secs(10),
-                fixture.provider_started.notified(),
-            )
-            .await
-        })
-        .expect("the scripted Hull provider starts the reply");
-    fixture.provider_release.notify_one();
     window
         .condition(&view, |view, cx| {
             !view.composer_sending
@@ -814,25 +823,7 @@ async fn hull_chat_keeps_composer_focus_after_a_scripted_reply(test_cx: &mut gpu
                 && view.editor.read(cx).value().is_empty()
         })
         .await;
-    let runs = fixture
-        .executor
-        .block_on(fixture.data.load_seat_transcript_runs(target))
-        .unwrap();
-    assert_eq!(runs.len(), 1);
-    let page = fixture
-        .executor
-        .block_on(
-            fixture
-                .data
-                .load_transcript_content_page(target, runs[0].run, None),
-        )
-        .unwrap();
-    assert!(page.blocks.iter().any(|block| {
-        block.message.role() == hull_core::Role::Assistant
-            && block.message.content().iter().any(|content| {
-                matches!(content, hull_core::ContentBlock::Text { text } if text == "Hull replied")
-            })
-    }));
+    fixture.assert_reply_persisted(target);
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(
