@@ -15,7 +15,6 @@ pub mod seat_view;
 pub mod seat_working_directory;
 pub mod todo;
 pub mod usage;
-pub mod user_model;
 pub mod user_profile;
 pub mod voice;
 pub mod work;
@@ -32,9 +31,9 @@ pub use events::{
 };
 pub use ids::{
     AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EventCursor, EventId,
-    EvidenceEpisodeId, InvalidProviderCallId, InvalidRevision, MessageId, MissionId, ModelSourceId,
-    OccurrenceId, PodId, ProjectId, ProviderCallId, RoutineId, RunId, SeatId, SliceId, TaskId,
-    Timestamp, TodoItemId, ToolCallId, UserModelId, UserModelRevisionId, WakeId,
+    InvalidProviderCallId, InvalidRevision, MessageId, MissionId, OccurrenceId, PodId, ProjectId,
+    ProviderCallId, RoutineId, RunId, SeatId, SliceId, TaskId, Timestamp, TodoItemId, ToolCallId,
+    WakeId,
 };
 pub use mcp::McpCall;
 pub use messages::{
@@ -71,12 +70,6 @@ pub use todo::{
 pub use usage::{
     CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, ResponseUsage, TokenUsage,
     UsageBy, UsageSubject, UsageTotals,
-};
-pub use user_model::{
-    BeliefUncertainty, ConditionalBelief, ConditionalBeliefInput, EvidenceCursor, EvidenceEpisode,
-    EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelDimension, ModelRevision,
-    ModelScope, ModelSource, ModelStateRevision, SourcePermissions, SourceStatus, UserModelChange,
-    UserModelEvent, UserModelRevision, UserModelRevisionInput, UserModelValueError,
 };
 pub use user_profile::{
     ProfileEvidence, ProfileEvidenceSource, USER_PROFILE_MAX_BYTES, USER_PROFILE_MAX_EVIDENCE,

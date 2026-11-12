@@ -1,7 +1,7 @@
 use crate::{
     ArtifactRef, AttemptId, AwayPolicyEvent, DecisionAnswer, DecisionRequest, EventCursor, EventId,
     Message, ProjectId, ProjectRelativePath, RoutineDefinition, RoutineId, RoutineRevision, RunId,
-    Scope, SeatId, TaskId, Timestamp, TodoPlan, UserModelChange,
+    Scope, SeatId, TaskId, Timestamp, TodoPlan,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -246,9 +246,6 @@ pub enum DomainEvent {
     AwayPolicyChanged {
         change: AwayPolicyEvent,
     },
-    UserModelChanged {
-        change: UserModelChange,
-    },
     SeatTodoPlanReplaced {
         plan: TodoPlan,
     },
@@ -265,11 +262,8 @@ pub enum RunStopReason {
 
 #[cfg(test)]
 mod journal_scope_tests {
-    use super::{DomainEvent, JournalScope};
-    use crate::{
-        Actor, CommandId, EvidenceCursor, ModelScope, ModelStateRevision, ProjectId, Scope,
-        Timestamp, UserModelChange, UserModelEvent,
-    };
+    use super::JournalScope;
+    use crate::{ProjectId, Scope};
 
     #[test]
     fn project_scope_uses_an_explicit_kind_marker() {
@@ -314,30 +308,6 @@ mod journal_scope_tests {
             JournalScope::Host
         );
         assert_eq!(JournalScope::Host.project(), None);
-    }
-
-    #[test]
-    fn user_model_change_is_a_typed_owner_global_journal_event() {
-        let change = UserModelChange {
-            command: CommandId::new(),
-            actor: Actor::User,
-            scope: ModelScope::OwnerGlobal,
-            state_revision: ModelStateRevision::new(1),
-            occurred_at: Timestamp::now(),
-            event: UserModelEvent::EvidenceRecorded {
-                episode: crate::EvidenceEpisodeId::new(),
-                source: crate::ModelSourceId::new(),
-                cursor: EvidenceCursor::new(1),
-            },
-        };
-        let event = DomainEvent::UserModelChanged {
-            change: change.clone(),
-        };
-        let encoded = serde_json::to_vec(&event).unwrap();
-        let decoded: DomainEvent = serde_json::from_slice(&encoded).unwrap();
-
-        assert_eq!(decoded, event);
-        assert_eq!(JournalScope::OwnerGlobal.project(), None);
     }
 }
 

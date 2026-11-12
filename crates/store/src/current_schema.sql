@@ -244,67 +244,16 @@ CREATE TABLE usage(
     at TEXT NOT NULL
 );
 CREATE INDEX usage_by_project ON usage(project_id);
-CREATE TABLE user_behavior_cursors(
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    model_id TEXT NOT NULL,
-    source_id TEXT NOT NULL,
-    checkpoint_cursor INTEGER NOT NULL CHECK(checkpoint_cursor>=0),
-    enable_cursor INTEGER NOT NULL CHECK(enable_cursor>=0),
-    checkpoint_revision INTEGER NOT NULL CHECK(checkpoint_revision>=0),
-    control_revision INTEGER NOT NULL CHECK(control_revision>0),
-    PRIMARY KEY(project_id,model_id,source_id),
-    FOREIGN KEY(model_id,source_id) REFERENCES user_model_sources(model_id,source_id),
-    CHECK(checkpoint_cursor>=enable_cursor)
-);
-CREATE TABLE user_model_aggregates(
-    model_id TEXT PRIMARY KEY,
-    scope_json TEXT NOT NULL,
-    project_id TEXT REFERENCES projects(id),
-    state_revision INTEGER NOT NULL CHECK(state_revision>=0),
-    evidence_cursor INTEGER NOT NULL CHECK(evidence_cursor>=0),
-    source_set_revision INTEGER NOT NULL CHECK(source_set_revision>=0),
-    controls_json TEXT NOT NULL,
-    active_revision_id TEXT,
-    last_actor_json TEXT,
-    CHECK((project_id IS NULL AND json(scope_json)='"OwnerGlobal"') OR (project_id IS NOT NULL AND json_type(scope_json,'$.Project')='text' AND json_extract(scope_json,'$.Project')=project_id))
-);
-CREATE TABLE user_model_episodes(
-    model_id TEXT NOT NULL REFERENCES user_model_aggregates(model_id),
-    evidence_cursor INTEGER NOT NULL CHECK(evidence_cursor>0),
-    episode_id TEXT NOT NULL,
-    source_id TEXT NOT NULL,
-    dedup_key TEXT NOT NULL,
-    episode_json TEXT NOT NULL,
-    PRIMARY KEY(model_id,evidence_cursor),
-    UNIQUE(model_id,episode_id),
-    UNIQUE(model_id,source_id,dedup_key),
-    FOREIGN KEY(model_id,source_id) REFERENCES user_model_sources(model_id,source_id)
-);
-CREATE TABLE user_model_revisions(
-    model_id TEXT NOT NULL REFERENCES user_model_aggregates(model_id),
-    revision_id TEXT NOT NULL UNIQUE,
-    revision_number INTEGER NOT NULL CHECK(revision_number>0),
-    previous_revision_id TEXT,
-    revision_json TEXT NOT NULL,
-    PRIMARY KEY(model_id,revision_id),
-    UNIQUE(model_id,revision_number)
-);
-CREATE TABLE user_model_sources(
-    model_id TEXT NOT NULL REFERENCES user_model_aggregates(model_id),
-    source_id TEXT NOT NULL,
-    registered_revision INTEGER NOT NULL CHECK(registered_revision>0),
-    source_json TEXT NOT NULL,
-    PRIMARY KEY(model_id,source_id)
-);
 CREATE TABLE user_profile(
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
     text TEXT NOT NULL,
     previous_text TEXT,
     learning_enabled INTEGER NOT NULL CHECK(learning_enabled IN (0,1)),
     rewrite_required INTEGER NOT NULL CHECK(rewrite_required IN (0,1)),
+    new_evidence_count INTEGER NOT NULL CHECK(new_evidence_count>=0),
     revision INTEGER NOT NULL CHECK(revision>=0)
 );
-INSERT INTO user_profile(singleton,text,previous_text,learning_enabled,rewrite_required,revision) VALUES(1,'',NULL,1,0,0);
+INSERT INTO user_profile(singleton,text,previous_text,learning_enabled,rewrite_required,new_evidence_count,revision) VALUES(1,'',NULL,1,0,0,0);
 CREATE TABLE user_profile_evidence(
     id TEXT PRIMARY KEY,
     source_json TEXT NOT NULL,
@@ -342,4 +291,3 @@ CREATE INDEX routines_by_project_updated ON routines(project_id,deleted_at,updat
 CREATE INDEX runs_by_project_state ON runs(project_id,state);
 CREATE INDEX seats_by_project_created ON seats(project_id,created_at,id);
 CREATE INDEX seats_by_project_pod ON seats(project_id,pod_id,created_at,id);
-CREATE INDEX user_model_sources_by_registration ON user_model_sources(model_id,registered_revision,source_id);

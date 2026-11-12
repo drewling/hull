@@ -29,6 +29,8 @@ pub struct UserProfileSnapshot {
     pub previous_text: Option<String>,
     pub evidence: Vec<ProfileEvidence>,
     pub learning_enabled: bool,
+    /// New retained answers and overrides since the latest rewrite or edit.
+    pub new_evidence_count: u64,
     /// Evidence changed since the last rewrite; stale text must not be used for decisions.
     pub rewrite_required: bool,
     pub revision: u64,
