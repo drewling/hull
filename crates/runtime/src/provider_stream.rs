@@ -1,9 +1,9 @@
 //! Provider stream event assembly and protocol validation for Runtime generations.
 
 use super::{
-    AttemptId, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderRequest,
-    ProviderStream, ProvisionalOutput, Route, RunId, Runtime, RuntimeError, TokenUsage, ToolCall,
-    ToolCallId, provider_error_class::provider_error_class,
+    AttemptId, ContextUsageSnapshot, ContextUsageState, Provider, ProviderEffort, ProviderError,
+    ProviderEvent, ProviderRequest, ProviderStream, ProvisionalOutput, Route, RunId, Runtime,
+    RuntimeError, TokenUsage, ToolCall, ToolCallId, provider_error_class::provider_error_class,
 };
 use futures_util::StreamExt;
 use std::{collections::BTreeMap, sync::Arc};
@@ -60,6 +60,15 @@ impl Runtime {
         include_saved_plan: bool,
         max_text_bytes: Option<usize>,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
+        // Internal compaction calls suppress provisional text and must not replace chat usage.
+        let publish_context_usage = publish_provisional
+            && matches!(
+                &dispatch_context,
+                crate::provider_dispatch::ProviderDispatchContext::Store {
+                    project: None,
+                    owner,
+                } if *owner == hull_core::SeatId::HULL_LEAD
+            );
         let messages = match crate::provider_dispatch::prepare_dispatch(
             self,
             messages,
@@ -72,8 +81,21 @@ impl Runtime {
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
         let route_id = route.id.clone();
+        let provider_id = route.provider.as_str().to_owned();
+        let model = route.model.clone();
         let request =
             ProviderRequest::new(route, messages, tools, max_output_tokens).with_effort(effort);
+        let mut sequence = 0_u64;
+        if publish_context_usage {
+            sequence = 1;
+            drop(self.inner.provisional.send(ProvisionalOutput {
+                run,
+                attempt,
+                sequence,
+                text: String::new(),
+                context_usage: Some(ContextUsageState::Unknown),
+            }));
+        }
         let stream: ProviderStream = tokio::select! {
             () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(empty_turn()))),
             result = adapter.stream(request, cancellation.clone()) => match result {
@@ -90,7 +112,6 @@ impl Runtime {
         };
         let mut stream = stream;
         let mut turn = empty_turn();
-        let mut sequence = 0_u64;
         let mut completed = false;
         let mut pending = BTreeMap::<u32, StartedToolCall>::new();
         loop {
@@ -116,6 +137,7 @@ impl Runtime {
                             attempt,
                             sequence,
                             text: delta,
+                            context_usage: None,
                         }));
                     }
                 }
@@ -273,6 +295,33 @@ impl Runtime {
                     turn.unrequested_tool_calls.push(call.id());
                 }
                 turn.tool_calls.push(call);
+            }
+            if publish_context_usage {
+                sequence = sequence.saturating_add(1);
+                let context_usage = turn
+                    .tokens
+                    .filter(|usage| {
+                        usage.input > 0
+                            || usage.cache_read.is_some()
+                            || usage.cache_write.is_some()
+                            || usage.cache_write_details.is_some()
+                    })
+                    .map_or(ContextUsageState::Unknown, |tokens| {
+                        let context_window_tokens =
+                            hull_providers::model_info_for(&provider_id, &model)
+                                .map(|info| info.context_window_tokens);
+                        ContextUsageState::Reported(ContextUsageSnapshot {
+                            tokens,
+                            context_window_tokens,
+                        })
+                    });
+                drop(self.inner.provisional.send(ProvisionalOutput {
+                    run,
+                    attempt,
+                    sequence,
+                    text: String::new(),
+                    context_usage: Some(context_usage),
+                }));
             }
             Ok(turn)
         } else {

@@ -11,8 +11,8 @@ mod scroll_tests;
 mod toolbar;
 
 use gpui::{
-    Context, FocusHandle, FollowMode, InteractiveElement, ListAlignment, ListState, Render,
-    ScrollHandle, StatefulInteractiveElement, Task, Window, div, linear_color_stop,
+    Context, EventEmitter, FocusHandle, FollowMode, InteractiveElement, ListAlignment, ListState,
+    Render, ScrollHandle, StatefulInteractiveElement, Task, Window, div, linear_color_stop,
     linear_gradient, list, point, prelude::*, px,
 };
 use gpui_component::{
@@ -79,6 +79,7 @@ pub(crate) struct TranscriptView {
     expanded_message_details: HashSet<TranscriptMessageKey>,
     expanded_tool_calls: HashSet<(TranscriptMessageKey, ToolCallId)>,
     provisional_text: String,
+    context_usage: hull_runtime::ContextUsageState,
     provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
     stream_task: Option<Task<()>>,
@@ -88,6 +89,16 @@ pub(crate) struct TranscriptView {
     tool_activity_generation: u64,
     find: Option<find::FindState>,
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TranscriptEvent {
+    ContextUsageChanged {
+        target: SeatViewTarget,
+        usage: hull_runtime::ContextUsageState,
+    },
+}
+
+impl EventEmitter<TranscriptEvent> for TranscriptView {}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum TranscriptPageLoadState {
@@ -448,6 +459,7 @@ impl TranscriptView {
             expanded_message_details: HashSet::new(),
             expanded_tool_calls: HashSet::new(),
             provisional_text: String::new(),
+            context_usage: hull_runtime::ContextUsageState::Unknown,
             provisional_attempt: None,
             provisional_sequence: 0,
             stream_task: None,
@@ -505,6 +517,7 @@ impl TranscriptView {
         self.question_answers.clear();
         self.data = data;
         self.target = target;
+        self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.seat_name = seat_name;
         self.run = run;
         self.history_lookup_allowed = selection_matches;
@@ -590,6 +603,7 @@ impl TranscriptView {
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
         self.run = Some(started.run);
+        self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refresh = None;
         self.history_reload_pending = false;
@@ -650,53 +664,114 @@ impl TranscriptView {
         run: RunId,
         cx: &mut Context<Self>,
     ) {
-        self.stream_task = Some(cx.spawn(async move |this, cx| loop {
-            tokio::select! {
-                event = provisional.recv() => match event {
-                    Ok(event) => {
-                        let activity_attempt = provisional_activity.as_ref().and_then(|activity| {
-                            if activity.is_closed() {
-                                return None;
-                            }
-                            let snapshot = activity.borrow();
-                            (snapshot.run == run).then_some(snapshot.attempt)
-                        });
-                        let event_run_matches = event.run == run;
-                        // The view or window may already be closed.
+        self.stream_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                // Completion is terminal; settle published provisional state before refreshing rows.
+                tokio::select! {
+                    biased;
+                    _ = &mut completion => {
+                        Self::settle_provisional_stream(
+                            &this,
+                            cx,
+                            &mut provisional,
+                            provisional_activity.as_ref(),
+                            target,
+                            run,
+                        );
                         this.update(cx, |this, cx| {
-                            this.apply_provisional_event(
-                                target,
-                                run,
-                                event_run_matches,
-                                activity_attempt,
-                                &event,
-                                cx,
-                            );
-                        }).ok();
-                    }
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        // The view or window may already be closed.
-                        this.update(cx, |this, cx| {
-                            this.recover_after_stream_lag(target, run, cx);
-                        }).ok();
-                    }
-                    Err(broadcast::error::RecvError::Closed) => {
-                        // The view or window may already be closed.
-                        this.update(cx, |this, cx| {
-                            this.close_run_stream(target, run, cx);
+                            this.finish_run_stream(target, run, cx);
                         }).ok();
                         break;
+                    }
+                    event = provisional.recv() => match event {
+                        Ok(event) => Self::apply_stream_event(
+                            &this,
+                            cx,
+                            provisional_activity.as_ref(),
+                            target,
+                            run,
+                            &event,
+                        ),
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            this.update(cx, |this, cx| {
+                                this.recover_after_stream_lag(target, run, cx);
+                            }).ok();
+                        }
+                        Err(broadcast::error::RecvError::Closed) => {
+                            this.update(cx, |this, cx| {
+                                this.close_run_stream(target, run, cx);
+                            }).ok();
+                            break;
+                        },
                     },
-                },
-                _ = &mut completion => {
-                    // The view or window may already be closed.
-                    this.update(cx, |this, cx| {
-                        this.finish_run_stream(target, run, cx);
-                    }).ok();
-                    break;
                 }
             }
         }));
+    }
+
+    fn settle_provisional_stream(
+        this: &gpui::WeakEntity<Self>,
+        cx: &mut gpui::AsyncApp,
+        provisional: &mut broadcast::Receiver<hull_runtime::ProvisionalOutput>,
+        provisional_activity: Option<
+            &tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
+        >,
+        target: SeatViewTarget,
+        run: RunId,
+    ) {
+        loop {
+            match provisional.try_recv() {
+                Ok(event) => {
+                    Self::apply_stream_event(this, cx, provisional_activity, target, run, &event)
+                }
+                Err(broadcast::error::TryRecvError::Lagged(_)) => {
+                    this.update(cx, |this, cx| {
+                        this.recover_after_stream_lag(target, run, cx);
+                    })
+                    .ok();
+                }
+                Err(broadcast::error::TryRecvError::Empty) => break,
+                Err(broadcast::error::TryRecvError::Closed) => {
+                    this.update(cx, |this, cx| {
+                        this.close_run_stream(target, run, cx);
+                    })
+                    .ok();
+                    break;
+                }
+            }
+        }
+    }
+
+    fn apply_stream_event(
+        this: &gpui::WeakEntity<Self>,
+        cx: &mut gpui::AsyncApp,
+        provisional_activity: Option<
+            &tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
+        >,
+        target: SeatViewTarget,
+        run: RunId,
+        event: &hull_runtime::ProvisionalOutput,
+    ) {
+        let activity_attempt = provisional_activity.and_then(|activity| {
+            if activity.is_closed() {
+                return None;
+            }
+            let snapshot = activity.borrow();
+            (snapshot.run == run).then_some(snapshot.attempt)
+        });
+        let event_run_matches = event.run == run;
+        // The view or window may already be closed.
+        this.update(cx, |this, cx| {
+            this.apply_provisional_event(
+                target,
+                run,
+                event_run_matches,
+                activity_attempt,
+                event,
+                cx,
+            );
+        })
+        .ok();
     }
 
     fn apply_provisional_event(
@@ -725,6 +800,9 @@ impl TranscriptView {
         ) {
             return;
         }
+        if let Some(usage) = event.context_usage {
+            self.set_context_usage(usage, cx);
+        }
         if !event.text.is_empty() {
             self.active_run_waiting = false;
         }
@@ -741,6 +819,7 @@ impl TranscriptView {
         if self.target != target || self.run != Some(run) {
             return;
         }
+        self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.provisional_text.clear();
         self.remeasure_provisional_row();
         self.provisional_attempt = None;
@@ -754,6 +833,7 @@ impl TranscriptView {
 
     fn close_run_stream(&mut self, target: SeatViewTarget, run: RunId, cx: &mut Context<Self>) {
         if self.target == target && self.run == Some(run) {
+            self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
             self.active_run_waiting = false;
             self.provisional_attempt = None;
             self.tool_activity = None;
@@ -775,6 +855,20 @@ impl TranscriptView {
         self.remeasure_provisional_row();
         self.provisional_attempt = None;
         self.refresh_run_content(run, cx);
+    }
+
+    fn set_context_usage(
+        &mut self,
+        usage: hull_runtime::ContextUsageState,
+        cx: &mut Context<Self>,
+    ) {
+        if self.context_usage != usage {
+            self.context_usage = usage;
+            cx.emit(TranscriptEvent::ContextUsageChanged {
+                target: self.target,
+                usage,
+            });
+        }
     }
 
     fn remeasure_provisional_row(&self) {

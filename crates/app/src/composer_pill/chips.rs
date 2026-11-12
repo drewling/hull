@@ -11,6 +11,7 @@ use gpui::{AnyElement, ClickEvent};
 use gpui_component::{
     Disableable, Icon, IconName, Selectable, Sizable,
     button::{Button, ButtonVariants},
+    progress::ProgressCircle,
 };
 
 impl Composer {
@@ -172,8 +173,58 @@ impl Composer {
                 self.voice_control_group(&id, dictate_shortcut, window, cx),
                 gpui::ParentElement::child,
             )
+            .when_some(
+                self.context_usage_control(window, cx),
+                gpui::ParentElement::child,
+            )
             .child(send_button)
             .into_any_element()
+    }
+
+    fn context_usage_control(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let state = self.status.context_usage?;
+        let presentation = super::status::context_usage_presentation(state);
+        let theme = cx.hull_theme();
+        let color = match presentation.percent {
+            Some(percent) if percent >= 95 => theme.status_error,
+            Some(percent) if percent >= 80 => theme.status_waiting,
+            _ => theme.text_muted,
+        };
+        let id = format!("{}.context-usage", self.config.id_prefix);
+        let percent = presentation
+            .percent
+            .map_or_else(|| "–".to_owned(), |value| format!("{value}%"));
+        let accessibility_label = presentation.tooltip.clone();
+        let listener: Listener = Rc::new(|_, _, _| {});
+        let click_handler = listener.clone();
+        let button = Button::new(id.clone())
+            .accessibility_id(id.clone())
+            .accessibility_label(accessibility_label)
+            .tooltip(presentation.tooltip)
+            .small()
+            .ghost()
+            .rounded(px(CONTROL_RADIUS))
+            .tab_stop(false)
+            .on_click(move |event, window, cx| click_handler(event, window, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::ICON_GAP))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(
+                        ProgressCircle::new(format!("{id}.ring"))
+                            .value(f32::from(presentation.percent.unwrap_or_default()))
+                            .color(color),
+                    )
+                    .child(percent),
+            )
+            .into_any_element();
+        Some(
+            Self::focusable_control(button, &self.focus.context_usage, window, &listener, cx)
+                .into_any_element(),
+        )
     }
 
     pub(super) fn toolbar(

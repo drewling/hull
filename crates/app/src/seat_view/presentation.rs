@@ -292,6 +292,9 @@ impl SeatView {
             sending: self.composer_sending,
             stop_active: self.target.project.is_none() && self.active_run().is_some(),
             stop_disabled: self.stop_requested_for.is_some(),
+            context_usage: (self.target.project.is_none()
+                && self.target.seat == hull_core::SeatId::HULL_LEAD)
+                .then_some(self.context_usage),
             ..ComposerStatus::default()
         };
         self.composer
