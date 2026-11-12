@@ -664,53 +664,114 @@ impl TranscriptView {
         run: RunId,
         cx: &mut Context<Self>,
     ) {
-        self.stream_task = Some(cx.spawn(async move |this, cx| loop {
-            tokio::select! {
-                event = provisional.recv() => match event {
-                    Ok(event) => {
-                        let activity_attempt = provisional_activity.as_ref().and_then(|activity| {
-                            if activity.is_closed() {
-                                return None;
-                            }
-                            let snapshot = activity.borrow();
-                            (snapshot.run == run).then_some(snapshot.attempt)
-                        });
-                        let event_run_matches = event.run == run;
-                        // The view or window may already be closed.
+        self.stream_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                // Completion is terminal; settle published provisional state before refreshing rows.
+                tokio::select! {
+                    biased;
+                    _ = &mut completion => {
+                        Self::settle_provisional_stream(
+                            &this,
+                            cx,
+                            &mut provisional,
+                            provisional_activity.as_ref(),
+                            target,
+                            run,
+                        );
                         this.update(cx, |this, cx| {
-                            this.apply_provisional_event(
-                                target,
-                                run,
-                                event_run_matches,
-                                activity_attempt,
-                                &event,
-                                cx,
-                            );
-                        }).ok();
-                    }
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        // The view or window may already be closed.
-                        this.update(cx, |this, cx| {
-                            this.recover_after_stream_lag(target, run, cx);
-                        }).ok();
-                    }
-                    Err(broadcast::error::RecvError::Closed) => {
-                        // The view or window may already be closed.
-                        this.update(cx, |this, cx| {
-                            this.close_run_stream(target, run, cx);
+                            this.finish_run_stream(target, run, cx);
                         }).ok();
                         break;
+                    }
+                    event = provisional.recv() => match event {
+                        Ok(event) => Self::apply_stream_event(
+                            &this,
+                            cx,
+                            provisional_activity.as_ref(),
+                            target,
+                            run,
+                            event,
+                        ),
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            this.update(cx, |this, cx| {
+                                this.recover_after_stream_lag(target, run, cx);
+                            }).ok();
+                        }
+                        Err(broadcast::error::RecvError::Closed) => {
+                            this.update(cx, |this, cx| {
+                                this.close_run_stream(target, run, cx);
+                            }).ok();
+                            break;
+                        },
                     },
-                },
-                _ = &mut completion => {
-                    // The view or window may already be closed.
-                    this.update(cx, |this, cx| {
-                        this.finish_run_stream(target, run, cx);
-                    }).ok();
-                    break;
                 }
             }
         }));
+    }
+
+    fn settle_provisional_stream(
+        this: &gpui::WeakEntity<Self>,
+        cx: &mut gpui::AsyncApp,
+        provisional: &mut broadcast::Receiver<hull_runtime::ProvisionalOutput>,
+        provisional_activity: Option<
+            &tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
+        >,
+        target: SeatViewTarget,
+        run: RunId,
+    ) {
+        loop {
+            match provisional.try_recv() {
+                Ok(event) => {
+                    Self::apply_stream_event(this, cx, provisional_activity, target, run, event)
+                }
+                Err(broadcast::error::TryRecvError::Lagged(_)) => {
+                    this.update(cx, |this, cx| {
+                        this.recover_after_stream_lag(target, run, cx);
+                    })
+                    .ok();
+                }
+                Err(broadcast::error::TryRecvError::Empty) => break,
+                Err(broadcast::error::TryRecvError::Closed) => {
+                    this.update(cx, |this, cx| {
+                        this.close_run_stream(target, run, cx);
+                    })
+                    .ok();
+                    break;
+                }
+            }
+        }
+    }
+
+    fn apply_stream_event(
+        this: &gpui::WeakEntity<Self>,
+        cx: &mut gpui::AsyncApp,
+        provisional_activity: Option<
+            &tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
+        >,
+        target: SeatViewTarget,
+        run: RunId,
+        event: hull_runtime::ProvisionalOutput,
+    ) {
+        let activity_attempt = provisional_activity.and_then(|activity| {
+            if activity.is_closed() {
+                return None;
+            }
+            let snapshot = activity.borrow();
+            (snapshot.run == run).then_some(snapshot.attempt)
+        });
+        let event_run_matches = event.run == run;
+        // The view or window may already be closed.
+        this.update(cx, |this, cx| {
+            this.apply_provisional_event(
+                target,
+                run,
+                event_run_matches,
+                activity_attempt,
+                &event,
+                cx,
+            );
+        })
+        .ok();
     }
 
     fn apply_provisional_event(
