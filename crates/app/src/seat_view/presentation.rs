@@ -277,11 +277,15 @@ impl SeatView {
                     .map(|recovery| recovery.message.clone())
             },
             editor_disabled: self.composer_sending,
-            notice: self.composer_notice.clone().or_else(|| {
-                (!has_recovery_notice)
-                    .then(|| picker.and_then(|picker| picker.notice(Some(self.seat_name()))))
-                    .flatten()
-            }),
+            notice: self
+                .schedule_block_reason()
+                .map(str::to_owned)
+                .or_else(|| self.composer_notice.clone())
+                .or_else(|| {
+                    (!has_recovery_notice)
+                        .then(|| picker.and_then(|picker| picker.notice(Some(self.seat_name()))))
+                        .flatten()
+                }),
             sending: self.composer_sending,
             stop_active: self.target.project.is_none() && self.active_run().is_some(),
             stop_disabled: self.stop_requested_for.is_some(),
@@ -303,10 +307,19 @@ impl SeatView {
     ) {
         match event {
             ComposerEvent::Send => self.send_message(cx),
-            ComposerEvent::RoutineIntent(selected) if self.project_lead == Some(true) => {
+            ComposerEvent::RoutineIntent(selected)
+                if self.project_lead == Some(true)
+                    || (!selected
+                        && self.project_lead == Some(false)
+                        && self.schedule_selected) =>
+            {
                 self.schedule_selected = *selected;
                 let text = self.editor.read(cx).value().to_string();
                 self.persist_draft(&text, cx);
+                let lead = self.project_lead == Some(true);
+                self.composer.update(cx, |composer, cx| {
+                    composer.set_schedule_available(lead, false, cx)
+                });
                 cx.notify();
             }
             ComposerEvent::OpenFolder => cx.emit(super::SeatViewEvent::OpenFolder),
