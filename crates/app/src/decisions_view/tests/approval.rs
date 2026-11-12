@@ -343,6 +343,25 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         unselected,
         (Some("Choose an answer".to_owned()), true, false, None)
     );
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let button = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|snapshot| snapshot.label() == Some("Answer"))
+            .expect("Answer button");
+        assert_eq!(button.disabled(), Some(true));
+    });
+    window.simulate_keystrokes("space");
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.choice_selection, Some((decision, 0)));
+        let request = &view.state.selected().expect("selected question").request;
+        assert!(footer_can_answer(
+            request,
+            &view.state.draft,
+            view.selected_answer_choice().is_some(),
+        ));
+    });
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
