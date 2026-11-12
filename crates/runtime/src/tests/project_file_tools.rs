@@ -208,10 +208,19 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
     assert_file_contents(&project_root.join("updated.txt"), "after\n");
     assert_eq!(provider.request_count(), 2);
     assert!(provider.requests(|requests| has_tool_result(&requests[1])));
-    let undo = runtime
-        .undo_latest_project_turn(project, seat)
-        .await
-        .unwrap();
+    let (first, second) = tokio::join!(
+        runtime.undo_latest_project_turn(project, seat),
+        runtime.undo_latest_project_turn(project, seat),
+    );
+    let first = first.unwrap();
+    let second = second.unwrap();
+    assert_eq!(first.restored_paths.len() + second.restored_paths.len(), 2);
+    assert!(first.conflicts.is_empty() && second.conflicts.is_empty());
+    let undo = if first.restored_paths.is_empty() {
+        second
+    } else {
+        first
+    };
     assert_eq!(undo.restored_paths.len(), 2, "undo result: {undo:?}");
     assert!(
         undo.restored_paths
