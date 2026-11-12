@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 mod pending_admission;
+mod pending_pin;
 
 use hull_core::{CommandId, DomainEvent, EventCursor, JournalScope, ProjectId, Scope, SeatId};
 use hull_store::{Store, StoreError};
@@ -370,7 +371,7 @@ fn pending_messages_keep_chronological_order_across_fractional_precision_and_reo
             text: text.into(),
             created_at: hull_core::Timestamp::from_utc(timestamp.parse().unwrap()).unwrap(),
         };
-        store.insert_pending_message(&message, None).unwrap();
+        store.insert_pending_message(&message, None, None).unwrap();
     }
     drop(store);
     let reopened = Store::open(&path).unwrap();
