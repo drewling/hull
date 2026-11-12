@@ -64,6 +64,38 @@ async fn dynamic_seat_runs_in_large_team_without_manifest_while_imported_seat_ke
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn manifest_formatting_change_reimports_as_unchanged() {
+    let data = tempfile::tempdir().unwrap();
+    let project_root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(data.path());
+    let project = ProjectId::new();
+    let lead = SeatId::new();
+    std::fs::create_dir_all(project_root.path().join(".hull")).unwrap();
+    std::fs::write(project_root.path().join("lead.md"), "Lead instructions").unwrap();
+    let manifest = format!(
+        r#"{{"version":1,"project":{{"id":"{project}","name":"Portable"}},"project_lead_seat_id":"{lead}","seats":[{{"id":"{lead}","name":"Lead","role":"lead","instructions":"lead.md"}}]}}"#
+    );
+    let path = project_root.path().join(".hull/project.json");
+    std::fs::write(&path, &manifest).unwrap();
+    let first = runtime
+        .import_project_folder(project_root.path().to_path_buf())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(first.created);
+    let value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    std::fs::write(path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+    let second = runtime
+        .import_project_folder(project_root.path().to_path_buf())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.project, project);
+    assert!(!second.created);
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
 async fn add_large_team(runtime: &Runtime, project: ProjectId, added: SeatId) {
     runtime
         .create_seat(
