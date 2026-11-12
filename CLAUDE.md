@@ -1,6 +1,8 @@
 @AGENTS.md
 
 ## Lessons
+
+- Enforce the load gate in the same shell command that starts a heavy check; printing uptime alone does not prevent an over-limit run.
 - Decode nullable Store revision columns as optional and test preexisting unpinned rows before changing admission.
 - Before relocating an existing Hull type, check whether its audit item replaces or deletes the underlying feature.
 - Use exact OpenRig session addresses from `rig ps` when sending review requests; use rig queue handoff or handoff-and-complete for successor custody; when moving a module, inventory its re-exports as well as direct references before compiling; re-exports cannot widen an item's visibility and module APIs must use their actual exported paths; after changing a function signature, inventory all production and test call sites; check changed crates independently so dependency feature unification cannot hide missing features; idle seat model changes are current for the next admission, while active turns retain pending changes; GPUI div tooltips need a stateful element id; box large error payloads instead of returning them inline; tests for control-flow status strings must use the shared constant; wait for asynchronous menu reloads rather than assuming a parked GPUI dispatcher means I/O finished; when cloning a concrete provider Arc into a trait-object field, type the concrete clone before unsizing it; compare seat-model selections as SeatModelTarget values, including their Explicit variant; use test fixture types that are imported in the current module or qualify them through crate::testing.
