@@ -79,7 +79,6 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
         props: ComposerStatus {
             input_label: "Work".to_owned(),
             project: Some("Project".to_owned()),
-            seat: Some("Seat".to_owned()),
             model: "Auto".to_owned(),
             model_chip_state: ModelChipState::Ready,
             model_choices: vec![

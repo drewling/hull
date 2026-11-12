@@ -10,17 +10,10 @@ use hull_providers::CredentialRef;
 use std::fs;
 
 #[tokio::test]
-async fn route_retry_selects_saved_profile_without_repeating_sign_in() {
+async fn route_retry_selects_saved_profile_when_clean_install_default_is_unusable() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
     fs::create_dir_all(&data_dir).unwrap();
-    crate::initialize_host_provider_routes(&data_dir).unwrap();
-    assert_eq!(
-        crate::load_host_provider_routes(&data_dir)
-            .unwrap()
-            .default_route,
-        Some(crate::RouteId::from("openai_siwc"))
-    );
 
     let route_id = crate::RouteId::from("anthropic_subscription_oauth");
     set_credential(
@@ -44,6 +37,79 @@ async fn route_retry_selects_saved_profile_without_repeating_sign_in() {
     let settings = runtime.retry_provider_routes(&data_dir, &route_id).unwrap();
     assert_eq!(settings.default_route, Some(route_id));
 
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn route_retry_replaces_a_default_route_that_was_removed() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    crate::initialize_host_provider_routes(&data_dir).unwrap();
+    let path = crate::host_provider_routes_path(&data_dir);
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["default_route"] = serde_json::Value::String("removed-route".to_owned());
+    fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+
+    let route_id = crate::RouteId::from("anthropic_subscription_oauth");
+    set_credential(
+        &data_dir,
+        AuthProvider::Anthropic,
+        route_id.as_str(),
+        &CredentialRef::from("synthetic-removed-default-reference"),
+    )
+    .unwrap();
+    let runtime = crate::Runtime::new_with_tools(
+        crate::Store::open(directory.path().join("store.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        None,
+    )
+    .unwrap();
+
+    let settings = runtime.retry_provider_routes(&data_dir, &route_id).unwrap();
+    assert_eq!(settings.default_route, Some(route_id));
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn route_retry_preserves_a_configured_existing_default() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    crate::initialize_host_provider_routes(&data_dir).unwrap();
+    set_credential(
+        &data_dir,
+        AuthProvider::OpenAi,
+        "openai_siwc",
+        &CredentialRef::from("synthetic-valid-default-reference"),
+    )
+    .unwrap();
+    let route_id = crate::RouteId::from("anthropic_subscription_oauth");
+    set_credential(
+        &data_dir,
+        AuthProvider::Anthropic,
+        route_id.as_str(),
+        &CredentialRef::from("synthetic-connected-reference"),
+    )
+    .unwrap();
+    let runtime = crate::Runtime::new_with_tools(
+        crate::Store::open(directory.path().join("store.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        None,
+    )
+    .unwrap();
+
+    let settings = runtime.retry_provider_routes(&data_dir, &route_id).unwrap();
+    assert_eq!(
+        settings.default_route,
+        Some(crate::RouteId::from("openai_siwc"))
+    );
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
