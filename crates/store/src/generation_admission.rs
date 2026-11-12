@@ -141,6 +141,38 @@ fn consume_pending_message(
     {
         return Err(StoreError::InvalidTransition);
     }
+    let sender = if pending.from_seat == SeatId::HULL_LEAD {
+        "Hull, the Hull lead".to_owned()
+    } else if let Some((project, _)) = pending.work {
+        let name: Option<String> = transaction
+            .query_row(
+                "SELECT name FROM seats WHERE id=?1 AND project_id=?2",
+                params![pending.from_seat.to_string(), project.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        format!(
+            "{} (a teammate on this project)",
+            name.unwrap_or_else(|| pending.from_seat.to_string())
+        )
+    } else {
+        let label: Option<(String, Option<String>)> = transaction.query_row(
+            "SELECT seats.name, projects.name FROM seats LEFT JOIN projects ON projects.id=seats.project_id WHERE seats.id=?1",
+            [pending.from_seat.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?;
+        match label {
+            Some((name, Some(project))) => format!("{name} on {project}"),
+            Some((name, None)) => name,
+            None => pending.from_seat.to_string(),
+        }
+    };
+    let expected = format!("Message from {sender}:\n\n{}", pending.text);
+    if initial_user_turn.is_none_or(|message| {
+        !matches!(message.content(), [hull_core::ContentBlock::Text { text }] if text == &expected)
+    }) {
+        return Err(StoreError::InvalidTransition);
+    }
     let changed = transaction.execute(
         "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2 AND task_id IS ?3 AND from_seat=?4 AND text=?5 AND created_at=?6 AND EXISTS(SELECT 1 FROM seats WHERE seats.id=pending_messages.seat_id AND seats.project_id IS ?7)",
         params![pending.id.to_string(), pending.seat.to_string(), pending.work.map(|(_, task)| task.to_string()), pending.from_seat.to_string(), pending.text, seat_view::timestamp_text(pending.created_at), pending.work.map(|(project, _)| project.to_string())],
