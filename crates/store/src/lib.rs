@@ -84,8 +84,8 @@ pub use project_mutation::{
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use runs::NewRun;
 pub(crate) use runs::{
-    RUN_COLUMNS, append_run_event, load_run, load_run_context, parse_run, raw_run,
-    validate_run_attempt_owner, validate_run_owner,
+    RUN_COLUMNS, load_run, load_run_context, parse_run, raw_run, validate_run_attempt_owner,
+    validate_run_owner,
 };
 pub use seat_model::SeatModelAdmission;
 pub use seat_view::{EnsureNativeSeatInput, SeatTranscriptRunSource};
@@ -107,7 +107,7 @@ pub(crate) use work_validation::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 86;
+pub const CURRENT_SCHEMA_VERSION: i64 = 87;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);

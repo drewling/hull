@@ -58,6 +58,37 @@ impl SeatView {
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
     }
 
+    pub(crate) fn insert_palette_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.composer_sending || self.dictation_active(cx) {
+            self.composer_notice =
+                Some("Finish the current composer action before inserting a command.".to_owned());
+            cx.notify();
+            return;
+        }
+        let existing = self.editor.read(cx).value().to_string();
+        let text = if existing.is_empty() {
+            format!("{command} ")
+        } else {
+            format!("{command}\n{existing}")
+        };
+        self.editor.update(cx, |editor, cx| {
+            editor.replace_all(&text, window, cx);
+            editor.set_selected_range(text.len()..text.len(), cx);
+        });
+        if !existing.is_empty() {
+            self.composer_notice = Some(
+                "Command inserted before your existing draft. Review before sending.".to_owned(),
+            );
+        }
+        self.focus_composer(window, cx);
+        cx.notify();
+    }
+
     fn stop_action(&self, cx: &Context<Self>) -> Option<Button> {
         let run = self.active_run()?;
         let target = self.target;
@@ -234,6 +265,7 @@ impl SeatView {
         let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
+            routine_selected: self.schedule_selected,
             show_open_folder: self.showing_open_folder(cx),
             open_folder_error: self.open_folder_error.clone(),
             model: picker.map_or_else(Default::default, |picker| picker.label()),
@@ -263,7 +295,9 @@ impl SeatView {
                 .or_else(|| self.composer_error.clone())
                 .or(self.active_stop_error())
                 .or_else(|| picker.and_then(|picker| picker.error.clone())),
-            send_disabled_reason: if let Some(picker) = picker {
+            send_disabled_reason: if let Some(reason) = self.schedule_block_reason() {
+                Some(reason.to_owned())
+            } else if let Some(picker) = picker {
                 self.composer_send_disabled_reason(picker)
             } else if is_run_unknown {
                 Some(super::unknown_run_send_message(self.seat_name()))
@@ -274,11 +308,15 @@ impl SeatView {
                     .map(|recovery| recovery.message.clone())
             },
             editor_disabled: self.composer_sending,
-            notice: self.composer_notice.clone().or_else(|| {
-                (!has_recovery_notice)
-                    .then(|| picker.and_then(|picker| picker.notice(Some(self.seat_name()))))
-                    .flatten()
-            }),
+            notice: self
+                .schedule_block_reason()
+                .map(str::to_owned)
+                .or_else(|| self.composer_notice.clone())
+                .or_else(|| {
+                    (!has_recovery_notice)
+                        .then(|| picker.and_then(|picker| picker.notice(Some(self.seat_name()))))
+                        .flatten()
+                }),
             sending: self.composer_sending,
             stop_active: self.target.project.is_none() && self.active_run().is_some(),
             stop_disabled: self.stop_requested_for.is_some(),
@@ -300,11 +338,28 @@ impl SeatView {
     ) {
         match event {
             ComposerEvent::Send => self.send_message(cx),
+            ComposerEvent::RoutineIntent(selected)
+                if self.project_lead == Some(true)
+                    || (!selected
+                        && self.project_lead == Some(false)
+                        && self.schedule_selected) =>
+            {
+                self.schedule_selected = *selected;
+                let text = self.editor.read(cx).value().to_string();
+                self.persist_draft(&text, cx);
+                let lead = self.project_lead == Some(true);
+                self.composer.update(cx, |composer, cx| {
+                    composer.set_schedule_available(lead, false, cx)
+                });
+                cx.notify();
+            }
             ComposerEvent::OpenFolder => cx.emit(super::SeatViewEvent::OpenFolder),
             ComposerEvent::Retry => {
                 if let Some((failed, _)) = self.failed_sent_drafts.first() {
                     if self.editor.read(cx).value().is_empty() {
                         let text = failed.text.clone();
+                        self.schedule_selected = failed.schedule;
+                        self.persist_draft(&text, cx);
                         self.failed_sent_drafts.remove(0);
                         let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
                         self.editor

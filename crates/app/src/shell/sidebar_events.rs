@@ -19,7 +19,8 @@ impl AppShell {
     ) {
         match event {
             SidebarEvent::OpenProject { id, name } => {
-                self.switch_project(*id, name.clone(), false, cx)
+                self.switch_project(*id, name.clone(), false, cx);
+                self.focus_handle.focus(window, cx);
             }
             SidebarEvent::AddProject => self.create_project_from_picker(cx),
             SidebarEvent::RenameProject(id) => self.rename_project(*id, window, cx),
@@ -56,7 +57,7 @@ impl AppShell {
                 cx.notify();
             }
             SidebarEvent::OpenHullChat => self.open_hull_conversation(window, cx),
-            SidebarEvent::OpenSettings => self.open_settings_from_interaction(window, cx),
+            SidebarEvent::OpenSettings => self.open_settings(window, cx),
             SidebarEvent::ShowAwayBriefing => self.open_away_briefing(window, cx),
             SidebarEvent::SetAway(away) => {
                 self.away

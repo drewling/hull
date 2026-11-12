@@ -1,11 +1,5 @@
 use super::RuntimeHostData;
-use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings};
-
-pub(crate) struct DefaultRoutePresentation {
-    pub disabled_reason: Option<String>,
-    pub has_credential_metadata: bool,
-    pub provider_check_unavailable: bool,
-}
+use hull_runtime::HostProviderRouteSettings;
 
 pub(super) struct ResolvedStartRoute {
     pub(super) route: hull_runtime::RouteId,
@@ -17,49 +11,6 @@ fn connect_reason(provider_name: &str) -> String {
 }
 
 impl RuntimeHostData {
-    pub(crate) fn default_route_presentation(&self) -> DefaultRoutePresentation {
-        let settings = self.current_route_settings();
-        let has_credential_metadata = settings.as_ref().is_ok_and(|settings| {
-            settings
-                .route_summaries
-                .iter()
-                .any(|route| route.has_credential_metadata)
-        });
-        let provider_check_unavailable = settings
-            .as_ref()
-            .map_or(true, |settings| settings.provider_config_unavailable);
-        let disabled_reason = match settings
-            .and_then(|settings| Self::resolve_default_route_with_settings(&settings))
-        {
-            Ok(route) => {
-                (!route.has_credential_metadata).then(|| connect_reason(route.provider_name))
-            }
-            Err(reason) => Some(reason),
-        };
-        DefaultRoutePresentation {
-            disabled_reason,
-            has_credential_metadata,
-            provider_check_unavailable,
-        }
-    }
-
-    fn resolve_default_route_with_settings(
-        settings: &HostProviderRouteSettings,
-    ) -> Result<ConfiguredRouteSummary, String> {
-        let route = settings
-            .default_route
-            .as_ref()
-            .ok_or_else(|| "No default model is set up.".to_owned())?;
-        settings
-            .route_summaries
-            .iter()
-            .find(|summary| &summary.id == route)
-            .cloned()
-            .ok_or_else(|| {
-                "The default model is not available. Check provider settings.".to_owned()
-            })
-    }
-
     pub(super) fn current_route_settings(&self) -> Result<HostProviderRouteSettings, String> {
         if self.project_contexts.data_dir().is_none() {
             return Ok(self.route_settings.clone());

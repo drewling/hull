@@ -1,15 +1,5 @@
 use super::*;
-
-pub(super) fn schedule_composer_on_next_frame(
-    composer: Entity<NewWorkComposer>,
-    window: &mut Window,
-) {
-    window.on_next_frame(move |window, cx| {
-        composer.update(cx, |composer, cx| {
-            composer.schedule_from_shortcut(window, cx);
-        });
-    });
-}
+use std::time::Duration;
 
 pub(super) fn selected_seat_position(
     seats: &[SeatView],

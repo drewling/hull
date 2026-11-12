@@ -284,6 +284,18 @@ pub struct RunAdmitted {
     pub owner: SeatId,
 }
 
+/// A run or transcript invalidation. Re-read durable state after receiving it.
+/// A terminal state is sent only after generation and shell cleanup have finished.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RunChange {
+    pub project: Option<ProjectId>,
+    pub owner: SeatId,
+    pub run: RunId,
+    /// None requests a reread without implying a commit or finalization barrier.
+    /// Some is a committed run state; terminal states follow cleanup.
+    pub state: Option<RunState>,
+}
+
 /// An adapter registration binds a provider identity to a concrete implementation.
 #[derive(Clone)]
 pub struct ProviderRegistration {
@@ -322,6 +334,7 @@ struct RuntimeInner {
     reservations: Mutex<HashSet<RunId>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
+    run_changes: broadcast::Sender<RunChange>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
@@ -397,6 +410,12 @@ impl Runtime {
     #[must_use]
     pub fn subscribe_run_admitted(&self) -> broadcast::Receiver<RunAdmitted> {
         self.inner.admitted.subscribe()
+    }
+
+    /// Subscribes to post-commit invalidation hints; on lag, re-read durable state.
+    #[must_use]
+    pub fn subscribe_run_changes(&self) -> broadcast::Receiver<RunChange> {
+        self.inner.run_changes.subscribe()
     }
 
     /// Reads wall time from the clock shared by scheduled routines and host wake dispatch.

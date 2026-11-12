@@ -1,39 +1,6 @@
 use super::*;
 
 #[test]
-fn default_route_presentation_reports_missing_auth_metadata() {
-    let mut fixture = ComposerStartFixture::new();
-    let presentation = fixture.data.default_route_presentation();
-    assert!(presentation.disabled_reason.is_none());
-    assert!(presentation.has_credential_metadata);
-    fixture.data.route_settings.default_route = None;
-    let presentation = fixture.data.default_route_presentation();
-    assert!(presentation.disabled_reason.is_some());
-    assert!(
-        presentation.has_credential_metadata,
-        "a missing default does not mean signed out"
-    );
-    fixture.data.route_settings.default_route = fixture
-        .data
-        .route_settings
-        .configured_routes
-        .first()
-        .cloned();
-
-    fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
-    let presentation = fixture.data.default_route_presentation();
-    assert_eq!(
-        presentation.disabled_reason.as_deref(),
-        Some("Connect OpenAI to start work.")
-    );
-    assert!(!presentation.has_credential_metadata);
-    fixture
-        .executor
-        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
-}
-
-#[test]
 fn project_load_error_keeps_runtime_cause_without_exposing_it_in_ui_copy() {
     use std::error::Error;
 
@@ -194,7 +161,7 @@ fn cancel_run_is_not_blocked_by_full_foreground_read_admission() {
                 _ => panic!("foreground read slot should be available"),
             })
             .collect();
-        let cancellation = fixture.data.cancel_run(CommandId::new(), started.run).await;
+        let cancellation = fixture.data.cancel_run(started.run).await;
         drop(guards);
 
         assert!(

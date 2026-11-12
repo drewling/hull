@@ -1,8 +1,7 @@
 use gpui::{Context, EventEmitter, Task};
 use hull_core::ProjectListItem;
 use hull_core::{
-    AwayInterval, AwayIntervalId, AwayPolicy, BriefingItem, DecisionId, EventCursor, PresenceMode,
-    ProjectId,
+    AwayInterval, AwayIntervalId, AwayPolicy, BriefingItem, DecisionId, PresenceMode, ProjectId,
 };
 use hull_runtime::DecisionReadContext;
 
@@ -62,7 +61,7 @@ pub(crate) struct AwayView {
     pub(crate) briefing_failed: bool,
     /// The user asked to return; cleared when they navigate elsewhere before the return lands.
     returning: bool,
-    open_on_return: Option<(AwayIntervalId, EventCursor)>,
+    open_on_return: Option<AwayIntervalId>,
     pub(crate) focus_done_pending: bool,
     task: Option<Task<()>>,
 }
@@ -150,12 +149,8 @@ impl AwayView {
 
     /// Only the interval the user just returned from may open the briefing by itself.
     fn matches_return(&self, interval: &AwayInterval) -> bool {
-        self.open_on_return.is_none_or(|(id, cursor)| {
-            interval.id == id
-                && interval
-                    .ended
-                    .is_some_and(|ended| ended.end_cursor == cursor)
-        })
+        self.open_on_return
+            .is_none_or(|id| interval.id == id && interval.ended.is_some())
     }
 }
 
@@ -184,27 +179,26 @@ mod tests {
     }
 
     #[test]
-    fn return_intent_matches_only_the_exact_returned_interval_and_cursor() {
+    fn return_intent_matches_only_the_exact_ended_interval() {
         let id = AwayIntervalId::new();
-        let cursor = EventCursor::new(42);
         let state = AwayView {
-            open_on_return: Some((id, cursor)),
+            open_on_return: Some(id),
             ..AwayView::default()
         };
-        let interval = |id, end_cursor| AwayInterval {
+        let interval = |id, ended: bool| AwayInterval {
             id,
             policy_revision: hull_core::AwayPolicyRevision::FIRST,
             started_at: hull_core::Timestamp::now(),
-            start_cursor: EventCursor::new(20),
-            ended: Some(hull_core::AwayIntervalEnd {
+            start_cursor: hull_core::EventCursor::new(20),
+            ended: ended.then(|| hull_core::AwayIntervalEnd {
                 returned_at: hull_core::Timestamp::now(),
-                end_cursor,
+                end_cursor: hull_core::EventCursor::new(42),
                 policy_revision: hull_core::AwayPolicyRevision::FIRST,
             }),
         };
 
-        assert!(state.matches_return(&interval(id, cursor)));
-        assert!(!state.matches_return(&interval(AwayIntervalId::new(), cursor)));
-        assert!(!state.matches_return(&interval(id, EventCursor::new(43))));
+        assert!(state.matches_return(&interval(id, true)));
+        assert!(!state.matches_return(&interval(AwayIntervalId::new(), true)));
+        assert!(!state.matches_return(&interval(id, false)));
     }
 }

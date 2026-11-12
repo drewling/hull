@@ -298,7 +298,7 @@ async fn cancelling_a_held_provider_never_dispatches_fallback() {
     tokio::time::timeout(std::time::Duration::from_secs(30), started.notified())
         .await
         .unwrap();
-    runtime.cancel(CommandId::new(), run).await.unwrap();
+    runtime.cancel(run).await.unwrap();
     assert!(task.await.unwrap().is_err());
     assert_eq!(primary.request_count(), 1);
     assert_eq!(fallback.request_count(), 0);

@@ -51,13 +51,7 @@ fn completed_results_prioritize_unaccepted_work_and_page_to_every_result() {
                 )
                 .unwrap();
             store
-                .finish_run(
-                    CommandId::new(),
-                    run,
-                    hull_core::RunState::Completed,
-                    owner,
-                    None,
-                )
+                .finish_run(run, hull_core::RunState::Completed, owner, None)
                 .unwrap();
             if index == 4 {
                 assert_eq!(

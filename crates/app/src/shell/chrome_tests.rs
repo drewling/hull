@@ -14,7 +14,7 @@ fn fixture(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
 }
 
 #[gpui::test]
-fn new_work_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::TestAppContext) {
+async fn lead_chat_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(KeymapState::default()));
@@ -23,12 +23,31 @@ fn new_work_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::TestAppC
         .enable_all()
         .build()
         .unwrap();
-    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let (runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let provision = executor
+        .block_on(runtime.ensure_default_project_lead(seat.project))
+        .unwrap();
+    executor
+        .block_on(runtime.transfer_project_lead(
+            seat.project,
+            provision.designation.seat.unwrap(),
+            seat.seat,
+        ))
+        .unwrap();
+    let target = SeatViewTarget {
+        project: Some(seat.project),
+        seat: seat.seat,
+    };
     let (shell, window) = test_cx.add_window_view(fixture);
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            mount_seat_project(shell, data, seat, window, cx)
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.project_home.as_mut().unwrap().lead_designation =
+                crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectLeadDesignation {
+                    state: hull_core::ProjectLeadState::Designated,
+                    seat: Some(target.seat),
+                });
         });
         window.draw(cx).clear(cx);
     });
@@ -41,16 +60,117 @@ fn new_work_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::TestAppC
             .bounds()
     });
     window.simulate_click(project.center(), Modifiers::default());
+    window.update(|window, cx| {
+        assert!(
+            shell.read(cx).focus_handle.contains_focused(window, cx),
+            "project click must leave keyboard focus inside the shell"
+        );
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("cmd-n");
+    window
+        .condition(&shell, |shell, _| shell.seat_view_target == Some(target))
+        .await;
+}
+
+#[gpui::test]
+fn lead_chat_shortcut_explains_a_revoked_lead(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let clock = test_cx.executor();
+    let (shell, window) = test_cx.add_window_view(fixture);
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.project_home.as_mut().unwrap().lead_designation =
+                crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectLeadDesignation {
+                    state: hull_core::ProjectLeadState::Revoked,
+                    seat: None,
+                });
+            shell.set_destination(AppDestination::ProjectHome, cx);
+            shell.focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
     window.simulate_keystrokes("cmd-n");
     window.update(|_, cx| {
-        assert!(
-            shell
-                .read(cx)
-                .new_work
-                .as_ref()
-                .is_some_and(|composer| composer.read(cx).is_open())
-        );
+        assert_eq!(
+            shell.read(cx).new_work_notice.as_deref(),
+            Some("This project has no lead. Restore the default lead from Project Home.")
+        )
     });
+    window.run_until_parked();
+    clock.advance_clock(std::time::Duration::from_secs(6));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(
+            shell.read(cx).new_work_notice.is_none(),
+            "notice: {:?}",
+            shell.read(cx).new_work_notice
+        )
+    });
+    window.simulate_keystrokes("cmd-n");
+    window.update(|_, cx| assert!(shell.read(cx).new_work_notice.is_some()));
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(AppDestination::Seats, cx)
+        })
+    });
+    window.update(|_, cx| assert!(shell.read(cx).new_work_notice.is_none()));
+}
+
+#[gpui::test]
+async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let project = seat.project;
+    let (shell, window) = test_cx.add_window_view(fixture);
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.project_home.as_mut().unwrap().lead_designation =
+                crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectLeadDesignation {
+                    state: hull_core::ProjectLeadState::Uninitialized,
+                    seat: None,
+                });
+            // Capture fixtures suppress project loads; exercise the live navigation path.
+            shell.capture_mode = false;
+            shell.set_destination(AppDestination::ProjectHome, cx);
+            shell.focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("cmd-n");
+    window.update(|_, cx| {
+        assert_eq!(
+            shell.read(cx).new_work_notice.as_deref(),
+            Some("The project lead is starting. Try again after the project loads.")
+        )
+    });
+    window
+        .condition(&shell, |shell, _| {
+            !shell.load_in_flight && !shell.load_pending && shell.capacity_wait_task.is_none()
+        })
+        .await;
+    let designation = executor
+        .block_on(runtime.project_lead_designation(project))
+        .unwrap();
+    assert_eq!(designation.state, hull_core::ProjectLeadState::Designated);
+    assert!(designation.seat.is_some());
 }
 
 #[test]
@@ -209,6 +329,52 @@ fn mount_seat_project(
     shell.project_home = Some(home);
     shell.sync_sidebar(cx);
     cx.notify();
+}
+
+#[gpui::test]
+fn lead_chat_shortcut_works_with_project_row_focused(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    cx.update(|cx| cx.set_global(KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let target = SeatViewTarget {
+        project: Some(seat.project),
+        seat: seat.seat,
+    };
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.project_home.as_mut().unwrap().lead_designation =
+                crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectLeadDesignation {
+                    state: hull_core::ProjectLeadState::Designated,
+                    seat: Some(target.seat),
+                });
+        });
+        window.draw(cx).clear(cx);
+    });
+    let mut found = false;
+    for _ in 0..40 {
+        found = window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Project Project") && item.focused() == Some(true))
+        });
+        if found {
+            break;
+        }
+    }
+    assert!(found, "project row owns keyboard focus");
+    window.simulate_keystrokes("cmd-n");
+    window.update(|_, cx| assert_eq!(shell.read(cx).seat_view_target, Some(target)));
 }
 
 fn focus_sidebar_descendant(window: &mut gpui::VisualTestContext, shell: &gpui::Entity<AppShell>) {

@@ -172,11 +172,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: use `routines(id, project_id, seat_id, prompt, schedule, tz, paused, next_due_at, last_run_id, deleted_at)` plus `runs.routine_id`. One runtime scheduler started by `Runtime::start` on the handle it is given, driven by Notify plus `sleep_until`. On each tick, in one transaction: create a task for each due routine (missed occurrences collapse into one run), advance `next_due_at`, dispatch tasks whose `wake_at` has passed, and compute "due" seats with one query. Wake context becomes `pending_messages`. Keep the DST rules. Delete `wake_intents`, `occurrence_*`, `wake_consumer.rs`, the CLI loop, the public backoff API and SchedulerClock. About 900 LOC runtime and about 500 store.
 - Depends on: P2-13.
 
-**P2-12 User model: a short rewritten profile plus evidence**, high, rewrite, L
-- Merges: RT-12, STORE-09, ARCH-06, CORE-03.
-- Evidence: there are five tables (aggregates, episodes, revisions, sources, behavior cursors), ModelSource with parser_version and permissions, UserModelRewriteDispatchPin threaded through `generate()`, and per-project scope by default (`app runtime_data/decisions.rs:393-419`). Core is 1.36K, store 1.95K, runtime 987 and app 3.7K. The only source is internal (manual answers). GOAL 8 says the profile is short and rewritten, with no import and no per-project gating. App controls (`set_user_model_controls`, `remove_user_model_source`) are live.
-- How: `user_profile(scope PK, text, previous_text, revision, updated_at)`, with one global scope by default, and `user_evidence(scope, decision_id, kind, text, at)`. Keep a controls row (paused, reset). The rewrite runs every N rows or on demand as one provider call within the 16 KiB cap. Delete sources, cursors, aggregates, belief_revision, controls and source types and the rewrite pin. About 1.5-2K LOC in total.
-- Depends on: P2-09. The UI side is P3-09.
+**P2-12 Profile scheduler publication**, high, verify, S
+- The global profile and bounded evidence replacement landed in #3165 (`c0e4b5c9`), including pause, Reset, Forget, guarded rewrites and the eight-evidence scheduler. Existing tests observe scheduler dispatch and cancellation, and separately test direct rewrite publication and revision conflicts; they do not observe scheduler-driven publication end to end.
+- Exercise eight authoritative answers through the public Runtime, observe one bounded provider rewrite and the resulting durable profile, including stale/reset safety. Editable prose and Settings placement remain in P3-09.
 
 **P2-13 Event delivery: one runtime event stream, no durable cursors in the UI**, high, simplify, L
 - Merges: RT-15, STORE-21, APP-12, ARCH-10, ARCH-M4.
@@ -319,8 +317,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-07 New work: move scheduling into lead chat**, high, simplify, M
 - Merges: UX-07.
-- Evidence: New Work remains a separate modal for project, text, Run now/Schedule, Dictate and Send. Q8 directs Cmd-N to the lead chat.
-- How: add Schedule to ComposerPill, route Cmd-N to the lead chat, and delete the modal once one-off scheduling is proven there. Preserve project drafts, provider recovery and no-replay behavior.
+- Evidence: Cmd-N and Schedule now use lead chat and the separate modal is removed. The one-off scheduler proof exercises Runtime wake dispatch but not the mounted app wake consumer.
+- How: verify the one-off path through the app wake consumer, preserve project drafts, provider recovery and no-replay behavior, and obtain native design acceptance.
 - Depends on: P2-47.
 
 **P3-09 "What Hull has learned" becomes a Settings section**, high, simplify, M

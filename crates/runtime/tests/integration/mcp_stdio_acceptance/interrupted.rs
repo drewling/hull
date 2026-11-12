@@ -187,7 +187,7 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
     .expect("fixture must record tools/call before cancellation");
 
     runtime
-        .cancel(CommandId::new(), run_id)
+        .cancel(run_id)
         .await
         .expect("cancellation should persist before signalling the active call");
     let generation_result = tokio::time::timeout(Duration::from_secs(60), generation)

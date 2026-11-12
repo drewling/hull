@@ -248,11 +248,24 @@ async fn answering_a_project_seat_question_in_its_transcript_continues_once(
     assert!(messages.iter().any(|message| message.content().iter().any(
         |block| matches!(block, ContentBlock::Text { text } if text.contains("Proceed carefully"))
     )));
-    let events = executor
-        .block_on(runtime.events_after(project, hull_core::EventCursor::ZERO))
+    let continuation_run = executor
+        .block_on(runtime.latest_run_for_seat(Some(project), seat))
         .unwrap()
-        .events;
-    assert!(events.iter().any(|event| matches!(&event.event, hull_core::DomainEvent::TranscriptCommitted { message, .. } if message.content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("continued after answer"))))));
+        .expect("the continuation run remains the seat's latest run");
+    let transcript = executor
+        .block_on(runtime.transcript_content_page(
+            Some(project),
+            continuation_run,
+            None,
+            100,
+            64 * 1024,
+        ))
+        .unwrap();
+    assert!(transcript.blocks.iter().any(|block| {
+        block.message.content().iter().any(|content| {
+            matches!(content, ContentBlock::Text { text } if text.contains("continued after answer"))
+        })
+    }));
     assert!(
         executor
             .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))

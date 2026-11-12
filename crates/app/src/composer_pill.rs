@@ -29,18 +29,6 @@ const APPROX_CHARS_PER_LINE: usize = 72;
 const CHIP_LABEL_MAX_CHARS: usize = 29;
 const CHIP_MAX_WIDTH: f32 = 240.0;
 const CHIP_LABEL_MAX_WIDTH: f32 = 184.0;
-pub(crate) const NEW_WORK_EXAMPLES: [(&str, &str); 3] = [
-    ("Fix a bug", "Fix this bug: "),
-    (
-        "Review a change",
-        "Review the latest change and list any problems.",
-    ),
-    (
-        "Explain this project",
-        "Explain how this project is organised and where to start.",
-    ),
-];
-
 pub(crate) type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type ModelMenuState = Rc<std::cell::RefCell<Option<Entity<model_menu::ModelMenu>>>>;
 pub(crate) type ModelChoiceListener = Rc<dyn Fn(&ModelChoiceTarget, &mut Window, &mut App)>;
@@ -68,8 +56,6 @@ pub(crate) struct ModelPickerChoice {
 
 #[derive(Clone)]
 pub(crate) struct ComposerPillFocusHandles {
-    pub close: FocusHandle,
-    pub project: FocusHandle,
     pub open_folder: FocusHandle,
     pub model: FocusHandle,
     pub provider_settings: FocusHandle,
@@ -82,7 +68,6 @@ pub(crate) struct ComposerPillFocusHandles {
     pub send: FocusHandle,
     pub routine: FocusHandle,
     pub schedule: FocusHandle,
-    pub examples: Vec<FocusHandle>,
     pub recovery_actions: Vec<FocusHandle>,
 }
 
@@ -93,12 +78,6 @@ pub(crate) struct ComposerRecoveryNotice {
     pub action_label: String,
     pub actions: Vec<String>,
     pub busy: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ComposerFocusMode {
-    Modal,
-    Inline,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -115,12 +94,9 @@ pub(crate) enum ModelChipState {
 pub(crate) enum ComposerEvent {
     Send,
     Stop,
-    Close,
-    Project,
     OpenFolder,
     RoutineIntent(bool),
     Retry,
-    Example(usize),
     ModelMenuOpen(bool),
     ModelChanged(ModelChoiceTarget),
     RecoveryAction(usize),
@@ -133,8 +109,6 @@ pub(crate) enum ComposerEvent {
 )]
 pub(crate) struct ComposerConfig {
     pub id_prefix: &'static str,
-    pub title: Option<&'static str>,
-    pub show_examples: bool,
     pub input_size: f32,
     pub send_label: &'static str,
     pub empty_send_label: &'static str,
@@ -145,7 +119,6 @@ pub(crate) struct ComposerConfig {
     pub show_model_chip: bool,
     pub provider_sign_in: bool,
     pub reserve_model_status_line: bool,
-    pub focus_mode: ComposerFocusMode,
 }
 
 /// What only the parent knows, pushed in with `Composer::set_status`.
@@ -156,7 +129,6 @@ pub(crate) struct ComposerConfig {
 #[derive(Clone, Default)]
 pub(crate) struct ComposerStatus {
     pub input_label: String,
-    pub project: Option<String>,
     pub show_open_folder: bool,
     pub open_folder_error: Option<String>,
     pub routine_selected: bool,
@@ -188,7 +160,7 @@ pub(crate) struct Composer {
     editor: Entity<TextareaState>,
     /// Dictates into `editor`. `None` where the composer has no mic, such as Hull chat.
     dictation: Option<Entity<Dictation>>,
-    focus: ComposerPillFocusHandles,
+    pub(crate) focus: ComposerPillFocusHandles,
     recovery_menu_open: bool,
     recovery_menu: Rc<RefCell<Option<Entity<gpui_component::menu::PopupMenu>>>>,
 }
@@ -198,7 +170,6 @@ impl EventEmitter<ComposerEvent> for Composer {}
 #[derive(Debug, Eq, PartialEq)]
 struct ComposerPillPresentation {
     lines: usize,
-    ask_is_empty: bool,
     send_disabled: bool,
     send_accessibility_label: String,
 }
@@ -218,19 +189,18 @@ fn presentation(
     let ask_is_empty = ask.trim().is_empty();
     let send_disabled = sending || voice_busy || ask_is_empty || disabled_reason.is_some();
     let send_accessibility_label = if sending {
-        "Sending work".to_owned()
+        "Sending message".to_owned()
     } else if voice_busy {
-        "Send work unavailable: voice capture or transcription is in progress".to_owned()
+        "Send message unavailable: voice capture or transcription is in progress".to_owned()
     } else if let Some(reason) = disabled_reason {
-        format!("Send work unavailable: {reason}")
+        format!("Send message unavailable: {reason}")
     } else if ask_is_empty {
-        "Send work unavailable: Write a task to start".to_owned()
+        "Send message unavailable: Write a message first".to_owned()
     } else {
-        "Send work".to_owned()
+        "Send message".to_owned()
     };
     ComposerPillPresentation {
         lines,
-        ask_is_empty,
         send_disabled,
         send_accessibility_label,
     }
@@ -247,8 +217,6 @@ impl Composer {
             cx.observe(dictation, |_, _, cx| cx.notify()).detach();
         }
         let focus = ComposerPillFocusHandles {
-            close: cx.focus_handle(),
-            project: cx.focus_handle(),
             open_folder: cx.focus_handle(),
             model: cx.focus_handle(),
             provider_settings: cx.focus_handle(),
@@ -261,9 +229,6 @@ impl Composer {
             send: cx.focus_handle(),
             routine: cx.focus_handle(),
             schedule: cx.focus_handle(),
-            examples: (0..NEW_WORK_EXAMPLES.len())
-                .map(|_| cx.focus_handle())
-                .collect(),
             recovery_actions: Vec::new(),
         };
         Self {
@@ -277,6 +242,17 @@ impl Composer {
         }
     }
 
+    pub(crate) fn set_schedule_available(
+        &mut self,
+        available: bool,
+        stale_draft: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.config.show_routine = available || stale_draft;
+        self.config.show_schedule = available;
+        cx.notify();
+    }
+
     pub(crate) fn set_status(&mut self, status: ComposerStatus, cx: &mut Context<Self>) {
         self.status = status;
         cx.notify();
@@ -286,7 +262,6 @@ impl Composer {
         let focus = &self.focus;
         [
             &self.editor.read(cx).focus_handle(cx),
-            &focus.project,
             &focus.open_folder,
             &focus.model,
             &focus.voice,
@@ -306,10 +281,6 @@ impl Composer {
             .any(|handle| handle.is_focused(window))
     }
 
-    pub(crate) fn focus_handles(&self) -> &ComposerPillFocusHandles {
-        &self.focus
-    }
-
     pub(crate) fn dictation(&self) -> Option<&Entity<Dictation>> {
         self.dictation.as_ref()
     }
@@ -320,10 +291,6 @@ impl Composer {
             .map_or(VoiceControlState::Hidden, |dictation| {
                 dictation.read(cx).control_state(cx)
             })
-    }
-
-    fn is_new_work(&self) -> bool {
-        self.config.send_label == "Send work"
     }
 
     fn sync_recovery_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -352,9 +319,6 @@ impl Composer {
         presentation: &mut ComposerPillPresentation,
     ) {
         let (config, status) = (&self.config, &self.status);
-        if self.is_new_work() {
-            return;
-        }
         presentation.send_accessibility_label = if status.stop_active {
             "Stop response".to_owned()
         } else if status.sending {
@@ -397,28 +361,15 @@ impl Render for Composer {
         self.configure_send_accessibility_label(&ask, &mut presentation);
         let editor_height =
             px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
-        let examples_visible = self.config.show_examples && presentation.ask_is_empty;
-        let examples_interactive = examples_visible && !voice_busy && !self.status.sending;
         let dictate_shortcut = cx
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
         let toolbar = self.toolbar(window, &presentation, dictate_shortcut, cx);
-        let focus_order =
-            self.focus_order(&presentation, examples_visible, examples_interactive, cx);
-        let status_messages = self.status_messages(window, cx.reduce_motion(), cx);
-        let recovery_notice = if self.is_new_work() {
-            None
-        } else {
-            self.recovery_notice_element(cx)
-        };
-        let examples = self.example_buttons(examples_visible, examples_interactive, window, cx);
+        let focus_order = self.focus_order(&presentation, cx);
+        let status_messages = self.status_messages(window, cx);
+        let recovery_notice = self.recovery_notice_element(cx);
         let border = if composer_focus_active {
             theme.accent
-        } else if self.is_new_work()
-            && rendered_voice_state == VoiceControlState::Recording
-            && theme.dark
-        {
-            theme.border_strong
         } else {
             theme.border
         };
@@ -427,18 +378,9 @@ impl Render for Composer {
             pill = pill.border_2().border_color(theme.focus);
         }
         let pill = pill.child(toolbar).children(status_messages);
-        let error = self.error_view(cx);
-        let pill = if self.is_new_work() {
-            pill.child(
-                div()
-                    .min_h(px(crate::theme::CONTROL_HEIGHT_SM))
-                    .when_some(error, gpui::ParentElement::child),
-            )
-        } else {
-            pill.when_some(error, gpui::ParentElement::child)
-        };
+        let pill = pill.when_some(self.error_view(cx), gpui::ParentElement::child);
         let open_folder = self.open_folder_element(cx);
-        let composer = self.container(recovery_notice, open_folder, pill, examples);
+        let composer = self.container(recovery_notice, open_folder, pill);
         self.attach_focus_handlers(composer, focus_order, cx)
     }
 }
@@ -446,24 +388,6 @@ impl Render for Composer {
 #[cfg(test)]
 mod tests {
     use super::{focus::*, *};
-
-    #[test]
-    fn example_prompts_keep_their_labels_and_approved_starters() {
-        assert_eq!(
-            NEW_WORK_EXAMPLES,
-            [
-                ("Fix a bug", "Fix this bug: "),
-                (
-                    "Review a change",
-                    "Review the latest change and list any problems."
-                ),
-                (
-                    "Explain this project",
-                    "Explain how this project is organised and where to start."
-                ),
-            ]
-        );
-    }
 
     #[test]
     fn actionless_recovery_notice_does_not_render_a_blank_control() {
@@ -530,12 +454,12 @@ mod tests {
         assert!(empty.send_disabled);
         assert_eq!(
             empty.send_accessibility_label,
-            "Send work unavailable: Write a task to start"
+            "Send message unavailable: Write a message first"
         );
 
         let filled = presentation("Ship the feature", false, false, None);
         assert!(!filled.send_disabled);
-        assert_eq!(filled.send_accessibility_label, "Send work");
+        assert_eq!(filled.send_accessibility_label, "Send message");
     }
 
     #[test]
@@ -558,6 +482,6 @@ mod tests {
     fn sending_state_disables_send_and_announces_progress() {
         let state = presentation("Ship the feature", true, false, None);
         assert!(state.send_disabled);
-        assert_eq!(state.send_accessibility_label, "Sending work");
+        assert_eq!(state.send_accessibility_label, "Sending message");
     }
 }

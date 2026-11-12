@@ -1,11 +1,9 @@
-use std::{sync::Arc, time::Duration};
-
 use super::*;
 use crate::hull_spinner::hull_spinner;
 use crate::theme::{
     CONTROL_HEIGHT_SM, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE, META_SIZE, spacing,
 };
-use gpui::{Animation, AnimationExt as _, AnyElement, FontFeatures};
+use gpui::AnyElement;
 use gpui_component::{
     Sizable,
     button::{Button, ButtonVariants},
@@ -117,27 +115,6 @@ pub(super) fn context_usage_presentation(
     }
 }
 
-fn recording_status_dot(reduce_motion: bool, cx: &App) -> AnyElement {
-    let theme = cx.hull_theme();
-    let dot = div()
-        .size(px(crate::theme::STATUS_DOT_SIZE))
-        .rounded_full()
-        .bg(theme.status_error);
-    if reduce_motion || theme.increase_contrast {
-        dot.into_any_element()
-    } else {
-        dot.with_animation(
-            "new-work-recording-status-pulse",
-            Animation::new(Duration::from_millis(1200)).repeat(),
-            |element, phase| {
-                let opacity = 0.55 + 0.45 * (1.0 - (std::f32::consts::TAU * phase).cos()) / 2.0;
-                element.opacity(opacity)
-            },
-        )
-        .into_any_element()
-    }
-}
-
 impl Composer {
     pub(super) fn progress_indicator(progress: String, cx: &App) -> impl IntoElement + use<> {
         let theme = cx.hull_theme();
@@ -240,28 +217,8 @@ impl Composer {
         Some(row.into_any_element())
     }
 
-    fn voice_status_messages(&self, reduce_motion: bool, cx: &App) -> Vec<AnyElement> {
-        let theme = cx.hull_theme();
+    fn voice_status_messages(&self, cx: &App) -> Vec<AnyElement> {
         let id_prefix = self.config.id_prefix;
-        let new_work = self.is_new_work();
-        let status_row = |id: String| {
-            div()
-                .id(id)
-                .w_full()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(spacing::XS))
-                .role(gpui::Role::Status)
-        };
-        let label = |text: String| {
-            div()
-                .min_w_0()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
-                .child(text)
-        };
         let Some(text) = self
             .dictation
             .as_ref()
@@ -270,35 +227,19 @@ impl Composer {
             return Vec::new();
         };
         let recording = self.voice_state(cx) == VoiceControlState::Recording;
-        if new_work && recording {
-            let row = status_row(format!("{id_prefix}.status-recording"))
-                .child(recording_status_dot(reduce_motion, cx))
-                .child(label(text));
-            vec![row.into_any_element()]
-        } else {
-            vec![crate::voice_controls::status_line(
-                text, id_prefix, !recording, cx,
-            )]
-        }
+        vec![crate::voice_controls::status_line(
+            text, id_prefix, !recording, cx,
+        )]
     }
 
     pub(super) fn status_messages(
         &self,
         window: &Window,
-        reduce_motion: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let theme = cx.hull_theme();
-        let mut messages = self.voice_status_messages(reduce_motion, cx);
-        let reserve_model_status = self.config.reserve_model_status_line
-            && !(self.is_new_work()
-                && self.voice_state(cx).is_busy()
-                && self.status.model_status.is_none());
-        if self.is_new_work() && self.status.recovery_notice.is_some() {
-            if let Some(recovery) = self.recovery_notice_element(cx) {
-                messages.push(recovery);
-            }
-        } else if (reserve_model_status || self.status.model_status.is_some())
+        let mut messages = self.voice_status_messages(cx);
+        if (self.config.reserve_model_status_line || self.status.model_status.is_some())
             && let Some(model_status) = self.model_status_message(window, cx)
         {
             messages.push(model_status);
