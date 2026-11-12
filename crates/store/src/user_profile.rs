@@ -267,7 +267,8 @@ fn mark_rewrite_required(transaction: &Transaction<'_>) -> Result<(), StoreError
 }
 
 fn check_budget(transaction: &Transaction<'_>) -> Result<(), StoreError> {
-    if serde_json::to_vec(&read_profile(transaction)?)?.len() > USER_PROFILE_MAX_BYTES {
+    // Reserve room for revision digit growth and control changes without blocking them.
+    if serde_json::to_vec(&read_profile(transaction)?)?.len() > USER_PROFILE_MAX_BYTES - 128 {
         return Err(StoreError::LimitExceeded);
     }
     Ok(())
