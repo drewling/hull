@@ -143,6 +143,7 @@ pub struct AppShell {
     startup_cancellation: tokio_util::sync::CancellationToken,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_startup_error: Option<String>,
+    runtime_startup_details_expanded: bool,
     runtime_data: Option<RuntimeProjectData>,
     project_picker_task: Option<Task<()>>,
     inbox_count: crate::decisions::InboxCountState,
@@ -238,9 +239,7 @@ impl AppShell {
             .clone()
             .map_or_else(RuntimeHost::app_data_dir, Ok)?;
         if !global.0.uses_data_dir(&root) {
-            return Err(
-                "Runtime is already initialized with a different data directory".to_owned(),
-            );
+            return Err("Hull is already using a different data folder.".to_owned());
         }
         Ok(Some(global.0.clone()))
     }
@@ -251,6 +250,7 @@ impl AppShell {
             self.destination_restore_overridden = false;
         }
         self.runtime_startup_error = None;
+        self.runtime_startup_details_expanded = false;
         self.runtime_data = host.selected_project_data();
         let provider_data = host.data();
         if let Some(root) = provider_data.data_dir().map(std::path::Path::to_owned) {
@@ -424,6 +424,7 @@ impl AppShell {
             startup_cancellation: tokio_util::sync::CancellationToken::new(),
             runtime_host: None,
             runtime_startup_error: None,
+            runtime_startup_details_expanded: false,
             runtime_data: None,
             sidebar,
             sidebar_width: SIDEBAR_WIDTH,
@@ -534,6 +535,7 @@ impl AppShell {
         {
             return;
         }
+        self.runtime_startup_details_expanded = false;
         match self.use_global_runtime_host(cx) {
             Ok(Some(host)) => {
                 self.attach_runtime_host(host, cx);
@@ -542,6 +544,7 @@ impl AppShell {
             Ok(None) => {}
             Err(error) => {
                 self.runtime_startup_error = Some(error);
+                self.runtime_startup_details_expanded = false;
                 return;
             }
         }
@@ -570,6 +573,7 @@ impl AppShell {
                             Ok(host) => host,
                             Err(error) => {
                                 shell.runtime_startup_error = Some(error);
+                                shell.runtime_startup_details_expanded = false;
                                 return;
                             }
                         };
@@ -577,6 +581,7 @@ impl AppShell {
                     }
                     Err(error) => {
                         shell.runtime_startup_error = Some(error);
+                        shell.runtime_startup_details_expanded = false;
                         if let Some(view) = &shell.settings_view {
                             view.update(cx, |view, cx| view.set_runtime_state(None, false, cx));
                         }
@@ -795,7 +800,7 @@ impl AppShell {
                     cx.notify();
                 } else if let Some(queued) = queued_routine {
                     shell.new_work_notice = Some(format!(
-                        "Routine request queued for the lead in {}",
+                        "Routine request is waiting for the lead in {}.",
                         queued.project_name
                     ));
                     shell.navigate_to_queued_seat(queued, window, cx);

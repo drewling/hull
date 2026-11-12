@@ -98,7 +98,7 @@ pub enum ProviderConnectionError {
         "The selected provider profile is no longer configured. Refresh provider settings and try again."
     )]
     ProfileUnavailable,
-    #[error("Provider route settings could not be updated safely. Refresh and try again.")]
+    #[error("Provider settings could not be updated safely. Refresh and try again.")]
     SafeUpdateUnavailable,
     #[error("Hull is unavailable. Reopen the project and try again.")]
     RuntimeUnavailable,
@@ -116,6 +116,11 @@ impl HostProviderRouteSettings {
     /// Reports configured route facts without claiming that a provider request will succeed.
     #[must_use]
     pub fn provider_recovery_status(&self) -> ProviderRecoveryStatus {
+        if self.provider_config_unavailable {
+            return ProviderRecoveryStatus::Unavailable {
+                reason: PROVIDER_CHECK_FAILED_MESSAGE,
+            };
+        }
         let Some(route_id) = self.default_route.as_ref() else {
             return ProviderRecoveryStatus::NoRoute;
         };
@@ -125,7 +130,7 @@ impl HostProviderRouteSettings {
             .find(|route| &route.id == route_id)
         else {
             return ProviderRecoveryStatus::Unavailable {
-                reason: "The selected provider route is unavailable. Refresh provider settings and try again.",
+                reason: "The selected model is unavailable. Refresh provider settings and try again.",
             };
         };
         if let Some(provider) = route.oauth_provider
@@ -375,7 +380,7 @@ impl Runtime {
             }),
             Err(_) => Ok(ProviderRouteSelectionOutcome::SavedButRefreshFailed {
                 route_id,
-                reason: "The route was saved, but Hull could not refresh. Refresh settings and try again.",
+                reason: "Your provider choice was saved, but Hull could not refresh settings. Refresh settings and try again.",
             }),
         }
     }

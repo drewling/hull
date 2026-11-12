@@ -51,6 +51,8 @@ pub enum RuntimeError {
     UnknownRoute,
     #[error("the saved seat model route is unavailable")]
     SeatModelRouteUnavailable,
+    #[error("Couldn't check your providers. Open Settings > Providers.")]
+    ProviderConfigurationUnavailable,
     #[error("ordered provider route set is empty, duplicated, or exceeds the attempt bound")]
     InvalidRouteSet,
     #[error("provider proposed a tool call during text-only generation")]

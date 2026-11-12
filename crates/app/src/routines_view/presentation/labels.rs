@@ -202,8 +202,8 @@ pub(in crate::routines_view) fn render_last_run(
     };
     let (label, full_tooltip) = if queued {
         (
-            "Queued".to_owned(),
-            Some("Run now was accepted. The row updates when the run completes.".to_owned()),
+            "Waiting".to_owned(),
+            Some("Run now is waiting. The row updates when the run completes.".to_owned()),
         )
     } else if one_off {
         one_off_last_run_display(last_run, Timestamp::now(), &TimeZone::system())

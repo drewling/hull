@@ -355,7 +355,7 @@ impl DecisionsView {
                                         "Question opened"
                                     }
                                     hull_core::DomainEvent::DecisionRouteAdvanced { .. } => {
-                                        "Question routed"
+                                        "Question passed along"
                                     }
                                     hull_core::DomainEvent::DecisionAnswered {
                                         snapshot,

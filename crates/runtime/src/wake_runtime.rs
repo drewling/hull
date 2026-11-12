@@ -92,6 +92,7 @@ pub enum WakeUnavailableReason {
     Backoff,
     MissingWorkInput,
     InvalidWorkInput,
+    ProviderSettingsUnavailable,
     RouteUnavailable,
 }
 
@@ -198,6 +199,16 @@ impl Runtime {
                 default_route: Some(route.clone()),
                 configured_routes: vec![route.clone()],
                 ..HostProviderRouteSettings::default()
+            });
+        }
+        if route_registry
+            .host_settings
+            .as_ref()
+            .is_some_and(|settings| settings.provider_config_unavailable)
+        {
+            return Ok(WakeDispatchOutcome::Unavailable {
+                wake: wake_id,
+                reason: WakeUnavailableReason::ProviderSettingsUnavailable,
             });
         }
         let selection_project = input.project;

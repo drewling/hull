@@ -24,6 +24,7 @@ pub enum SeatModelRouteStatus {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SeatModelUnavailableReason {
     HostRouteSettingsUnavailable,
+    ProviderConfigurationUnavailable,
     NoHostDefault,
     RouteRemoved,
     ProviderRegistrationMissing,
@@ -307,6 +308,9 @@ pub(crate) fn resolve_target_status(
     let Some(settings) = registry.host_settings.as_ref() else {
         return unavailable(SeatModelUnavailableReason::HostRouteSettingsUnavailable);
     };
+    if settings.provider_config_unavailable {
+        return unavailable(SeatModelUnavailableReason::ProviderConfigurationUnavailable);
+    }
     let route_id = match target {
         SeatModelTarget::HostDefault => match settings.default_route.as_ref() {
             Some(route) => route.clone(),
