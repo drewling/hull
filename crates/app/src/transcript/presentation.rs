@@ -283,7 +283,14 @@ impl TranscriptView {
             .justify_center()
             .gap_2()
             .text_color(theme.text_muted)
-            .child(div().id("transcript-empty-status").role(gpui::Role::Status).aria_label(message).child(message).test_support());
+            .child(
+                div()
+                    .id("transcript-empty-status")
+                    .role(gpui::Role::Status)
+                    .aria_label(message)
+                    .child(message)
+                    .test_support(),
+            );
         if self.error.is_some() {
             empty = empty.child(
                 Button::new("transcript-retry")
@@ -300,7 +307,12 @@ impl TranscriptView {
         let rows = self.rows.clone();
         let provisional_text = self.provisional_text.clone();
         if rows.is_empty() && !provisional_text.is_empty() {
-            return div().flex_1().min_h_0().w_full().flex().justify_center()
+            return div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .justify_center()
                 .child(chat_column().child(render_provisional(&provisional_text, cx)));
         }
         let weak = weak.clone();
@@ -415,8 +427,14 @@ impl TranscriptView {
                                     }
                                 },
                             );
-                            if index.checked_add(1) == Some(rows.len()) && !provisional_text.is_empty() {
-                                div().w_full().child(rendered).child(render_provisional(&provisional_text, render_context.cx)).into_any()
+                            if index.checked_add(1) == Some(rows.len())
+                                && !provisional_text.is_empty()
+                            {
+                                div()
+                                    .w_full()
+                                    .child(rendered)
+                                    .child(render_provisional(&provisional_text, render_context.cx))
+                                    .into_any()
                             } else {
                                 rendered
                             }
