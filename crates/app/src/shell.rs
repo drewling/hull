@@ -726,8 +726,15 @@ impl AppShell {
         let Some(data) = self.runtime_data.clone() else {
             return;
         };
-        let shell = cx.entity().downgrade();
-        let composer = cx.new(|cx| NewWorkComposer::new(data, shell, window, cx));
+        let composer = cx.new(|cx| NewWorkComposer::new(data, window, cx));
+        cx.subscribe_in(
+            &composer,
+            window,
+            |shell, _, _: &crate::new_work::NewWorkClosed, window, cx| {
+                shell.restore_focus_after_new_work(window, cx);
+            },
+        )
+        .detach();
         self.new_work_subscription = Some(cx.observe_in(
             &composer,
             window,
