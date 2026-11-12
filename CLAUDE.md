@@ -1,6 +1,7 @@
 @AGENTS.md
 
 ## Lessons
+- Build and run with scratch HOME, but use the owner's HOME only for the signing command so macOS can find the existing development keychain.
 - Before replacing similarly named Runtime host and project methods in tests, verify each fixture's concrete receiver type.
 - In mounted seat tests, do not equate the startup admission-check task with message submission; compare send state or persisted messages instead.
 - Enforce the load gate in the same shell command that starts a heavy check; printing uptime alone does not prevent an over-limit run.
