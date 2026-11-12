@@ -299,3 +299,101 @@ fn transcript_shows_invalid_json_hook_diagnostics() {
         Some(("Hook", "Invalid JSON output".to_owned()))
     );
 }
+
+fn team_card(
+    name: &str,
+    arguments: serde_json::Value,
+    outcome: Option<ToolOutcome>,
+) -> super::super::presentation::ToolFileCardDetails {
+    let id = ToolCallId::new();
+    let call = ToolCall::new(id, name, arguments).expect("valid tool call");
+    let result = outcome.map(|outcome| ToolResult::new(id, outcome));
+    tool_file_card_details(&call, result.as_ref()).expect("team tools get a summary")
+}
+
+fn text_success(text: &str) -> Option<ToolOutcome> {
+    Some(ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: text.to_owned(),
+        }],
+    })
+}
+
+#[test]
+fn send_message_row_says_queued_or_sent_and_never_delivered() {
+    let args = serde_json::json!({"to": "Garden lead", "text": "Plant tomatoes"});
+    let queued = team_card(
+        "send_message",
+        args.clone(),
+        text_success("Message accepted for delivery to Garden lead (seat s, task t)."),
+    );
+    assert_eq!(queued.title, "Message to Garden lead");
+    assert_eq!(
+        queued.preview.as_deref(),
+        Some("Queued · \"Plant tomatoes\"")
+    );
+    let sent = team_card(
+        "send_message",
+        args.clone(),
+        text_success("Message sent to Garden lead."),
+    );
+    assert_eq!(sent.preview.as_deref(), Some("Sent · \"Plant tomatoes\""));
+    let waiting = team_card("send_message", args.clone(), None);
+    assert_eq!(waiting.preview.as_deref(), Some("\"Plant tomatoes\""));
+    let failed = team_card(
+        "send_message",
+        args,
+        Some(ToolOutcome::Error {
+            code: "unknown_recipient".into(),
+            message: "No seat named Garden lead.".into(),
+        }),
+    );
+    assert_eq!(
+        failed.preview.as_deref(),
+        Some("Couldn't send: No seat named Garden lead. · \"Plant tomatoes\"")
+    );
+}
+
+#[test]
+fn list_and_poll_rows_count_what_they_returned_and_mark_partial_pages() {
+    let projects = team_card(
+        "list_projects",
+        serde_json::json!({}),
+        text_success(r#"[{"id":"p1","name":"Garden"}]"#),
+    );
+    assert_eq!(projects.title, "Listed projects");
+    assert_eq!(projects.preview.as_deref(), Some("1 project"));
+    let seats = team_card(
+        "project.list_seats",
+        serde_json::json!({}),
+        text_success(r#"{"seats":[{"id":"a"},{"id":"b"}],"truncated":true,"next_cursor":"c"}"#),
+    );
+    assert_eq!(seats.preview.as_deref(), Some("2 seats so far"));
+    let work = team_card(
+        "project.list_active_work",
+        serde_json::json!({}),
+        text_success(r#"{"items":[],"has_more":false}"#),
+    );
+    assert_eq!(work.preview.as_deref(), Some("0 items"));
+    for (state, line) in [
+        ("running", "Still running"),
+        ("completed", "Finished"),
+        ("cancelled", "Cancelled"),
+    ] {
+        let result = team_card(
+            "project.read_task_result",
+            serde_json::json!({"task_id": "t"}),
+            text_success(&format!(r#"{{"run_state":"{state}","result":null}}"#)),
+        );
+        assert_eq!(result.preview.as_deref(), Some(line));
+    }
+    let unparsed = team_card(
+        "list_projects",
+        serde_json::json!({}),
+        text_success("not json"),
+    );
+    assert_eq!(
+        unparsed.preview, None,
+        "no count is invented from free text"
+    );
+}
