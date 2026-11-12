@@ -1,3 +1,4 @@
+use super::chrome::{render_titlebar, sidebar_resize_handle};
 use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
 use super::widgets::{
     detail_header, empty_state, main_region, new_work_started_notice, no_project_empty_state,
@@ -11,59 +12,6 @@ use gpui_kit::TestSupportExt;
 
 const RUNTIME_STARTUP_SUMMARY: &str = "Hull couldn't start its agents.";
 
-fn render_titlebar(
-    layout: ShellLayout,
-    selected_seat: Option<&SeatView>,
-    pod: Option<String>,
-    detail_layout: DetailLayout,
-    cx: &gpui::App,
-) -> gpui::AnyElement {
-    let theme = cx.hull_theme();
-    let mut titlebar = div()
-        .h(px(TITLEBAR_HEIGHT))
-        .w_full()
-        .flex()
-        .flex_row()
-        .flex_shrink_0()
-        .border_b_1()
-        .border_color(theme.border)
-        .text_color(theme.text)
-        .text_size(px(BODY_SIZE))
-        .font_family(".AppleSystemUIFont");
-    if layout.narrow {
-        titlebar = titlebar.child(
-            div()
-                .w(px(SIDEBAR_RAIL_WIDTH))
-                .h_full()
-                .flex_shrink_0()
-                .bg(theme.surface),
-        );
-    } else if layout.sidebar_visible {
-        titlebar = titlebar.child(
-            div()
-                .w(px(layout.sidebar_width))
-                .h_full()
-                .flex_shrink_0()
-                .bg(theme.surface)
-                .border_r_1()
-                .border_color(theme.border),
-        );
-    }
-
-    if let Some(seat) = selected_seat {
-        titlebar = titlebar.child(detail_header(
-            seat,
-            pod,
-            detail_layout,
-            layout.fullscreen,
-            cx,
-        ));
-    } else {
-        titlebar = titlebar.child(div().flex_1().h_full().bg(theme.bg));
-    }
-    titlebar.into_any_element()
-}
-
 impl Render for AppShell {
     #[expect(
         clippy::too_many_lines,
@@ -72,52 +20,20 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let narrow = window.bounds().size.width < px(960.);
-        let sidebar_width = if narrow {
-            SIDEBAR_RAIL_WIDTH
-        } else {
-            SIDEBAR_WIDTH
-        };
-
         let sidebar_visible = sidebar_is_visible(
             narrow,
             self.ui.roster.sidebar_overlay,
             self.ui.roster.wide_sidebar_visibility,
         );
 
-        let detail_layout = DetailLayout {
-            name_limit: if window.bounds().size.width < px(1_100.) {
-                18
-            } else {
-                32
-            },
-            rail_mode: narrow,
-            sidebar_visible,
-        };
         let fullscreen = window.is_fullscreen();
         let layout = ShellLayout {
             narrow,
             sidebar_visible,
-            sidebar_width,
             fullscreen,
         };
 
-        let pod_labels = crate::view_model::pod_labels(&self.snapshot.seats);
-        let titlebar = render_titlebar(
-            layout,
-            self.selected_index
-                .filter(|_| {
-                    self.destination == AppDestination::Seats && self.runtime_data.is_none()
-                })
-                .and_then(|index| self.snapshot.seats.get(index)),
-            self.selected_index
-                .and_then(|index| self.snapshot.seats.get(index))
-                .and_then(|seat| match &seat.pod {
-                    Ok(Some(pod)) => pod_labels.get(pod).cloned(),
-                    _ => None,
-                }),
-            detail_layout,
-            cx,
-        );
+        let titlebar = render_titlebar(self, layout, window, cx);
 
         self.initialize_inbox(window, cx);
         if self.destination == AppDestination::HullConversation
@@ -245,10 +161,23 @@ impl AppShell {
             .bg(theme.bg)
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
-            .font_family(".AppleSystemUIFont");
+            .font_family(".AppleSystemUIFont")
+            .on_drag_move(cx.listener(AppShell::resize_sidebar));
 
         if layout.sidebar_visible {
-            body = body.child(self.sidebar.clone());
+            if layout.narrow {
+                body = body.child(self.sidebar.clone());
+            } else {
+                body = body.child(
+                    div()
+                        .relative()
+                        .flex_shrink_0()
+                        .track_focus(&self.sidebar_region_focus)
+                        .tab_stop(false)
+                        .child(self.sidebar.clone())
+                        .child(sidebar_resize_handle(cx)),
+                );
+            }
         }
 
         let content = self.render_main_content(window, cx);
@@ -315,6 +244,34 @@ impl AppShell {
                     .child(div().text_size(px(BODY_SIZE)).child(notice.message))
                     .child(actions),
             );
+        }
+        if self.destination == AppDestination::Seats
+            && self.runtime_data.is_none()
+            && let Some(seat) = self
+                .selected_index
+                .and_then(|index| self.snapshot.seats.get(index))
+        {
+            let pod = match &seat.pod {
+                Ok(Some(pod)) => crate::view_model::pod_labels(&self.snapshot.seats)
+                    .get(pod)
+                    .cloned(),
+                _ => None,
+            };
+            main_panel = main_panel.child(detail_header(
+                seat,
+                pod,
+                DetailLayout {
+                    name_limit: if window.bounds().size.width < px(1_100.) {
+                        18
+                    } else {
+                        32
+                    },
+                    rail_mode: false,
+                    sidebar_visible: true,
+                },
+                layout.fullscreen,
+                cx,
+            ));
         }
         main_panel = main_panel.child(content);
         body = body.child(main_panel);

@@ -44,12 +44,6 @@ pub(super) enum WideFocusTarget {
     Detail,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PaletteFocusTarget {
-    Shell,
-    SidebarOverlay,
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct DetailLayout {
     pub(super) name_limit: usize,
@@ -61,44 +55,18 @@ pub(super) struct DetailLayout {
 pub(super) struct ShellLayout {
     pub(super) narrow: bool,
     pub(super) sidebar_visible: bool,
-    pub(super) sidebar_width: f32,
     pub(super) fullscreen: bool,
 }
 
-pub(super) fn toggle_sidebar_state(
-    roster: &mut RosterUiState,
-    keyboard_navigation: bool,
-    narrow: bool,
-) -> PaletteFocusTarget {
+pub(super) fn toggle_sidebar_state(roster: &mut RosterUiState, narrow: bool) {
     if narrow {
         roster.sidebar_overlay = !roster.sidebar_overlay;
-        if keyboard_navigation {
-            set_keyboard_navigation_active(roster, true);
-            roster.narrow_detail_focus_active = false;
-            roster.wide_focus_target = Some(WideFocusTarget::Roster);
-        }
     } else {
         roster.wide_sidebar_visibility = match roster.wide_sidebar_visibility {
             WideSidebarVisibility::Visible => WideSidebarVisibility::Hidden,
             WideSidebarVisibility::Hidden => WideSidebarVisibility::Visible,
         };
         roster.sidebar_overlay = false;
-        roster.narrow_detail_focus_active = false;
-        roster.wide_focus_target = Some(
-            if roster.wide_sidebar_visibility == WideSidebarVisibility::Hidden {
-                WideFocusTarget::Detail
-            } else {
-                WideFocusTarget::Roster
-            },
-        );
-        if keyboard_navigation {
-            set_keyboard_navigation_active(roster, true);
-        }
-    }
-    if narrow && roster.sidebar_overlay {
-        PaletteFocusTarget::SidebarOverlay
-    } else {
-        PaletteFocusTarget::Shell
     }
 }
 
