@@ -5,8 +5,10 @@ use hull_core::{
 };
 use std::collections::HashMap;
 
-#[cfg(any(test, feature = "offscreen-capture"))]
-pub(crate) use crate::capture_fixtures::{CaptureState, fixture_snapshot};
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+pub(crate) use test_support::{CaptureState, fixture_snapshot};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AppSeatStatus {
