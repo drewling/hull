@@ -351,7 +351,7 @@ impl Runtime {
     /// Returns the Store's coherent project task snapshot and durable cursor.
     ///
     /// Run/attempt lifecycle is represented by durable events and is not promoted to the full
-    /// Slice04 `SeatViewSnapshot` contract by this initial Runtime API.
+    /// `SeatViewSnapshot` contract by this initial Runtime API.
     ///
     /// # Errors
     ///
