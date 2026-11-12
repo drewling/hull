@@ -27,7 +27,7 @@ Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-comp
 
 | Screen | Job | Spec | Keys | References |
 |---|---|---|---|---|
-| Launch | Pick up where I left off | last project plus sidebar | Cmd-K, Cmd-N | Gemini home, Perplexity home |
+| Launch | Pick up where I left off | Hull chat first, then the last valid screen | Cmd-K, Cmd-N | Gemini home, Perplexity home |
 | Sidebar | Go anywhere, see what needs me | [sidebar](screens/sidebar.md) | arrows, Enter | Writer agents, Gorgias overview |
 | Project home | What is stuck here | [project-home](screens/project-home.md) | Cmd-N | Braintrust, Plain overview |
 | Seat view | Watch a seat and talk to it | [seat-view](screens/seat-view.md) | Enter sends | Cursor chat, Devin chat, Manus asks |

@@ -1,0 +1,369 @@
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+fn scratch_launch(root: &Path) -> crate::launch::AppLaunch {
+    let shell = root.join("login-shell");
+    std::fs::write(
+        &shell,
+        "#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 9\nexec /bin/sh -c \"$3\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::launch::AppLaunch {
+        data_dir: Some(root.to_owned()),
+        shell_path: Some(shell),
+        inherited_shell_environment: vec![
+            ("HOME".into(), root.as_os_str().to_owned()),
+            ("PATH".into(), "/usr/bin:/bin".into()),
+        ],
+        fixture: None,
+    }
+}
+
+#[gpui::test]
+async fn clean_launch_opens_hull_chat_without_a_project(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path());
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.hull_conversation.is_some() && shell.destination_restore_finished
+        })
+        .await;
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.destination, AppDestination::HullConversation);
+        assert!(shell.runtime_data.is_none());
+        assert!(shell.hull_conversation.is_some());
+    });
+    assert!(!root.path().join("project-id").exists());
+}
+
+#[gpui::test]
+async fn rapid_navigation_persists_the_last_screen(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path());
+    // Own this test context on the stack: add_window_view frees its returned context on quit.
+    let handle = test_cx.add_window(|window, cx| AppShell::new(window, cx, launch));
+    let shell = handle.root(test_cx).unwrap();
+    let mut window = gpui::VisualTestContext::from_window(handle.into(), test_cx);
+    window.run_until_parked();
+    window
+        .condition(&shell, |shell, _| shell.destination_restore_finished)
+        .await;
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_hull_conversation(window, cx);
+            shell.open_settings(window, cx);
+        })
+    });
+    window.cx.quit();
+    let bytes = std::fs::read(root.path().join("last-destination.json")).unwrap();
+    let saved: SavedDestination = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(saved.destination, AppDestination::Settings);
+}
+
+#[gpui::test]
+async fn stale_project_restores_hull_chat_and_preserves_no_project_state(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let saved = SavedDestination {
+        destination: AppDestination::ProjectHome,
+        project: Some(ProjectId::new()),
+        seat: None,
+    };
+    std::fs::write(
+        root.path().join("last-destination.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path());
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| shell.destination_restore_finished)
+        .await;
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.destination, AppDestination::HullConversation);
+        assert!(shell.runtime_data.is_none());
+    });
+    assert!(!root.path().join("project-id").exists());
+}
+
+#[gpui::test]
+async fn navigation_before_host_startup_wins_over_saved_screen(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let saved = SavedDestination {
+        destination: AppDestination::HullConversation,
+        project: None,
+        seat: None,
+    };
+    std::fs::write(
+        root.path().join("last-destination.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path());
+    let handle = test_cx.add_window(|window, cx| AppShell::new(window, cx, launch));
+    let shell = handle.root(test_cx).unwrap();
+    let mut window = gpui::VisualTestContext::from_window(handle.into(), test_cx);
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(window, cx)));
+    window.run_until_parked();
+    window
+        .condition(&shell, |shell, _| shell.destination_restore_finished)
+        .await;
+    window.update(|_, cx| assert_eq!(shell.read(cx).destination, AppDestination::Settings));
+}
+
+#[gpui::test]
+fn quitting_before_host_startup_reports_that_navigation_is_not_saved(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let saved = SavedDestination {
+        destination: AppDestination::HullConversation,
+        project: None,
+        seat: None,
+    };
+    std::fs::write(
+        root.path().join("last-destination.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path());
+    let handle = test_cx.add_window(|window, cx| AppShell::new(window, cx, launch));
+    let shell = handle.root(test_cx).unwrap();
+    let mut window = gpui::VisualTestContext::from_window(handle.into(), test_cx);
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(window, cx)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.contains(UNSAVED_DURING_STARTUP)))
+        );
+    });
+    window.cx.quit();
+    let bytes = std::fs::read(root.path().join("last-destination.json")).unwrap();
+    let saved: SavedDestination = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(saved.destination, AppDestination::HullConversation);
+}
+
+#[gpui::test]
+async fn second_app_cannot_overwrite_the_owning_apps_last_screen(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let mut owner =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let saved = SavedDestination {
+        destination: AppDestination::HullConversation,
+        project: None,
+        seat: None,
+    };
+    let original = serde_json::to_vec(&saved).unwrap();
+    std::fs::write(root.path().join("last-destination.json"), &original).unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path());
+    let handle = test_cx.add_window(|window, cx| AppShell::new(window, cx, launch));
+    let shell = handle.root(test_cx).unwrap();
+    let mut window = gpui::VisualTestContext::from_window(handle.into(), test_cx);
+    window
+        .condition(&shell, |shell, _| shell.runtime_startup_error.is_some())
+        .await;
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(window, cx)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.contains(UNSAVED_DURING_STARTUP)))
+        );
+    });
+    window.cx.quit();
+    assert_eq!(
+        std::fs::read(root.path().join("last-destination.json")).unwrap(),
+        original
+    );
+    crate::runtime_data::test_support::shutdown_test_host(&mut owner);
+}
+
+#[gpui::test]
+async fn saved_settings_screen_is_restored(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let saved = SavedDestination {
+        destination: AppDestination::Settings,
+        project: None,
+        seat: None,
+    };
+    std::fs::write(
+        root.path().join("last-destination.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path());
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| shell.destination_restore_finished)
+        .await;
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.destination, AppDestination::Settings);
+        assert!(shell.settings_view.is_some());
+    });
+}
+
+#[gpui::test]
+async fn missing_seat_falls_back_to_hull_chat(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let project = crate::runtime_data::test_support::create_host_project(&host).project();
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+    drop(host);
+    let saved = SavedDestination {
+        destination: AppDestination::Seats,
+        project: Some(project),
+        seat: Some(SeatId::new()),
+    };
+    std::fs::write(
+        root.path().join("last-destination.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path());
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| shell.destination_restore_finished)
+        .await;
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.destination, AppDestination::HullConversation);
+        assert_eq!(
+            shell.runtime_data.as_ref().map(|data| data.project()),
+            Some(project)
+        );
+    });
+}
+
+#[gpui::test]
+async fn missing_mission_falls_back_to_hull_chat(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let project = crate::runtime_data::test_support::create_host_project(&host).project();
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+    drop(host);
+    let scope = hull_core::Scope::new(project, Some(hull_core::MissionId::new()), None).unwrap();
+    let saved = SavedDestination { destination: AppDestination::ProjectScope(scope), project: Some(project), seat: None };
+    std::fs::write(root.path().join("last-destination.json"), serde_json::to_vec(&saved).unwrap()).unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(root.path().join("keymap.json")));
+    });
+    let launch = scratch_launch(root.path());
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window.condition(&shell, |shell, _| shell.destination_restore_finished).await;
+    window.update(|_, cx| assert_eq!(shell.read(cx).destination, AppDestination::HullConversation));
+}
+
+#[gpui::test]
+async fn malformed_destination_is_preserved_and_reported(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("last-destination.json"),
+        b"malformed-saved-screen",
+    )
+    .unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path());
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| shell.destination_restore_finished)
+        .await;
+    let notice = window
+        .update(|_, cx| shell.read(cx).new_work_notice.clone())
+        .unwrap();
+    assert!(notice.contains("was preserved as"));
+    let backups = std::fs::read_dir(root.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("last-destination.invalid-")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(
+        std::fs::read(backups[0].path()).unwrap(),
+        b"malformed-saved-screen"
+    );
+}

@@ -7,7 +7,7 @@ use crate::user_model_view::UserModelView;
 
 use super::AppShell;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(in crate::shell) enum AppDestination {
     Seats,
     HullConversation,
@@ -45,7 +45,7 @@ pub(super) fn initial_destination(
     if fixture_mode {
         AppDestination::Seats
     } else {
-        AppDestination::ProjectHome
+        AppDestination::HullConversation
     }
 }
 
@@ -62,6 +62,9 @@ impl AppShell {
     }
 
     pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
+        if !self.capture_mode && !self.destination_restore_finished {
+            self.destination_restore_overridden = true;
+        }
         if self.destination == AppDestination::Settings && destination != AppDestination::Settings {
             self.settings_return = None;
         }

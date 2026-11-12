@@ -14,7 +14,9 @@ gpui-platform = { package = "gpui-pre-platform", version = "=0.3.9", optional = 
 gpui-component = { version = "=0.8.0", default-features = false }
 gpui-kit = { version = "=0.8.0", default-features = false, features = ["component", "assets"] }
 jiff.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
@@ -29,7 +31,6 @@ uuid.workspace = true
 hull-runtime = { path = "../runtime", features = ["test-support"] }
 gpui = { package = "gpui-pre", version = "=0.3.9", features = ["test-support"] }
 gpui-component = { version = "=0.8.0", default-features = false, features = ["test-support"] }
-tempfile.workspace = true
 tokio-util.workspace = true
 
 [features]

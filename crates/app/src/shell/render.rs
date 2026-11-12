@@ -143,8 +143,22 @@ impl Render for AppShell {
         {
             root = root.child(palette.clone());
         }
-        if let Some(notice) = &self.new_work_notice {
-            root = root.child(new_work_started_notice(notice, cx));
+        let mut notices = self.new_work_notice.iter().cloned().collect::<Vec<_>>();
+        if self.destination != AppDestination::HullConversation
+            && !self.destination.is_inbox()
+            && let Some(error) = &self.runtime_startup_error
+        {
+            notices.push(error.clone());
+        }
+        if !self.capture_mode
+            && self.destination_restore_overridden
+            && !self.destination_restore_finished
+            && self.destination_writer.is_none()
+        {
+            notices.push(super::destination_persistence::UNSAVED_DURING_STARTUP.to_owned());
+        }
+        if !notices.is_empty() {
+            root = root.child(new_work_started_notice(&notices.join("\n"), cx));
         }
         if self.rename_project.is_some() {
             root = root.child(project_rename_overlay(
