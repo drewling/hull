@@ -1,5 +1,5 @@
 use super::open_store;
-use hull_core::{CommandId, EventCursor, ProjectId, RunId, RunTarget, SeatId, TaskId};
+use hull_core::{CommandId, ProjectId, RunId, RunTarget, SeatId, TaskId};
 use hull_store::{NewRun, Store, StoreError};
 use tempfile::TempDir;
 
