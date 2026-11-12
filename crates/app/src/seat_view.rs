@@ -242,6 +242,7 @@ impl SeatView {
                 target,
                 seat_name.clone(),
                 project_seat.as_ref().map(|(_, seat)| seat),
+                window,
                 cx,
             )
         });
@@ -578,6 +579,9 @@ impl SeatView {
         self.active = active;
         if active {
             self.unread = false;
+        } else {
+            self.transcript
+                .update(cx, |transcript, cx| transcript.hide_question_answers(cx));
         }
         cx.notify();
     }
@@ -632,6 +636,16 @@ impl SeatView {
         };
         let pending = self.pending_sent_drafts.remove(index);
         self.clear_submitted_draft(&pending, cx);
+    }
+
+    pub(crate) fn refresh_questions(
+        &mut self,
+        decisions: &[hull_core::DecisionId],
+        cx: &mut Context<Self>,
+    ) {
+        self.transcript.update(cx, |transcript, cx| {
+            transcript.refresh_questions(decisions, cx);
+        });
     }
 
     pub(crate) fn refresh_model_selection(

@@ -452,8 +452,8 @@ mod tests {
             seat: SeatId::HULL_LEAD,
         };
         let run = RunId::new();
-        let (view, window) = test_cx.add_window_view(move |_, cx| {
-            let mut view = TranscriptView::new(data, target, "Hull".into(), None, cx);
+        let (view, window) = test_cx.add_window_view(move |window, cx| {
+            let mut view = TranscriptView::new(data, target, "Hull".into(), None, window, cx);
             view.request_generation += 1;
             view.load_task = None;
             view.error = None;

@@ -603,6 +603,7 @@ impl TranscriptView {
             loaded.next_cursor = next_cursor;
             loaded.page_load_state = TranscriptPageLoadState::Loaded;
         }
+        self.prepare_question_answers(cx);
         true
     }
 

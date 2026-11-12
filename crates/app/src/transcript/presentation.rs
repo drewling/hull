@@ -334,6 +334,8 @@ impl TranscriptView {
             };
             Some((loaded.metadata.run, notice))
         }).collect();
+        let question_answers = self.question_answers.clone();
+        let visibility_owner = weak.clone();
         let find_results = self.find.as_ref().map(|find| find.results.clone());
         div().flex_1().min_h_0().w_full().flex().flex_col().child(
             div()
@@ -342,6 +344,10 @@ impl TranscriptView {
                 .min_h_0()
                 .flex()
                 .justify_center()
+                .on_children_prepainted(move |_, _, cx| {
+                    // The transcript may close before prepaint.
+                    visibility_owner.update(cx, |this, cx| this.update_question_visibility(cx)).ok();
+                })
                 .child(
                     chat_column().h_full().child(
                         list(self.list.clone(), move |index, window, cx| {
@@ -403,7 +409,7 @@ impl TranscriptView {
                                         .any(|next| {
                                             transcript_message_for_display(next.message()).is_some()
                                         });
-                                    if let Some(notice) =
+                                    let message = if let Some(notice) =
                                         terminal_notices.get(&row.run).filter(|_| last_visible)
                                     {
                                         div()
@@ -424,7 +430,18 @@ impl TranscriptView {
                                             .into_any()
                                     } else {
                                         rendered
-                                    }
+                                    };
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .flex_col()
+                                        .child(message)
+                                        .child(super::questions::render_question_answers(
+                                            row,
+                                            &tool_pairs,
+                                            &question_answers,
+                                        ))
+                                        .into_any()
                                 },
                             );
                             if index.checked_add(1) == Some(rows.len())
