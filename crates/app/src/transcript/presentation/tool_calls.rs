@@ -268,11 +268,153 @@ pub(in crate::transcript) fn decode_provider_tool_name(name: &str) -> Option<Str
         .filter(|decoded| !decoded.is_empty() && !decoded.chars().any(char::is_control))
 }
 
+fn send_message_summary(
+    arguments: &serde_json::Value,
+    success: Option<&serde_json::Value>,
+    failure: Option<&str>,
+) -> Option<(String, Option<String>)> {
+    let recipient = clean_tool_text(arguments.get("to")?, 48)?;
+    let state = match (failure, success) {
+        (Some(reason), _) => Some(format!("Couldn't send: {reason}")),
+        (None, Some(serde_json::Value::String(message))) => Some(
+            if message.contains("accepted for delivery") {
+                "Queued"
+            } else {
+                "Sent"
+            }
+            .to_owned(),
+        ),
+        _ => None,
+    };
+    let excerpt = arguments
+        .get("text")
+        .and_then(|value| clean_tool_text(value, 60))
+        .map(|excerpt| format!("\"{excerpt}\""));
+    let preview = [state, excerpt]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some((
+        format!("Message to {recipient}"),
+        (!preview.is_empty()).then_some(preview),
+    ))
+}
+
+/// Text from a tool call a person can read: control and bidi characters dropped, URLs redacted,
+/// bounded.
+fn clean_tool_text(value: &serde_json::Value, limit: usize) -> Option<String> {
+    let clean = value
+        .as_str()?
+        .chars()
+        .filter(|character| {
+            !character.is_control() && !('\u{202a}'..='\u{202e}').contains(character)
+        })
+        .collect::<String>();
+    Some(bounded_text(&redact_embedded_urls(clean.trim()), limit))
+}
+
+/// The text of a successful result (parsed as JSON when it is JSON) or a bounded error line.
+fn tool_result_view(result: Option<&ToolResult>) -> (Option<serde_json::Value>, Option<String>) {
+    let success: Option<serde_json::Value> = result
+        .and_then(|result| match result.outcome() {
+            hull_core::ToolOutcome::Success { content } => {
+                content.iter().find_map(|block| match block {
+                    ContentBlock::Text { text } => Some(text.clone()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .map(|text| serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)));
+    let failure = result.and_then(|result| match result.outcome() {
+        hull_core::ToolOutcome::Error { code, message } => Some(bounded_text(
+            &visible_tool_error(code, message),
+            MAX_TOOL_CARD_PREVIEW_CHARS,
+        )),
+        _ => None,
+    });
+    (success, failure)
+}
+
+fn count_line(items: Option<&Vec<serde_json::Value>>, noun: &str, partial: bool) -> Option<String> {
+    items.map(|items| {
+        let plural = if items.len() == 1 { "" } else { "s" };
+        let so_far = if partial { " so far" } else { "" };
+        format!("{} {noun}{plural}{so_far}", items.len())
+    })
+}
+
+fn run_state_line(state: &str) -> String {
+    match state {
+        "running" => "Still running".to_owned(),
+        "completed" => "Finished".to_owned(),
+        other => {
+            let mut letters = other.chars();
+            letters.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(letters).collect()
+            })
+        }
+    }
+}
+
+/// One plain line for the host and project tools that move work between seats. Success only means
+/// the call was accepted, so rows say "Sent" or "Queued", never "Delivered" or "Finished" unless
+/// the result itself says the run finished.
+fn team_tool_summary(
+    call: &hull_core::ToolCall,
+    result: Option<&ToolResult>,
+    decoded_name: &str,
+) -> Option<ToolFileCardDetails> {
+    let arguments = call.arguments();
+    let (success, failure) = tool_result_view(result);
+    let field = |key: &str| success.as_ref().and_then(|value| value.get(key));
+    let flag = |key: &str| field(key).and_then(serde_json::Value::as_bool) == Some(true);
+    let (title, preview) = match decoded_name {
+        "send_message" => send_message_summary(arguments, success.as_ref(), failure.as_deref())?,
+        "list_projects" => {
+            let projects = success.as_ref().and_then(serde_json::Value::as_array);
+            (
+                "Listed projects".to_owned(),
+                count_line(projects, "project", false),
+            )
+        }
+        "project.list_seats" => {
+            let seats = field("seats").and_then(serde_json::Value::as_array);
+            (
+                "Listed seats".to_owned(),
+                count_line(seats, "seat", flag("truncated")),
+            )
+        }
+        "project.list_active_work" => {
+            let items = field("items").and_then(serde_json::Value::as_array);
+            (
+                "Listed active work".to_owned(),
+                count_line(items, "item", flag("has_more")),
+            )
+        }
+        "project.read_task_result" => (
+            "Checked task result".to_owned(),
+            field("run_state")
+                .and_then(serde_json::Value::as_str)
+                .map(run_state_line),
+        ),
+        _ => return None,
+    };
+    Some(ToolFileCardDetails {
+        title,
+        preview: preview.or(failure),
+    })
+}
+
 pub(in crate::transcript) fn tool_file_card_details(
     call: &hull_core::ToolCall,
     result: Option<&ToolResult>,
 ) -> Option<ToolFileCardDetails> {
     let decoded_name = decode_provider_tool_name(call.name())?;
+    if let Some(summary) = team_tool_summary(call, result, &decoded_name) {
+        return Some(summary);
+    }
     let (action, is_write) = match decoded_name.as_str() {
         "project.read_file" => ("Read", false),
         "project.write_file" => ("Write", true),
