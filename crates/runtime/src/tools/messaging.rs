@@ -12,6 +12,32 @@ use hull_store::PendingMessage;
 use serde::Deserialize;
 use tokio::sync::broadcast;
 
+#[derive(Debug, PartialEq, Eq)]
+enum SendMessageFailure {
+    BeforePersistence,
+    PersistenceUnknown,
+}
+
+impl SendMessageFailure {
+    fn from_persistence(error: &RuntimeError) -> Self {
+        match error {
+            RuntimeError::ShuttingDown | RuntimeError::StoreWorkerAdmissionFailed => {
+                Self::BeforePersistence
+            }
+            _ => Self::PersistenceUnknown,
+        }
+    }
+}
+
+impl From<RuntimeError> for SendMessageFailure {
+    fn from(_: RuntimeError) -> Self {
+        Self::BeforePersistence
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SendMessageArguments {
@@ -90,7 +116,13 @@ pub(crate) async fn send_message(
                 )
             },
         ),
-        Err(_) => tool_error("send_failed", "The message could not be saved."),
+        Err(SendMessageFailure::BeforePersistence) => {
+            tool_error("send_failed", "The message was not saved.")
+        }
+        Err(SendMessageFailure::PersistenceUnknown) => tool_error(
+            "send_outcome_unknown",
+            "The message may or may not have been saved. Check the recipient's seat before resending.",
+        ),
     }
 }
 
@@ -103,13 +135,13 @@ impl Runtime {
     /// Saves a message for the seat named `to` and starts its delivery in the background.
     /// Returns `None` when `to` is not exactly one seat the sender can reach: a seat in the
     /// sender's project (or "hull"), or, for the Hull lead, a project's lead.
-    pub(crate) async fn send_seat_message(
+    async fn send_seat_message(
         &self,
         project: Option<ProjectId>,
         from_seat: SeatId,
         to: &str,
         text: String,
-    ) -> Result<Option<(SeatId, Option<TaskId>)>, RuntimeError> {
+    ) -> Result<Option<(SeatId, Option<TaskId>)>, SendMessageFailure> {
         let recipient = match project {
             _ if to.trim().eq_ignore_ascii_case("hull") && from_seat != SeatId::HULL_LEAD => {
                 Some((None, SeatId::HULL_LEAD))
@@ -142,14 +174,15 @@ impl Runtime {
         };
         let work = message_work(&message)?;
         let input = if let Some((project, task)) = message.work {
-            let sender = self.sender_label(Some(project), from_seat).await?;
+            let (sender, label) = self.sender_label(Some(project), from_seat).await?;
             let framed = Message::new(
                 message.id,
                 Role::User,
                 vec![ContentBlock::Text {
                     text: framed_text(&sender, &message.text),
                 }],
-            );
+            )
+            .with_sender_label(label);
             Some(
                 self.write_task_execution_input_artifact(project, task, vec![framed])
                     .await?,
@@ -161,7 +194,8 @@ impl Runtime {
         self.store_call(move |store| {
             store.insert_pending_message(&stored, work.as_ref(), input.as_ref())
         })
-        .await?;
+        .await
+        .map_err(|error| SendMessageFailure::from_persistence(&error))?;
         let task = message.work.map(|(_, task)| task);
         self.spawn_delivery(message);
         Ok(Some((seat, task)))
@@ -238,7 +272,7 @@ impl Runtime {
         let initial_message = if let Some(pinned) = pinned {
             pinned
         } else {
-            let sender = self
+            let (sender, label) = self
                 .sender_label(work.map(|(project, _)| project), from_seat)
                 .await?;
             Message::new(
@@ -248,6 +282,7 @@ impl Runtime {
                     text: framed_text(&sender, &message.text),
                 }],
             )
+            .with_sender_label(label)
         };
         let run = RunId::new();
         let execution = match work {
@@ -277,9 +312,9 @@ impl Runtime {
         &self,
         recipient_project: Option<ProjectId>,
         from_seat: SeatId,
-    ) -> Result<String, RuntimeError> {
+    ) -> Result<(String, String), RuntimeError> {
         if from_seat == SeatId::HULL_LEAD {
-            return Ok("Hull, the Hull lead".to_owned());
+            return Ok(("Hull, the Hull lead".to_owned(), "Hull".to_owned()));
         }
         if let Some(project) = recipient_project {
             let seats = self.seat_view_snapshot(project, 500).await?.seats;
@@ -290,15 +325,15 @@ impl Runtime {
                     || from_seat.to_string(),
                     |sender| sender.display_name.clone(),
                 );
-            return Ok(format!("{name} (a teammate on this project)"));
+            return Ok((format!("{name} (a teammate on this project)"), name));
         }
         let label = self
             .store_call(move |store| store.seat_label(from_seat))
             .await?;
         Ok(match label {
-            Some((name, Some(project))) => format!("{name} on {project}"),
-            Some((name, None)) => name,
-            None => from_seat.to_string(),
+            Some((name, Some(project))) => (format!("{name} on {project}"), name),
+            Some((name, None)) => (name.clone(), name),
+            None => (from_seat.to_string(), from_seat.to_string()),
         })
     }
 

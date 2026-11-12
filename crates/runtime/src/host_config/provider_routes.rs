@@ -1,7 +1,9 @@
 //! Host-owned provider route configuration loaded from the private Runtime data directory.
 
+mod catalog;
 mod route_config;
 mod runtime_open;
+pub(crate) use catalog::ensure_catalog_route;
 pub(crate) use hull_providers::valid_endpoint;
 use hull_providers::{ProviderKind, RouteAuth, RouteSession, resolve_route};
 use route_config::read_routes;
@@ -125,6 +127,8 @@ pub struct HostProviderRouteSettings {
 pub struct ConfiguredRouteSummary {
     pub id: RouteId,
     pub provider_id: String,
+    /// Base route whose OAuth profile is shared, if this route is an alias.
+    pub credential_route: Option<RouteId>,
     pub model: String,
     pub provider_name: &'static str,
     pub oauth_provider: Option<AuthProvider>,
@@ -276,8 +280,12 @@ fn load_host_provider_routes_with_sources(
             RouteAuth::ApiKey => None,
         };
         let credential_ref = if let Some(provider) = oauth_provider {
-            auth::route_credential_reference(data_dir, provider, &entry.id)
-                .map_err(HostProviderConfigError::AuthMetadata)?
+            auth::route_credential_reference(
+                data_dir,
+                provider,
+                entry.credential_route.as_deref().unwrap_or(&entry.id),
+            )
+            .map_err(HostProviderConfigError::AuthMetadata)?
         } else if !matches!(entry.provider, ProviderKind::ChatCompletions)
             || entry.api_key_env.is_some()
         {
@@ -321,6 +329,7 @@ fn load_host_provider_routes_with_sources(
         route_summaries.push(ConfiguredRouteSummary {
             id: route_id.clone(),
             provider_id: entry.provider_id.clone(),
+            credential_route: entry.credential_route.as_deref().map(RouteId::from),
             model: entry.model.clone(),
             provider_name: match entry.provider {
                 ProviderKind::Openai => "OpenAI",
@@ -373,6 +382,7 @@ pub fn configured_oauth_profiles(
     Ok(file
         .routes
         .into_iter()
+        .filter(|route| route.credential_route.is_none())
         .filter_map(
             |route| match (route.provider, route.auth.unwrap_or(RouteAuth::ApiKey)) {
                 (ProviderKind::Openai, RouteAuth::OpenaiSiwc) => Some(OAuthRouteProfile {

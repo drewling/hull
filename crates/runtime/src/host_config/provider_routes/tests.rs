@@ -612,6 +612,40 @@ fn explicit_oauth_route_loads_present_auth_profile_metadata() {
 }
 
 #[test]
+fn shared_oauth_route_uses_base_profile_and_follows_its_sign_out() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        host_provider_routes_path(directory.path()),
+        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"},{"id":"other","provider_id":"openai-other","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol","auth":"openai_siwc","credential_route":"main"}]}"#,
+    ).unwrap();
+    let auth = directory.path().join("provider-auth.json");
+    fs::write(
+        &auth,
+        r#"{"version":1,"profiles":{"main":{"provider":"openai","credential_ref":"opaque-ref"}}}"#,
+    )
+    .unwrap();
+    let routes = load_host_provider_routes(directory.path()).unwrap();
+    assert_eq!(routes.route_summaries.len(), 2);
+    assert!(
+        routes
+            .route_summaries
+            .iter()
+            .all(|route| route.has_credential_metadata)
+    );
+    let profiles = super::configured_oauth_profiles(directory.path()).unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].route_id, "main");
+    fs::remove_file(auth).unwrap();
+    let signed_out = load_host_provider_routes(directory.path()).unwrap();
+    assert!(
+        signed_out
+            .route_summaries
+            .iter()
+            .all(|route| !route.has_credential_metadata)
+    );
+}
+
+#[test]
 fn oauth_auth_kind_cannot_be_used_with_the_other_provider() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(

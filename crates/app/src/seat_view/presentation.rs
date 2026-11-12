@@ -247,13 +247,7 @@ impl SeatView {
             model_choices: picker.map_or_else(Default::default, |picker| picker.choices()),
             model_menu_open: picker.is_some_and(|picker| picker.open),
             model_menu: picker.map_or_else(Default::default, |picker| picker.menu.clone()),
-            model_menu_status: picker.and_then(|picker| {
-                picker
-                    .error
-                    .clone()
-                    .or_else(|| picker.status.clone())
-                    .or_else(|| picker.credential_notice.clone())
-            }),
+            model_menu_status: picker.and_then(|picker| picker.menu_status()),
             recovery_notice,
             error_action: self.failed_sent_drafts.first().map(|_| {
                 if self.editor.read(cx).value().is_empty() {
@@ -268,11 +262,7 @@ impl SeatView {
                 .map(|(_, error)| error.clone())
                 .or_else(|| self.composer_error.clone())
                 .or(self.active_stop_error())
-                .or_else(|| {
-                    (!has_recovery_notice)
-                        .then(|| picker.and_then(|picker| picker.error.clone()))
-                        .flatten()
-                }),
+                .or_else(|| picker.and_then(|picker| picker.error.clone())),
             send_disabled_reason: if let Some(picker) = picker {
                 self.composer_send_disabled_reason(picker)
             } else if is_run_unknown {
