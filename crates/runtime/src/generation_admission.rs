@@ -135,9 +135,9 @@ pub(super) async fn prepare(
         Vec::new()
     } else {
         match input.work {
-            Some((scope, task)) => {
+            Some((scope, _)) => {
                 runtime
-                    .load_completed_chat_history(scope.project(), input.owner, Some(task))
+                    .load_completed_chat_history(scope.project(), input.owner)
                     .await?
             }
             None => runtime.load_host_chat_history().await?,
