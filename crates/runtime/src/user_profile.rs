@@ -10,6 +10,9 @@ use crate::{Runtime, RuntimeError};
 
 impl Runtime {
     pub(super) async fn rewrite_due_user_profile(&self, changed: &Notify) {
+        let Ok(_operation) = self.begin_public_operation() else {
+            return;
+        };
         let Ok(profile) = self.store_call(|store| store.user_profile()).await else {
             return;
         };
@@ -26,7 +29,7 @@ impl Runtime {
             return;
         };
         let cancellation = CancellationToken::new();
-        let rewrite = self.rewrite_user_profile(route, cancellation.clone());
+        let rewrite = self.rewrite_profile_snapshot(route, cancellation.clone(), profile);
         tokio::pin!(rewrite);
         let timeout = tokio::time::sleep(Duration::from_secs(30));
         tokio::pin!(timeout);
@@ -122,6 +125,19 @@ impl Runtime {
         if !snapshot.learning_enabled {
             return Err(RuntimeError::UserModelRewriteUnavailable);
         }
+        if snapshot.text.is_empty() && snapshot.evidence.is_empty() {
+            return Ok(());
+        }
+        self.rewrite_profile_snapshot(route_id, cancellation, snapshot)
+            .await
+    }
+
+    async fn rewrite_profile_snapshot(
+        &self,
+        route_id: RouteId,
+        cancellation: CancellationToken,
+        snapshot: UserProfileSnapshot,
+    ) -> Result<(), RuntimeError> {
         let (route, provider) = self.route_provider_snapshot(&route_id)?;
         let data = serde_json::json!({ "profile": &snapshot.text, "evidence": &snapshot.evidence })
             .to_string();
