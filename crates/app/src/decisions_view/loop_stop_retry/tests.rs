@@ -3,7 +3,9 @@ use hull_core::{AttemptId, EventCursor, RunId, RunStopReason};
 use hull_runtime::{Runtime, ShutdownMode, Store};
 
 #[gpui::test]
-fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(cx: &mut gpui::TestAppContext) {
+async fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(
+    cx: &mut gpui::TestAppContext,
+) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
@@ -60,15 +62,9 @@ fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(cx: &mut gpui
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.simulate_keystrokes("secondary-shift-r");
     let original = window.update(|_, cx| view.read(cx).loop_stop_retry.requests[&decision].clone());
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        executor.block_on(async { tokio::time::sleep(Duration::from_millis(10)).await });
-        window.run_until_parked();
-        if window.update(|_, cx| view.read(cx).loop_stop_retry.in_flight.is_none()) {
-            break;
-        }
-        assert!(Instant::now() < deadline, "retry did not settle");
-    }
+    window
+        .condition(&view, |view, _| view.loop_stop_retry.in_flight.is_none())
+        .await;
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             assert!(view.loop_stop_retry.errors.contains(&decision));
