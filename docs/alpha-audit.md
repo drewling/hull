@@ -290,6 +290,13 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ### Phase 3: the UX core loop
 
+**P3-02 First-run path and one provider notice**, blocker, fix, M
+- Merges: UX-03, UX-M3.
+- Evidence: there is no onboarding. Sign-in is a ghost link on No project. `hull.md:12` defers project-free startup. `seat.webp` stacks 3-4 provider errors. Two recovery implementations disagree on copy (`hull_conversation.rs:387-402` and `seat_view/provider_recovery.rs:145-160`), plus "Saved model unavailable" and "No model" chips.
+- How: one `provider_notice(status) -> (message, action)` rendered as a single composer banner (about -150 LOC). First run: connect a provider, then open a folder, then land in Hull chat with the project lead staffed. About 200 LOC new.
+- Depends on: none.
+- Update: signed-main observation used copied-in auth metadata; on clean no-auth data, the composer was unavailable until Connect OpenAI, but clicking showed no visible flow; QA is investigating.
+
 **P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
 - Merges: UX-04.
 - Evidence: inbox questions render read-only in the transcript (`transcript/presentation.rs:511-571`), and answers exist only in `decisions_view/answer.rs`. Hull chat shows nothing. gpui-component ships `questionnaire`.
