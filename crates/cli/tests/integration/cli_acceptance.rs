@@ -27,7 +27,6 @@ fn unusable_data_directory_prints_one_plain_error_and_exits_nonzero() {
         let output = Command::new(env!("CARGO_BIN_EXE_hull"))
             .args(args)
             .env("HULL_DATA_DIR", &data_dir)
-            .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
             .output()
             .unwrap();
 

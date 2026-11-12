@@ -32,6 +32,7 @@ fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
     )
     .unwrap();
 
+    let keychain_service_suffix = format!("hull-cli-auth-{}", std::process::id());
     for args in [
         &["status"][..],
         &["seats"][..],
@@ -42,7 +43,7 @@ fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
         let output = Command::new(env!("CARGO_BIN_EXE_hull"))
             .args(args)
             .env("HULL_DATA_DIR", &data_dir)
-            .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+            .env("HULL_KEYCHAIN_SERVICE_SUFFIX", &keychain_service_suffix)
             .env("HOME", scratch.path().join("home"))
             .output()
             .unwrap();
@@ -56,7 +57,7 @@ fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
     let status = Command::new(env!("CARGO_BIN_EXE_hull"))
         .args(["auth", "status", "--json"])
         .env("HULL_DATA_DIR", &data_dir)
-        .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+        .env("HULL_KEYCHAIN_SERVICE_SUFFIX", &keychain_service_suffix)
         .env("HOME", scratch.path().join("home"))
         .output()
         .unwrap();
@@ -76,17 +77,4 @@ fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
         Some(false)
     );
     assert!(status["providers"][0]["has_saved_session"].is_null());
-
-    let checked = Command::new(env!("CARGO_BIN_EXE_hull"))
-        .args(["auth", "status", "--check", "--json"])
-        .env("HULL_DATA_DIR", &data_dir)
-        .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
-        .env("HOME", scratch.path().join("home"))
-        .output()
-        .unwrap();
-    assert!(!checked.status.success());
-    assert!(
-        String::from_utf8_lossy(&checked.stderr)
-            .contains("could not inspect OAuth credential status")
-    );
 }

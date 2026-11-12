@@ -1,5 +1,5 @@
 use super::super::host_provider_routes_path;
-use super::super::provider_routes::load_host_provider_routes_with_siwc_policy;
+use super::super::provider_routes::load_host_provider_routes_with_manager_factory;
 use hull_providers::{ProviderError, ProviderRequest};
 use serde_json::json;
 use std::fs;
@@ -36,7 +36,7 @@ async fn missing_oauth_metadata_fails_before_credentials_or_network() {
             r#"{"version":1,"profiles":{}}"#,
         )
         .unwrap();
-        let routes = load_host_provider_routes_with_siwc_policy(directory.path(), true, |_| {
+        let routes = load_host_provider_routes_with_manager_factory(directory.path(), |_| {
             panic!("missing metadata must not initialize credential manager")
         })
         .unwrap();
@@ -89,7 +89,7 @@ fn unreadable_or_invalid_metadata_is_not_a_missing_profile() {
             fs::remove_file(&path).unwrap();
             fs::create_dir(&path).unwrap();
         }
-        let result = load_host_provider_routes_with_siwc_policy(directory.path(), true, |_| {
+        let result = load_host_provider_routes_with_manager_factory(directory.path(), |_| {
             panic!("invalid metadata must not initialize credentials")
         });
         let error = result.err().unwrap();

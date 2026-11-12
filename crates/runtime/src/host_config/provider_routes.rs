@@ -217,16 +217,13 @@ pub struct OAuthRouteProfile {
 pub fn load_host_provider_routes(
     data_dir: &Path,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
-    load_host_provider_routes_with_siwc_policy(
-        data_dir,
-        std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_none(),
-        |lock_root| OpenAiSiwcSessionManager::new_with_lock_root(lock_root.to_path_buf()),
-    )
+    load_host_provider_routes_with_manager_factory(data_dir, |lock_root| {
+        OpenAiSiwcSessionManager::new_with_lock_root(lock_root.to_path_buf())
+    })
 }
 
-pub(super) fn load_host_provider_routes_with_siwc_policy(
+pub(super) fn load_host_provider_routes_with_manager_factory(
     data_dir: &Path,
-    allow_siwc_keychain: bool,
     new_siwc_manager: impl Fn(
         &Path,
     )
@@ -234,12 +231,7 @@ pub(super) fn load_host_provider_routes_with_siwc_policy(
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
     let openrouter_credentials: Arc<dyn CredentialSource> =
         Arc::new(EnvCredentialSource::openrouter());
-    load_host_provider_routes_with_sources(
-        data_dir,
-        allow_siwc_keychain,
-        new_siwc_manager,
-        &openrouter_credentials,
-    )
+    load_host_provider_routes_with_sources(data_dir, new_siwc_manager, &openrouter_credentials)
 }
 
 #[expect(
@@ -248,7 +240,6 @@ pub(super) fn load_host_provider_routes_with_siwc_policy(
 )]
 fn load_host_provider_routes_with_sources(
     data_dir: &Path,
-    allow_siwc_keychain: bool,
     new_siwc_manager: impl Fn(
         &Path,
     )
@@ -290,7 +281,7 @@ fn load_host_provider_routes_with_sources(
             None
         };
         let session = match (auth_mode, credential_ref.is_some()) {
-            (RouteAuth::OpenaiSiwc, true) if allow_siwc_keychain => RouteSession::OpenAi(Arc::new(
+            (RouteAuth::OpenaiSiwc, true) => RouteSession::OpenAi(Arc::new(
                 new_siwc_manager(&data_dir.join("oauth-refresh-locks"))
                     .map_err(HostProviderConfigError::OAuthSession)?,
             )),
