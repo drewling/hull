@@ -43,8 +43,78 @@ fn recovery_popup(
     menu
 }
 
+#[cfg(test)]
+mod context_usage_tests;
+
 pub(super) fn recovery_action_is_visible(notice: &ComposerRecoveryNotice) -> bool {
     !notice.action_label.trim().is_empty() && (notice.busy || !notice.actions.is_empty())
+}
+
+pub(super) struct ContextUsagePresentation {
+    pub(super) percent: Option<u8>,
+    pub(super) tooltip: String,
+}
+
+pub(super) fn context_usage_presentation(
+    state: hull_runtime::ContextUsageState,
+) -> ContextUsagePresentation {
+    let hull_runtime::ContextUsageState::Reported(snapshot) = state else {
+        return ContextUsagePresentation {
+            percent: None,
+            tooltip: "Latest response usage unknown · remaining tokens unknown · cache hit rate unknown · context window unknown".to_owned(),
+        };
+    };
+    let tokens = snapshot.tokens;
+    let prompt_tokens = match (tokens.cache_read, tokens.cache_write) {
+        (Some(cache_read), Some(cache_write)) => tokens
+            .input
+            .checked_add(cache_read)
+            .and_then(|prompt| prompt.checked_add(cache_write)),
+        _ => None,
+    };
+    let percent = prompt_tokens
+        .zip(snapshot.context_window_tokens)
+        .and_then(|(used, capacity)| {
+            if capacity == 0 {
+                return None;
+            }
+            u8::try_from((u128::from(used) * 100 / u128::from(capacity)).min(100)).ok()
+        });
+    let cache_hit_percent =
+        prompt_tokens
+            .zip(tokens.cache_read)
+            .and_then(|(prompt, cache_read)| {
+                if prompt == 0 {
+                    return None;
+                }
+                u8::try_from(u128::from(cache_read) * 100 / u128::from(prompt)).ok()
+            });
+    let usage = prompt_tokens.map_or_else(
+        || {
+            format!(
+                "total usage unknown; uncached input {} tokens",
+                tokens.input
+            )
+        },
+        |used| format!("usage {used} tokens"),
+    );
+    let remaining = prompt_tokens
+        .zip(snapshot.context_window_tokens)
+        .map_or_else(
+            || "unknown".to_owned(),
+            |(used, capacity)| format!("{} tokens", u64::from(capacity).saturating_sub(used)),
+        );
+    let cache_hit =
+        cache_hit_percent.map_or_else(|| "unknown".to_owned(), |value| format!("{value}%"));
+    let context_window = snapshot
+        .context_window_tokens
+        .map_or_else(|| "unknown".to_owned(), |value| format!("{value} tokens"));
+    ContextUsagePresentation {
+        percent,
+        tooltip: format!(
+            "Latest response · {usage} · remaining tokens {remaining} · cache hit rate {cache_hit} · context window {context_window}"
+        ),
+    }
 }
 
 fn recording_status_dot(reduce_motion: bool, cx: &App) -> AnyElement {

@@ -247,13 +247,33 @@ pub enum ShutdownMode {
     Drain,
 }
 
-/// Replaceable, non-durable stream data. It is separate from the Store's `EventCursor` sequence.
+/// Latest completed provider-response usage shown by the Hull chat context ring.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContextUsageSnapshot {
+    /// Uncached prompt tokens reported by the provider.
+    pub tokens: TokenUsage,
+    /// Exact catalog capacity for the active provider/model, when known.
+    pub context_window_tokens: Option<u32>,
+}
+
+/// Current response usage, distinct from an absent update on a provisional text event.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ContextUsageState {
+    #[default]
+    Unknown,
+    Reported(ContextUsageSnapshot),
+}
+
+/// Replaceable, non-durable stream data. It is separate from the Store's `EventCursor` sequence;
+/// a context-only update has empty text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProvisionalOutput {
     pub run: RunId,
     pub attempt: AttemptId,
     pub sequence: u64,
     pub text: String,
+    /// `Some(Unknown)` resets a response-boundary or stale value; `None` leaves it unchanged.
+    pub context_usage: Option<ContextUsageState>,
 }
 
 /// A Generate command whose running state and owner seat are durably admitted.
@@ -510,8 +530,9 @@ impl Runtime {
         }
     }
 
-    /// Receives bounded provisional generation output. Durable lifecycle and usage are read through
-    /// `snapshot` and `events_after`; lagged provisional text may be omitted by design.
+    /// Receives bounded provisional text and response-scoped context usage. Context-only events
+    /// have empty text. Durable lifecycle and usage are read through `snapshot` and `events_after`;
+    /// lagged provisional events may be omitted by design.
     #[must_use]
     pub fn subscribe_provisional(&self) -> broadcast::Receiver<ProvisionalOutput> {
         self.inner.provisional.subscribe()
