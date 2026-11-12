@@ -19,7 +19,7 @@ impl Store {
         run: RunId,
         attempt: AttemptId,
         message: Message,
-    ) -> Result<(), StoreError> {
+    ) -> Result<RunContext, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -39,7 +39,7 @@ impl Store {
             )?;
             insert_transcript(&transaction, &record.context, attempt, message)?;
             transaction.commit()?;
-            Ok(())
+            Ok(record.context)
         })
     }
 

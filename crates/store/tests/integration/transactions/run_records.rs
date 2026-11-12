@@ -18,9 +18,12 @@ fn transcript_messages_survive_reopen_in_order() {
             text: "durable assistant output".to_owned(),
         }],
     );
-    store
+    let committed = store
         .append_transcript(run, attempt, first.clone())
         .unwrap();
+    assert_eq!(committed.run, run);
+    assert_eq!(committed.owner, owner);
+    assert_eq!(committed.project(), Some(project));
     store
         .finish_run(run, hull_core::RunState::Completed, owner, None)
         .unwrap();
@@ -32,9 +35,10 @@ fn transcript_messages_survive_reopen_in_order() {
         }],
     )
     .with_covered_up_to(first.id());
-    store
+    let compacted = store
         .append_transcript(run, attempt, summary.clone())
         .unwrap();
+    assert_eq!(compacted, committed);
     drop(store);
 
     let reopened = Store::open(database).unwrap();
