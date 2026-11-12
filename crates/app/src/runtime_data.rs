@@ -9,7 +9,7 @@ pub(crate) use bootstrap::{
     SeatMessageResult, StartedRun, WorkStartPlan, routines, user_model,
 };
 pub(crate) use bootstrap::{
-    ProjectHomeLoadOutcome, ProjectRecoveryIssue, ProjectRootRecoveryOutcome, RuntimeHostGlobal,
+    ProjectHomeLoadOutcome, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
 };
 pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
