@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{DecisionId, EventId, ProfileEvidence, ProfileEvidenceSource, Timestamp};
+use hull_core::{EventId, ProfileEvidenceSource, Timestamp};
 
 #[test]
 fn profile_rewrite_rejects_stale_evidence_pause_and_reset() {
@@ -7,20 +7,24 @@ fn profile_rewrite_rejects_stale_evidence_pause_and_reset() {
     let store = open_store(&directory);
     let initial = store.user_profile().unwrap();
     assert!(initial.learning_enabled);
-    let evidence = ProfileEvidence {
-        id: EventId::new(),
-        source: ProfileEvidenceSource::Answer(DecisionId::new()),
-        text: "Prefer reversible choices".into(),
-        at: Timestamp::now(),
-    };
-    store.record_profile_evidence(evidence.clone()).unwrap();
+    store
+        .edit_user_profile(
+            initial.revision,
+            "Prefer reversible choices".into(),
+            EventId::new(),
+            Timestamp::now(),
+        )
+        .unwrap();
     assert!(matches!(
         store.commit_profile_rewrite(initial.revision, "stale".into()),
         Err(StoreError::RevisionConflict)
     ));
     let after_evidence = store.user_profile().unwrap();
-    assert_eq!(after_evidence.evidence, vec![evidence]);
-    assert!(after_evidence.rewrite_required);
+    assert_eq!(after_evidence.evidence.len(), 1);
+    assert_eq!(
+        after_evidence.evidence[0].source,
+        ProfileEvidenceSource::Edit
+    );
     store
         .commit_profile_rewrite(after_evidence.revision, "Be reversible".into())
         .unwrap();
@@ -64,7 +68,7 @@ fn oversized_edit_rolls_back_profile_and_evidence() {
 }
 
 #[test]
-fn forgetting_invalidates_rewrite_and_retains_edit_evidence_at_capacity() {
+fn forgetting_invalidates_an_in_flight_rewrite() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let initial = store.user_profile().unwrap();
@@ -72,25 +76,17 @@ fn forgetting_invalidates_rewrite_and_retains_edit_evidence_at_capacity() {
     store
         .edit_user_profile(initial.revision, "Careful".into(), edit, Timestamp::now())
         .unwrap();
-    for _ in 0..64 {
-        store
-            .record_profile_evidence(ProfileEvidence {
-                id: EventId::new(),
-                source: ProfileEvidenceSource::Answer(DecisionId::new()),
-                text: "Evidence".into(),
-                at: Timestamp::now(),
-            })
-            .unwrap();
-    }
     let current = store.user_profile().unwrap();
-    assert_eq!(current.evidence.len(), 64);
+    assert_eq!(current.evidence.len(), 1);
     assert!(current.evidence.iter().any(|row| row.id == edit));
     store
         .forget_profile_evidence(current.revision, edit)
         .unwrap();
     let forgotten = store.user_profile().unwrap();
     assert!(!forgotten.evidence.iter().any(|row| row.id == edit));
-    assert!(forgotten.rewrite_required);
+    assert!(!forgotten.rewrite_required);
+    assert!(forgotten.text.is_empty());
+    assert!(forgotten.previous_text.is_none());
     assert!(matches!(
         store.commit_profile_rewrite(current.revision, "old".into()),
         Err(StoreError::RevisionConflict)
