@@ -339,8 +339,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Depends on: P2-12.
 
 **P3-10 Plain words in user copy**, medium, fix, S
-- Evidence: route, queue, driver and executor are gone from the curated view files (`user_copy.rs` guards them); a runtime start failure still shows its raw reason inline.
-- How: "Hull couldn't start its agents" with an expandable details row (`runtime_host.rs`); extend the `user_copy.rs` file list as views gain copy.
+- Evidence: route, queue, driver and executor are gone from user copy by hand; a runtime start failure still shows its raw reason inline.
+- How: "Hull couldn't start its agents" with an expandable details row (`runtime_host.rs`).
 
 **P3-11 Project home: consistent status and less duplication**, medium, fix, M
 - Merges: UX-21, UX-M6.
