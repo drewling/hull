@@ -46,9 +46,8 @@ pub(super) fn turn_failure_message(
 /// The role line of a seat header, or nothing when the title already says it ("Designer" over
 /// "Designer").
 fn header_role(role: &str, title: &str) -> Option<String> {
-    let role = if role.eq_ignore_ascii_case("operator") {
-        "Operator".to_owned()
-    } else if role.eq_ignore_ascii_case("lead") {
+    // The project lead seat is stored with the role "operator", so that is what a person sees.
+    let role = if role.eq_ignore_ascii_case("operator") || role.eq_ignore_ascii_case("lead") {
         "Project lead".to_owned()
     } else {
         let mut characters = role.chars();
@@ -532,32 +531,67 @@ impl SeatView {
     }
 }
 
+/// The model a person recognises. The store labels a seat "{route id} / {model}"; the route id is
+/// an internal name, so only the model shows.
 fn model_label(seat: &RuntimeSeatView) -> Option<&str> {
     match &seat.route_label {
-        Ok(Some(label)) if !label.trim().is_empty() => Some(label),
+        Ok(Some(label)) if !label.trim().is_empty() => Some(
+            label
+                .rsplit_once(" / ")
+                .map_or(label.as_str(), |(_, model)| model),
+        ),
         _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::header_role;
+    use super::{header_role, model_label};
+    use hull_core::{
+        ExecutionState, LastActivity, SeatAttention, SeatView as RuntimeSeatView, UsageSubject,
+        UsageTotals, ViewError,
+    };
+
+    fn seat_with_route(route: &str) -> RuntimeSeatView {
+        let seat = hull_core::SeatId::new();
+        RuntimeSeatView {
+            project: hull_core::ProjectId::new(),
+            seat,
+            pod: Err(ViewError::Unknown),
+            display_name: "Seat".into(),
+            execution: ExecutionState::Idle,
+            attention: SeatAttention::None,
+            current_task: Ok(None),
+            current_run: Ok(None),
+            route_label: Ok(Some(route.into())),
+            last_activity: LastActivity::Unknown,
+            usage: UsageTotals::empty(UsageSubject::Seat(seat)),
+        }
+    }
 
     #[test]
-    fn seat_header_names_roles_and_drops_one_the_title_repeats() {
+    fn seat_header_names_the_project_lead_and_drops_a_role_the_title_repeats() {
         assert_eq!(
             header_role("designer", "Plan the launch").as_deref(),
             Some("Designer")
         );
         assert_eq!(
-            header_role("operator", "Operator tasks").as_deref(),
-            Some("Operator")
-        );
-        assert_eq!(
-            header_role("lead", "Atlas").as_deref(),
+            header_role("operator", "Lead").as_deref(),
             Some("Project lead")
         );
         assert_eq!(header_role("designer", "Designer"), None);
-        assert_eq!(header_role("lead", "project lead"), None);
+        assert_eq!(header_role("operator", "project lead"), None);
+    }
+
+    #[test]
+    fn seat_header_shows_the_model_not_the_internal_route_id() {
+        assert_eq!(
+            model_label(&seat_with_route("openai_siwc / gpt-6-luna")),
+            Some("gpt-6-luna")
+        );
+        assert_eq!(
+            model_label(&seat_with_route("gpt-6-luna")),
+            Some("gpt-6-luna")
+        );
     }
 }
