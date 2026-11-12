@@ -6,6 +6,7 @@ use crate::theme::{
     STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName};
 
 mod list;
@@ -524,18 +525,30 @@ impl DecisionsView {
                     .when(self.state.can_answer(), |actions| {
                         actions.child(self.render_answer_voice_controls(window, cx))
                     })
-                    .child(inbox_button_tooltip(
+                    .child(
                         Button::new("answer-decision-footer")
                             .debug_selector(|| "answer-decision-footer".to_owned())
-                            .label("Answer")
+                            .accessibility_label("Answer")
                             .small()
                             .primary()
+                            .px_0()
                             .disabled(answer_disabled)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.answer_footer(window, cx)),
+                            )
+                            .child(
+                                div()
+                                    .id("answer-decision-tooltip")
+                                    .h_full()
+                                    .px_2()
+                                    .flex()
+                                    .items_center()
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(answer_tooltip.clone()).build(window, cx)
+                                    })
+                                    .child("Answer"),
                             ),
-                        answer_tooltip,
-                    )),
+                    ),
             );
         div()
             .w_full()

@@ -253,6 +253,65 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
 }
 
 #[gpui::test]
+fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().expect("test data directory");
+    let project = hull_core::ProjectId::new();
+    let runtime = hull_runtime::Runtime::new(
+        hull_runtime::Store::open(root.path().join("inbox-compact.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Inbox compact test",
+    );
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        DecisionsView::new(
+            data,
+            hull_runtime::DecisionInboxFilter::WaitingOnYou,
+            window,
+            cx,
+        )
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(700.)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            let (snapshot, _) = crate::decisions::test_support::fixture();
+            let decision = snapshot.request.id;
+            view.state.rows = vec![snapshot];
+            view.state.status = crate::decisions::InboxStatus::Ready;
+            assert!(view.state.select(Some(decision)));
+            view.row_focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        let view = view.read(cx);
+        assert!(view.detail_open);
+        assert!(view.confirmation.is_none());
+        assert!(!view.state.answer_in_flight);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("‹ Questions"))
+        );
+    });
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Exercises the answer-choice keyboard, draft, and submission-source behavior in one flow."
