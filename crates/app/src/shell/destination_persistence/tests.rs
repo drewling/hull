@@ -310,20 +310,33 @@ async fn missing_seat_falls_back_to_hull_chat(test_cx: &mut gpui::TestAppContext
 async fn missing_mission_falls_back_to_hull_chat(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
-    let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
     let project = crate::runtime_data::test_support::create_host_project(&host).project();
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
     drop(host);
     let scope = hull_core::Scope::new(project, Some(hull_core::MissionId::new()), None).unwrap();
-    let saved = SavedDestination { destination: AppDestination::ProjectScope(scope), project: Some(project), seat: None };
-    std::fs::write(root.path().join("last-destination.json"), serde_json::to_vec(&saved).unwrap()).unwrap();
+    let saved = SavedDestination {
+        destination: AppDestination::ProjectScope(scope),
+        project: Some(project),
+        seat: None,
+    };
+    std::fs::write(
+        root.path().join("last-destination.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
     test_cx.update(|cx| {
         crate::theme::init_test_app(cx);
-        cx.set_global(crate::keymap::KeymapState::load_from_path(root.path().join("keymap.json")));
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
     });
     let launch = scratch_launch(root.path());
     let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
-    window.condition(&shell, |shell, _| shell.destination_restore_finished).await;
+    window
+        .condition(&shell, |shell, _| shell.destination_restore_finished)
+        .await;
     window.update(|_, cx| assert_eq!(shell.read(cx).destination, AppDestination::HullConversation));
 }
 
