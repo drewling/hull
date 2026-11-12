@@ -81,62 +81,38 @@ async fn dynamic_seat_runs_in_large_team_without_manifest_while_imported_seat_ke
     )
     .await;
     assert!(result.is_ok(), "{result:?}");
-    let lead_task = TaskId::new();
-    runtime
-        .create_task(
+    for source_state in ["changed", "missing"] {
+        if source_state == "missing" {
+            std::fs::remove_file(project_root.path().join("roles/lead.md")).unwrap();
+        }
+        let task = TaskId::new();
+        runtime
+            .create_task(
+                CommandId::new(),
+                project,
+                task,
+                source_state.into(),
+                QueueItemId::new(),
+                lead,
+            )
+            .await
+            .unwrap();
+        let result = generate_command(
+            &runtime,
             CommandId::new(),
-            project,
-            lead_task,
-            "lead".into(),
-            QueueItemId::new(),
+            RunId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
             lead,
+            MessageId::new(),
+            "Start work",
+            Some(32),
         )
-        .await
-        .unwrap();
-    let result = generate_command(
-        &runtime,
-        CommandId::new(),
-        RunId::new(),
-        lead_task,
-        Scope::new(project, None, None).unwrap(),
-        lead,
-        MessageId::new(),
-        "Start work",
-        Some(32),
-    )
-    .await;
-    assert!(matches!(
-        result,
-        Err(RuntimeError::ContextSourceUnavailable)
-    ));
-    std::fs::remove_file(project_root.path().join("roles/lead.md")).unwrap();
-    let missing_task = TaskId::new();
-    runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            missing_task,
-            "missing".into(),
-            QueueItemId::new(),
-            lead,
-        )
-        .await
-        .unwrap();
-    let result = generate_command(
-        &runtime,
-        CommandId::new(),
-        RunId::new(),
-        missing_task,
-        Scope::new(project, None, None).unwrap(),
-        lead,
-        MessageId::new(),
-        "Start work",
-        Some(32),
-    )
-    .await;
-    assert!(matches!(
-        result,
-        Err(RuntimeError::ContextSourceUnavailable)
-    ));
+        .await;
+        assert!(matches!(
+            result,
+            Err(RuntimeError::ContextSourceUnavailable)
+        ));
+    }
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
