@@ -2,11 +2,61 @@ use hull_core::{
     ContentBlock, EventId, Message, MessageId, Role, USER_PROFILE_MAX_BYTES, UserProfileSnapshot,
 };
 use hull_providers::{ProviderRequest, RouteId};
+use std::{sync::atomic::Ordering, time::Duration};
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::{Runtime, RuntimeError};
 
 impl Runtime {
+    pub(super) async fn rewrite_due_user_profile(&self, changed: &Notify) {
+        let Ok(profile) = self.store_call(|store| store.user_profile()).await else {
+            return;
+        };
+        if !profile.learning_enabled
+            || (profile.new_evidence_count < 8 && !profile.forget_rebuild_required)
+        {
+            return;
+        }
+        let Some(route) = self.route_registry_snapshot().ok().and_then(|registry| {
+            registry
+                .host_settings
+                .and_then(|settings| settings.default_route)
+        }) else {
+            return;
+        };
+        let cancellation = CancellationToken::new();
+        let rewrite = self.rewrite_user_profile(route, cancellation.clone());
+        tokio::pin!(rewrite);
+        let timeout = tokio::time::sleep(Duration::from_secs(30));
+        tokio::pin!(timeout);
+        let mut wake_again = false;
+        loop {
+            let notified = changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.inner.shutting_down.load(Ordering::Acquire) {
+                cancellation.cancel();
+                break;
+            }
+            tokio::select! {
+                result = &mut rewrite => {
+                    if let Err(error) = result { tracing::warn!(%error, "automatic profile rewrite failed"); }
+                    break;
+                }
+                () = &mut timeout => {
+                    cancellation.cancel();
+                    tracing::warn!("automatic profile rewrite timed out");
+                    break;
+                }
+                () = &mut notified => wake_again = true,
+            }
+        }
+        if wake_again {
+            changed.notify_one();
+        }
+    }
+
     /// Reads the global user profile and its bounded evidence.
     ///
     /// # Errors
@@ -27,7 +77,9 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.set_profile_learning(revision, enabled))
-            .await
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
     }
 
     /// Forgets one evidence item. Stale prose is cleared by the Store transaction.
@@ -41,7 +93,9 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.forget_profile_evidence(revision, evidence))
-            .await
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(())
     }
 
     /// Clears the profile and all evidence.

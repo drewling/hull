@@ -125,6 +125,7 @@ async fn scheduler_loop(
             return;
         }
         let host = crate::Runtime { inner };
+        host.rewrite_due_user_profile(&changed).await;
         let now = clock.now();
         let next_deadline = match scan_and_fire(&host, now, &mut pending).await {
             Ok(deadline) => deadline,

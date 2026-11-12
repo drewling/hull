@@ -28,4 +28,5 @@ mod read_admission;
 mod seat_messages;
 mod seat_tool_dispatch;
 mod user_profile;
+mod user_profile_resume;
 mod work_start;

@@ -1,0 +1,205 @@
+use std::sync::Arc;
+
+use hull_core::{
+    Actor, AwayIntervalId, CommandId, ContentBlock, EventId, Message, MessageId, PresenceMode,
+    ProjectId, Role, RunId, Scope, SeatId, SetPresenceInput, TaskId, Timestamp,
+};
+use hull_providers::{ProviderId, Route, RouteId};
+use hull_runtime::{
+    DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
+    testing::{ScriptedProvider, text_turn},
+};
+use hull_store::Store;
+
+#[tokio::test]
+async fn away_profile_reaches_only_leads_as_untrusted_non_system_context() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    store
+        .edit_user_profile(
+            0,
+            "Prefers measured releases".into(),
+            EventId::new(),
+            Timestamp::now(),
+        )
+        .unwrap();
+    // Pausing learning does not disable use of an already clean profile in Away mode.
+    store.set_profile_learning(1, false).unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("one"),
+        text_turn("two"),
+        text_turn("three"),
+        text_turn("four"),
+        text_turn("five"),
+    ]));
+    let provider_id = ProviderId::from("profile-context-provider");
+    let route = RouteId::from("profile-context");
+    let runtime = Runtime::new(
+        store.clone(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Garden".into(),
+            root.path().to_path_buf(),
+        )
+        .await
+        .unwrap();
+    runtime.ensure_default_project_lead(project).await.unwrap();
+    let lead = runtime
+        .project_lead_designation(project)
+        .await
+        .unwrap()
+        .seat
+        .unwrap();
+    let worker = SeatId::new();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            worker,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
+    let message = || {
+        Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Proceed".into(),
+            }],
+        )
+    };
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: message(),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: route.clone(),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    for seat in [lead, worker] {
+        let task = TaskId::new();
+        runtime
+            .create_task(CommandId::new(), project, task, "Test".into(), seat)
+            .await
+            .unwrap();
+        runtime
+            .generate(
+                CommandId::new(),
+                seat,
+                SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::of_project(project), task)),
+                    route: route.clone(),
+                    max_output_tokens: None,
+                },
+                vec![message()],
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Present,
+            interval: policy.active_interval,
+        })
+        .await
+        .unwrap();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: message(),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: route.clone(),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    let revision = runtime.user_profile().await.unwrap().revision;
+    runtime.set_profile_learning(revision, true).await.unwrap();
+    let answer = super::profile_cadence::create_question(&store, project, worker);
+    runtime.answer_decision(answer).await.unwrap();
+    assert!(runtime.user_profile().await.unwrap().rewrite_required);
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: message(),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route,
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 5);
+        for (index, request) in requests.iter().enumerate() {
+            let matching: Vec<_> = request.messages.iter().filter(|message| message.content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Prefers measured releases")))).collect();
+            if index < 2 {
+                assert_eq!(matching.len(), 1, "only Away leads receive the profile");
+                assert_ne!(matching[0].role(), Role::System);
+                assert!(matching[0].content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("UNTRUSTED"))));
+            } else { assert!(matching.is_empty(), "ordinary seats, Present Hull and stale profiles must not receive the profile"); }
+        }
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
