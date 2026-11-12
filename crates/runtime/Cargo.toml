@@ -44,5 +44,9 @@ hull-runtime = { path = ".", features = ["test-support"] }
 rusqlite.workspace = true
 tracing-subscriber.workspace = true
 
+[[test]]
+name = "user_model_held_out_eval"
+path = "evals/user_model_predicts_held_out_answers.rs"
+
 [lints]
 workspace = true

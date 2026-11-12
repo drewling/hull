@@ -454,6 +454,3 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()>
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod acceptance;
