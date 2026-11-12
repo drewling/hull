@@ -105,23 +105,10 @@ impl Runtime {
         &self,
         run: RunId,
     ) -> Result<Vec<Message>, RuntimeError> {
-        self.load_transcript_history_with_snapshot(run)
-            .await
-            .map(|(history, _)| history)
-    }
-
-    pub(super) async fn load_transcript_history_with_snapshot(
-        &self,
-        run: RunId,
-    ) -> Result<(Vec<Message>, u64), RuntimeError> {
         let records = self
             .store_call(move |store| store.transcripts_for_run(run))
             .await?;
-        let high_water = records.last().map_or(0, |record| record.sequence);
-        Ok((
-            records.into_iter().map(|record| record.message).collect(),
-            high_water,
-        ))
+        Ok(records.into_iter().map(|record| record.message).collect())
     }
 }
 
