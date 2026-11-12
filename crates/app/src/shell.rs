@@ -43,6 +43,8 @@ mod palette_events;
 mod render;
 mod seat_selection;
 mod sidebar_events;
+#[cfg(test)]
+mod startup_tests;
 mod widgets;
 use crate::sidebar::{Sidebar, status_dot};
 use helpers::{
