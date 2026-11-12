@@ -84,6 +84,7 @@ pub(crate) struct SidebarProps {
     pub keyboard_navigation: bool,
     pub narrow_detail_focus: bool,
     pub overlay: bool,
+    pub collapsed: bool,
     pub wide_focus: WideFocus,
     pub roster_focus: FocusHandle,
     pub seats: SeatList,
@@ -154,6 +155,17 @@ impl Sidebar {
         }
     }
 
+    pub(crate) fn compact_rail_underlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(props) = self.props.clone() else {
+            return div().into_any_element();
+        };
+        self.render_rail(props, window, cx, true)
+    }
+
     pub(crate) fn titlebar_switcher(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let Some(props) = &self.props else {
             return div().into_any_element();
@@ -185,56 +197,100 @@ impl Render for Sidebar {
         let Some(props) = self.props.clone() else {
             return div().into_any_element();
         };
+        let rail = props.collapsed || (!props.overlay && window.bounds().size.width < px(960.));
+        if rail {
+            return self.render_rail(props, window, cx, false);
+        }
+        self.render_expanded(props, window, cx)
+    }
+}
+
+impl Sidebar {
+    fn render_expanded(
+        &mut self,
+        props: SidebarProps,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.hull_theme();
-        let narrow = !props.overlay && window.bounds().size.width < px(960.);
-        let width = if narrow {
-            SIDEBAR_RAIL_WIDTH
-        } else if props.overlay {
+        let width = if props.overlay {
             SIDEBAR_WIDTH
         } else {
             self.width
         };
         let weak = cx.weak_entity();
-        let focus = Focus::new(&props, narrow);
-        let chat = rows::hull_chat_row(window, cx, narrow, &props, &weak);
-        let mut sidebar = div()
+        let focus = Focus::new(&props, false);
+        let chat = rows::hull_chat_row(window, cx, false, &props, &weak);
+        let sidebar = div()
             .w(px(width))
             .h_full()
             .flex()
             .flex_col()
             .flex_shrink_0()
             .bg(theme.surface)
-            .when(narrow || props.overlay, |sidebar| {
+            .when(props.overlay, |sidebar| {
                 sidebar.border_r_1().border_color(theme.border)
             })
-            .child(chat);
-        if narrow {
-            sidebar = sidebar
-                .child(rail::inbox_button(props.active == Active::Inbox, cx))
-                .child(rail::seat_list(&props, focus.roster, &weak));
-        } else {
-            sidebar = sidebar
-                .child(rows::inbox_row(
-                    props.active == Active::Inbox,
-                    props.inbox,
-                    cx,
-                ))
-                .child(self.project_list(&props, width, focus.roster, &weak, cx))
-                .child(div().flex_1());
-        }
+            .child(chat)
+            .child(rows::inbox_row(
+                props.active == Active::Inbox,
+                props.inbox,
+                cx,
+            ))
+            .child(self.project_list(&props, width, focus.roster, &weak, cx))
+            .child(div().flex_1());
         let footer = div()
             .w_full()
             .flex()
             .flex_col()
-            .when(narrow, |footer| footer.pb(px(crate::theme::spacing::SM)))
-            .child(rows::away_footer(props.away, narrow, &weak, cx))
+            .child(rows::away_footer(props.away, false, &weak, cx))
             .child(rows::settings_row(
                 props.active == Active::Settings,
-                narrow,
+                false,
                 &weak,
                 cx,
             ));
         sidebar.child(footer).into_any_element()
+    }
+
+    fn render_rail(
+        &mut self,
+        props: SidebarProps,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        underlay: bool,
+    ) -> AnyElement {
+        let theme = cx.hull_theme();
+        let weak = cx.weak_entity();
+        let focus = Focus::new(&props, true);
+        let roster_focus = focus.roster && !underlay;
+        let footer = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .pb(px(crate::theme::spacing::SM))
+            .child(rail::away_footer(props.away, &weak, cx))
+            .child(rows::settings_row(
+                props.active == Active::Settings,
+                true,
+                &weak,
+                cx,
+            ));
+        let sidebar = div()
+            .w(px(SIDEBAR_RAIL_WIDTH))
+            .h_full()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .bg(theme.surface)
+            .border_r_1()
+            .border_color(theme.border)
+            .child(rows::hull_chat_row(window, cx, true, &props, &weak))
+            .child(rail::inbox_button(props.active == Active::Inbox, cx))
+            .child(rail::seat_list(&props, roster_focus, &weak))
+            .child(div().flex_1())
+            .child(footer);
+        sidebar.into_any_element()
     }
 }
 
@@ -245,12 +301,12 @@ struct Focus {
 }
 
 impl Focus {
-    fn new(props: &SidebarProps, narrow: bool) -> Self {
+    fn new(props: &SidebarProps, rail: bool) -> Self {
         let keyboard = props.keyboard_navigation;
         Self {
-            switcher: keyboard && !narrow && props.wide_focus == WideFocus::Switcher,
+            switcher: keyboard && !rail && props.wide_focus == WideFocus::Switcher,
             roster: keyboard
-                && if narrow {
+                && if rail {
                     !props.narrow_detail_focus
                 } else {
                     props.overlay || props.wide_focus == WideFocus::Roster

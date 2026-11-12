@@ -84,6 +84,12 @@ fn sidebar_toggle_preserves_keyboard_focus_and_button_restores_its_focus(
         assert!(shell.read(cx).main_content_focus.is_focused(window));
         window.draw(cx).clear(cx);
     });
+    assert!(window.debug_bounds("rail-hull-conversation").is_some());
+    window.simulate_resize(size(px(960.), px(800.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    assert!(window.debug_bounds("rail-hull-conversation").is_some());
     let toggle = window.debug_bounds("sidebar-toggle").unwrap();
     window.simulate_click(toggle.center(), Modifiers::default());
     window.update(|window, cx| {
@@ -231,7 +237,9 @@ fn focus_sidebar_descendant(window: &mut gpui::VisualTestContext, shell: &gpui::
 }
 
 #[gpui::test]
-fn clicking_seat_then_hiding_sidebar_focuses_composer_for_typing(cx: &mut gpui::TestAppContext) {
+fn keyboard_collapse_from_sidebar_row_moves_focus_to_rail_not_composer(
+    cx: &mut gpui::TestAppContext,
+) {
     cx.executor().allow_parking();
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
@@ -243,8 +251,6 @@ fn clicking_seat_then_hiding_sidebar_focuses_composer_for_typing(cx: &mut gpui::
         .build()
         .unwrap();
     let (runtime, data, seat) = seat_fixture(root.path(), &executor);
-    let project = seat.project;
-    let seat_id = seat.seat;
     let (shell, window) = cx.add_window_view(fixture);
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
@@ -269,17 +275,10 @@ fn clicking_seat_then_hiding_sidebar_focuses_composer_for_typing(cx: &mut gpui::
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
-        assert!(view.read(cx).composer_contains_focus(window, cx));
+        let shell = shell.read(cx);
+        assert!(shell.overlay_focus_handle.is_focused(window));
+        assert!(!view.read(cx).composer_contains_focus(window, cx));
     });
-    window.simulate_input("z");
-    let draft = crate::voice_preferences::load_seat_composer_draft(
-        &root.path().join("preferences.json"),
-        Some(root.path()),
-        Some(project),
-        seat_id,
-    )
-    .unwrap();
-    assert_eq!(draft.as_deref(), Some("z"));
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
@@ -333,11 +332,14 @@ fn sidebar_toggle_exposes_accessible_name_and_shortcut_tooltip(cx: &mut gpui::Te
         assert!(
             snapshots
                 .iter()
-                .any(|snapshot| snapshot.label() == Some("Hide sidebar"))
+                .any(|snapshot| snapshot.label() == Some("Collapse sidebar (⌘\\)"))
         );
         assert_eq!(
-            super::chrome::sidebar_toggle_tooltip("Hide sidebar", cx.try_global::<KeymapState>()),
-            "Hide sidebar (⌘\\)"
+            super::chrome::sidebar_toggle_tooltip(
+                "Collapse sidebar",
+                cx.try_global::<KeymapState>()
+            ),
+            "Collapse sidebar (⌘\\)"
         );
     });
     let toggle = window.debug_bounds("sidebar-toggle").unwrap();
@@ -347,18 +349,18 @@ fn sidebar_toggle_exposes_accessible_name_and_shortcut_tooltip(cx: &mut gpui::Te
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|snapshot| snapshot.label() == Some("Show sidebar"))
+                .any(|snapshot| snapshot.label() == Some("Expand sidebar (⌘\\)"))
         );
         assert_eq!(
-            super::chrome::sidebar_toggle_tooltip("Show sidebar", cx.try_global::<KeymapState>()),
-            "Show sidebar (⌘\\)"
+            super::chrome::sidebar_toggle_tooltip("Expand sidebar", cx.try_global::<KeymapState>()),
+            "Expand sidebar (⌘\\)"
         );
         assert!(shell.read(cx).sidebar_toggle_focus.is_focused(window));
     });
 }
 
 #[gpui::test]
-fn shortcut_hands_off_focus_from_the_hiding_sidebar(cx: &mut gpui::TestAppContext) {
+fn shortcut_moves_sidebar_focus_to_the_collapsed_rail(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
@@ -379,12 +381,12 @@ fn shortcut_hands_off_focus_from_the_hiding_sidebar(cx: &mut gpui::TestAppContex
             shell.ui.roster.wide_sidebar_visibility,
             WideSidebarVisibility::Hidden
         );
-        assert!(shell.main_content_focus.is_focused(window));
+        assert!(shell.overlay_focus_handle.is_focused(window));
     });
 }
 
 #[gpui::test]
-fn shortcut_hands_off_focus_from_the_project_switcher(cx: &mut gpui::TestAppContext) {
+fn shortcut_keeps_focus_on_the_project_switcher(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
@@ -427,7 +429,7 @@ fn shortcut_hands_off_focus_from_the_project_switcher(cx: &mut gpui::TestAppCont
             shell.ui.roster.wide_sidebar_visibility,
             WideSidebarVisibility::Hidden
         );
-        assert!(shell.main_content_focus.is_focused(window));
+        assert!(shell.sidebar_switcher_focus.contains_focused(window, cx));
     });
 }
 
@@ -482,9 +484,17 @@ fn narrow_sidebar_toggle_opens_overlay_and_escape_closes_it(cx: &mut gpui::TestA
     });
     let toggle = window.debug_bounds("sidebar-toggle").unwrap();
     window.simulate_click(toggle.center(), Modifiers::default());
-    window.update(|_, cx| assert!(shell.read(cx).ui.roster.sidebar_overlay));
+    window.update(|window, cx| {
+        assert!(shell.read(cx).ui.roster.sidebar_overlay);
+        window.draw(cx).clear(cx);
+    });
+    assert!(window.debug_bounds("rail-hull-conversation").is_some());
     window.simulate_keystrokes("escape");
-    window.update(|_, cx| assert!(!shell.read(cx).ui.roster.sidebar_overlay));
+    window.update(|window, cx| {
+        let shell = shell.read(cx);
+        assert!(!shell.ui.roster.sidebar_overlay);
+        assert!(shell.sidebar_toggle_focus.is_focused(window));
+    });
 }
 
 fn drag_sidebar(window: &mut gpui::VisualTestContext, intermediate: f32, target: f32) {
@@ -547,7 +557,7 @@ fn shortcut_hands_off_focus_from_narrow_overlay(cx: &mut gpui::TestAppContext) {
     window.update(|window, cx| {
         let shell = shell.read(cx);
         assert!(!shell.ui.roster.sidebar_overlay);
-        assert!(shell.main_content_focus.is_focused(window));
+        assert!(shell.overlay_focus_handle.is_focused(window));
     });
 }
 
