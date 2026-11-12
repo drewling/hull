@@ -93,7 +93,7 @@ pub(super) fn record_read(
         .record(key, receipt);
 }
 
-fn take_read_receipt(
+pub(super) fn take_read_receipt(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
