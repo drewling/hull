@@ -165,7 +165,7 @@ async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
     let mut input = message(run);
     input.seat = seat;
     input.execution.work = Some((Scope::new(project, None, None).unwrap(), task));
-    runtime.deliver_seat_message(input).await.unwrap();
+    runtime.send_to_seat(input).await.unwrap();
     let record = runtime
         .run_record(Some(project), run)
         .await

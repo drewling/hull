@@ -1,6 +1,6 @@
 use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId, Scope,
-    SeatId, TaskId, ToolOutcome,
+    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
+    ToolOutcome,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -265,14 +265,7 @@ async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Work".into(),
-            QueueItemId::new(),
-            seat,
-        )
+        .create_task(CommandId::new(), project, task, "Work".into(), seat)
         .await
         .unwrap();
     runtime
