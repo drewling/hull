@@ -380,10 +380,11 @@ impl Runtime {
                 Vec::new(),
                 Some(summary_output_limit),
                 effort,
-                cancellation,
+                cancellation.child_token(),
                 false,
                 dispatch_context,
                 false,
+                Some(16 * 1024),
             )
             .await;
         let turn = match turn {

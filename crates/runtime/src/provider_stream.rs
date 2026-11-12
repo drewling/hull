@@ -58,6 +58,7 @@ impl Runtime {
         publish_provisional: bool,
         dispatch_context: crate::provider_dispatch::ProviderDispatchContext,
         include_saved_plan: bool,
+        max_text_bytes: Option<usize>,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         let messages = match crate::provider_dispatch::prepare_dispatch(
             self,
@@ -101,6 +102,12 @@ impl Runtime {
                 Some(Ok(ProviderEvent::TextDelta(delta))) => {
                     sequence = sequence.saturating_add(1);
                     turn.activity_started |= !delta.is_empty();
+                    if max_text_bytes
+                        .is_some_and(|limit| delta.len() > limit.saturating_sub(turn.text.len()))
+                    {
+                        cancellation.cancel();
+                        return Err((RuntimeError::ProviderOutputLimitExceeded, Box::new(turn)));
+                    }
                     turn.text.push_str(&delta);
                     if publish_provisional {
                         // Provisional output has no durable observer requirement.
