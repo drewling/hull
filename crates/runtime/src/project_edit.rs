@@ -304,6 +304,8 @@ pub(super) async fn edit(
         (updated, count, current_hash)
     };
 
+    // Once installation can start, a dropped waiter must not leave reusable read receipts.
+    invalidate_read(runtime, project, run.owner, run.run, path.as_str());
     match runtime
         .write_project_file_from_reader_for_turn(
             project,
@@ -316,39 +318,41 @@ pub(super) async fn edit(
         )
         .await
     {
-        Ok(Some(result)) => {
-            invalidate_read(runtime, project, run.owner, run.run, path.as_str());
-            ToolOutcome::Success {
-                content: vec![ContentBlock::Text {
-                    text: if result.undo_unavailable {
-                        format!(
-                            "edited {path} ({count} match{}); undo is unavailable for this tool round because a complete before-image was not retained",
-                            if count == 1 { "" } else { "es" }
-                        )
-                    } else {
-                        format!(
-                            "edited {path} ({count} match{})",
-                            if count == 1 { "" } else { "es" }
-                        )
-                    },
-                }],
-            }
-        }
-        Ok(None) => {
-            invalidate_read(runtime, project, run.owner, run.run, path.as_str());
-            error(
-                "edit_conflict",
-                "project file changed before the edit could be installed",
-            )
-        }
+        Ok(Some(result)) => ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: if result.undo_unavailable {
+                    format!(
+                        "edited {path} ({count} match{}); undo is unavailable for this tool round because a complete before-image was not retained",
+                        if count == 1 { "" } else { "es" }
+                    )
+                } else {
+                    format!(
+                        "edited {path} ({count} match{})",
+                        if count == 1 { "" } else { "es" }
+                    )
+                },
+            }],
+        },
+        Ok(None) => error(
+            "edit_conflict",
+            "project file changed before the edit could be installed",
+        ),
         Err(ProjectMutationWriteError::Runtime(RuntimeError::Provider(
             hull_providers::ProviderError::Cancelled,
         ))) => ToolOutcome::Cancelled,
         Err(ProjectMutationWriteError::InvalidPath) => {
             error("edit_failed", "project edit target is no longer valid")
         }
-        Err(ProjectMutationWriteError::Io) => {
-            error("edit_failed", "edited project file could not be installed")
+        Err(ProjectMutationWriteError::OutcomeUnknown) => error(
+            "outcome_unknown",
+            "the edit may have been installed; inspect the file before retrying",
+        ),
+        Err(ProjectMutationWriteError::InstalledButUnrecorded(cause)) => {
+            tracing::warn!(error = %cause, "project edit was installed but undo bookkeeping failed");
+            error(
+                "outcome_unknown",
+                "the edit was installed but its undo record could not be completed; inspect the file before retrying",
+            )
         }
         Err(ProjectMutationWriteError::Runtime(_)) => {
             error("edit_failed", "project edit could not be installed")
