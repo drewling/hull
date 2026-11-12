@@ -155,6 +155,52 @@ fn user_override_records_reason_only_when_learning_is_enabled() {
 }
 
 #[test]
+fn evidence_capacity_retains_the_latest_edit_and_recent_user_overrides() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    let initial = store.user_profile().unwrap();
+    let edit = hull_core::EventId::new();
+    store
+        .edit_user_profile(
+            initial.revision,
+            "Be careful".into(),
+            edit,
+            Timestamp::now(),
+        )
+        .unwrap();
+    let mut last = None;
+    for index in 0..65 {
+        let question = request(project, requester, task, item);
+        let decision = question.id;
+        store
+            .create_decision(CreateDecisionInput {
+                command_id: CommandId::new(),
+                actor: Actor::Seat(requester),
+                owner,
+                request: question,
+            })
+            .unwrap();
+        store
+            .advance_decision_route(AdvanceDecisionRouteInput {
+                command_id: CommandId::new(),
+                decision,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::User,
+                owner: None,
+                user_override_reason: Some(format!("Reason {index}")),
+            })
+            .unwrap();
+        last = Some(decision);
+    }
+    let profile = store.user_profile().unwrap();
+    assert_eq!(profile.evidence.len(), hull_core::USER_PROFILE_MAX_EVIDENCE);
+    assert!(serde_json::to_vec(&profile).unwrap().len() <= hull_core::USER_PROFILE_MAX_BYTES);
+    assert!(profile.evidence.iter().any(|row| row.id == edit));
+    assert!(profile.evidence.iter().any(
+        |row| Some(row.source.clone()) == last.map(hull_core::ProfileEvidenceSource::Override)
+    ));
+}
+
+#[test]
 fn historical_briefing_keeps_question_open_after_later_answer() {
     use hull_core::{
         AwayBriefingInput, AwayIntervalId, AwayPolicyRevision, BriefingKind, PresenceMode,
