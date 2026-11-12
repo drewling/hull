@@ -52,7 +52,15 @@ impl Runtime {
     /// Returns an error for an invalid scope, message, route, or admission failure.
     pub async fn send_to_seat(
         &self,
+        input: DeliverSeatMessageInput,
+    ) -> Result<SeatMessageDelivery, RuntimeError> {
+        self.send_to_seat_with_pending(input, None).await
+    }
+
+    pub(crate) async fn send_to_seat_with_pending(
+        &self,
         mut input: DeliverSeatMessageInput,
+        pending_message: Option<hull_store::PendingMessage>,
     ) -> Result<SeatMessageDelivery, RuntimeError> {
         let project = input.project();
         if project.is_none() != (input.seat == SeatId::HULL_LEAD)
@@ -67,7 +75,7 @@ impl Runtime {
         if project.is_none() {
             self.expand_host_command(&mut input).await?;
         }
-        self.deliver_seat_message_inner(input, project.is_some())
+        self.deliver_seat_message_inner(input, project.is_some(), pending_message)
             .await
     }
 
@@ -173,6 +181,7 @@ impl Runtime {
         &self,
         mut input: DeliverSeatMessageInput,
         use_seat_model_selection: bool,
+        pending_message: Option<hull_store::PendingMessage>,
     ) -> Result<SeatMessageDelivery, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         if use_seat_model_selection {
@@ -208,11 +217,11 @@ impl Runtime {
                 queue.messages.push_back(crate::QueuedSeatMessage {
                     input,
                     use_seat_model_selection,
+                    pending_message,
                     started,
                     completion,
                 });
-                let start_worker = !queue.worker_running;
-                queue.worker_running = true;
+                let start_worker = !std::mem::replace(&mut queue.worker_running, true);
                 drop(queues);
                 drop(active);
                 if start_worker {
@@ -229,7 +238,7 @@ impl Runtime {
                 });
             }
         }
-        self.generate_for_seat_message(input, use_seat_model_selection)
+        self.generate_for_seat_message(input, use_seat_model_selection, pending_message)
             .await?;
         Ok(SeatMessageDelivery::Submitted { run })
     }
@@ -283,13 +292,15 @@ impl Runtime {
         let crate::QueuedSeatMessage {
             input,
             use_seat_model_selection,
+            pending_message,
             started: started_sender,
             completion,
         } = queued;
         let run = input.execution.run;
         let mut started = Some(started_sender);
         let mut admitted = self.subscribe_run_admitted();
-        let generation = self.generate_for_seat_message(input, use_seat_model_selection);
+        let generation =
+            self.generate_for_seat_message(input, use_seat_model_selection, pending_message);
         tokio::pin!(generation);
         let mut generation_result = None;
         let mut start_notified = false;

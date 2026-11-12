@@ -67,6 +67,7 @@ struct FirstAdmissionInput {
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
     seat_model_admission: Option<hull_store::SeatModelAdmission>,
     initial_user_turn: Option<Message>,
+    pending_message: Option<hull_store::PendingMessage>,
 }
 
 async fn add_portable_instructions(
@@ -274,6 +275,7 @@ async fn prepare_first_admission(
         wake_admission,
         seat_model_admission: input.seat_model_admission.clone(),
         initial_user_turn,
+        pending_message: input.pending_message.clone(),
     };
     let decision = runtime
         .store_call(move |store| admit_first_generate(&store, admission_input))
@@ -300,6 +302,7 @@ fn admit_first_generate(
         wake_admission,
         seat_model_admission,
         initial_user_turn,
+        pending_message,
     } = input;
     store.admit_generate(
         command_id,
@@ -314,6 +317,7 @@ fn admit_first_generate(
             selection: seat_model_admission.as_ref(),
             wake: wake_admission.as_ref(),
             initial_user_turn: initial_user_turn.as_ref(),
+            pending_message: pending_message.as_ref(),
         },
     )
 }

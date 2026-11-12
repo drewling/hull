@@ -41,6 +41,7 @@ impl Runtime {
             true,
             None,
             false,
+            None,
         )
         .await
         .map(|_| ())
@@ -78,6 +79,7 @@ impl Runtime {
             false,
             None,
             false,
+            None,
         )
         .await?;
         self.inner.routine_scheduler_changed.notify_one();
@@ -105,6 +107,7 @@ impl Runtime {
         use_seat_model_selection: bool,
         seat_model_admission: Option<hull_store::SeatModelAdmission>,
         persist_user_turn: bool,
+        pending_message: Option<hull_store::PendingMessage>,
     ) -> Result<CommitReceipt, RuntimeError> {
         let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
             command_id,
@@ -124,6 +127,7 @@ impl Runtime {
             use_seat_model_selection,
             seat_model_admission,
             persist_user_turn,
+            pending_message,
         }))
         .await;
         self.inner.shell_tasks.finish_run(run).await;
@@ -134,6 +138,7 @@ impl Runtime {
         &self,
         input: crate::DeliverSeatMessageInput,
         use_seat_model_selection: bool,
+        pending_message: Option<hull_store::PendingMessage>,
     ) -> Result<(), RuntimeError> {
         let execution = input.execution;
         self.generate_operation(
@@ -152,6 +157,7 @@ impl Runtime {
             use_seat_model_selection,
             None,
             true,
+            pending_message,
         )
         .await
         .map(|_| ())
