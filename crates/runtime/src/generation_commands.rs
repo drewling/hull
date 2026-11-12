@@ -25,6 +25,7 @@ impl Runtime {
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
     ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         self.generate_operation(
             CommandId::new(),
             run,
