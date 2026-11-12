@@ -187,12 +187,15 @@ fn tab_reaches_rail_at_width(cx: &mut gpui::TestAppContext, width: f32) {
     assert_rail_actions(&shell, window, &stops, &seat_stops);
 }
 
-fn escape_returns_focus_from_expanded_sidebar_row(cx: &mut gpui::TestAppContext) {
+fn escape_returns_focus_from_expanded_sidebar_row(
+    cx: &mut gpui::TestAppContext,
+    destination: AppDestination,
+) {
     let (shell, window) = cx.add_window_view(fixture);
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.destination = AppDestination::HullConversation;
+            shell.destination = destination;
             shell.ui.roster.wide_sidebar_visibility = WideSidebarVisibility::Visible;
             shell.ui.roster.sidebar_overlay = false;
             shell.main_content_focus.clone().focus(window, cx);
@@ -202,7 +205,7 @@ fn escape_returns_focus_from_expanded_sidebar_row(cx: &mut gpui::TestAppContext)
     });
 
     let mut row_focused = false;
-    for _ in 0..8 {
+    for _ in 0..80 {
         window.simulate_keystrokes("tab");
         let (inside_sidebar, root_focused) = window.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -220,6 +223,39 @@ fn escape_returns_focus_from_expanded_sidebar_row(cx: &mut gpui::TestAppContext)
     assert!(row_focused, "Tab must reach an expanded sidebar row");
     window.simulate_keystrokes("escape");
     assert!(window.update(|window, cx| shell.read(cx).main_content_focus.is_focused(window)));
+}
+
+fn narrow_overlay_escape_closes_and_returns_focus_to_toggle(cx: &mut gpui::TestAppContext) {
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(760.), px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.destination = AppDestination::HullConversation;
+            shell.ui.roster.wide_sidebar_visibility = WideSidebarVisibility::Hidden;
+            shell.ui.roster.sidebar_overlay = false;
+            shell.main_content_focus.clone().focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let toggle = window
+        .debug_bounds("sidebar-toggle")
+        .expect("sidebar toggle");
+    window.simulate_click(toggle.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        assert!(shell.read(cx).ui.roster.sidebar_overlay);
+        shell
+            .read(cx)
+            .overlay_focus_handle
+            .clone()
+            .focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        assert!(!shell.read(cx).ui.roster.sidebar_overlay);
+        assert!(shell.read(cx).sidebar_toggle_focus.is_focused(window));
+    });
 }
 
 fn up_down_roves_rail(cx: &mut gpui::TestAppContext) {
@@ -252,6 +288,8 @@ fn rail_tab_activation_escape_and_roving_work(cx: &mut gpui::TestAppContext) {
 
     tab_reaches_rail_at_width(cx, 760.);
     tab_reaches_rail_at_width(cx, 1280.);
-    escape_returns_focus_from_expanded_sidebar_row(cx);
+    escape_returns_focus_from_expanded_sidebar_row(cx, AppDestination::HullConversation);
+    escape_returns_focus_from_expanded_sidebar_row(cx, AppDestination::ProjectHome);
+    narrow_overlay_escape_closes_and_returns_focus_to_toggle(cx);
     up_down_roves_rail(cx);
 }
