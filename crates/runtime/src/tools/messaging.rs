@@ -90,7 +90,10 @@ pub(crate) async fn send_message(
                 )
             },
         ),
-        Err(_) => tool_error("send_failed", "The message could not be saved."),
+        Err(_) => tool_error(
+            "send_outcome_unknown",
+            "The message may or may not have been saved. Check the recipient's seat before resending.",
+        ),
     }
 }
 
