@@ -55,6 +55,125 @@ async fn traversal_project_write_is_rejected_without_changing_files() {
 }
 
 #[tokio::test]
+async fn project_glob_returns_matching_files_inside_its_project() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::write(project_root.join("inside.txt"), "ordinary content").unwrap();
+    let provider = tool_then_done("project.glob", serde_json::json!({"pattern": "*.txt"}));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        vec![ToolRegistration::project_glob(project, project_root)],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "find files",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().flat_map(Message::content).any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { content } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("inside.txt"))))
+    )));
+    assert_eq!(provider.request_count(), 2);
+}
+
+#[tokio::test]
+async fn project_glob_rejects_traversal_pattern_before_search() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::write(root.path().join("outside.txt"), "must not be disclosed").unwrap();
+    let provider = tool_then_done(
+        "project.glob",
+        serde_json::json!({"pattern": "../outside.txt"}),
+    );
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        vec![ToolRegistration::project_glob(project, project_root)],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "find files",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().flat_map(Message::content).any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_tool_arguments")
+    )));
+    assert_eq!(provider.request_count(), 2);
+    assert!(!format!("{transcript:?}").contains("must not be disclosed"));
+}
+
+#[tokio::test]
+async fn foreign_project_glob_is_denied_without_disclosing_files() {
+    let root = tempfile::tempdir().unwrap();
+    let foreign_root = root.path().join("foreign");
+    fs::create_dir_all(&foreign_root).unwrap();
+    fs::write(foreign_root.join("private.txt"), "foreign content").unwrap();
+    let provider = tool_then_done("project.glob", serde_json::json!({"pattern": "*"}));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        vec![ToolRegistration::project_glob(
+            ProjectId::new(),
+            foreign_root,
+        )],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "find files",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().flat_map(Message::content).any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { .. })
+    )));
+    assert_eq!(provider.request_count(), 2);
+    assert!(!format!("{transcript:?}").contains("private.txt"));
+}
+
+#[tokio::test]
 async fn malformed_tool_argument_fragments_never_dispatch_the_tool() {
     let root = tempfile::tempdir().unwrap();
     let mut malformed = tool_turn("file-call-1", "echo", serde_json::json!({"text": "hello"}));
