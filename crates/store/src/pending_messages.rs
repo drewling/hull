@@ -24,9 +24,9 @@ pub struct PendingMessage {
 pub(super) fn framed_pending_text(
     transaction: &rusqlite::Transaction<'_>,
     pending: &PendingMessage,
-) -> Result<String, StoreError> {
-    let sender = if pending.from_seat == SeatId::HULL_LEAD {
-        "Hull, the Hull lead".to_owned()
+) -> Result<(String, String), StoreError> {
+    let (sender, label) = if pending.from_seat == SeatId::HULL_LEAD {
+        ("Hull, the Hull lead".to_owned(), "Hull".to_owned())
     } else if let Some((project, _)) = pending.work {
         let name: Option<String> = transaction
             .query_row(
@@ -35,10 +35,8 @@ pub(super) fn framed_pending_text(
                 |row| row.get(0),
             )
             .optional()?;
-        format!(
-            "{} (a teammate on this project)",
-            name.unwrap_or_else(|| pending.from_seat.to_string())
-        )
+        let label = name.unwrap_or_else(|| pending.from_seat.to_string());
+        (format!("{label} (a teammate on this project)"), label)
     } else {
         let label: Option<(String, Option<String>)> = transaction.query_row(
             "SELECT seats.name, projects.name FROM seats LEFT JOIN projects ON projects.id=seats.project_id WHERE seats.id=?1",
@@ -46,12 +44,12 @@ pub(super) fn framed_pending_text(
             |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional()?;
         match label {
-            Some((name, Some(project))) => format!("{name} on {project}"),
-            Some((name, None)) => name,
-            None => pending.from_seat.to_string(),
+            Some((name, Some(project))) => (format!("{name} on {project}"), name),
+            Some((name, None)) => (name.clone(), name),
+            None => (pending.from_seat.to_string(), pending.from_seat.to_string()),
         }
     };
-    Ok(format!("Message from {sender}:\n\n{}", pending.text))
+    Ok((format!("Message from {sender}:\n\n{}", pending.text), label))
 }
 
 impl Store {
@@ -78,13 +76,16 @@ impl Store {
                 persist_create_work(&transaction, work)?;
                 if let Some(input) = input {
                     validate_task_input_artifact(work.scope.project(), input)?;
-                    let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
+                    let (text, sender) = framed_pending_text(&transaction, message)?;
+                    let framed = Message::new(message.id, Role::User, vec![ContentBlock::Text { text }]);
+                    let with_sender = WorkExecutionInputV1 {
                         version: 1,
-                        messages: vec![Message::new(message.id, Role::User, vec![ContentBlock::Text {
-                            text: framed_pending_text(&transaction, message)?,
-                        }])],
-                    })?;
-                    if input.content_hash != ContentHash::sha256(&bytes) {
+                        messages: vec![framed.clone().with_sender_label(sender)],
+                    };
+                    let unlabelled = WorkExecutionInputV1 { version: 1, messages: vec![framed] };
+                    if input.content_hash != ContentHash::sha256(&serde_json::to_vec(&with_sender)?)
+                        && input.content_hash != ContentHash::sha256(&serde_json::to_vec(&unlabelled)?)
+                    {
                         return Err(StoreError::InvalidWorkExecutionInput);
                     }
                     transaction.execute(
