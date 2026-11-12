@@ -294,6 +294,282 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Follow a delegated question and the user's answer through one wake back to Hull."
+)]
+async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull() {
+    use hull_core::{
+        Actor, AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionValue, DomainEvent,
+        EventCursor, RunState, Timestamp, WakeId,
+    };
+    use hull_runtime::{
+        AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, WakeDispatchInput,
+        WakeDispatchOutcome,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"to":"Garden lead","text":"Plant tomatoes"}),
+        ),
+        text_turn("Delegated"),
+        text_turn("Garden lead reports the tomatoes are planted"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "ask",
+            "project.ask_user",
+            serde_json::json!({"question":"Should I plant tomatoes?","options":["Yes", "No"]}),
+        ),
+        tool_turn(
+            "report",
+            "send_message",
+            serde_json::json!({"to":"hull","text":"Tomatoes planted"}),
+        ),
+        text_turn("Reported to Hull"),
+    ]));
+    let Garden {
+        project,
+        lead,
+        runtime,
+        store,
+        ..
+    } = garden_with_providers(root.path(), hull_provider.clone(), lead_provider.clone()).await;
+    let mut feed = runtime
+        .subscribe_project_events(project, EventCursor::ZERO)
+        .unwrap();
+    let mut admitted = runtime.subscribe_run_admitted();
+    let host_run = RunId::new();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Get the garden planted".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: host_run,
+                work: None,
+                route: RouteId::from("hull-route"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    let delegated = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.owner == lead {
+                break event;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let page = feed.next_page().await.unwrap();
+            let completed = page.events.iter().any(|event| matches!(event.event, DomainEvent::RunTransitioned { run, state: RunState::Completed } if run == delegated.run));
+            assert!(feed.acknowledge(page.next_cursor));
+            if completed { break; }
+        }
+    }).await.unwrap();
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let inbox = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(inbox.decisions.len(), 1);
+    let question = &inbox.decisions[0].request;
+    assert_eq!(question.origin.requester, lead);
+    assert_eq!(question.origin.task, delegated.task);
+    let option = question
+        .response_options
+        .iter()
+        .find(|option| option.label == "Yes")
+        .unwrap();
+    let wake = WakeId::new();
+    let answer = AnswerDecisionInput {
+        answer: DecisionAnswer {
+            decision: question.id,
+            expected_revision: question.revision,
+            command: CommandId::new(),
+            actor: Actor::User,
+            origin: AnswerOrigin::Manual,
+            selected_option: option.id,
+            payload: DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("Yes".into()),
+            },
+            proposal: None,
+            note: None,
+        },
+        owner: None,
+        continuation_wake: Some(wake),
+    };
+    runtime
+        .answer_decision_with_learning(answer.clone())
+        .await
+        .unwrap();
+    runtime.answer_decision_with_learning(answer).await.unwrap();
+    let wakes = runtime
+        .pending_wakes_due(project, Timestamp::now(), 10)
+        .await
+        .unwrap();
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0].id, wake);
+    let outcome = runtime
+        .dispatch_wake(WakeDispatchInput {
+            project,
+            wake: wakes[0].clone(),
+            generate_command_id: CommandId::new(),
+            route: Some(RouteId::from("lead-route")),
+            effort: None,
+            max_output_tokens: None,
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, WakeDispatchOutcome::Dispatched { wake: dispatched } if dispatched == wake),
+        "continuation was not dispatched: {outcome:?}"
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.owner == SeatId::HULL_LEAD && event.run != host_run {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(lead_provider.request_count(), 3);
+    assert_eq!(hull_provider.request_count(), 3);
+    lead_provider.requests(|requests| {
+        let context = format!("{:?}", requests[1].messages);
+        assert!(context.contains("Plant tomatoes"));
+        assert!(context.contains("Yes"));
+    });
+    hull_provider.requests(|requests| {
+        assert!(format!("{:?}", requests[2].messages).contains("Tomatoes planted"));
+    });
+    drop(store);
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Follow a pinned pending message through a sender rename and delivery."
+)]
+async fn pending_message_delivers_its_original_sender_label_after_rename() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let lead_provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("handled")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![text_turn("unused")]));
+    let Garden {
+        project,
+        lead,
+        runtime,
+        store,
+        ..
+    } = garden_with_providers(root.path(), hull_provider, lead_provider.clone()).await;
+    let sender = SeatId::new();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            sender,
+            "Sender".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let task = hull_core::TaskId::new();
+    let pending = hull_store::PendingMessage {
+        id: MessageId::new(),
+        seat: lead,
+        work: Some((project, task)),
+        from_seat: sender,
+        text: "do work".into(),
+        created_at: hull_core::Timestamp::now(),
+    };
+    let framed = Message::new(
+        pending.id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Message from Sender (a teammate on this project):\n\ndo work".into(),
+        }],
+    );
+    let pin = runtime
+        .write_task_execution_input_artifact(project, task, vec![framed.clone()])
+        .await
+        .unwrap();
+    let work = hull_core::CreateWorkInput {
+        command_id: CommandId::new(),
+        task,
+        scope: hull_core::Scope::of_project(project),
+        title: "do work".into(),
+        outcome: "do work".into(),
+        done_condition: "Done".into(),
+        owner: lead,
+        source_revision: None,
+    };
+    store
+        .insert_pending_message(&pending, Some(&work), Some(&pin))
+        .unwrap();
+    store
+        .rename_seat(hull_core::RenameSeatInput {
+            command_id: CommandId::new(),
+            project,
+            seat: sender,
+            name: "Renamed".into(),
+            actor: hull_core::Actor::User,
+        })
+        .unwrap();
+    let mut admitted = runtime.subscribe_run_admitted();
+    runtime
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), admitted.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.owner, lead);
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
+    assert!(
+        store
+            .transcripts_for_run(event.run)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.message == framed)
+    );
+    lead_provider.requests(|requests| {
+        assert!(
+            requests[0]
+                .messages
+                .iter()
+                .any(|message| message == &framed)
+        )
+    });
+    release.notify_one();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn hull_lead_reads_global_instructions_on_each_turn() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![
