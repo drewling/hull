@@ -216,7 +216,7 @@ impl Runtime {
                     .and_then(serde_json::Value::as_str),
                 None | Some("run" | "start")
             ) {
-            let roster = self.project_roster(project, 1).await?;
+            let roster = self.project_roster_internal(project, 1).await?;
             let root = roster.project.root;
             let root = self
                 .blocking_call(move || {
@@ -311,7 +311,7 @@ impl Runtime {
             user_root,
         } = &registration.backend
         {
-            let roster = self.project_roster(project, 1).await?;
+            let roster = self.project_roster_internal(project, 1).await?;
             let project_root = registered_project_root
                 .as_ref()
                 .filter(|(registered_project, _)| *registered_project == project)

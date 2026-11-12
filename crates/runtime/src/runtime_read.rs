@@ -154,6 +154,14 @@ impl Runtime {
         limit: usize,
     ) -> Result<ProjectRoster, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        self.project_roster_internal(project, limit).await
+    }
+
+    pub(super) async fn project_roster_internal(
+        &self,
+        project: ProjectId,
+        limit: usize,
+    ) -> Result<ProjectRoster, RuntimeError> {
         self.store_call(move |store| store.project_roster(project, limit))
             .await
     }

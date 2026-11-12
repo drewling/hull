@@ -227,6 +227,9 @@ impl Runtime {
                 if start_worker {
                     let runtime = self.clone();
                     tokio::spawn(async move {
+                        // Keep shutdown from closing Store between queued turns, including
+                        // the gap before a queued generation installs its reservation.
+                        let _operation = _operation;
                         runtime.drain_queued_seat_messages(key).await;
                     });
                 }
