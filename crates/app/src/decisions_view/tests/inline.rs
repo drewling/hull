@@ -216,6 +216,20 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
         .condition(&wrong_view, |view, _| view.notices.error.is_some())
         .await;
     wrong_window.update(|_, cx| assert!(!wrong_view.read(cx).state.can_answer()));
+    let wrong_run_data = data.clone();
+    let (wrong_run_view, wrong_run_window) = test_cx.add_window_view(move |window, cx| {
+        DecisionsView::new_inline(
+            wrong_run_data,
+            (project, seat, hull_core::RunId::new()),
+            decision,
+            window,
+            cx,
+        )
+    });
+    wrong_run_window
+        .condition(&wrong_run_view, |view, _| view.notices.error.is_some())
+        .await;
+    wrong_run_window.update(|_, cx| assert!(!wrong_run_view.read(cx).state.can_answer()));
     let inline_data = data.clone();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         let mut view = DecisionsView::new_inline(
