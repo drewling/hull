@@ -1,18 +1,15 @@
 use std::collections::{BTreeMap, HashSet};
 
-use hull_core::{
-    BriefingKind, DecisionId, DecisionState, DomainEvent, EventCursor, EventEnvelope, TaskId,
-};
+use hull_core::{BriefingKind, DomainEvent, EventCursor, EventEnvelope, TaskId};
 use rusqlite::{OptionalExtension, params};
 
-use super::{Candidate, briefing_text, candidate, decision_evidence, load_work_evidence};
+use super::{Candidate, briefing_text, candidate, load_work_evidence};
 use crate::StoreError;
 
 pub(super) struct BriefingProjection {
     start: EventCursor,
     blocked: BTreeMap<TaskId, Candidate>,
     changed_tasks: HashSet<TaskId>,
-    decisions: BTreeMap<DecisionId, Candidate>,
     terminal: BTreeMap<EventCursor, Candidate>,
 }
 
@@ -22,7 +19,6 @@ impl BriefingProjection {
             start,
             blocked: BTreeMap::new(),
             changed_tasks: HashSet::new(),
-            decisions: BTreeMap::new(),
             terminal: BTreeMap::new(),
         }
     }
@@ -81,55 +77,6 @@ impl BriefingProjection {
             DomainEvent::WorkCancellationDeclared { task, .. } => {
                 self.changed_tasks.insert(*task);
             }
-            DomainEvent::DecisionCreated { snapshot }
-            | DomainEvent::DecisionRouteAdvanced { snapshot, .. } => {
-                let request = &snapshot.request;
-                if request.scope.project() != project {
-                    return Err(StoreError::MalformedRecord);
-                }
-                if request.state == DecisionState::Open {
-                    let mut decision = candidate(
-                        envelope,
-                        BriefingKind::Waiting,
-                        request.origin.task,
-                        Some(request.id),
-                        decision_evidence(&request.evidence)?,
-                    );
-                    decision.summary = Some(briefing_text(&request.question));
-                    decision.reason = (!request.blocked.summary.trim().is_empty())
-                        .then(|| briefing_text(&request.blocked.summary));
-                    self.decisions.insert(request.id, decision);
-                }
-            }
-            DomainEvent::DecisionAnswered { snapshot, answer } => {
-                let request = &snapshot.request;
-                if request.scope.project() != project {
-                    return Err(StoreError::MalformedRecord);
-                }
-                self.decisions.remove(&request.id);
-                let mut decision = candidate(
-                    envelope,
-                    BriefingKind::DecisionAnswered,
-                    request.origin.task,
-                    Some(request.id),
-                    decision_evidence(&request.evidence)?,
-                );
-                decision.summary = Some(briefing_text(&request.question));
-                decision.detail = answer_detail(snapshot, answer);
-                decision.reason = answer
-                    .note
-                    .as_deref()
-                    .filter(|note| !note.trim().is_empty())
-                    .map(briefing_text);
-                self.push_terminal(decision);
-            }
-            DomainEvent::DecisionCancelled { snapshot, .. } => {
-                let request = &snapshot.request;
-                if request.scope.project() != project {
-                    return Err(StoreError::MalformedRecord);
-                }
-                self.decisions.remove(&request.id);
-            }
             _ => {}
         }
         Ok(())
@@ -141,7 +88,6 @@ impl BriefingProjection {
         candidates.extend(
             self.blocked
                 .into_values()
-                .chain(self.decisions.into_values())
                 .map(|candidate| (candidate.envelope.cursor, candidate)),
         );
         (candidates.into_values().rev().collect(), changed_tasks)
@@ -189,7 +135,7 @@ fn work_briefing_context(
 
 type WorkBriefingContext = (Option<String>, Option<String>, Option<String>);
 
-fn answer_detail(
+pub(super) fn answer_detail(
     snapshot: &hull_core::DecisionSnapshot,
     answer: &hull_core::DecisionAnswer,
 ) -> Option<String> {
