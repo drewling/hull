@@ -16,11 +16,11 @@ pub(super) use message_content::{TranscriptSegment, transcript_segments};
 pub(super) use research::research_result_from_json;
 pub(super) use research::{
     InboxQuestionTranscript, ResearchTranscript, inbox_question_result_for_message,
-    research_result_for_message,
+    inbox_question_result_for_tool_result, research_result_for_message,
 };
 use research::{
-    inbox_question_result_for_tool_result, render_inbox_question_details,
-    render_research_result_details, research_result_from_content, result_details_button,
+    render_inbox_question_details, render_research_result_details, research_result_from_content,
+    result_details_button,
 };
 #[cfg(test)]
 pub(super) use tool_calls::decode_provider_tool_name;
