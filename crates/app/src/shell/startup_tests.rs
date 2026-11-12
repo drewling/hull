@@ -289,15 +289,27 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
         ));
     });
     let launch = scratch_launch(root.path(), &shell_path);
-    let (view, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
-    window
-        .condition(&view, |view, _| {
-            view.runtime_host.is_some()
-                && view.hull_conversation.is_some()
+    let (view, mut window) =
+        test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    crate::notification_test_support::wait_for_view(
+        &mut window,
+        &view,
+        std::time::Duration::from_secs(5),
+        |view, _| {
+            view.hull_conversation.is_some()
                 && view.runtime_bootstrap_task.is_none()
                 && view.runtime_startup_error.is_none()
-        })
-        .await;
+                && view.runtime_host.as_ref().is_some_and(|host| {
+                    matches!(
+                        host.data().provider_recovery_status(),
+                        hull_runtime::ProviderRecoveryStatus::Unavailable {
+                            reason: hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE
+                        }
+                    )
+                })
+        },
+    )
+    .await;
 
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
