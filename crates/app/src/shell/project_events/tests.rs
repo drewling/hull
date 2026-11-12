@@ -1051,7 +1051,8 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     );
 
     let mut rejected_result = result[0].clone();
-    rejected_result.task = hull_core::TaskId::new();
+    let retry_task = hull_core::TaskId::new();
+    rejected_result.task = retry_task;
     rejected_result.accepted_at = None;
     window.update(|window, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -1082,36 +1083,76 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                 == Some(error)
         })
         .await;
+    store
+        .finish_run(
+            CommandId::new(),
+            run,
+            hull_core::RunState::Completed,
+            owner,
+            None,
+        )
+        .unwrap();
+    // Make the previously missing task valid before retrying, so completion is observed
+    // through the durable result rather than racing an immediately restored error.
+    executor
+        .block_on(runtime.create_work(hull_runtime::CreateWorkInput {
+            command_id: CommandId::new(),
+            task: retry_task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Retry result".to_owned(),
+            outcome: "A durable retry".to_owned(),
+            done_condition: "The retry is accepted".to_owned(),
+            owner,
+            source_revision: None,
+        }))
+        .unwrap();
+    let retry_run = hull_core::RunId::new();
+    store
+        .begin_run(&hull_runtime::NewRun {
+            id: retry_run,
+            target: hull_core::RunTarget::Project {
+                project,
+                task: retry_task,
+            },
+            seat: owner,
+            route_id: "test-route".to_owned(),
+            model: "test-model".to_owned(),
+        })
+        .unwrap();
+    store
+        .declare_work_completed(
+            CommandId::new(),
+            retry_task,
+            retry_run,
+            hull_core::AttemptId::FIRST,
+            owner,
+            "The retry is complete".to_owned(),
+            Vec::new(),
+        )
+        .unwrap();
     window.update(|window, cx| window.draw(cx).clear(cx));
     let retry_button = window
         .debug_bounds("project-home-accept")
         .expect("failed result keeps its Accept button available");
     window.simulate_click(retry_button.center(), gpui::Modifiers::default());
-    assert_eq!(
-        window.update(|_, cx| {
-            harness
-                .read(cx)
-                .shell
-                .read(cx)
-                .project_home
-                .as_ref()
-                .and_then(|home| home.acceptance_error.clone())
-        }),
-        None,
-        "retry click clears the prior failure and dispatches the action again"
-    );
     window
         .condition(&shell, |shell, _| {
-            shell
-                .project_home
-                .as_ref()
-                .is_some_and(|home| home.acceptance_error.as_deref() == Some(error))
+            shell.project_home.as_ref().is_some_and(|home| {
+                home.acceptance_error.is_none() && home.acceptance_notice.is_some()
+            })
         })
         .await;
+    assert!(
+        executor
+            .block_on(runtime.work_snapshot(project, retry_task, 16))
+            .unwrap()
+            .accepted_at
+            .is_some()
+    );
     store
         .finish_run(
             CommandId::new(),
-            run,
+            retry_run,
             hull_core::RunState::Completed,
             owner,
             None,
@@ -1161,7 +1202,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                 None,
             )
             .unwrap();
-        if index == 3 {
+        if index == 2 {
             assert_eq!(
                 executor
                     .block_on(data.completed_work_page(0))
@@ -1238,7 +1279,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
     window.condition(&shell, |shell, _| shell.project_home.as_ref().is_some_and(|home| {
-        home.completed_work_offset == 5 && matches!(&home.completed_work, crate::project_home::ProjectHomeSection::Ready(items) if items.len() == 2)
+        home.completed_work_offset == 5 && matches!(&home.completed_work, crate::project_home::ProjectHomeSection::Ready(items) if items.len() == 3)
     })).await;
     assert!(window.update(|window, cx| {
         harness
@@ -1254,7 +1295,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
                 .any(|snapshot| snapshot.role() == Some(gpui::Role::Status)
-                    && snapshot.label() == Some("Showing results 6–7")
+                    && snapshot.label() == Some("Showing results 6–8")
                     && snapshot.focused() == Some(true))
         );
     });

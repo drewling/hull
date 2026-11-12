@@ -364,9 +364,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-14 Configurable idle setting (GOAL 11 gap)**, medium, fix, S
 - Merges: none (gap recorded in the RT-08 review).
-- Evidence: GOAL.md:40 asks for configurable idle shutdown, and the app has no setting.
-- How: an `idle_after` value in Settings. A seat is dormant when it has no running run and its `last_activity` is older than `idle_after`; `SeatView` already carries `execution` and `last_activity`.
-- Depends on: none.
+- Evidence: GOAL 11 asks for configurable idle shutdown. Seats have no per-seat process after turn end; the active run is released immediately. `SeatView.last_activity` derives from UUIDv7 run start as a best-effort display value and is not lifecycle authority.
+- How: keep this open until there is a real per-seat resource to release, such as a per-seat provider or MCP session, or the owner rules that turn-end release meets GOAL 11. Do not add a setting that cannot shut anything down.
+- Depends on: owner ruling or a real per-seat resource.
 
 ### Phase 4: release hardening
 
