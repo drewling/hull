@@ -300,8 +300,8 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
 )]
 async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull() {
     use hull_core::{
-        Actor, AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionValue, DomainEvent,
-        EventCursor, RunState, Timestamp, WakeId,
+        Actor, AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionValue, RunState,
+        Timestamp, WakeId,
     };
     use hull_runtime::{
         AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, WakeDispatchInput,
@@ -337,9 +337,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
         store,
         ..
     } = garden_with_providers(root.path(), hull_provider.clone(), lead_provider.clone()).await;
-    let mut feed = runtime
-        .subscribe_project_events(project, EventCursor::ZERO)
-        .unwrap();
+    let mut changes = runtime.subscribe_run_changes();
     let mut admitted = runtime.subscribe_run_admitted();
     let host_run = RunId::new();
     runtime
@@ -374,12 +372,14 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let page = feed.next_page().await.unwrap();
-            let completed = page.events.iter().any(|event| matches!(event.event, DomainEvent::RunTransitioned { run, state: RunState::Completed } if run == delegated.run));
-            assert!(feed.acknowledge(page.next_cursor));
-            if completed { break; }
+            let change = changes.recv().await.unwrap();
+            if change.run == delegated.run && change.state == Some(RunState::Completed) {
+                break;
+            }
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let inbox = runtime
         .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)

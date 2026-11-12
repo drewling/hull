@@ -409,12 +409,6 @@ fn seat_message_run_id_matches_its_completed_runtime_event() {
             .into_iter()
             .find(|seat| seat.seat == fixture.owner)
             .expect("the submitted seat is in the project snapshot");
-        let cursor = fixture
-            .runtime
-            .events_after(fixture.project, EventCursor::ZERO)
-            .await
-            .unwrap()
-            .next_cursor;
         let submitted_run = RunId::new();
         let result = fixture
             .data
@@ -436,23 +430,13 @@ fn seat_message_run_id_matches_its_completed_runtime_event() {
             .expect("run completion remains observable")
             .expect("the exact submitted run succeeds");
         assert_eq!(completion, RunState::Completed);
-        let page = fixture
+        let record = fixture
             .runtime
-            .events_after(fixture.project, cursor)
+            .run_record(Some(fixture.project), submitted_run)
             .await
-            .unwrap();
-        assert!(
-            page.events.iter().any(|envelope| {
-                matches!(
-                    &envelope.event,
-                    hull_core::DomainEvent::RunTransitioned {
-                        run,
-                        state: RunState::Completed
-                    } if *run == submitted_run
-                )
-            }),
-            "the exact submitted run reaches Completed"
-        );
+            .unwrap()
+            .expect("the exact submitted run remains readable");
+        assert_eq!(record.state, RunState::Completed);
 
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });

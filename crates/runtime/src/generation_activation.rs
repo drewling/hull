@@ -8,7 +8,7 @@ use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId, Scope, SeatId,
 };
 use hull_providers::ProviderEffort;
-use hull_store::{CommitReceipt, GenerateAdmission};
+use hull_store::GenerateAdmission;
 use std::sync::Arc;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
@@ -27,7 +27,6 @@ pub(super) struct GenerationActivation {
     pub(super) route: Route,
     pub(super) provider: ProviderRegistration,
     pub(super) fallbacks: std::vec::IntoIter<(Route, ProviderRegistration)>,
-    pub(super) admission_receipt: CommitReceipt,
     pub(super) context: RunContext,
     pub(super) transcript_history: Vec<Message>,
     pub(super) prior_chat_history: Vec<Message>,
@@ -74,11 +73,7 @@ pub(super) async fn activate_prepared(
         fallbacks,
         ..
     } = prepared_routes;
-    let GenerateAdmission {
-        receipt: admission_receipt,
-        context,
-    } = admission;
-
+    let GenerateAdmission { context } = admission;
     let default_system_message = default_system_message(if scope.is_some() {
         DEFAULT_SEAT_SYSTEM_PROMPT
     } else {
@@ -119,7 +114,6 @@ pub(super) async fn activate_prepared(
         route,
         provider,
         fallbacks,
-        admission_receipt,
         context,
         transcript_history,
         prior_chat_history,
@@ -205,7 +199,6 @@ fn register_active_run(
         owner,
         project,
         cancellation_committed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        cancellation_receipt: Arc::new(std::sync::Mutex::new(None)),
         terminal_persisted: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         provider_stopped: provider_stopped.clone(),
         provider_stopped_notify: provider_stopped_notify.clone(),

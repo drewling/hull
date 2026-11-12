@@ -33,7 +33,7 @@ Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-comp
 | Seat view | Watch a seat and talk to it | [seat-view](screens/seat-view.md) | Enter sends | Cursor chat, Devin chat, Manus asks |
 | Hull | Get things done across projects | [hull](screens/hull.md) | Enter sends | Cursor chat, Langdock chat, Gemini home |
 | Inbox | Answer what blocks the team | [inbox](screens/inbox.md) | Enter, R, H, J/K, Cmd-I | Asana Inbox, ClickUp asks |
-| New work | Give work without ceremony | [new-work](screens/new-work.md) | Cmd-N, Cmd-Enter | Gemini home, Perplexity home |
+| Lead chat | Give work and request schedules | [seat view](screens/seat-view.md) | Cmd-N | Gemini home, Perplexity home |
 | Away briefing | What happened while I was gone | [away](screens/away.md) | review, undo, open | Plane Inbox, Plain overview |
 | Routines | Run this every morning | [routines](screens/routines.md) | Run now, Pause, Edit | ClickUp Inbox, Writer agents |
 | Learned | What does Hull think I want | [learned](screens/learned.md) | load more, retry | Braintrust overview |

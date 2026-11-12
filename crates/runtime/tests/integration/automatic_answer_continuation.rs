@@ -151,7 +151,7 @@ fn create_routed_block(
         .append_transcript(
             run,
             AttemptId::FIRST,
-            Message::new(
+            &Message::new(
                 MessageId::new(),
                 Role::Assistant,
                 vec![ContentBlock::Text {
@@ -183,7 +183,7 @@ fn create_routed_block(
         })
         .unwrap();
     store
-        .finish_run(CommandId::new(), run, RunState::Completed, seat, None)
+        .finish_run(run, RunState::Completed, seat, None)
         .unwrap();
     store
         .advance_decision_route(AdvanceDecisionRouteInput {
@@ -426,20 +426,23 @@ async fn assert_dispatched_continuation(h: &Harness) {
     ));
     assert_eq!(h.provider.request_count(), 1);
     assert_continuation_messages(h);
-    let events = h
+    let continuation_run = h
         .runtime
-        .events_after(h.project, hull_core::EventCursor::ZERO)
+        .latest_run_for_seat(Some(h.project), h.seat)
         .await
         .unwrap()
-        .events;
-    assert!(events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::TranscriptCommitted { message, .. }
-            if message.role() == Role::Assistant
-                && message.content().iter().any(|content| {
-                    matches!(content, ContentBlock::Text { text } if text == CONTINUATION_OUTPUT)
-                })
-    )));
+        .expect("the continuation run remains the seat's latest run");
+    let transcript = h
+        .runtime
+        .transcript_content_page(Some(h.project), continuation_run, None, 100, 65_536)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().any(|block| {
+        block.message.role() == Role::Assistant
+            && block.message.content().iter().any(|content| {
+                matches!(content, ContentBlock::Text { text } if text == CONTINUATION_OUTPUT)
+            })
+    }));
     assert_eq!(
         h.runtime
             .pending_wakes_due(h.project, Timestamp::now(), 8)

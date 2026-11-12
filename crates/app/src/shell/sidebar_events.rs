@@ -57,7 +57,7 @@ impl AppShell {
                 cx.notify();
             }
             SidebarEvent::OpenHullChat => self.open_hull_conversation(window, cx),
-            SidebarEvent::OpenSettings => self.open_settings_from_interaction(window, cx),
+            SidebarEvent::OpenSettings => self.open_settings(window, cx),
             SidebarEvent::ShowAwayBriefing => self.open_away_briefing(window, cx),
             SidebarEvent::SetAway(away) => {
                 self.away

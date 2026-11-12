@@ -411,7 +411,7 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
         })
         .unwrap();
     store
-        .finish_run(CommandId::new(), run, RunState::Completed, lead, None)
+        .finish_run(run, RunState::Completed, lead, None)
         .unwrap();
     assert_eq!(
         store.work_snapshot(project, task, 16).unwrap().accepted_at,

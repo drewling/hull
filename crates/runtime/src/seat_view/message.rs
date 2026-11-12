@@ -170,7 +170,7 @@ impl Runtime {
             drop(queued.completion.send(Err(RuntimeError::RunNotActive)));
             return Ok(true);
         }
-        match self.cancel(CommandId::new(), run).await {
+        match self.cancel(run).await {
             Ok(_) => Ok(true),
             Err(RuntimeError::RunNotActive) => Ok(false),
             Err(error) => Err(error),

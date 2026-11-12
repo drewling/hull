@@ -94,7 +94,10 @@ fn large_event_does_not_truncate_later_briefing_activity() {
     assert_eq!(briefing.items.len(), 2);
     assert_eq!(briefing.items[0].task, Some(newer_completed_task));
     assert_eq!(briefing.items[1].task, Some(completed_task));
-    assert!(briefing.items[0].cursor > briefing.items[1].cursor);
+    assert!(
+        (briefing.items[0].occurred_at, &briefing.items[0].id)
+            > (briefing.items[1].occurred_at, &briefing.items[1].id)
+    );
 }
 
 fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
@@ -398,10 +401,11 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
         .find(|item| item.task == Some(task))
         .unwrap();
     assert_eq!(carried.kind, BriefingKind::Waiting);
-    assert_eq!(carried.cursor, start_cursor);
-    assert_eq!(carried.event, None);
+    assert_eq!(carried.id, format!("blocked/{interval}/{task}"));
     assert_eq!(carried.summary.as_deref(), Some("briefing task"));
     assert_eq!(carried.reason.as_deref(), Some("waiting again"));
+    let carried_id = carried.id.clone();
+    let carried_at = carried.occurred_at;
 
     assert!(unblocked_cursor < start_cursor);
 
@@ -436,6 +440,8 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
         .unwrap();
     assert_eq!(reopened.items.len(), 1);
     assert_eq!(reopened.items[0].task, Some(task));
+    assert_eq!(reopened.items[0].id, carried_id);
+    assert_eq!(reopened.items[0].occurred_at, carried_at);
     assert_eq!(reopened.items[0].reason.as_deref(), Some("waiting again"));
 }
 

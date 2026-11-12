@@ -122,11 +122,11 @@ fn seat_execution_is_derived_from_its_runs() -> Result<(), StoreError> {
     assert_eq!(running.execution, ExecutionState::Running);
     assert!(matches!(running.last_activity, LastActivity::At(_)));
 
-    store.finish_run(CommandId::new(), run, RunState::Completed, seat, None)?;
+    store.finish_run(run, RunState::Completed, seat, None)?;
     assert_eq!(view(&store)?.execution, ExecutionState::Idle);
 
     let run = begin_seat_run(&store, project, seat)?;
-    store.finish_run(CommandId::new(), run, RunState::Interrupted, seat, None)?;
+    store.finish_run(run, RunState::Interrupted, seat, None)?;
     let interrupted = view(&store)?;
     assert_eq!(interrupted.execution, ExecutionState::Idle);
     assert!(matches!(
@@ -248,7 +248,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     };
     for sequence in 0..=1 {
         store
-            .append_transcript(run, attempt, message(sequence))
+            .append_transcript(run, attempt, &message(sequence))
             .unwrap();
     }
 
@@ -269,7 +269,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         .next_cursor
         .expect("second record remains in this snapshot");
 
-    store.append_transcript(run, attempt, message(2)).unwrap();
+    store.append_transcript(run, attempt, &message(2)).unwrap();
     drop(store);
 
     let reopened = Store::open(&database).unwrap();

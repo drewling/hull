@@ -10,40 +10,13 @@ fn cancelling_a_running_run_ends_it_once() {
     let run = new_run.id;
     store.begin_run(&new_run).unwrap();
 
-    let cancel_command = CommandId::new();
     store
-        .finish_run(
-            cancel_command,
-            run,
-            hull_core::RunState::Cancelled,
-            owner,
-            None,
-        )
+        .finish_run(run, hull_core::RunState::Cancelled, owner, None)
         .unwrap();
-
-    let cancelled_events = store
-        .events_after(project, EventCursor::ZERO, 100)
-        .unwrap()
-        .events
-        .into_iter()
-        .filter(|event| matches!(event.event, hull_core::DomainEvent::RunTransitioned { run: event_run, state: hull_core::RunState::Cancelled } if event_run == run))
-        .collect::<Vec<_>>();
-    assert_eq!(cancelled_events.len(), 1);
+    let record = store.run_record(Some(project), run).unwrap().unwrap();
+    assert_eq!(record.state, hull_core::RunState::Cancelled);
     assert!(matches!(
-        cancelled_events[0].event,
-        hull_core::DomainEvent::RunTransitioned {
-            run: event_run,
-            state: hull_core::RunState::Cancelled,
-        } if event_run == run
-    ));
-    assert!(matches!(
-        store.finish_run(
-            CommandId::new(),
-            run,
-            hull_core::RunState::Cancelled,
-            owner,
-            None
-        ),
+        store.finish_run(run, hull_core::RunState::Cancelled, owner, None),
         Err(StoreError::InvalidTransition)
     ));
     assert!(matches!(
@@ -51,7 +24,7 @@ fn cancelling_a_running_run_ends_it_once() {
             run,
             "route",
             "model",
-            hull_core::Message::new(
+            &hull_core::Message::new(
                 hull_core::MessageId::new(),
                 hull_core::Role::Assistant,
                 vec![]
@@ -59,6 +32,63 @@ fn cancelling_a_running_run_ends_it_once() {
         ),
         Err(StoreError::InvalidTransition)
     ));
+}
+
+#[test]
+fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
+    use hull_core::{
+        Actor, AwayBriefingInput, AwayIntervalId, AwayPolicyRevision, BriefingKind, PresenceMode,
+        RunState::Failed, SetPresenceInput,
+    };
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("activity.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let project = create_project(&store);
+    let foreign_project = create_project(&store);
+    let owner = SeatId::new();
+    let foreign_owner = SeatId::new();
+    let (_, _, before) = create_run(&store, project, owner);
+    store.begin_run(&before).unwrap();
+    store.finish_run(before.id, Failed, owner, None).unwrap();
+    let interval = AwayIntervalId::new();
+    for (revision, mode) in [(1, PresenceMode::Away), (2, PresenceMode::Present)] {
+        if mode == PresenceMode::Present {
+            for (scope, seat) in [(project, owner), (foreign_project, foreign_owner)] {
+                let (_, _, run) = create_run(&store, scope, seat);
+                store.begin_run(&run).unwrap();
+                store.finish_run(run.id, Failed, seat, None).unwrap();
+            }
+        }
+        store
+            .set_presence(SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::new(revision).unwrap(),
+                mode,
+                interval: Some(interval),
+            })
+            .unwrap();
+    }
+    let (_, _, after) = create_run(&store, project, owner);
+    store.begin_run(&after).unwrap();
+    store.finish_run(after.id, Failed, owner, None).unwrap();
+    let input = AwayBriefingInput {
+        interval,
+        actor: Actor::User,
+        authorized_projects: vec![project],
+    };
+    let first = store.away_briefing(input.clone()).unwrap();
+    let failures: Vec<_> = first
+        .items
+        .iter()
+        .filter(|item| item.kind == BriefingKind::Failure)
+        .collect();
+    assert_eq!(failures.len(), 1);
+    assert_ne!(failures[0].run, Some(before.id));
+    assert_ne!(failures[0].run, Some(after.id));
+    drop(store);
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.away_briefing(input).unwrap(), first);
 }
 
 #[test]
@@ -71,23 +101,11 @@ fn only_the_run_owner_can_finish_it() {
     let run = new_run.id;
     store.begin_run(&new_run).unwrap();
     assert!(matches!(
-        store.finish_run(
-            CommandId::new(),
-            run,
-            hull_core::RunState::Cancelled,
-            SeatId::new(),
-            None
-        ),
+        store.finish_run(run, hull_core::RunState::Cancelled, SeatId::new(), None),
         Err(StoreError::WrongOwner)
     ));
     assert!(matches!(
-        store.finish_run(
-            CommandId::new(),
-            RunId::new(),
-            hull_core::RunState::Cancelled,
-            owner,
-            None
-        ),
+        store.finish_run(RunId::new(), hull_core::RunState::Cancelled, owner, None),
         Err(StoreError::RunNotFound)
     ));
 }
@@ -102,13 +120,7 @@ fn route_switch_cannot_restart_an_interrupted_run_while_its_seat_is_busy() {
     let first_id = first.id;
     store.begin_run(&first).unwrap();
     store
-        .finish_run(
-            CommandId::new(),
-            first_id,
-            hull_core::RunState::Interrupted,
-            owner,
-            None,
-        )
+        .finish_run(first_id, hull_core::RunState::Interrupted, owner, None)
         .unwrap();
     let (_, _, second) = create_run(&store, project, owner);
     store.begin_run(&second).unwrap();
@@ -117,7 +129,7 @@ fn route_switch_cannot_restart_an_interrupted_run_while_its_seat_is_busy() {
             first_id,
             "route",
             "model",
-            hull_core::Message::new(
+            &hull_core::Message::new(
                 hull_core::MessageId::new(),
                 hull_core::Role::Assistant,
                 vec![]

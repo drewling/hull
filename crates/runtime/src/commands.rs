@@ -15,6 +15,7 @@ use crate::skills::{SkillDiagnosticKind, SkillRegistry, SkillScope};
 use thiserror::Error;
 
 mod context_files;
+mod runtime;
 
 const MAX_DIRECTORY_ENTRIES: usize = 4_096;
 

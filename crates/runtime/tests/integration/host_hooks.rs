@@ -193,13 +193,10 @@ async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
         .await
         .expect("user hook must start")
         .unwrap();
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        runtime.cancel(CommandId::new(), run),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), runtime.cancel(run))
+        .await
+        .unwrap()
+        .unwrap();
     assert!(task.await.unwrap().is_err());
     let transcript = runtime
         .transcript_content_page(None, run, None, 100, 65536)

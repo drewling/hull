@@ -500,7 +500,7 @@ mod tests {
             .expect("secondary project is created");
         fs::remove_dir_all(&secondary_root).expect("secondary root is removed");
 
-        let secondary = data.for_project(secondary_project, "Secondary");
+        let secondary = data.host_data().for_project(secondary_project, "Secondary");
         let selection = ProjectSelection::new(secondary_project, CommandId::new());
         let outcome = secondary.load_project_home(selection).await;
 

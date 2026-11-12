@@ -40,7 +40,7 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
 
     wait_for_checkpoint(&marker, &grandchild_pid_path).await;
     let cancel_started = Instant::now();
-    h.runtime.cancel(CommandId::new(), run).await.unwrap();
+    h.runtime.cancel(run).await.unwrap();
     assert!(cancel_started.elapsed() < Duration::from_secs(30));
     let _generate_result = tokio::time::timeout(Duration::from_secs(30), generate)
         .await
@@ -63,19 +63,13 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
         .unwrap();
     wait_for_process_exit(grandchild_pid).await;
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
-    let events = h
+    let record = h
         .runtime
-        .events_after(project, EventCursor::ZERO)
+        .run_record(Some(project), run)
         .await
         .unwrap()
-        .events;
-    assert!(events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::RunTransitioned {
-            state: hull_core::RunState::Cancelled,
-            ..
-        }
-    )));
+        .expect("the cancelled run remains readable");
+    assert_eq!(record.state, hull_core::RunState::Cancelled);
     drop(cleanup);
 }
 
@@ -117,7 +111,7 @@ async fn public_cancel_before_provider_tool_proposal_prevents_process_launch() {
     tokio::time::timeout(Duration::from_secs(30), gate.started.notified())
         .await
         .expect("provider must reach the gated proposal boundary");
-    h.runtime.cancel(CommandId::new(), run).await.unwrap();
+    h.runtime.cancel(run).await.unwrap();
     let generate_result = tokio::time::timeout(Duration::from_secs(30), generate)
         .await
         .expect("generation should finish after cancellation")

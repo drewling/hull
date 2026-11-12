@@ -32,31 +32,21 @@ async fn provider_failure_is_persisted_without_a_transcript() {
         result,
         Err(RuntimeError::Provider(ProviderError::Transient))
     ));
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap();
-    assert!(events.events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::RunTransitioned {
-            run: event_run,
-            state: RunState::Failed,
-            ..
-        } if event_run == run
-    )));
     let record = runtime
         .run_record(Some(project), run)
         .await
         .unwrap()
-        .unwrap();
+        .expect("the failed run remains readable");
+    assert_eq!(record.state, RunState::Failed);
     assert_eq!(
         record.error.as_deref(),
         Some("The provider could not complete the request. Try again in a moment.")
     );
-    assert!(!events.events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run
-    )));
+    let transcript = runtime
+        .transcript_page(Some(project), run, None, 100, 64 * 1024)
+        .await
+        .unwrap();
+    assert!(transcript.records.is_empty());
 }
 
 #[tokio::test]
@@ -93,18 +83,12 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
         result,
         Err(RuntimeError::Provider(ProviderError::Protocol))
     ));
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
+    let record = runtime
+        .run_record(Some(project), run)
         .await
-        .unwrap();
-    assert!(events.events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::RunTransitioned {
-            run: event_run,
-            state: RunState::Failed,
-            ..
-        } if event_run == run
-    )));
+        .unwrap()
+        .expect("the incomplete run remains readable");
+    assert_eq!(record.state, RunState::Failed);
     let usage = runtime
         .usage_totals(project, hull_core::UsageBy::Seat)
         .await
@@ -126,10 +110,11 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
         (1, 0),
         "an unpriced route reaches the seat view as tokens only"
     );
-    assert!(!events.events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run
-    )));
+    let transcript = runtime
+        .transcript_page(Some(project), run, None, 100, 64 * 1024)
+        .await
+        .unwrap();
+    assert!(transcript.records.is_empty());
 }
 
 #[tokio::test]

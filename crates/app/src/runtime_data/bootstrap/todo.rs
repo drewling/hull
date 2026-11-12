@@ -116,7 +116,7 @@ mod tests {
             .unwrap()
             .plan;
         store
-            .finish_run(CommandId::new(), run, RunState::Completed, seat, None)
+            .finish_run(run, RunState::Completed, seat, None)
             .unwrap();
         drop(store);
 

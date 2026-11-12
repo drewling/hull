@@ -135,7 +135,7 @@ fn reopened_short_history_loads_three_runs_in_chronological_order(
             .append_transcript(
                 run,
                 AttemptId::FIRST,
-                Message::new(
+                &Message::new(
                     MessageId::new(),
                     Role::User,
                     vec![ContentBlock::Text {
@@ -146,7 +146,6 @@ fn reopened_short_history_loads_three_runs_in_chronological_order(
             .unwrap();
         store
             .finish_run(
-                CommandId::new(),
                 run,
                 if index == 1 {
                     hull_core::RunState::Interrupted
@@ -266,7 +265,7 @@ fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestAppCont
             .append_transcript(
                 run,
                 AttemptId::FIRST,
-                Message::new(
+                &Message::new(
                     MessageId::new(),
                     Role::User,
                     vec![ContentBlock::Text { text }],
@@ -274,13 +273,7 @@ fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestAppCont
             )
             .unwrap();
         store
-            .finish_run(
-                CommandId::new(),
-                run,
-                hull_core::RunState::Failed,
-                SeatId::HULL_LEAD,
-                None,
-            )
+            .finish_run(run, hull_core::RunState::Failed, SeatId::HULL_LEAD, None)
             .unwrap();
         ids.push(run);
     }
@@ -376,7 +369,7 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
         .append_transcript(
             run,
             AttemptId::FIRST,
-            Message::new(
+            &Message::new(
                 MessageId::new(),
                 Role::Assistant,
                 vec![ContentBlock::Text {

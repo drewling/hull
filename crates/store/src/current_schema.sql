@@ -99,17 +99,30 @@ CREATE TABLE settings(
     CHECK((away=0 AND current_interval IS NULL) OR (away=1 AND current_interval IS NOT NULL))
 );
 INSERT INTO settings(singleton,away,current_interval,revision) VALUES(1,0,NULL,1);
+-- GOAL 9: compact activity for Away briefings and history, never a state mirror.
+CREATE TABLE activity(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    project_id TEXT REFERENCES projects(id),
+    seat_id TEXT NOT NULL REFERENCES seats(id),
+    kind TEXT NOT NULL CHECK(kind IN ('run_failed','run_interrupted')),
+    ref_id TEXT NOT NULL REFERENCES runs(id),
+    summary_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(summary_json))
+);
+CREATE INDEX activity_by_project_id ON activity(project_id,id);
 CREATE TABLE away_intervals(
     id TEXT PRIMARY KEY,
     started_at TEXT NOT NULL,
     start_cursor INTEGER NOT NULL REFERENCES events(cursor),
+    start_activity_id INTEGER NOT NULL DEFAULT 0 CHECK(start_activity_id>=0),
     start_revision INTEGER NOT NULL,
     blockers_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(blockers_json) AND json_type(blockers_json)='array'),
     ended_at TEXT,
     end_cursor INTEGER REFERENCES events(cursor),
+    end_activity_id INTEGER CHECK(end_activity_id IS NULL OR end_activity_id>=0),
     end_revision INTEGER,
-    CHECK((ended_at IS NULL AND end_cursor IS NULL AND end_revision IS NULL) OR
-          (ended_at IS NOT NULL AND end_cursor IS NOT NULL AND end_revision IS NOT NULL))
+    CHECK((ended_at IS NULL AND end_cursor IS NULL AND end_activity_id IS NULL AND end_revision IS NULL) OR
+          (ended_at IS NOT NULL AND end_cursor IS NOT NULL AND end_activity_id IS NOT NULL AND end_revision IS NOT NULL))
 );
 CREATE TABLE routine_occurrences(
     project_id TEXT NOT NULL REFERENCES projects(id),

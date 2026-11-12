@@ -92,7 +92,6 @@ impl Composer {
         recovery_notice: Option<AnyElement>,
         open_folder: Option<AnyElement>,
         pill: impl IntoElement,
-        examples: Vec<AnyElement>,
     ) -> gpui::Stateful<gpui::Div> {
         div()
             .id(format!("{}.composer", self.config.id_prefix))
@@ -105,16 +104,5 @@ impl Composer {
             .when_some(recovery_notice, gpui::ParentElement::child)
             .when_some(open_folder, gpui::ParentElement::child)
             .child(pill)
-            .when(!examples.is_empty(), |this| {
-                this.child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .children(examples),
-                )
-            })
     }
 }
