@@ -71,13 +71,17 @@ use crate::new_work::NewWorkComposer;
 use crate::routines_view::RoutinesView;
 use crate::runtime_data::{
     PortableProjectFolderOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
-    ProjectSelectionEpoch, RuntimeHost, RuntimeHostGlobal, RuntimeProjectData, StartedRun,
-    valid_project_event_page,
+    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun, valid_project_event_page,
 };
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
 pub(in crate::shell) use destination_navigation::AppDestination;
 use destination_navigation::initial_destination;
+
+#[derive(Clone)]
+struct RuntimeHostGlobal(Arc<RuntimeHost>);
+
+impl gpui::Global for RuntimeHostGlobal {}
 
 #[derive(Clone)]
 struct PortableImportNotice {
