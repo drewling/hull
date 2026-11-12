@@ -8,6 +8,7 @@ CREATE TABLE decisions(
     routed_to_seat TEXT REFERENCES seats(id),
     current_holder_json TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
+    answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
     snapshot_json TEXT NOT NULL
 );
 CREATE TABLE events(
