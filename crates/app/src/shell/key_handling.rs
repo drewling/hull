@@ -1,9 +1,8 @@
 use super::{
     ActionId, AppDestination, AppShell, Context, KeymapState, ProjectHomeRow, WideFocusTarget,
-    WideSidebarVisibility, Window, consume_palette_enter_key_up, focus_narrow_detail, keymap,
-    move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
-    schedule_composer_on_next_frame, set_keyboard_navigation_active, sidebar_is_visible,
-    step_roster_index, step_wide_focus_target,
+    Window, consume_palette_enter_key_up, focus_narrow_detail, keymap, move_narrow_focus_for_tab,
+    px, roster_handles_vertical_navigation, schedule_composer_on_next_frame,
+    set_keyboard_navigation_active, sidebar_is_visible, step_roster_index, step_wide_focus_target,
 };
 use crate::sidebar::Sidebar;
 
@@ -520,13 +519,8 @@ impl AppShell {
             let target = step_wide_focus_target(
                 self.ui.roster.wide_focus_target,
                 reverse,
-                sidebar_is_visible(
-                    false,
-                    self.ui.roster.sidebar_overlay,
-                    self.ui.roster.wide_sidebar_visibility,
-                ),
-                !self.snapshot.seats.is_empty()
-                    && self.ui.roster.wide_sidebar_visibility == WideSidebarVisibility::Visible,
+                sidebar_is_visible(false, self.ui.roster.sidebar_overlay),
+                !self.snapshot.seats.is_empty(),
             );
             self.ui.roster.wide_focus_target = Some(target);
             set_keyboard_navigation_active(&mut self.ui.roster, true);
@@ -554,7 +548,6 @@ impl AppShell {
                 if !self.snapshot.seats.is_empty()
                     && roster_handles_vertical_navigation(
                         wide_mode,
-                        self.ui.roster.wide_sidebar_visibility,
                         self.ui.roster.wide_focus_target,
                     ) =>
             {
@@ -606,7 +599,7 @@ impl AppShell {
             }
             "escape" if self.ui.roster.sidebar_overlay => {
                 self.ui.roster.sidebar_overlay = false;
-                self.focus_handle.focus(window, cx);
+                self.sidebar_toggle_focus.focus(window, cx);
                 cx.notify();
             }
             _ => {}

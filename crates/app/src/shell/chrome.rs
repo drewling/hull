@@ -28,12 +28,12 @@ fn sidebar_toggle(
     let expanded = if layout.narrow {
         shell.ui.roster.sidebar_overlay
     } else {
-        layout.sidebar_visible
+        !layout.sidebar_collapsed
     };
     let label = if expanded {
-        "Hide sidebar"
+        "Collapse sidebar"
     } else {
-        "Show sidebar"
+        "Expand sidebar"
     };
     let tooltip = sidebar_toggle_tooltip(label, cx.try_global::<KeymapState>());
     let toggle = Button::new("sidebar-toggle")
@@ -41,7 +41,7 @@ fn sidebar_toggle(
         .icon(Icon::new(gpui_kit::assets::IconName::PanelLeft))
         .ghost()
         .small()
-        .accessibility_label(label)
+        .accessibility_label(tooltip.clone())
         .on_click(
             cx.listener(|shell, _, window, cx| shell.toggle_sidebar_from_control(window, cx)),
         );
@@ -81,7 +81,7 @@ pub(super) fn render_titlebar(
     let theme = cx.hull_theme();
     let toggle = sidebar_toggle(shell, layout, window, cx);
     let switcher = (layout.narrow || layout.sidebar_visible).then(|| {
-        let width = if layout.narrow {
+        let width = if layout.narrow || layout.sidebar_collapsed {
             crate::theme::SIDEBAR_RAIL_WIDTH
         } else {
             crate::theme::TITLEBAR_SWITCHER_WIDTH
@@ -127,6 +127,25 @@ impl AppShell {
             f32::from(event.event.position.x),
             f32::from(window.bounds().size.width),
         );
+        cx.notify();
+    }
+
+    pub(super) fn close_sidebar_overlay_after_resize(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.bounds().size.width < px(960.) || !self.ui.roster.sidebar_overlay {
+            return;
+        }
+        let overlay_root_focused = self.overlay_focus_handle.is_focused(window);
+        let overlay_focus_unmounted = self.ui.roster.wide_sidebar_visibility
+            == WideSidebarVisibility::Hidden
+            && self.overlay_focus_handle.contains_focused(window, cx);
+        self.ui.roster.sidebar_overlay = false;
+        if overlay_root_focused || overlay_focus_unmounted {
+            self.sidebar_toggle_focus.focus(window, cx);
+        }
         cx.notify();
     }
 }
