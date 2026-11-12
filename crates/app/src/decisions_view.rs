@@ -61,6 +61,13 @@ use crate::{
 actions!(hull_inbox, [ShowInbox]);
 const INBOX_FILTER_ORDER: [&str; 3] = ["Waiting on you", "Elsewhere", "Answered"];
 
+fn inbox_button_tooltip(mut button: Button, label: String) -> Button {
+    gpui::InteractiveElement::interactivity(&mut button).tooltip(move |window, cx| {
+        gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+    });
+    button
+}
+
 pub(crate) struct InboxCountInvalidated {
     pub snoozed_decisions: HashSet<DecisionId>,
 }

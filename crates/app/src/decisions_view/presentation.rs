@@ -103,12 +103,11 @@ impl DecisionsView {
                     .flex()
                     .flex_col()
                     .justify_between()
-                    .child(
+                    .child(inbox_button_tooltip(
                         Button::new(("inbox-tab", index))
                             .label(label)
                             .small()
                             .ghost()
-                            .tooltip("Switch tabs · ←/→")
                             .text_color(if selected {
                                 theme.accent
                             } else {
@@ -132,7 +131,8 @@ impl DecisionsView {
                                 this.confirmation = None;
                                 this.reload(false, cx);
                             })),
-                    )
+                        "Switch tabs · ←/→".to_owned(),
+                    ))
                     .child(div().h(px(spacing::XXXS)).w_full().bg(if selected {
                         theme.accent
                     } else {

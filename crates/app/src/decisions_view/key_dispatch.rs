@@ -24,7 +24,7 @@ impl DecisionsView {
         named_action: Option<InboxKeyAction>,
         focus: InboxFocusStop,
         event: &gpui::KeyDownEvent,
-        key: &str,
+        window: &Window,
     ) -> InboxKeyRoute {
         let input_state = if event.is_held {
             InboxKeyInputState::Held
@@ -47,11 +47,16 @@ impl DecisionsView {
         } else {
             InboxActionAvailability::Unavailable
         };
-        let choice_key = if self.detail_open {
+        let detail_open = self.inbox_detail_is_visible(window);
+        let choice_key = if detail_open {
             let has_answer_choices = self.state.selected().is_some_and(|snapshot| {
                 !detail::answer_choices(&snapshot.request, &self.state.draft).is_empty()
             });
-            inbox_choice_key(focus, key, has_answer_choices)
+            inbox_choice_key(
+                focus,
+                &event.keystroke.key.to_ascii_lowercase(),
+                has_answer_choices,
+            )
         } else {
             InboxChoiceKey::None
         };
@@ -59,7 +64,7 @@ impl DecisionsView {
             named_action,
             focus,
             input_state,
-            detail_open: self.detail_open,
+            detail_open,
             answer_action,
             retry_action,
             choice_key,
