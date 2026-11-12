@@ -273,7 +273,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-46 Adopt the gpui-component 0.8.0 widgets Hull hand-builds**, high, rewrite, L
 - Merges: APP-13, UX-16, UX-M1.
 - Evidence: the pinned 0.8.0 ships sidebar, command, list, setting, title_bar, spinner, empty, skeleton, notification, tab, dialog, virtual_list, diff, questionnaire, message_scroller and speech. Hull uses only input, button, tooltip, menu, scroll, switch, kbd and text. It hand-builds the sidebar (about 2K LOC), `hull_spinner`, empty and loading states (duplicated at `shell/widgets.rs:597`), tabs (4 renderers), the title bar, focus_trap and list_nav. `components/` is only 362 LOC. There are 138 raw `px(<digit>)`.
-- How: adopt one module at a time, verified with capture and score, in order of least risk: Spinner, Empty/Skeleton, TitleBar, setting::Settings, tab, dialog and notification, message_scroller, then try SidebarMenu. Add `page_header` and `row` to components. Each kept hand-roll gets a `ponytail:` comment naming the gap. Add a check that bans `px(<digit>` outside `theme.rs` and components. Record a keep or adopt verdict per module in architecture.md. Roughly -3K LOC.
+- How: keep Hull's branded spinner per DECISIONS, with static reduced-motion and increased-contrast states. Adopt the other modules one at a time, verified with capture and score: Empty/Skeleton, TitleBar, setting::Settings, tab, dialog and notification, message_scroller, then try SidebarMenu. Add `page_header` and `row` to components. Each other kept hand-roll gets a `ponytail:` comment naming the gap. Add a check that bans `px(<digit>` outside `theme.rs` and components. Record a keep or adopt verdict per module in architecture.md. Roughly -3K LOC.
 - Depends on: none.
 
 **P2-47 View code out of the data layer**, high, split, M
@@ -430,7 +430,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **Build, signing, notarisation**
 - [ ] Signed with Developer ID, `--options runtime`, a secure timestamp and minimal entitlements (audio input only).
 - [ ] `notarytool submit --wait` succeeds and the ticket is stapled. `spctl -a -vv Hull.app` reports "accepted" on a machine that has never seen Hull.
-- [ ] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths (P1-08).
+- [x] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths.
 
 **Install and first run**
 - [ ] A downloaded zip opens without a Gatekeeper override.

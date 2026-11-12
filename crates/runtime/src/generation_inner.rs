@@ -541,10 +541,6 @@ impl Runtime {
                 provider_error.as_ref(),
                 Some(RuntimeError::Provider(ProviderError::Cancelled))
             );
-            if cancellation.is_cancelled() || provider_cancelled {
-                active_run.provider_stopped.store(true, Ordering::Release);
-                active_run.provider_stopped_notify.notify_waiters();
-            }
             let _finalization_guard = finalization.lock().await;
 
             let cancelled = cancellation.is_cancelled();
@@ -557,7 +553,7 @@ impl Runtime {
             let mut finalization_error = None;
             let mut final_assistant_message = None;
             let mut source_work_item = None;
-            if completed && !was_cancelled {
+            if (completed && !was_cancelled) || (was_cancelled && !final_text.is_empty()) {
                 let message = Message::new(
                     MessageId::new(),
                     Role::Assistant,
@@ -685,11 +681,11 @@ impl Runtime {
             {
                 finalization_error.get_or_insert(error);
             }
-            if was_cancelled {
-                return Err(RuntimeError::Provider(ProviderError::Cancelled));
-            }
             if let Some(error) = finalization_error {
                 return Err(error);
+            }
+            if was_cancelled {
+                return Err(RuntimeError::Provider(ProviderError::Cancelled));
             }
             if let Some(error) = provider_error {
                 return Err(error);

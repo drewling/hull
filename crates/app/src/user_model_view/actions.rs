@@ -1,10 +1,10 @@
 //! Scope, learning controls, and model update actions for the user-model view.
 
+use super::UserModelView;
 use super::interaction::{
     UpdateKeyAction, UpdateReadiness, UserModelActivity, correction_key_chord,
     model_controls_enabled, model_update_state_reason, update_disabled_reason, update_key_action,
 };
-use super::{UserModelView, user_model_update_error_capture_fixture};
 use crate::runtime_data::ProjectSelection;
 use gpui::{Context, Window};
 use hull_core::{CommandId, LearningControls, ModelScope};
@@ -88,12 +88,11 @@ impl UserModelView {
         let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
             return false;
         };
-        if !user_model_update_error_capture_fixture()
-            && self
-                .data
-                .default_route_presentation()
-                .disabled_reason
-                .is_some()
+        if self
+            .data
+            .default_route_presentation()
+            .disabled_reason
+            .is_some()
         {
             return false;
         }
@@ -106,12 +105,11 @@ impl UserModelView {
         {
             return Some(reason);
         }
-        let has_route = user_model_update_error_capture_fixture()
-            || self
-                .data
-                .default_route_presentation()
-                .disabled_reason
-                .is_none();
+        let has_route = self
+            .data
+            .default_route_presentation()
+            .disabled_reason
+            .is_none();
         let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
             return update_disabled_reason(
                 self.activity,
@@ -169,16 +167,6 @@ impl UserModelView {
         self.notice = None;
         self.notice_is_error = false;
         cx.notify();
-        if user_model_update_error_capture_fixture() {
-            self.activity = UserModelActivity::Idle;
-            self.notice_is_error = true;
-            self.notice = Some(
-                "The rebuild task could not finish. Check the project, then try Update now again."
-                    .to_owned(),
-            );
-            cx.notify();
-            return;
-        }
         cx.spawn(async move |this, cx| {
             let outcome = data.update_user_model(model, scope, expected_state).await;
             // The view or window may already be closed.

@@ -215,7 +215,7 @@ impl AppShell {
         let appearance = self
             .ui
             .appearance_override
-            .unwrap_or_else(|| crate::theme::effective_appearance(cx.window_appearance()));
+            .unwrap_or_else(|| crate::theme::effective_appearance(cx.window_appearance(), cx));
         crate::theme::Theme::set_active(appearance, self.ui.increase_contrast, cx);
     }
 
