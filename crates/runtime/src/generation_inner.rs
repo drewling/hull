@@ -607,6 +607,7 @@ impl Runtime {
                 }
             }
 
+            let mut terminal_state = None;
             if max_turns_stop_requested
                 && !awaiting_user_answer
                 && !was_cancelled
@@ -618,7 +619,10 @@ impl Runtime {
                     .store_call(move |store| store.stop_run_with_decision(stop))
                     .await
                 {
-                    Ok(()) => active_run.terminal_persisted.store(true, Ordering::Release),
+                    Ok(()) => {
+                        active_run.terminal_persisted.store(true, Ordering::Release);
+                        terminal_state = Some(RunState::Interrupted);
+                    }
                     Err(error) => {
                         finalization_error.get_or_insert(error);
                     }
@@ -629,6 +633,7 @@ impl Runtime {
                     run,
                     owner,
                     transition: if cancellation_committed {
+                        terminal_state = Some(RunState::Cancelled);
                         generation_finalization::TerminalTransition::CancellationAlreadyCommitted
                     } else {
                         let state = if was_cancelled {
@@ -640,6 +645,7 @@ impl Runtime {
                         } else {
                             RunState::Failed
                         };
+                        terminal_state = Some(state);
                         let error = (state == RunState::Failed)
                             .then(|| {
                                 generation_finalization::provider_failure_detail(
@@ -654,6 +660,7 @@ impl Runtime {
             )
             .await
             {
+                terminal_state = None;
                 finalization_error.get_or_insert(error);
             }
             if active_run.terminal_persisted.load(Ordering::Acquire)
@@ -674,22 +681,14 @@ impl Runtime {
             {
                 finalization_error.get_or_insert(error);
             }
-            if active_run.terminal_persisted.load(Ordering::Acquire) {
-                match self
-                    .store_call(move |store| store.run_record(project, run))
-                    .await
-                {
-                    Ok(Some(record)) => {
-                        // Terminal hints follow transcript and work finalization, not just finish_run.
-                        drop(self.inner.run_changes.send(crate::RunChange {
-                            project,
-                            owner,
-                            run,
-                            state: Some(record.state),
-                        }));
-                    }
-                    Ok(None) | Err(_) => tracing::warn!(%run, "could not read finalized run state"),
-                }
+            if let Some(state) = terminal_state {
+                // The state was committed above; transcript and work finalization have settled.
+                drop(self.inner.run_changes.send(crate::RunChange {
+                    project,
+                    owner,
+                    run,
+                    state: Some(state),
+                }));
             }
             if let Some(error) = finalization_error {
                 return Err(error);
