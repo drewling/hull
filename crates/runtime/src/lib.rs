@@ -65,6 +65,7 @@ use message_helpers::{
 };
 mod runtime_read;
 mod seat_credentials;
+mod seat_messages;
 pub mod seat_model;
 mod seat_view;
 mod seat_working_directory_tool;
@@ -191,18 +192,21 @@ use hull_providers::{ProviderRateLimitWindow, calculate_usage_cost};
 use hull_store::{SnapshotWithCursor, WakeState, WakeStopReason};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
+use seat_messages::{QueuedSeatMessage, QueuedSeatMessages, SeatKey};
 use skills::SkillRegistry;
 #[cfg(test)]
 use std::fs;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicUsize},
     },
 };
-use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
+#[cfg(test)]
+use tokio::sync::Notify;
+use tokio::sync::{Mutex as AsyncMutex, broadcast};
 use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
@@ -299,27 +303,11 @@ pub struct ProviderRegistration {
     pub adapter: Arc<dyn Provider>,
 }
 
-struct QueuedSeatMessage {
-    input: DeliverSeatMessageInput,
-    use_seat_model_selection: bool,
-    pending_message: Option<hull_store::PendingMessage>,
-    started: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
-    completion: oneshot::Sender<Result<(), RuntimeError>>,
-}
-
-struct QueuedSeatMessages {
-    messages: VecDeque<QueuedSeatMessage>,
-    worker_running: bool,
-    changed: Arc<Notify>,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ToolDispatchMode {
     Enabled,
     Disabled,
 }
-
-type SeatKey = (Option<ProjectId>, SeatId);
 
 struct RuntimeInner {
     store: Arc<Mutex<Option<Store>>>,
@@ -355,16 +343,6 @@ struct RuntimeInner {
     active_public_operations: AtomicUsize,
     admission_gate: Mutex<()>,
     shell_tasks: Arc<shell::ShellTasks>,
-}
-
-impl RuntimeInner {
-    fn notify_queued_seat_messages(&self, key: SeatKey) {
-        if let Ok(queues) = self.queued_seat_messages.lock()
-            && let Some(queue) = queues.get(&key)
-        {
-            queue.changed.notify_one();
-        }
-    }
 }
 
 #[derive(Clone, Default)]
