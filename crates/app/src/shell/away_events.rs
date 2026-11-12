@@ -16,7 +16,9 @@ impl AppShell {
             AwayEvent::OpenDecision { project, decision } => {
                 self.open_inbox_decision(*project, *decision, window, cx);
             }
-            AwayEvent::OpenProject { id, name } => self.switch_project(*id, name.clone(), cx),
+            AwayEvent::OpenProject { id, name } => {
+                self.switch_project(*id, name.clone(), false, cx)
+            }
         }
     }
 

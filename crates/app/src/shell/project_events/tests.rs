@@ -1711,7 +1711,7 @@ async fn assert_project_switch_cancels_read(
     let (home_started, home_release) = hold_request(*project_b, RequestKind::Home);
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
-            shell.switch_project(*project_b, "Project B".into(), cx)
+            shell.switch_project(*project_b, "Project B".into(), false, cx)
         })
     });
     receive_with_window(&home_started, || window.run_until_parked());

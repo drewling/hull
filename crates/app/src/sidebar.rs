@@ -141,6 +141,10 @@ impl Sidebar {
         &self.projects
     }
 
+    pub(crate) fn has_no_projects(&self) -> bool {
+        self.data.is_some() && !self.loading && !self.error && self.projects.is_empty()
+    }
+
     pub(crate) fn set_props(&mut self, props: SidebarProps) {
         self.props = Some(props);
     }

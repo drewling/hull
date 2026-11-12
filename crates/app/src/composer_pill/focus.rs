@@ -78,7 +78,7 @@ impl Composer {
                 notice
                     .actions
                     .iter()
-                    .any(|label| label.starts_with("Sign in to "))
+                    .any(|label| label.starts_with("Connect "))
             })
         {
             UnavailablePickerPolicy::KeepPicker
@@ -114,6 +114,9 @@ impl Composer {
             .is_some_and(|notice| !notice.busy)
         {
             order.extend(handles.recovery_actions.iter().cloned());
+        }
+        if status.show_open_folder {
+            order.push(handles.open_folder.clone());
         }
         order.push(self.editor.read(cx).focus_handle(cx));
         if status.project.is_some() {
@@ -185,6 +188,7 @@ impl Composer {
         &self,
         composer: gpui::Stateful<gpui::Div>,
         focus_order: Vec<FocusHandle>,
+        cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let traps_focus = self.config.focus_mode == ComposerFocusMode::Modal;
         let focus_order = Rc::new(focus_order);
@@ -192,6 +196,9 @@ impl Composer {
         let reverse_order = focus_order.clone();
         let (keys, release) = (self.dictation.clone(), self.dictation.clone());
         let stop_on_escape = self.is_new_work();
+        let folder_focus = self.focus.open_folder.clone();
+        let recovery_focus = self.focus.recovery_actions.first().cloned();
+        let weak = cx.weak_entity();
         composer
             .capture_action(move |_: &IndentInline, window, cx| {
                 window.prevent_default();
@@ -204,6 +211,31 @@ impl Composer {
                 cx.stop_propagation();
             })
             .capture_key_down(move |event, window, cx| {
+                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    let folder = folder_focus.is_focused(window);
+                    let recovery = recovery_focus
+                        .as_ref()
+                        .is_some_and(|focus| focus.is_focused(window));
+                    if folder || recovery {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        // The composer may have closed before the key was delivered.
+                        weak.update(cx, |this, cx| {
+                            if folder && this.status.show_open_folder {
+                                cx.emit(ComposerEvent::OpenFolder);
+                            } else if recovery && let Some(notice) = &this.status.recovery_notice {
+                                if !notice.busy && notice.actions.len() == 1 {
+                                    cx.emit(ComposerEvent::RecoveryAction(0));
+                                } else if !notice.busy && notice.actions.len() > 1 {
+                                    this.recovery_menu_open = !this.recovery_menu_open;
+                                    cx.notify();
+                                }
+                            }
+                        })
+                        .ok();
+                        return;
+                    }
+                }
                 if let Some(dictation) = &keys
                     && dictation.update(cx, |dictation, cx| {
                         dictation.key_down(event, stop_on_escape, cx)

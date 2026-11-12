@@ -121,6 +121,10 @@ impl AppShell {
                 return;
             }
         };
+        cx.subscribe(&view, |shell, _, event, cx| match event {
+            crate::seat_view::SeatViewEvent::OpenFolder => shell.create_project_from_picker(cx),
+        })
+        .detach();
         let active = self.destination == AppDestination::HullConversation;
         view.update(cx, |view, cx| view.set_active(active, cx));
         if !active && let Some(focus) = previous_focus {

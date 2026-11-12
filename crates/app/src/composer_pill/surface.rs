@@ -1,8 +1,51 @@
 use super::*;
 use gpui::AnyElement;
 use gpui_component::input::Textarea;
+use gpui_kit::TestSupportExt;
 
 impl Composer {
+    pub(super) fn open_folder_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.status.show_open_folder {
+            return None;
+        }
+        let theme = cx.hull_theme();
+        let button = gpui_kit::base::Button::new("hull-open-folder")
+            .accessibility_label("Open folder")
+            .track_focus(&self.focus.open_folder)
+            .tab_stop(true)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::OpenFolder)))
+            .px(px(spacing::SM))
+            .py(px(spacing::XS))
+            .rounded(px(crate::theme::CONTROL_RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .text_color(theme.text)
+            .hover(|style| style.bg(theme.hover))
+            .active(|style| style.bg(theme.selected))
+            .focus_visible(|style| style.border_2().border_color(theme.focus))
+            .child("Open folder");
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(spacing::XS))
+                .text_color(theme.text_muted)
+                .child(
+                    div()
+                        .id("hull-no-project-hint")
+                        .aria_label("Add a project folder so Hull has somewhere to work.")
+                        .child("Add a project folder so Hull has somewhere to work.")
+                        .test_support(),
+                )
+                .child(button)
+                .when_some(self.status.open_folder_error.clone(), |row, error| {
+                    row.child(div().text_color(theme.status_error).child(error))
+                })
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn surface(
         &self,
         editor_height: gpui::Pixels,
@@ -47,6 +90,7 @@ impl Composer {
     pub(super) fn container(
         &self,
         recovery_notice: Option<AnyElement>,
+        open_folder: Option<AnyElement>,
         pill: impl IntoElement,
         examples: Vec<AnyElement>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -59,6 +103,7 @@ impl Composer {
             .flex_col()
             .gap(px(spacing::XS))
             .when_some(recovery_notice, gpui::ParentElement::child)
+            .when_some(open_folder, gpui::ParentElement::child)
             .child(pill)
             .when(!examples.is_empty(), |this| {
                 this.child(

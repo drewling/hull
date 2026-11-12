@@ -32,6 +32,9 @@ Empty state: "Start a conversation with Hull." centred, composer directly under 
 | Target unavailable | "Can't reach {Lead} in {project}", reason on a second muted line (e.g. "The seat is stopped"), seat link if available. |
 | Waiting on you | "Waiting in Inbox" muted row, opens the question. Results return as a normal Hull reply. |
 | No project named | Reply "Which project?" with project names as quick answers; no work starts. |
+| No projects | Under the empty-state text, show "Add a project folder so Hull has somewhere to work." and a secondary Open folder button. Cmd-O opens the same picker; show picker errors inline. Hide prompt chips until a project exists. |
+| No projects and no provider | Show the provider banner first, then Open folder. Either action remains available independently. Tab order: provider action, Open folder, composer. |
+| First folder added | Stay in Hull chat. Show the project and lead in the sidebar, remove the empty-state line, and keep the provider banner if still needed. |
 
 ## Keys
 
