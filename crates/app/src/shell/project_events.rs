@@ -194,9 +194,15 @@ impl AppShell {
             if ensure_project_context && data.ensure_project_context().await.is_err() {
                 tracing::warn!("Could not open project context before loading its home");
             }
-            let outcome = data.load_project_home(selection).await;
-            #[cfg(test)]
-            tests::wait_for_request(selection.project(), tests::RequestKind::Home).await;
+            let outcome = loop {
+                let mut changes = data.subscribe_run_changes();
+                let outcome = data.load_project_home(selection).await;
+                #[cfg(test)]
+                tests::wait_for_request(selection.project(), tests::RequestKind::Home).await;
+                if !data.run_changes_since(&mut changes) {
+                    break outcome;
+                }
+            };
             cx.update_window(window_handle, |_, window, app| {
                 this.update(app, |shell, cx| {
                     let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
@@ -335,7 +341,13 @@ impl AppShell {
 
                 let home_outcome = loop {
                     let selection = ProjectSelection::new(project, CommandId::new());
+                    let mut changes = data.subscribe_run_changes();
                     let outcome = data.load_project_home(selection).await;
+                    #[cfg(test)]
+                    data.wait_event_projection_barrier_for_test().await;
+                    if data.run_changes_since(&mut changes) {
+                        continue;
+                    }
                     if home_projection_covers_page(&outcome, project, page.next_cursor) {
                         break outcome;
                     }
@@ -353,8 +365,6 @@ impl AppShell {
                     home: &home_outcome,
                     page: &page,
                 };
-                #[cfg(test)]
-                data.wait_event_projection_barrier_for_test().await;
                 let applied = cx.update_window(window_handle, |_, window, app| {
                     this.update(app, |shell, cx| {
                         shell.apply_project_event_snapshot(&projection, window, cx)

@@ -1,7 +1,25 @@
-use super::{ProjectLoadError, RuntimeHostData, StartedRun};
+use super::{ProjectLoadError, RuntimeHostData, RuntimeProjectData, StartedRun};
 use hull_core::{RunId, RunState};
 use hull_runtime::{RunAdmitted, RuntimeError, ToolActivityPhase};
 use tokio::sync::{broadcast, oneshot};
+
+impl RuntimeProjectData {
+    pub(crate) fn run_changes_since(
+        &self,
+        receiver: &mut broadcast::Receiver<hull_runtime::RunChange>,
+    ) -> bool {
+        loop {
+            match receiver.try_recv() {
+                Ok(change) if change.project == Some(self.project()) => return true,
+                Ok(_) => {}
+                Err(broadcast::error::TryRecvError::Lagged(_)) => return true,
+                Err(
+                    broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed,
+                ) => return false,
+            }
+        }
+    }
+}
 
 impl RuntimeHostData {
     pub async fn cancel_run(&self, run: RunId) -> Result<(), ProjectLoadError> {
