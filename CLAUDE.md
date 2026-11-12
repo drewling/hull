@@ -16,3 +16,4 @@
 - Project-home status copy is in `shell/project_home_rendering.rs`; locate symbols before guessing module paths.
 - Close handed-off queue work through `rig queue handoff` or `handoff-and-complete` to create a successor qitem; a PR URL is evidence, not a successor ID.
 - Keep newly added mounted GPUI tests and fixture constructors within the 60-line ratchet; inspect the metric before pushing, never raise its baseline.
+- The user authorizes resetting Hull application data and Hull-stored credentials for alpha work and clean-install tests; do not add preservation, backup or compatibility ceremony for Hull state (Hull-scoped only, never disclose secrets, say what was reset).
