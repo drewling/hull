@@ -16,6 +16,7 @@ use hull_runtime::{
 };
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, sync::Arc};
+use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 struct AppToolFlowWebSearch {
@@ -400,7 +401,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "One regression scenario exercises app dispatch and cross-seat Runtime admission with a local fake shell task."
+    reason = "One regression scenario exercises cross-seat admission while a loopback-gated shell task is held open."
 )]
 async fn different_seats_start_while_a_long_shell_tool_is_running() {
     let temp = tempfile::tempdir().unwrap();
@@ -408,6 +409,10 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
     let data_dir = temp.path().join("data");
     fs::create_dir_all(&project_root).unwrap();
     fs::create_dir_all(&data_dir).unwrap();
+    let gate_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gate_port = gate_listener.local_addr().unwrap().port();
+    let gate_command =
+        format!("/usr/bin/curl --fail --silent --max-time 30 http://127.0.0.1:{gate_port}/hold");
 
     let project = ProjectId::new();
     let seat_a = SeatId::new();
@@ -433,7 +438,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
                 tool_calls_turn(&[(
                     "parallel-seat-shell",
                     "shell",
-                    json!({"action": "run", "command": "sleep 12"}),
+                    json!({"action": "run", "command": gate_command}),
                 )]),
                 text_turn("Second seat started"),
             ])),
@@ -536,7 +541,11 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
     })
     .await
     .expect("seat A's shell tool becomes active");
-    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    let (mut gate_connection, _) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), gate_listener.accept())
+            .await
+            .expect("seat A's shell command connects to the held response")
+            .unwrap();
 
     let started_b = data
         .start_work(make_plan(seat_b, "Start independent work"))
@@ -544,6 +553,11 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
         .unwrap_or_else(|error| {
             panic!("seat B must start while seat A's shell tool is active: {error}")
         });
+    gate_connection
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    drop(gate_connection);
     started_b.completion.await.unwrap().unwrap();
     started_a.completion.await.unwrap().unwrap();
 

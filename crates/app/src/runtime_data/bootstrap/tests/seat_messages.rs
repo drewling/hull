@@ -415,31 +415,29 @@ fn seat_message_run_id_matches_its_completed_runtime_event() {
             .expect("the provider started the submitted run");
         fixture.provider_release.notify_one();
 
-        tokio::time::timeout(Duration::from_secs(5), async {
-            let mut cursor = cursor;
-            loop {
-                let page = fixture
-                    .runtime
-                    .events_after(fixture.project, cursor)
-                    .await
-                    .unwrap();
-                if page.events.iter().any(|envelope| {
-                    matches!(
-                        &envelope.event,
-                        hull_core::DomainEvent::RunTransitioned {
-                            run,
-                            state: RunState::Completed
-                        } if *run == submitted_run
-                    )
-                }) {
-                    break;
-                }
-                cursor = page.next_cursor;
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("the exact submitted run reaches Completed");
+        let completion = tokio::time::timeout(Duration::from_secs(5), started.completion)
+            .await
+            .expect("the exact submitted run completes")
+            .expect("run completion remains observable")
+            .expect("the exact submitted run succeeds");
+        assert_eq!(completion, RunState::Completed);
+        let page = fixture
+            .runtime
+            .events_after(fixture.project, cursor)
+            .await
+            .unwrap();
+        assert!(
+            page.events.iter().any(|envelope| {
+                matches!(
+                    &envelope.event,
+                    hull_core::DomainEvent::RunTransitioned {
+                        run,
+                        state: RunState::Completed
+                    } if *run == submitted_run
+                )
+            }),
+            "the exact submitted run reaches Completed"
+        );
 
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });
