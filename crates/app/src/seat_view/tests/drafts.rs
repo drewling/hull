@@ -15,7 +15,11 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
         std::fs::write(&owner_preferences, sentinel).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "seat_view::tests::drafts::explicit_data_dir_never_reads_or_writes_home_drafts", "--nocapture"])
+            .env_clear()
             .env("HOME", &home)
+            .env("TMPDIR", root.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("SHELL", "/bin/sh")
             .env(CHILD, &data)
             .output().unwrap();
         assert!(output.status.success(), "isolated child failed: {}", String::from_utf8_lossy(&output.stderr));
