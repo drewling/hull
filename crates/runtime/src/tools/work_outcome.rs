@@ -280,7 +280,7 @@ async fn record_work_outcome(
     let result = match declaration {
         WorkOutcomeDeclaration::Completion { result, evidence } => {
             runtime
-                .store_call(move |store| {
+                .store_change(Some(project), None, move |store| {
                     store.declare_work_completed(
                         command_id,
                         task,
@@ -295,7 +295,7 @@ async fn record_work_outcome(
         }
         WorkOutcomeDeclaration::Cancellation { reason, evidence } => {
             runtime
-                .store_call(move |store| {
+                .store_change(Some(project), None, move |store| {
                     store.declare_work_cancelled(
                         command_id,
                         task,
