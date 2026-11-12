@@ -1151,11 +1151,12 @@ mod tests {
 
         test_cx.executor().allow_parking();
         test_cx.update(crate::theme::init_test_app);
+        let root = tempfile::tempdir().expect("voice keyboard test directory");
+        let mut preferences = crate::voice_preferences::VoicePreferences::load(Some(root.path()));
+        preferences.set_hold_to_talk(false).unwrap();
         test_cx.update(|cx| {
             cx.set_global(KeymapState::default());
-            cx.set_global(crate::voice_preferences::VoicePreferences {
-                hold_to_talk: false,
-            });
+            cx.set_global(preferences);
         });
         test_cx.update(|cx| {
             cx.set_global(crate::offscreen_capture::CaptureScenario {
@@ -1163,7 +1164,6 @@ mod tests {
                 ..Default::default()
             })
         });
-        let root = tempfile::tempdir().expect("voice keyboard test directory");
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()

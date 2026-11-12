@@ -301,7 +301,7 @@ impl AppShell {
     )]
     pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
         if cx.try_global::<KeymapState>().is_none() {
-            cx.set_global(KeymapState::load());
+            cx.set_global(KeymapState::load(launch.data_dir.as_deref()));
         }
         #[cfg(test)]
         let snapshot = launch

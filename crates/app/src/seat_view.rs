@@ -201,12 +201,13 @@ impl SeatView {
         cx: &mut gpui::App,
     ) -> Result<Entity<Self>, &'static str> {
         Self::validate_target(target, project_seat.as_ref())?;
+        let preferences_path = crate::voice_preferences::preferences_path(data.data_dir());
         Ok(cx.new(|cx| {
             Self::new_with_draft_preferences_path(
                 data,
                 target,
                 project_seat,
-                crate::voice_preferences::preferences_path(),
+                preferences_path,
                 window,
                 cx,
             )

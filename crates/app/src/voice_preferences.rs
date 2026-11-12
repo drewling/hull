@@ -1,28 +1,28 @@
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VoicePreferences {
     pub hold_to_talk: bool,
+    path: PathBuf,
 }
 
 impl gpui::Global for VoicePreferences {}
 
-impl Default for VoicePreferences {
-    fn default() -> Self {
-        Self {
-            hold_to_talk: load_hold_to_talk(),
-        }
-    }
-}
-
 impl VoicePreferences {
+    pub(crate) fn load(data_dir: Option<&Path>) -> Self {
+        let path = preferences_path(data_dir);
+        let hold_to_talk = load_hold_to_talk(&path);
+        Self { hold_to_talk, path }
+    }
+
     pub(crate) fn set_hold_to_talk(&mut self, enabled: bool) -> Result<(), String> {
         let previous = self.hold_to_talk;
         self.hold_to_talk = enabled;
-        if let Err(error) = save_hold_to_talk(enabled) {
+        if let Err(error) = save_hold_to_talk(&self.path, enabled) {
             self.hold_to_talk = previous;
             return Err(error);
         }
@@ -30,7 +30,10 @@ impl VoicePreferences {
     }
 }
 
-pub(crate) fn preferences_path() -> PathBuf {
+pub(crate) fn preferences_path(data_dir: Option<&Path>) -> PathBuf {
+    if let Some(data_dir) = data_dir {
+        return data_dir.join("preferences.json");
+    }
     #[cfg(target_os = "macos")]
     if let Some(home) = std::env::var_os("HOME") {
         return PathBuf::from(home).join("Library/Application Support/Hull/preferences.json");
@@ -48,8 +51,8 @@ pub(crate) fn preferences_path() -> PathBuf {
     )
 }
 
-fn load_hold_to_talk() -> bool {
-    fs::read_to_string(preferences_path())
+fn load_hold_to_talk(path: &Path) -> bool {
+    fs::read_to_string(path)
         .ok()
         .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
         .and_then(|value| {
@@ -60,8 +63,8 @@ fn load_hold_to_talk() -> bool {
         .unwrap_or(true)
 }
 
-fn save_hold_to_talk(enabled: bool) -> Result<(), String> {
-    update_preferences(&preferences_path(), |preferences| {
+fn save_hold_to_talk(path: &Path, enabled: bool) -> Result<(), String> {
+    update_preferences(path, |preferences| {
         preferences.insert("hold_to_talk".to_owned(), serde_json::Value::Bool(enabled));
         Ok(())
     })
@@ -158,13 +161,15 @@ fn update_preferences(
         return Err("Preferences file must contain a JSON object".to_owned());
     };
     update(preferences)?;
-    let temporary = path.with_extension("json.tmp");
-    fs::write(
-        &temporary,
-        serde_json::to_vec_pretty(&content).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
-    fs::rename(&temporary, path).map_err(|error| error.to_string())
+    let bytes = serde_json::to_vec_pretty(&content).map_err(|error| error.to_string())?;
+    // Unique atomic replacement prevents torn JSON, but concurrent instances can still lose updates.
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+    temporary
+        .write_all(&bytes)
+        .map_err(|error| error.to_string())?;
+    temporary.persist(path).map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 fn read_preferences(path: &Path) -> Result<serde_json::Value, String> {
@@ -173,5 +178,28 @@ fn read_preferences(path: &Path) -> Result<serde_json::Value, String> {
             .map_err(|error| format!("Could not read preferences: {error}")),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!({})),
         Err(error) => Err(format!("Could not read preferences: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preference_updates_preserve_existing_keys_and_unrelated_temp_file() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        let old_temporary = root.path().join("preferences.json.tmp");
+        fs::write(&path, br#"{"unrelated":"preserve"}"#).unwrap();
+        fs::write(&old_temporary, b"do not replace").unwrap();
+        let mut preferences = VoicePreferences::load(Some(root.path()));
+        preferences.set_hold_to_talk(false).unwrap();
+        preferences.set_hold_to_talk(true).unwrap();
+        preferences.set_hold_to_talk(false).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["unrelated"], "preserve");
+        assert_eq!(saved["hold_to_talk"], false);
+        assert_eq!(fs::read(old_temporary).unwrap(), b"do not replace");
+        assert!(!VoicePreferences::load(Some(root.path())).hold_to_talk);
     }
 }
