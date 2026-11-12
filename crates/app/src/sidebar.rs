@@ -163,7 +163,7 @@ impl Sidebar {
         let Some(props) = self.props.clone() else {
             return div().into_any_element();
         };
-        self.render_rail(props, window, cx, true)
+        self.render_rail(&props, window, cx, true)
     }
 
     pub(crate) fn titlebar_switcher(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -199,16 +199,16 @@ impl Render for Sidebar {
         };
         let rail = props.collapsed || (!props.overlay && window.bounds().size.width < px(960.));
         if rail {
-            return self.render_rail(props, window, cx, false);
+            return self.render_rail(&props, window, cx, false);
         }
-        self.render_expanded(props, window, cx)
+        self.render_expanded(&props, window, cx)
     }
 }
 
 impl Sidebar {
     fn render_expanded(
         &mut self,
-        props: SidebarProps,
+        props: &SidebarProps,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -219,8 +219,8 @@ impl Sidebar {
             self.width
         };
         let weak = cx.weak_entity();
-        let focus = Focus::new(&props, false);
-        let chat = rows::hull_chat_row(window, cx, false, &props, &weak);
+        let focus = Focus::new(props, false);
+        let chat = rows::hull_chat_row(window, cx, false, props, &weak);
         let sidebar = div()
             .w(px(width))
             .h_full()
@@ -237,7 +237,7 @@ impl Sidebar {
                 props.inbox,
                 cx,
             ))
-            .child(self.project_list(&props, width, focus.roster, &weak, cx))
+            .child(self.project_list(props, width, focus.roster, &weak, cx))
             .child(div().flex_1());
         let footer = div()
             .w_full()
@@ -255,14 +255,14 @@ impl Sidebar {
 
     fn render_rail(
         &mut self,
-        props: SidebarProps,
+        props: &SidebarProps,
         window: &mut Window,
         cx: &mut Context<Self>,
         underlay: bool,
     ) -> AnyElement {
         let theme = cx.hull_theme();
         let weak = cx.weak_entity();
-        let focus = Focus::new(&props, true);
+        let focus = Focus::new(props, true);
         let roster_focus = focus.roster && !underlay;
         let footer = div()
             .w_full()
@@ -285,9 +285,9 @@ impl Sidebar {
             .bg(theme.surface)
             .border_r_1()
             .border_color(theme.border)
-            .child(rows::hull_chat_row(window, cx, true, &props, &weak))
+            .child(rows::hull_chat_row(window, cx, true, props, &weak))
             .child(rail::inbox_button(props.active == Active::Inbox, cx))
-            .child(rail::seat_list(&props, roster_focus, &weak))
+            .child(rail::seat_list(props, roster_focus, &weak))
             .child(div().flex_1())
             .child(footer);
         sidebar.into_any_element()
