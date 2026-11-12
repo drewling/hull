@@ -259,6 +259,57 @@ async fn project_patch_accepts_paged_read_of_large_file_and_undo_restores_it() {
 }
 
 #[tokio::test]
+async fn project_patch_deletes_a_completely_read_small_file() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("notes.txt");
+    fs::write(&path, "before\n").unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let patch = "*** Begin Patch\n*** Delete File: notes.txt\n*** End Patch";
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "read",
+            "project.read_file",
+            serde_json::json!({"path":"notes.txt"}),
+        ),
+        tool_turn(
+            "patch",
+            "project.apply_patch",
+            serde_json::json!({"patch":patch}),
+        ),
+        text_turn("done"),
+    ]));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_apply_patch(project, project_root),
+        ],
+    );
+    create_project_and_task(&runtime, project, seat, task).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "delete the file",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    assert!(!path.exists());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn project_patch_requires_a_prior_read_for_an_existing_file() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -383,6 +434,67 @@ async fn project_patch_rejects_file_changed_after_paged_read() {
         ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "file_changed")
     ))));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn paged_read_cannot_authorize_delete_or_unseen_patch_hunk() {
+    for patch in [
+        "*** Begin Patch\n*** Delete File: large.txt\n*** End Patch",
+        "*** Begin Patch\n*** Update File: large.txt\n@@\n-unseen marker\n+modified\n*** End Patch",
+        "*** Begin Patch\n*** Update File: large.txt\n@@\n+unanchored insertion\n*** End Patch",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let project_root = root.path().join("project");
+        fs::create_dir_all(&project_root).unwrap();
+        let path = project_root.join("large.txt");
+        let contents = format!("{}unseen marker\n", "unchanged\n".repeat(120_000));
+        fs::write(&path, &contents).unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        let provider = Arc::new(ScriptedProvider::new(vec![
+            tool_turn(
+                "read",
+                "project.read_file",
+                serde_json::json!({"path":"large.txt"}),
+            ),
+            tool_turn(
+                "patch",
+                "project.apply_patch",
+                serde_json::json!({"patch":patch}),
+            ),
+            text_turn("done"),
+        ]));
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            provider,
+            vec![
+                ToolRegistration::project_file_read(project, project_root.clone()),
+                ToolRegistration::project_apply_patch(project, project_root),
+            ],
+        );
+        create_project_and_task(&runtime, project, seat, task).await;
+        generate_command(
+            &runtime,
+            CommandId::new(),
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "patch the file",
+            Some(64),
+        )
+        .await
+        .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        let transcript = runtime.load_transcript_history(run).await.unwrap();
+        assert!(transcript.iter().any(|message| message.content().iter().any(|block| matches!(block,
+            ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "read_required")
+        ))));
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 }
 
 #[tokio::test]
