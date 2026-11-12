@@ -10,12 +10,11 @@ pub(crate) const LOADING_MODEL_STATUS: &str = "Loading saved model selection…"
 use std::future::Future;
 use std::time::Duration;
 
-use super::RuntimeProjectData;
 use crate::composer_pill::{ModelChipState, ModelMenuState, ModelPickerChoice};
+use crate::runtime_data::RuntimeProjectData;
 
 mod choices;
 mod credentials;
-mod runtime;
 
 async fn complete_before_timeout<F, T, Timer>(future: F, timer: Timer) -> Result<T, ()>
 where

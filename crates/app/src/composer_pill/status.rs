@@ -235,7 +235,7 @@ impl Composer {
             .and_then(|dictation| dictation.read(cx).notice().map(str::to_owned));
         if let Some(notice) = self.status.notice.clone().or(dictation_notice) {
             let index = messages.len();
-            let loading_notice = notice == crate::runtime_data::model_picker::LOADING_MODEL_STATUS;
+            let loading_notice = notice == crate::model_picker::LOADING_MODEL_STATUS;
             messages.push(
                 div()
                     .id(format!("{}.status-{index}", self.config.id_prefix))

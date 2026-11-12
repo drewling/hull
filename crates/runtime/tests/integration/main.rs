@@ -17,4 +17,3 @@ mod route_fallback;
 mod routine_work_acceptance;
 mod seat_view_facade;
 mod user_model_facade;
-mod user_model_learning;
