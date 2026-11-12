@@ -69,6 +69,7 @@ impl AppShell {
             self.settings_return = None;
         }
         if self.destination != destination {
+            self.pending_lead_chat = None;
             self.destination_generation = self.destination_generation.wrapping_add(1);
             self.no_project_open_folder_focus_pending = self.snapshot.project_name.is_none()
                 && (destination == AppDestination::ProjectHome || destination.is_inbox());
@@ -152,6 +153,58 @@ impl AppShell {
         self.set_destination(AppDestination::HullConversation, cx);
         self.selected_index = None;
         self.seat_view_target = None;
+        cx.notify();
+    }
+
+    pub(super) fn open_lead_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.runtime_data.as_ref().map(|data| data.project()) else {
+            self.open_hull_conversation(window, cx);
+            return;
+        };
+        if self.project_home.as_ref().is_none_or(|home| {
+            home.project != project
+                || matches!(
+                    home.lead_designation,
+                    crate::project_home::ProjectHomeSection::Loading
+                )
+        }) {
+            self.pending_lead_chat = Some((project, self.destination));
+            if self.project_home_task.is_none() {
+                self.request_project_home_load(cx);
+            }
+            return;
+        }
+        self.pending_lead_chat = None;
+        let lead = self
+            .project_home
+            .as_ref()
+            .filter(|home| home.project == project)
+            .and_then(|home| match &home.lead_designation {
+                crate::project_home::ProjectHomeSection::Ready(designation)
+                    if designation.state == hull_core::ProjectLeadState::Designated =>
+                {
+                    designation.seat
+                }
+                _ => None,
+            });
+        let Some(index) = lead.and_then(|lead| {
+            self.snapshot
+                .seats
+                .iter()
+                .position(|seat| seat.project == project && seat.seat == lead)
+        }) else {
+            self.new_work_notice = Some(
+                "The project lead is not available yet. Open the project and try again.".to_owned(),
+            );
+            cx.notify();
+            return;
+        };
+        self.selected_index = Some(index);
+        self.set_destination(AppDestination::Seats, cx);
+        self.sync_seat_view(window, cx);
+        if let Some(view) = &self.seat_view {
+            view.update(cx, |view, cx| view.focus_composer(window, cx));
+        }
         cx.notify();
     }
 
