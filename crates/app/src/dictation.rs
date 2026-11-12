@@ -11,7 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{App, AppContext as _, Context, Entity, KeyDownEvent, KeyUpEvent, Subscription, Window};
+use gpui::{
+    App, AppContext as _, Context, Entity, KeyDownEvent, KeyUpEvent, Subscription, Task, Window,
+};
 use gpui_component::{
     input::TextareaState,
     speech::{SpeechError, SpeechEvent, SpeechState, SpeechStatus},
@@ -70,7 +72,7 @@ pub(crate) struct Dictation {
     pinned: Option<(Range<usize>, String)>,
     draft: Option<Draft>,
     hold: DictateKeyPhase,
-    hold_generation: u64,
+    hold_task: Option<Task<()>>,
     started: Option<Instant>,
     message: Option<String>,
     notice: Option<String>,
@@ -134,7 +136,7 @@ impl Dictation {
             pinned: None,
             draft: None,
             hold: DictateKeyPhase::Idle,
-            hold_generation: 0,
+            hold_task: None,
             started: None,
             message: None,
             notice: None,
@@ -381,20 +383,17 @@ impl Dictation {
             return;
         }
         self.hold = DictateKeyPhase::Pending;
-        self.hold_generation = self.hold_generation.wrapping_add(1);
-        let generation = self.hold_generation;
-        cx.spawn(async move |this, cx| {
+        self.hold_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(HOLD_TO_TALK_THRESHOLD).await;
             // The view may have closed before the hold timer elapsed.
             this.update(cx, |this, cx| {
-                if this.hold == DictateKeyPhase::Pending && this.hold_generation == generation {
+                if this.hold == DictateKeyPhase::Pending {
                     this.hold = DictateKeyPhase::Holding;
                     this.begin(cx);
                 }
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     /// The mic button came up. A short press is a click, which records on its own.
@@ -420,7 +419,7 @@ impl Dictation {
 
     fn set_hold_idle(&mut self) {
         self.hold = DictateKeyPhase::Idle;
-        self.hold_generation = self.hold_generation.wrapping_add(1);
+        self.hold_task = None;
     }
 
     /// Stops at the recording limit. Level updates from the microphone drive this check.
