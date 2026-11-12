@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use futures_util::{StreamExt as _, future::Either};
-use gpui::{Context, Entity, TestAppContext};
+use gpui::{Context, Entity, TestAppContext, VisualTestContext};
 
 pub(crate) async fn wait_for_view<T: 'static>(
     cx: &mut TestAppContext,
@@ -30,5 +30,34 @@ pub(crate) async fn wait_for_view<T: 'static>(
                 Either::Right(_) => {}
             }
         }
+    }
+}
+
+pub(crate) async fn wait_for_rendered_view(
+    window: &mut VisualTestContext,
+    timeout: Duration,
+    mut check: impl FnMut(&[gpui_kit::base::test_support::ElementSnapshot]) -> bool,
+) -> Vec<gpui_kit::base::test_support::ElementSnapshot> {
+    let deadline = Instant::now() + timeout;
+    // Composer notifies separately, so redraw at frame cadence and check the rendered tree.
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "view did not render the expected snapshot before the deadline"
+        );
+        let snapshots = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+        });
+        let rendered = check(&snapshots);
+        assert!(
+            Instant::now() < deadline,
+            "view did not render the expected snapshot before the deadline"
+        );
+        if rendered {
+            return snapshots;
+        }
+        window.run_until_parked();
+        window.executor().timer(Duration::from_millis(16)).await;
     }
 }
