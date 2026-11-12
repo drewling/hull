@@ -27,6 +27,7 @@ pub(crate) struct UserModelView {
     evidence_focus: HashMap<EventId, FocusHandle>,
     confirm_focus: FocusHandle,
     cancel_focus: FocusHandle,
+    reset_focus: FocusHandle,
     load_task: Option<Task<()>>,
     change_task: Option<Task<()>>,
 }
@@ -48,6 +49,7 @@ impl UserModelView {
             evidence_focus: HashMap::new(),
             confirm_focus: cx.focus_handle().tab_stop(true),
             cancel_focus: cx.focus_handle().tab_stop(true),
+            reset_focus: cx.focus_handle().tab_stop(true),
             load_task: None,
             change_task: None,
         };
@@ -166,12 +168,20 @@ impl UserModelView {
 
     fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let previous = self.confirmation.take();
-        if let Some(Confirmation::Forget(id)) = previous {
-            cx.on_next_frame(window, move |this, window, cx| {
-                if let Some(focus) = this.evidence_focus.get(&id) {
-                    focus.focus(window, cx);
-                }
-            });
+        match previous {
+            Some(Confirmation::Forget(id)) => {
+                cx.on_next_frame(window, move |this, window, cx| {
+                    if let Some(focus) = this.evidence_focus.get(&id) {
+                        focus.focus(window, cx);
+                    }
+                });
+            }
+            Some(Confirmation::Reset) => {
+                cx.on_next_frame(window, |this, window, cx| {
+                    this.reset_focus.focus(window, cx)
+                });
+            }
+            None => {}
         }
         cx.notify();
     }
