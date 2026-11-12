@@ -273,6 +273,53 @@ fn scratch_launch(root: &Path, shell: &Path) -> crate::launch::AppLaunch {
     }
 }
 
+async fn wait_for_provider_notice_rendered(
+    window: &mut gpui::VisualTestContext,
+    shell: &gpui::Entity<AppShell>,
+) -> Vec<gpui_kit::base::test_support::ElementSnapshot> {
+    crate::notification_test_support::wait_for_view(
+        window,
+        shell,
+        std::time::Duration::from_secs(5),
+        |shell, _| {
+            shell.hull_conversation.is_some()
+                && shell.runtime_bootstrap_task.is_none()
+                && shell.runtime_startup_error.is_none()
+                && shell.runtime_host.as_ref().is_some_and(|host| {
+                    matches!(
+                        host.data().provider_recovery_status(),
+                        hull_runtime::ProviderRecoveryStatus::Unavailable {
+                            reason: hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE
+                        }
+                    )
+                })
+        },
+    )
+    .await;
+    let chat = window.update(|_, cx| {
+        shell
+            .read(cx)
+            .hull_conversation
+            .clone()
+            .expect("Hull chat is mounted")
+    });
+    // #3151 attempt 1 showed host readiness can precede the rendered provider notice.
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        &chat,
+        std::time::Duration::from_secs(5),
+        |snapshots| {
+            snapshots.iter().any(|snapshot| {
+                snapshot.visible()
+                    && snapshot
+                        .label()
+                        .is_some_and(|label| label == hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE)
+            })
+        },
+    )
+    .await
+}
+
 #[gpui::test]
 async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable_settings(
     test_cx: &mut gpui::TestAppContext,
@@ -289,39 +336,19 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
         ));
     });
     let launch = scratch_launch(root.path(), &shell_path);
-    let (view, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
-    crate::notification_test_support::wait_for_view(
-        window,
-        &view,
-        std::time::Duration::from_secs(5),
-        |view, _| {
-            view.hull_conversation.is_some()
-                && view.runtime_bootstrap_task.is_none()
-                && view.runtime_startup_error.is_none()
-                && view.runtime_host.as_ref().is_some_and(|host| {
-                    matches!(
-                        host.data().provider_recovery_status(),
-                        hull_runtime::ProviderRecoveryStatus::Unavailable {
-                            reason: hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE
-                        }
-                    )
-                })
-        },
-    )
-    .await;
-
+    let (view, mut window) =
+        test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let snapshots = wait_for_provider_notice_rendered(&mut window, &view).await;
+    assert!(
+        snapshots.iter().any(|snapshot| {
+            snapshot.visible()
+                && snapshot
+                    .label()
+                    .is_some_and(|label| label == hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE)
+        }),
+        "Hull chat visibly reports that provider settings are unavailable"
+    );
     window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            snapshots.iter().any(|snapshot| {
-                snapshot.visible()
-                    && snapshot
-                        .label()
-                        .is_some_and(|label| label == hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE)
-            }),
-            "Hull chat visibly reports that provider settings are unavailable"
-        );
         view.update(cx, |view, cx| view.open_settings(window, cx));
         assert!(view.read(cx).settings_view.is_some());
     });
