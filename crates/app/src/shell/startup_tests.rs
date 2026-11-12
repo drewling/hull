@@ -13,6 +13,20 @@ fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
     shell
 }
 
+fn failed_login_launch(
+    test_cx: &mut gpui::TestAppContext,
+    root: &Path,
+    shell: &Path,
+) -> crate::launch::AppLaunch {
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.join("keymap.json"),
+        ));
+    });
+    scratch_launch(root, shell)
+}
+
 #[gpui::test]
 async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
@@ -253,20 +267,16 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
 }
 
 #[gpui::test]
-async fn failed_login_shell_is_visible_and_retry_runs_it_again(test_cx: &mut gpui::TestAppContext) {
+async fn failed_login_details_start_collapsed_and_expand_on_request(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell = controlled_shell(
         root.path(),
         "printf x >> \"$HOME/attempts\"; printf private-shell-output >&2; exit 7",
     );
-    test_cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_global(crate::keymap::KeymapState::load_from_path(
-            root.path().join("keymap.json"),
-        ));
-    });
-    let launch = scratch_launch(root.path(), &shell);
+    let launch = failed_login_launch(test_cx, root.path(), &shell);
     let (view, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
     window
         .condition(&view, |view, _| {
@@ -276,49 +286,72 @@ async fn failed_login_shell_is_visible_and_retry_runs_it_again(test_cx: &mut gpu
     let details_bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(snapshots.iter().any(|snapshot| {
-            snapshot
-                .label()
+        assert!(snapshots.iter().any(|item| {
+            item.label()
                 .is_some_and(|label| label == "Hull couldn't start its agents.")
         }));
-        assert!(!snapshots.iter().any(|snapshot| {
-            snapshot.label().is_some_and(|label| {
+        assert!(!snapshots.iter().any(|item| {
+            item.label().is_some_and(|label| {
                 label.contains("login shell environment") || label.contains("private-shell-output")
             })
         }));
         snapshots
             .iter()
-            .find(|snapshot| {
-                snapshot
-                    .label()
-                    .is_some_and(|label| label == "Show details")
-            })
+            .find(|item| item.label().is_some_and(|label| label == "Show details"))
             .expect("collapsed details action")
             .bounds()
     });
     assert_eq!(std::fs::read(root.path().join("attempts")).unwrap(), b"x");
     window.simulate_click(details_bounds.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label == "Hull could not load your login shell environment.")
+        }));
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label().is_some_and(|label| label == "Hide details"))
+        );
+        assert!(!snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.contains("private-shell-output"))
+        }));
+    });
+}
+
+#[gpui::test]
+async fn failed_login_retry_runs_again_and_collapses_details(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell = controlled_shell(
+        root.path(),
+        "printf x >> \"$HOME/attempts\"; printf private-shell-output >&2; exit 7",
+    );
+    let launch = failed_login_launch(test_cx, root.path(), &shell);
+    let (view, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&view, |view, _| {
+            view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    let details_bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label().is_some_and(|label| label == "Show details"))
+            .expect("collapsed details action")
+            .bounds()
+    });
+    window.simulate_click(details_bounds.center(), Modifiers::default());
     let retry_bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(snapshots.iter().any(|snapshot| {
-            snapshot
-                .label()
-                .is_some_and(|label| label == "Hull could not load your login shell environment.")
-        }));
-        assert!(snapshots.iter().any(|snapshot| {
-            snapshot
-                .label()
-                .is_some_and(|label| label == "Hide details")
-        }));
-        assert!(!snapshots.iter().any(|snapshot| {
-            snapshot
-                .label()
-                .is_some_and(|label| label.contains("private-shell-output"))
-        }));
         snapshots
             .iter()
-            .find(|snapshot| snapshot.label().is_some_and(|label| label == "Retry"))
+            .find(|item| item.label().is_some_and(|label| label == "Retry"))
             .expect("visible retry action")
             .bounds()
     });
@@ -330,14 +363,13 @@ async fn failed_login_shell_is_visible_and_retry_runs_it_again(test_cx: &mut gpu
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(snapshots.iter().any(|snapshot| {
-            snapshot
-                .label()
-                .is_some_and(|label| label == "Show details")
-        }));
-        assert!(!snapshots.iter().any(|snapshot| {
-            snapshot
-                .label()
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label().is_some_and(|label| label == "Show details"))
+        );
+        assert!(!snapshots.iter().any(|item| {
+            item.label()
                 .is_some_and(|label| label.contains("login shell environment"))
         }));
     });

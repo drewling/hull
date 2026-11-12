@@ -226,9 +226,10 @@ mod tests {
 
     fn scripted_routes_runtime(
         data_dir: &Path,
-        provider: Arc<crate::testing::ScriptedProvider>,
+        turns: Vec<crate::testing::Turn>,
     ) -> (Runtime, Store) {
         let store = Store::open(data_dir.join("hull.sqlite")).unwrap();
+        let provider = Arc::new(crate::testing::ScriptedProvider::new(turns));
         let route_ids = [RouteId::from("route-a"), RouteId::from("route-b")];
         let provider_ids = [
             ProviderId::from("provider-a"),
@@ -237,7 +238,7 @@ mod tests {
         let routes = route_ids
             .iter()
             .zip(&provider_ids)
-            .zip(["gpt-6-luna", "gpt-6-sol"])
+            .zip(["model-a", "model-b"])
             .map(|((route, provider), model)| {
                 Route::new(
                     route.clone(),
@@ -250,10 +251,14 @@ mod tests {
             .collect();
         let providers = provider_ids
             .iter()
-            .map(|id| ProviderRegistration {
-                id: id.clone(),
-                name: "Scripted provider".into(),
-                adapter: provider.clone(),
+            .map(|id| {
+                let concrete_adapter: Arc<crate::testing::ScriptedProvider> = Arc::clone(&provider);
+                let adapter: Arc<dyn hull_providers::Provider> = concrete_adapter;
+                ProviderRegistration {
+                    id: id.clone(),
+                    name: "Scripted provider".into(),
+                    adapter,
+                }
             })
             .collect();
         let runtime =
@@ -296,58 +301,8 @@ mod tests {
         Ok(run)
     }
 
-    async fn environment(root: &Path) -> crate::ShellEnvironment {
-        crate::capture_login_shell_environment(
-            Path::new("/bin/sh"),
-            vec![("HOME".into(), root.as_os_str().to_owned())],
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-    }
-
-    #[tokio::test]
-    async fn malformed_routes_allow_start_without_rewriting_config_or_replacing_data() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = directory.path().join("hull.sqlite");
-        let route_path = directory.path().join("provider-routes.json");
-        drop(Store::open(&database).unwrap());
-        fs::write(&route_path, b"{").unwrap();
-
-        let opened =
-            open_project_free_host_runtime(directory.path(), environment(directory.path()).await)
-                .await
-                .unwrap();
-        assert!(opened.route_settings.provider_config_unavailable);
-        assert!(opened.route_settings.configured_routes.is_empty());
-        assert!(opened.route_settings.default_route.is_none());
-        assert!(matches!(
-            opened.route_settings.provider_recovery_status(),
-            crate::ProviderRecoveryStatus::Unavailable {
-                reason: crate::PROVIDER_CHECK_FAILED_MESSAGE
-            }
-        ));
-        assert!(opened.data_reset.is_none());
-        assert!(!directory.path().join("hull.sqlite.v77.bak").exists());
-        assert_eq!(fs::read(&route_path).unwrap(), b"{");
-
-        opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        drop(opened);
-        drop(Store::open(database).unwrap());
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "The regression follows one pending model choice across invalid startup and repair."
-    )]
-    #[tokio::test]
-    async fn invalid_provider_startup_preserves_pending_selection_until_routes_are_repaired() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
-        let (runtime, store) = scripted_routes_runtime(
-            root,
-            Arc::new(crate::testing::ScriptedProvider::new(vec![])),
-        );
+    async fn seed_pending_selection(root: &Path) -> (ProjectId, SeatId, TaskId) {
+        let (runtime, store) = scripted_routes_runtime(root, vec![]);
         let project = ProjectId::new();
         let seat = SeatId::new();
         let task = TaskId::new();
@@ -381,7 +336,7 @@ mod tests {
                 target: RunTarget::Project { project, task },
                 seat,
                 route_id: "route-a".into(),
-                model: "gpt-6-luna".into(),
+                model: "model-a".into(),
             })
             .unwrap();
         let target = SeatModelTarget::Explicit(SeatModelRoute::new("route-b").unwrap());
@@ -389,7 +344,7 @@ mod tests {
             .request_seat_model_change(CommandId::new(), project, seat, 0, target.clone())
             .await
             .unwrap();
-        assert_eq!(pending.pending, Some(target.clone()));
+        assert_eq!(pending.pending, Some(target));
         assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
         store
             .finish_run(
@@ -401,17 +356,103 @@ mod tests {
             )
             .unwrap();
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        drop(runtime);
-        drop(store);
+        (project, seat, task)
+    }
 
-        let route_path = root.join("provider-routes.json");
-        fs::write(&route_path, b"{").unwrap();
-        let opened = open_host_runtime(root, project, root, environment(root).await)
+    async fn environment(root: &Path) -> crate::ShellEnvironment {
+        crate::capture_login_shell_environment(
+            Path::new("/bin/sh"),
+            vec![("HOME".into(), root.as_os_str().to_owned())],
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn open_invalid_runtime(root: &Path, project: ProjectId) -> OpenHostRuntime {
+        fs::write(root.join("provider-routes.json"), b"{").unwrap();
+        open_host_runtime(root, project, root, environment(root).await)
             .await
-            .unwrap();
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn malformed_routes_allow_start_without_rewriting_config_or_replacing_data() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("hull.sqlite");
+        let route_path = directory.path().join("provider-routes.json");
+        drop(Store::open(&database).unwrap());
+        fs::write(&route_path, b"{").unwrap();
+
+        let opened =
+            open_project_free_host_runtime(directory.path(), environment(directory.path()).await)
+                .await
+                .unwrap();
         assert!(opened.route_settings.provider_config_unavailable);
         assert!(opened.route_settings.configured_routes.is_empty());
+        assert!(opened.route_settings.default_route.is_none());
+        assert!(matches!(
+            opened.route_settings.provider_recovery_status(),
+            crate::ProviderRecoveryStatus::Unavailable {
+                reason: crate::PROVIDER_CHECK_FAILED_MESSAGE
+            }
+        ));
+        assert!(opened.data_reset.is_none());
+        assert!(!directory.path().join("hull.sqlite.v77.bak").exists());
         assert_eq!(fs::read(&route_path).unwrap(), b"{");
+
+        opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        drop(opened);
+        drop(Store::open(database).unwrap());
+    }
+
+    #[tokio::test]
+    async fn invalid_provider_settings_preserve_pending_model_during_generation() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let (project, seat, task) = seed_pending_selection(root).await;
+        let opened = open_invalid_runtime(root, project).await;
+        assert!(opened.route_settings.provider_config_unavailable);
+        assert!(opened.route_settings.configured_routes.is_empty());
+        assert_eq!(fs::read(root.join("provider-routes.json")).unwrap(), b"{");
+        let error = scripted_generate(&opened.runtime, project, task, seat, "try pending")
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            RuntimeError::ProviderConfigurationUnavailable
+        ));
+        assert_eq!(error.to_string(), crate::PROVIDER_CHECK_FAILED_MESSAGE);
+        let selection = opened
+            .runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap();
+        assert_eq!(
+            selection.selection.pending,
+            Some(SeatModelTarget::Explicit(
+                SeatModelRoute::new("route-b").unwrap()
+            ))
+        );
+        assert_eq!(
+            selection.selection.outcome,
+            Some(SeatModelSelectionOutcome::Pending)
+        );
+        assert!(matches!(
+            selection.pending_route,
+            Some(crate::SeatModelRouteStatus::Unavailable {
+                reason: crate::SeatModelUnavailableReason::ProviderConfigurationUnavailable,
+            })
+        ));
+        opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn invalid_provider_settings_preserve_pending_model_during_wake() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let (project, seat, task) = seed_pending_selection(root).await;
+        let opened = open_invalid_runtime(root, project).await;
         let wake = hull_store::WakeIntent {
             id: hull_core::WakeId::new(),
             project,
@@ -425,88 +466,71 @@ mod tests {
             stop_reason: None,
             continuation_context: None,
         };
+        let outcome = opened
+            .runtime
+            .dispatch_wake(crate::WakeDispatchInput {
+                project,
+                wake,
+                generate_command_id: CommandId::new(),
+                route: Some(RouteId::from("route-a")),
+                effort: None,
+                max_output_tokens: Some(32),
+            })
+            .await
+            .unwrap();
         assert!(matches!(
-            opened
-                .runtime
-                .dispatch_wake(crate::WakeDispatchInput {
-                    project,
-                    wake,
-                    generate_command_id: CommandId::new(),
-                    route: Some(RouteId::from("route-a")),
-                    effort: None,
-                    max_output_tokens: Some(32),
-                })
-                .await
-                .unwrap(),
+            outcome,
             crate::WakeDispatchOutcome::Unavailable {
                 reason: crate::WakeUnavailableReason::ProviderSettingsUnavailable,
                 ..
             }
         ));
-        let error = scripted_generate(
-            &opened.runtime,
-            project,
-            task,
-            seat,
-            "try the pending model",
-        )
-        .await
-        .unwrap_err();
-        assert!(matches!(
-            error,
-            RuntimeError::ProviderConfigurationUnavailable
-        ));
-        assert_eq!(error.to_string(), crate::PROVIDER_CHECK_FAILED_MESSAGE);
-        let preserved = opened
+        let selection = opened
             .runtime
             .seat_model_selection(project, seat)
             .await
             .unwrap();
-        assert_eq!(preserved.selection.pending, Some(target.clone()));
         assert_eq!(
-            preserved.selection.outcome,
+            selection.selection.outcome,
             Some(SeatModelSelectionOutcome::Pending)
         );
-        assert!(matches!(
-            preserved.pending_route,
-            Some(crate::SeatModelRouteStatus::Unavailable {
-                reason: crate::SeatModelUnavailableReason::ProviderConfigurationUnavailable,
-            })
-        ));
+        assert_eq!(
+            selection.selection.pending,
+            Some(SeatModelTarget::Explicit(
+                SeatModelRoute::new("route-b").unwrap()
+            ))
+        );
+        opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn repaired_provider_routes_apply_the_pending_model() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let (project, seat, task) = seed_pending_selection(root).await;
+        let opened = open_invalid_runtime(root, project).await;
+        assert!(opened.route_settings.provider_config_unavailable);
         opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(opened);
-
         fs::write(
-            &route_path,
-            br#"{
-                "default_route": "route-a",
-                "routes": [
-                    {"id": "route-a", "provider_id": "provider-a", "provider": "openai", "endpoint": "https://api.openai.com/v1", "model": "gpt-6-luna"},
-                    {"id": "route-b", "provider_id": "provider-b", "provider": "openai", "endpoint": "https://api.openai.com/v1", "model": "gpt-6-sol"}
-                ]
-            }"#,
+            root.join("provider-routes.json"),
+            br#"{"default_route":"route-a","routes":[{"id":"route-a","provider_id":"provider-a","provider":"openai","endpoint":"https://api.openai.com/v1","model":"model-a"},{"id":"route-b","provider_id":"provider-b","provider":"openai","endpoint":"https://api.openai.com/v1","model":"model-b"}]}"#,
         )
         .unwrap();
-        let (runtime, _store) = scripted_routes_runtime(
-            root,
-            Arc::new(crate::testing::ScriptedProvider::new(vec![
-                crate::testing::text_turn("repaired"),
-            ])),
-        );
-        let run = scripted_generate(&runtime, project, task, seat, "apply the pending model")
+        let (runtime, _store) =
+            scripted_routes_runtime(root, vec![crate::testing::text_turn("repaired")]);
+        let run = scripted_generate(&runtime, project, task, seat, "apply")
             .await
             .unwrap();
-        assert_eq!(
-            runtime
-                .run_record(Some(project), run)
-                .await
-                .unwrap()
-                .unwrap()
-                .route_id,
-            "route-b"
-        );
+        let record = runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.route_id, "route-b");
         let applied = runtime.seat_model_selection(project, seat).await.unwrap();
-        assert_eq!(applied.selection.current, target);
+        let expected = SeatModelTarget::Explicit(SeatModelRoute::new("route-b").unwrap());
+        assert_eq!(applied.selection.current, expected);
         assert_eq!(applied.selection.pending, None);
         assert_eq!(
             applied.selection.outcome,
@@ -528,14 +552,14 @@ mod tests {
                         "provider_id": "shared-provider",
                         "provider": "openai",
                         "endpoint": "https://api.openai.com/v1",
-                        "model": "gpt-6"
+                        "model": "model-a"
                     },
                     {
                         "id": "secondary",
                         "provider_id": "shared-provider",
                         "provider": "anthropic",
                         "endpoint": "https://api.anthropic.com",
-                        "model": "claude-haiku-5-5"
+                        "model": "model-b"
                     }
                 ]
             })
@@ -547,7 +571,7 @@ mod tests {
                     "provider_id": "openai-primary",
                     "provider": "openai",
                     "endpoint": "https://api.openai.com/v1",
-                    "model": "gpt-6:latest"
+                    "model": "model-a:latest"
                 }]
             })
             .to_string(),
