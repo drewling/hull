@@ -92,15 +92,13 @@ impl Store {
                 blocker_pin: None,
                 source_run: Some(input.run),
             };
-            let decision_cursor = crate::append_event(
+            save_snapshot(&transaction, &snapshot)?;
+            super::append_decision_activity(
                 &transaction,
-                &request.scope,
+                &snapshot,
                 Actor::Seat(input.owner),
-                DomainEvent::DecisionCreated {
-                    snapshot: snapshot.clone(),
-                },
+                super::DecisionActivity::Opened,
             )?;
-            save_snapshot(&transaction, &snapshot, decision_cursor)?;
             transaction.commit()?;
             Ok(())
         })
@@ -220,19 +218,15 @@ impl Store {
                     ),
                 )?;
             }
-            let scope = snapshot.request.scope;
-            let cursor = crate::append_event(
+            save_snapshot(&transaction, &snapshot)?;
+            super::append_decision_activity(
                 &transaction,
-                &scope,
+                &snapshot,
                 input.actor,
-                DomainEvent::DecisionRouteAdvanced {
-                    snapshot: snapshot.clone(),
-                    from: current_holder,
-                    to: next_hop.holder,
-                    user_override_reason: input.user_override_reason,
+                super::DecisionActivity::Routed {
+                    reason: input.user_override_reason.as_deref(),
                 },
             )?;
-            save_snapshot(&transaction, &snapshot, cursor)?;
             transaction.commit()?;
             Ok(())
         })
@@ -325,24 +319,19 @@ impl Store {
             }
             snapshot.request.revision = next_revision;
             let scope = snapshot.request.scope;
-            let decision_cursor = crate::append_event(
-                &transaction,
-                &scope,
-                answer.actor,
-                DomainEvent::DecisionAnswered {
-                    snapshot: Box::new(snapshot.clone()),
-                    answer: answer.clone(),
-                },
+            let option = snapshot.request.response_options.iter()
+                .find(|option| option.id == answer.selected_option)
+                .ok_or(StoreError::InvalidDecision)?;
+            save_snapshot(&transaction, &snapshot)?;
+            super::append_decision_activity(
+                &transaction, &snapshot, answer.actor,
+                super::DecisionActivity::Answered { label: &option.label, reason: answer.note.as_deref() },
             )?;
-            save_snapshot(&transaction, &snapshot, decision_cursor)?;
             transaction.execute(
                 "UPDATE decisions SET answer_command_json=?2 WHERE decision_id=?1",
                 params![answer.decision.to_string(), serde_json::to_string(&input)?],
             )?;
             if answer.actor == Actor::User && answer.origin == hull_core::AnswerOrigin::Manual {
-                let option = snapshot.request.response_options.iter()
-                    .find(|option| option.id == answer.selected_option)
-                    .ok_or(StoreError::InvalidDecision)?;
                 let evidence_id = hull_core::EventId::new();
                 let payload = serde_json::to_string(&answer.payload)?;
                 crate::user_profile::record_decision_evidence(

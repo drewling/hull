@@ -144,15 +144,13 @@ fn persist_decision_create(
         blocker_pin: pin,
         source_run,
     };
-    let cursor = crate::append_event(
+    save_snapshot(&transaction, &snapshot)?;
+    super::append_decision_activity(
         &transaction,
-        &request.scope,
+        &snapshot,
         input.actor,
-        DomainEvent::DecisionCreated {
-            snapshot: snapshot.clone(),
-        },
+        super::DecisionActivity::Opened,
     )?;
-    save_snapshot(&transaction, &snapshot, cursor)?;
     transaction.commit()?;
     Ok(())
 }
