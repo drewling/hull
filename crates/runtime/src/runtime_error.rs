@@ -77,6 +77,8 @@ pub enum RuntimeError {
     ContextWindowExceeded,
     #[error("context compaction is unavailable for this provider request")]
     ContextCompactionUnavailable,
+    #[error("provider output exceeded the permitted byte limit")]
+    ProviderOutputLimitExceeded,
     #[error("Wait for the run to finish, then clear")]
     ContextClearWhileRunActive,
     #[error("project instructions could not be read from the registered project root")]

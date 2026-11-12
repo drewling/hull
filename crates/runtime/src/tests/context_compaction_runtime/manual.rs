@@ -427,3 +427,77 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The test builds a durable history and verifies the public compaction failure and cancellation boundary."
+)]
+async fn compaction_rejects_provider_output_over_byte_limit_without_cancelling_caller() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![vec![
+            Ok(ProviderEvent::TextDelta("é".repeat(8193))),
+            Ok(ProviderEvent::Completed),
+        ]])
+        .with_input_tokens(100),
+    );
+    let runtime = test_runtime_with(root.path(), provider.clone());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .store_call(move |store| {
+            store.begin_run(&hull_store::NewRun {
+                id: run,
+                target: hull_core::RunTarget::Project { project, task },
+                seat,
+                route_id: "scripted-route".into(),
+                model: "test-model".into(),
+            })
+        })
+        .await
+        .unwrap();
+    for text in ["Earlier context", "Recent context"] {
+        runtime
+            .persist_transcript(
+                run,
+                AttemptId::FIRST,
+                Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text: text.into() }],
+                ),
+            )
+            .await
+            .unwrap();
+    }
+    runtime
+        .store_call(move |store| {
+            store.finish_run(CommandId::new(), run, RunState::Completed, seat, None)
+        })
+        .await
+        .unwrap();
+    let cancellation = CancellationToken::new();
+    let result = runtime
+        .compact_context(CompactContextInput {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            route: RouteId::from("scripted-route"),
+            what_to_keep: None,
+            effort: None,
+            max_output_tokens: None,
+            cancellation: cancellation.clone(),
+        })
+        .await;
+    assert!(matches!(
+        result,
+        Err(RuntimeError::ProviderOutputLimitExceeded)
+    ));
+    assert!(!cancellation.is_cancelled());
+    assert_eq!(provider.request_count(), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
