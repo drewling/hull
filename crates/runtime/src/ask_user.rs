@@ -237,12 +237,12 @@ impl RuntimeTool for AskUserTool {
                             .map_err(RuntimeError::Store)?;
                         let mut input = input;
                         input.request.origin.task = source_task;
-                        let receipt = store.create_decision_for_run(input).map_err(RuntimeError::Store)?;
+                        store.create_decision_for_run(input).map_err(RuntimeError::Store)?;
                         drop(changes.send(crate::RuntimeChange::Data {
                             project,
                             decision: Some(decision_id),
                         }));
-                        Ok(receipt)
+                        Ok(())
                     },
                 ) => result,
             };
