@@ -6,6 +6,7 @@ use super::{
 use crate::theme::ActiveHullTheme as _;
 use gpui::ScrollHandle;
 use gpui::prelude::*;
+use gpui_kit::TestSupportExt;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Eq, PartialEq)]
@@ -339,20 +340,21 @@ fn code_copy_accessibility_label(role: &str, code_index: usize) -> String {
     format!("Copy code block {} from {role}", code_index + 1)
 }
 
-pub(super) fn render_provisional(text: &str, cx: &gpui::App) -> gpui::Div {
+pub(super) fn render_provisional(text: &str, cx: &gpui::App) -> impl IntoElement {
     let theme = cx.hull_theme();
     div()
+        .id("transcript-provisional")
+        .role(gpui::Role::Status)
+        .aria_label("Assistant responding")
         .w_full()
         .flex()
         .flex_col()
-        .gap_1()
-        .px_4()
-        .py_3()
-        .border_b_1()
-        .border_color(theme.border)
+        .gap(px(crate::theme::spacing::XS))
+        .px(px(crate::theme::spacing::MD))
+        .py(px(crate::theme::spacing::SM))
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(px(crate::theme::META_SIZE))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
                 .child("Assistant · responding"),
@@ -360,10 +362,11 @@ pub(super) fn render_provisional(text: &str, cx: &gpui::App) -> gpui::Div {
         .child(
             div()
                 .w_full()
-                .text_size(px(13.))
+                .text_size(px(crate::theme::BODY_SIZE))
                 .text_color(theme.text)
                 .child(text.to_owned()),
         )
+        .test_support()
 }
 
 pub(super) fn role_label(role: Role) -> &'static str {

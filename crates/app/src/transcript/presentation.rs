@@ -316,9 +316,9 @@ impl TranscriptView {
             .min_h_0()
             .w_full()
             .flex()
-            .justify_center()
+            .flex_col()
             .child(
-                chat_column().h_full().child(
+                div().w_full().flex_1().min_h_0().flex().justify_center().child(chat_column().h_full().child(
                     list(self.list.clone(), move |index, window, cx| {
                         let render_context = TranscriptRenderContext {
                             cx,
@@ -388,6 +388,7 @@ impl TranscriptView {
                                                 .id(format!("run-failure-{}", row.run))
                                                 .role(gpui::Role::Status)
                                                 .aria_label(*notice)
+                                                .px(px(crate::theme::spacing::MD))
                                                 .text_size(px(crate::theme::META_SIZE))
                                                 .text_color(
                                                     render_context.cx.hull_theme().status_error,
@@ -404,7 +405,7 @@ impl TranscriptView {
                     })
                     .w_full()
                     .h_full(),
-                ),
+                )),
             );
         if !provisional_text.is_empty() {
             content = content.child(
@@ -412,7 +413,7 @@ impl TranscriptView {
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(render_provisional(&provisional_text, cx)),
+                    .child(chat_column().child(render_provisional(&provisional_text, cx))),
             );
         }
         content
