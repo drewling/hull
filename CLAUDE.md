@@ -1,6 +1,7 @@
 @AGENTS.md
 
 ## Lessons
+- Refresh project-home projections without resetting the view model or cancelling an in-flight user navigation load.
 - Populate exact commit hashes from command output before sending coordination messages; never send placeholder text.
 - Enforce the load gate in the same shell command that starts a heavy check; printing uptime alone does not prevent an over-limit run.
 - Route retry may recover only an absent or unusable host default; preserve a valid configured default and make concurrency fixtures exercise the intended stale-default case.

@@ -14,11 +14,26 @@ impl AppShell {
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 };
-                if this
-                    .update(cx, |shell, cx| shell.refresh_run_change(change, cx))
-                    .is_err()
-                {
+                let Ok(refresh) = this.update(cx, |shell, cx| shell.refresh_run_change(change, cx))
+                else {
                     break;
+                };
+                if let Some((data, generation, window)) = refresh {
+                    let project = data.project();
+                    let selection =
+                        crate::runtime_data::ProjectSelection::new(project, CommandId::new());
+                    let outcome = data.load_project_home(selection).await;
+                    cx.update_window(window, |_, window, app| {
+                        this.update(app, |shell, cx| {
+                            shell.apply_run_change_home(
+                                (project, generation),
+                                &outcome,
+                                window,
+                                cx,
+                            );
+                        })
+                    })
+                    .ok();
                 }
             }
         }));
@@ -28,12 +43,23 @@ impl AppShell {
         &mut self,
         change: Option<hull_runtime::RunChange>,
         cx: &mut Context<Self>,
-    ) {
-        if let (Some(target), Some(view)) = (self.seat_view_target, &self.seat_view)
-            && change.is_none_or(|change| {
+    ) -> Option<(RuntimeProjectData, u64, gpui::AnyWindowHandle)> {
+        let selected = self.seat_view_target.zip(self.seat_view.as_ref());
+        let host = self.hull_conversation.as_ref().map(|view| {
+            (
+                SeatViewTarget {
+                    project: None,
+                    seat: hull_core::SeatId::HULL_LEAD,
+                },
+                view,
+            )
+        });
+        for (target, view) in selected.into_iter().chain(host) {
+            if !change.is_none_or(|change| {
                 change.project == target.project && change.owner == target.seat
-            })
-        {
+            }) {
+                continue;
+            }
             view.update(cx, |view, cx| {
                 view.refresh_transcript_for(target, cx);
                 view.refresh_run_state(cx);
@@ -44,16 +70,54 @@ impl AppShell {
                 }
             });
         }
-        if let Some(project) = self.runtime_data.as_ref().map(RuntimeProjectData::project)
-            && change.is_none_or(|change| change.project == Some(project))
-        {
-            self.request_project_home_load(cx);
-            self.refresh_selected_mission_usage(cx);
-            if let Some(view) = &self.routines_view {
-                view.update(cx, |view, cx| {
-                    view.refresh_after_run_terminal_event(project, cx)
-                });
-            }
+        let data = self.runtime_data.clone()?;
+        let project = data.project();
+        if change.is_some_and(|change| change.project != Some(project)) {
+            return None;
         }
+        self.refresh_selected_mission_usage(cx);
+        if let Some(view) = &self.routines_view {
+            view.update(cx, |view, cx| {
+                view.refresh_after_run_terminal_event(project, cx)
+            });
+        }
+        Some((data, self.project_event_generation, self.window_handle))
+    }
+
+    fn apply_run_change_home(
+        &mut self,
+        identity: (ProjectId, u64),
+        outcome: &crate::runtime_data::ProjectHomeLoadOutcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (project, generation) = identity;
+        if self.project_event_generation != generation
+            || self
+                .runtime_data
+                .as_ref()
+                .is_none_or(|data| data.project() != project)
+        {
+            return;
+        }
+        let Some(snapshot) = outcome
+            .seat_view
+            .as_ref()
+            .ok()
+            .filter(|snapshot| snapshot.project == project)
+        else {
+            return;
+        };
+        let current = self
+            .project_event_progress
+            .try_apply_projection(snapshot.cursor);
+        if let Some(home) = self.project_home.as_mut() {
+            home.apply_event_sections(outcome, current);
+        }
+        if current {
+            self.apply_project_event_seat_snapshot(snapshot);
+        }
+        self.sync_seat_view(window, cx);
+        cx.notify();
     }
 }

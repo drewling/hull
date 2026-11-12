@@ -571,7 +571,10 @@ impl AppShell {
         }
     }
 
-    fn apply_project_event_seat_snapshot(&mut self, snapshot: &hull_core::SeatViewSnapshot) {
+    pub(super) fn apply_project_event_seat_snapshot(
+        &mut self,
+        snapshot: &hull_core::SeatViewSnapshot,
+    ) {
         let previously_selected = self
             .selected_index
             .and_then(|index| self.snapshot.seats.get(index))
