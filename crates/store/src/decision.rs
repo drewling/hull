@@ -140,16 +140,7 @@ fn validate_linked_work(
     if scope != request.scope {
         return Err(StoreError::InvalidDecision);
     }
-    let linked: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)",
-        [task.to_string()],
-        |row| row.get(0),
-    )?;
-    if linked {
-        Ok(())
-    } else {
-        Err(StoreError::TaskNotFound)
-    }
+    Ok(())
 }
 
 fn load_blocker_pin(
