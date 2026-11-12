@@ -58,6 +58,7 @@ fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_outpu
         Arc::new(crate::store_workers::StoreWorkerPool::new(
             crate::STORE_CONCURRENCY,
         )),
+        tokio::sync::broadcast::channel(1).0,
     )
     .unwrap();
     let crate::tools::ToolBackend::Host(tool) = registration.backend else {
@@ -116,6 +117,7 @@ async fn todo_replace_explains_uuid_format_for_plain_string_item_ids() {
         Arc::new(crate::store_workers::StoreWorkerPool::new(
             crate::STORE_CONCURRENCY,
         )),
+        tokio::sync::broadcast::channel(1).0,
     )
     .unwrap();
     let crate::tools::ToolBackend::Host(tool) = registration.backend else {
