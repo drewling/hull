@@ -60,12 +60,23 @@ pub(crate) async fn send_message(
         .send_seat_message(project, context.run.owner, &arguments.to, arguments.text)
         .await
     {
-        Ok(true) => ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: format!("Message sent to {}.", arguments.to),
-            }],
-        },
-        Ok(false) => tool_error(
+        Ok(Some((seat, task))) => {
+            let task = task.map_or_else(String::new, |task| format!(", task {task}"));
+            let reply = if project.is_none() {
+                "The lead can reply in this chat. "
+            } else {
+                ""
+            };
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: format!(
+                        "Message accepted for delivery to {} (seat {seat}{task}). {reply}Do not resend while waiting for a reply.",
+                        arguments.to
+                    ),
+                }],
+            }
+        }
+        Ok(None) => tool_error(
             "unknown_recipient",
             if project.is_some() {
                 format!(
@@ -90,7 +101,7 @@ fn framed_text(sender: &str, text: &str) -> String {
 
 impl Runtime {
     /// Saves a message for the seat named `to` and starts its delivery in the background.
-    /// Returns `false` when `to` is not exactly one seat the sender can reach: a seat in the
+    /// Returns `None` when `to` is not exactly one seat the sender can reach: a seat in the
     /// sender's project (or "hull"), or, for the Hull lead, a project's lead.
     pub(crate) async fn send_seat_message(
         &self,
@@ -98,7 +109,7 @@ impl Runtime {
         from_seat: SeatId,
         to: &str,
         text: String,
-    ) -> Result<bool, RuntimeError> {
+    ) -> Result<Option<(SeatId, Option<TaskId>)>, RuntimeError> {
         let recipient = match project {
             _ if to.trim().eq_ignore_ascii_case("hull") && from_seat != SeatId::HULL_LEAD => {
                 Some((None, SeatId::HULL_LEAD))
@@ -119,7 +130,7 @@ impl Runtime {
                 .map(|(project, seat)| (Some(project), seat)),
         };
         let Some((project, seat)) = recipient else {
-            return Ok(false);
+            return Ok(None);
         };
         let message = PendingMessage {
             id: MessageId::new(),
@@ -151,8 +162,9 @@ impl Runtime {
             store.insert_pending_message(&stored, work.as_ref(), input.as_ref())
         })
         .await?;
+        let task = message.work.map(|(_, task)| task);
         self.spawn_delivery(message);
-        Ok(true)
+        Ok(Some((seat, task)))
     }
 
     /// Opens every project with undelivered messages, which delivers them, so a message queued
