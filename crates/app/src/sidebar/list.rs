@@ -6,6 +6,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex};
+use gpui_kit::TestSupportExt;
 use hull_core::ProjectListItem;
 use hull_core::SeatView;
 
@@ -124,11 +125,15 @@ impl Sidebar {
                     }),
             );
         }
-        if props.no_seats {
+        if props.no_seats && !self.projects.is_empty() {
             rows = rows.child(
-                div()
-                    .px(px(16.))
-                    .child(empty_state_note("No seats yet", cx)),
+                div().px(px(16.)).child(
+                    empty_state_note("No seats yet", cx)
+                        .id("sidebar-no-seats")
+                        .role(gpui::Role::Label)
+                        .aria_label("No seats yet")
+                        .test_support(),
+                ),
             );
         }
         rows
@@ -412,11 +417,15 @@ fn tree_status(message: &str, cx: &gpui::App) -> impl IntoElement {
 
 fn status_line(text: &str, cx: &gpui::App) -> impl IntoElement {
     div()
+        .id(format!("sidebar-status-{text}"))
+        .role(gpui::Role::Label)
+        .aria_label(text.to_owned())
         .px(px(crate::theme::SIDEBAR_HEADER_INSET_X))
         .py(px(8.))
         .text_size(px(META_SIZE))
         .text_color(cx.hull_theme().text_muted)
         .child(text.to_owned())
+        .test_support()
 }
 
 fn accessibility_label(name: &str, root_issue: Option<(&str, &str)>) -> String {
