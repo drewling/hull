@@ -103,10 +103,6 @@ opaque_id!(
     DecisionOptionId,
     RoutineId,
     OccurrenceId,
-    ModelSourceId,
-    EvidenceEpisodeId,
-    UserModelId,
-    UserModelRevisionId,
     AwayIntervalId,
     TodoItemId,
 );

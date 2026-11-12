@@ -412,11 +412,8 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
         owner: None,
         continuation_wake: Some(wake),
     };
-    runtime
-        .answer_decision_with_learning(answer.clone())
-        .await
-        .unwrap();
-    runtime.answer_decision_with_learning(answer).await.unwrap();
+    runtime.answer_decision(answer.clone()).await.unwrap();
+    runtime.answer_decision(answer).await.unwrap();
     let wakes = runtime
         .pending_wakes_due(project, Timestamp::now(), 10)
         .await

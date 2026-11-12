@@ -1,8 +1,8 @@
 use crate::{
     ActiveRun, ActiveRunGuard, DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route,
     RunAdmitted, RunReservation, Runtime, RuntimeError, ToolDispatchMode,
-    UserModelRewriteDispatchPin, generation_admission::PreparedGenerationAdmission,
-    generation_payload::GenerateInnerInput, generation_setup::PreparedGenerationRoutes,
+    generation_admission::PreparedGenerationAdmission, generation_payload::GenerateInnerInput,
+    generation_setup::PreparedGenerationRoutes,
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId, Scope, SeatId,
@@ -23,7 +23,6 @@ pub(super) struct GenerationActivation {
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
     pub(super) tool_dispatch: ToolDispatchMode,
-    pub(super) rewrite_pin: Option<UserModelRewriteDispatchPin>,
     pub(super) has_tools: bool,
     pub(super) route: Route,
     pub(super) provider: ProviderRegistration,
@@ -64,7 +63,6 @@ pub(super) async fn activate_prepared(
         max_output_tokens,
         effort,
         tool_dispatch,
-        rewrite_pin,
         ..
     } = input;
     let scope = work.map(|(scope, _)| scope);
@@ -117,7 +115,6 @@ pub(super) async fn activate_prepared(
         max_output_tokens,
         effort,
         tool_dispatch,
-        rewrite_pin,
         has_tools,
         route,
         provider,

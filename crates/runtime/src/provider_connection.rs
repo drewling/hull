@@ -350,6 +350,8 @@ impl Runtime {
             .write()
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
         *current = registry;
+        drop(current);
+        self.inner.routine_scheduler_changed.notify_one();
         Ok(settings)
     }
 }

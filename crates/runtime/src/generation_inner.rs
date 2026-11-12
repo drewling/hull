@@ -49,7 +49,6 @@ impl Runtime {
             max_output_tokens,
             effort,
             tool_dispatch,
-            rewrite_pin,
             has_tools,
             mut route,
             mut provider,
@@ -179,9 +178,6 @@ impl Runtime {
                             todo_nudge = Some(nudge);
                             todo_nudge_sent = true;
                         }
-                    }
-                    if let Some(pin) = &rewrite_pin {
-                        self.validate_user_model_rewrite_pin(pin).await?;
                     }
                     let call_tools = if call_kind == turn_loop::CallKind::Landing {
                         Vec::new()
@@ -432,7 +428,6 @@ impl Runtime {
                         }
                         model_call::ProviderCallOutcome::Failed(error) => {
                             if !generation_activity_started
-                                && rewrite_pin.is_none()
                                 && !cancellation.is_cancelled()
                                 && let RuntimeError::Provider(provider_failure) = &error
                                 && (matches!(provider_failure.failure_kind(),
