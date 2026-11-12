@@ -16,6 +16,8 @@ use std::{
 };
 use tokio::sync::mpsc;
 
+mod run_change_race;
+
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub(crate) enum RequestKind {
     Home,
