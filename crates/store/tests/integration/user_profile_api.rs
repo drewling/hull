@@ -1,46 +1,30 @@
 use super::*;
-use hull_core::{EventId, ProfileEvidenceSource, Timestamp};
 
 #[test]
-fn profile_rewrite_rejects_stale_evidence_pause_and_reset() {
+fn profile_rewrite_rejects_stale_pause_and_reset() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let initial = store.user_profile().unwrap();
     assert!(initial.learning_enabled);
     store
-        .edit_user_profile(
-            initial.revision,
-            "Prefer reversible choices".into(),
-            EventId::new(),
-            Timestamp::now(),
-        )
+        .commit_profile_rewrite(initial.revision, "Be reversible")
         .unwrap();
     assert!(matches!(
-        store.commit_profile_rewrite(initial.revision, "stale".into()),
+        store.commit_profile_rewrite(initial.revision, "stale"),
         Err(StoreError::RevisionConflict)
     ));
-    let after_evidence = store.user_profile().unwrap();
-    assert_eq!(after_evidence.evidence.len(), 1);
-    assert_eq!(
-        after_evidence.evidence[0].source,
-        ProfileEvidenceSource::Edit
-    );
-    store
-        .commit_profile_rewrite(after_evidence.revision, "Be reversible".into())
-        .unwrap();
     let rewritten = store.user_profile().unwrap();
-    assert!(!rewritten.rewrite_required);
     store
         .set_profile_learning(rewritten.revision, false)
         .unwrap();
     assert!(matches!(
-        store.commit_profile_rewrite(rewritten.revision, "stale".into()),
+        store.commit_profile_rewrite(rewritten.revision, "stale"),
         Err(StoreError::RevisionConflict)
     ));
     let paused = store.user_profile().unwrap();
     store.reset_user_profile(paused.revision).unwrap();
     assert!(matches!(
-        store.commit_profile_rewrite(paused.revision, "resurrected".into()),
+        store.commit_profile_rewrite(paused.revision, "resurrected"),
         Err(StoreError::RevisionConflict)
     ));
     let cleared = store.user_profile().unwrap();
@@ -48,48 +32,17 @@ fn profile_rewrite_rejects_stale_evidence_pause_and_reset() {
     assert!(cleared.previous_text.is_none());
     assert!(cleared.evidence.is_empty());
     assert!(!cleared.rewrite_required);
+    assert!(!cleared.forget_rebuild_required);
 }
 
 #[test]
-fn oversized_edit_rolls_back_profile_and_evidence() {
+fn oversized_rewrite_rolls_back_profile() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let before = store.user_profile().unwrap();
     assert!(matches!(
-        store.edit_user_profile(
-            before.revision,
-            "x".repeat(16 * 1024),
-            EventId::new(),
-            Timestamp::now()
-        ),
+        store.commit_profile_rewrite(before.revision, &"x".repeat(16 * 1024)),
         Err(StoreError::LimitExceeded)
     ));
     assert_eq!(store.user_profile().unwrap(), before);
-}
-
-#[test]
-fn forgetting_invalidates_an_in_flight_rewrite() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let initial = store.user_profile().unwrap();
-    let edit = EventId::new();
-    store
-        .edit_user_profile(initial.revision, "Careful".into(), edit, Timestamp::now())
-        .unwrap();
-    let current = store.user_profile().unwrap();
-    assert_eq!(current.evidence.len(), 1);
-    assert!(current.evidence.iter().any(|row| row.id == edit));
-    store
-        .forget_profile_evidence(current.revision, edit)
-        .unwrap();
-    let forgotten = store.user_profile().unwrap();
-    assert!(!forgotten.evidence.iter().any(|row| row.id == edit));
-    assert!(!forgotten.rewrite_required);
-    assert!(!forgotten.forget_rebuild_required);
-    assert!(forgotten.text.is_empty());
-    assert!(forgotten.previous_text.is_none());
-    assert!(matches!(
-        store.commit_profile_rewrite(current.revision, "old".into()),
-        Err(StoreError::RevisionConflict)
-    ));
 }

@@ -216,7 +216,7 @@ impl Store {
                     &transaction,
                     hull_core::ProfileEvidenceSource::Override(input.decision),
                     evidence_id,
-                    format!(
+                    &format!(
                         "Question: {}\nUser override: {}",
                         crate::user_profile::bounded_evidence_field(
                             &snapshot.request.question,
@@ -351,7 +351,7 @@ impl Store {
                     &transaction,
                     hull_core::ProfileEvidenceSource::Answer(answer.decision),
                     evidence_id,
-                    format!("Question: {}\nChoice: {}\nAnswer: {}\nReason: {}",
+                    &format!("Question: {}\nChoice: {}\nAnswer: {}\nReason: {}",
                         crate::user_profile::bounded_evidence_field(&snapshot.request.question, 384),
                         crate::user_profile::bounded_evidence_field(&option.label, 256),
                         crate::user_profile::bounded_evidence_field(&payload, 768),

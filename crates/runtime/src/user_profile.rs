@@ -146,7 +146,7 @@ impl Runtime {
         if !turn.tool_calls.is_empty() || turn.text.trim().is_empty() {
             return Err(RuntimeError::InvalidUserModelRewriteOutput);
         }
-        self.store_call(move |store| store.commit_profile_rewrite(snapshot.revision, turn.text))
+        self.store_call(move |store| store.commit_profile_rewrite(snapshot.revision, &turn.text))
             .await
     }
 }

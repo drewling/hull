@@ -14,7 +14,7 @@ fn forgetting_while_paused_clears_prose_and_rebuilds_on_resume() {
     let second = recorded.evidence[1].id;
     fixture
         .store
-        .commit_profile_rewrite(recorded.revision, "Second preference".into())
+        .commit_profile_rewrite(recorded.revision, "Second preference")
         .unwrap();
     let revision = fixture.store.user_profile().unwrap().revision;
     fixture.store.set_profile_learning(revision, false).unwrap();
@@ -66,7 +66,7 @@ fn forgetting_last_evidence_does_not_call_provider() {
     let evidence = recorded.evidence[0].id;
     fixture
         .store
-        .commit_profile_rewrite(recorded.revision, "Only preference".into())
+        .commit_profile_rewrite(recorded.revision, "Only preference")
         .unwrap();
     let revision = fixture.store.user_profile().unwrap().revision;
     fixture

@@ -122,7 +122,7 @@ pub(super) fn seed_profile(
     let snapshot = store.user_profile().unwrap();
     let evidence = snapshot.evidence[0].id;
     store
-        .commit_profile_rewrite(snapshot.revision, text.to_owned())
+        .commit_profile_rewrite(snapshot.revision, text)
         .unwrap();
     (project, seat, evidence)
 }
