@@ -72,7 +72,6 @@ pub(super) fn project_home_view(
         content = content.child(super::widgets::loading_section_placeholder(
             "Active work",
             3,
-            None,
             cx,
         ));
     }
@@ -464,28 +463,24 @@ fn project_home_header(
                         }),
                 )
                 .child(
-                    h_flex()
-                        .tab_group()
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .child(
-                            Button::new("project-home-new-work")
-                                .label("New work")
-                                .small()
-                                .primary()
-                                .h(px(CONTROL_HEIGHT))
-                                .rounded(px(CONTROL_RADIUS))
-                                .when_some(
-                                    new_work_shortcut
-                                        .and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
-                                    |button, shortcut| button.child(Kbd::new(shortcut)),
-                                )
-                                .on_click(move |_, window, cx| {
-                                    // The view or window may already be closed.
-                                    weak.update(cx, |shell, cx| shell.open_new_work(window, cx))
-                                        .ok();
-                                }),
-                        ),
+                    h_flex().items_center().gap(px(spacing::XS)).child(
+                        Button::new("project-home-new-work")
+                            .label("New work")
+                            .small()
+                            .primary()
+                            .h(px(CONTROL_HEIGHT))
+                            .rounded(px(CONTROL_RADIUS))
+                            .when_some(
+                                new_work_shortcut
+                                    .and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
+                                |button, shortcut| button.child(Kbd::new(shortcut)),
+                            )
+                            .on_click(move |_, window, cx| {
+                                // The view or window may already be closed.
+                                weak.update(cx, |shell, cx| shell.open_new_work(window, cx))
+                                    .ok();
+                            }),
+                    ),
                 ),
         )
         .child(metadata)
@@ -642,7 +637,7 @@ pub(super) fn project_home_loading_section(
     row_count: usize,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
-    super::widgets::loading_section_placeholder(title, row_count, None, cx)
+    super::widgets::loading_section_placeholder(title, row_count, cx)
 }
 
 pub(super) fn project_home_error_section(

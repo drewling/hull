@@ -154,13 +154,7 @@ fn loading_main(
                                     })),
                             ),
                     )
-                    .child(loading_section_placeholder("Active work", 3, None, cx))
-                    .child(loading_section_placeholder(
-                        "Needs you",
-                        2,
-                        Some(PROJECT_HOME_DECISION_ROW_HEIGHT),
-                        cx,
-                    )),
+                    .child(loading_section_placeholder("Active work", 3, cx)),
             ),
         )
 }
@@ -168,7 +162,6 @@ fn loading_main(
 pub(super) fn loading_section_placeholder(
     title: &'static str,
     row_count: usize,
-    fixed_row_height: Option<f32>,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
@@ -193,15 +186,10 @@ pub(super) fn loading_section_placeholder(
                 .gap(px(spacing::SM))
                 .px(px(spacing::MD))
                 .py(px(spacing::SM))
-                .when_some(fixed_row_height, |row, height| {
-                    row.h(px(height)).items_center()
-                })
                 .when(index > 0, |row| row.border_t_1().border_color(theme.border))
                 .child(
                     div()
-                        .when(fixed_row_height.is_none(), |dot| {
-                            dot.mt(px(spacing::XXS + spacing::XXXS))
-                        })
+                        .mt(px(spacing::XXS + spacing::XXXS))
                         .size(px(spacing::XS))
                         .rounded(px(SURFACE_RADIUS))
                         .bg(theme.skeleton_fill()),
