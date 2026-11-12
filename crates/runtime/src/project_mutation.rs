@@ -215,35 +215,4 @@ impl Runtime {
                 error => ProjectMutationWriteError::from(error),
             })?
     }
-
-    pub(super) async fn discard_capture_if_new(
-        &self,
-        project: ProjectId,
-        context: &ProjectMutationContext,
-        path: &ProjectRelativePath,
-        newly_captured: bool,
-    ) {
-        if !newly_captured {
-            return;
-        }
-        let run = context.run.run;
-        let seat = context.run.owner;
-        let tool_round = context.tool_round;
-        let capture_path = path.clone();
-        if self
-            .store_call(move |store| {
-                store.discard_project_mutation_capture(
-                    project,
-                    run,
-                    seat,
-                    tool_round,
-                    &capture_path,
-                )
-            })
-            .await
-            .is_err()
-        {
-            tracing::warn!(%project, %run, "could not discard project mutation capture");
-        }
-    }
 }

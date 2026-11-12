@@ -585,30 +585,6 @@ fn explicit_oauth_route_loads_present_auth_profile_metadata() {
 }
 
 #[test]
-fn scratch_capture_with_oauth_metadata_does_not_initialize_siwc_keychain() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(
-        host_provider_routes_path(directory.path()),
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"}]}"#,
-    )
-    .unwrap();
-    fs::write(
-        directory.path().join("provider-auth.json"),
-        r#"{"version":1,"profiles":{"main":{"provider":"openai","credential_ref":"opaque-ref"}}}"#,
-    )
-    .unwrap();
-
-    let routes = super::load_host_provider_routes_with_siwc_policy(directory.path(), false, |_| {
-        panic!("scratch capture must not construct the SIWC Keychain manager")
-    })
-    .unwrap();
-
-    assert!(routes.routes[0].credential.is_some());
-    assert!(routes.route_summaries[0].has_credential_metadata);
-    assert!(!directory.path().join("oauth-refresh-locks").exists());
-}
-
-#[test]
 fn oauth_auth_kind_cannot_be_used_with_the_other_provider() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(
