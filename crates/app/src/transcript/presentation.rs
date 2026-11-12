@@ -620,6 +620,8 @@ fn render_plain_message_row(
     let Some((role, display_text)) = transcript_display_message(message) else {
         return div();
     };
+    let sender = sender_display_label(message);
+    let role = sender.as_deref().unwrap_or(role);
     let research_result = research_result_for_message(message);
     let inbox_question = inbox_question_result_for_message(message);
     let body = research_result
@@ -903,7 +905,7 @@ fn render_compaction_summary_fade(cx: &gpui::App) -> gpui::Div {
 }
 
 fn render_message_row_labels(
-    role: &'static str,
+    role: &str,
     key: TranscriptMessageKey,
     expanded: bool,
     research_result: Option<&ResearchTranscript>,
@@ -922,7 +924,7 @@ fn render_message_row_labels(
                 .text_size(px(crate::theme::META_SIZE))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
-                .child(role),
+                .child(role.to_owned()),
         )
         .children(research_result.map(|result| {
             result_details_button(
@@ -989,6 +991,20 @@ fn render_compaction_divider(label: String, cx: &gpui::App) -> gpui::Div {
 pub(super) struct ToolFileCardDetails {
     pub(super) title: String,
     pub(super) preview: Option<String>,
+}
+
+/// The seat that sent a relayed message, so it is not shown as "You". The label is display text
+/// only: control and bidi characters dropped and the length bounded.
+pub(super) fn sender_display_label(message: &Message) -> Option<String> {
+    let label = message
+        .sender_label()?
+        .chars()
+        .filter(|character| {
+            !character.is_control() && !('\u{202a}'..='\u{202e}').contains(character)
+        })
+        .collect::<String>();
+    let label = bounded_text(label.trim(), 40);
+    (!label.is_empty()).then_some(label)
 }
 
 pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static str, String)> {
