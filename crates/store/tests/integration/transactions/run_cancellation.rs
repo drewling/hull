@@ -36,6 +36,10 @@ fn cancelling_a_running_run_ends_it_once() {
 
 #[test]
 fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
+    use hull_core::{
+        Actor, AwayBriefingInput, AwayIntervalId, AwayPolicyRevision, BriefingKind, PresenceMode,
+        RunState::Failed, SetPresenceInput,
+    };
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("activity.sqlite3");
     let store = Store::open(&path).unwrap();
@@ -45,46 +49,21 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
     let foreign_owner = SeatId::new();
     let (_, _, before) = create_run(&store, project, owner);
     store.begin_run(&before).unwrap();
-    store
-        .finish_run(
-            before.id,
-            hull_core::RunState::Failed,
-            owner,
-            Some("before"),
-        )
-        .unwrap();
-    let interval = hull_core::AwayIntervalId::new();
-    for (revision, mode) in [
-        (1, hull_core::PresenceMode::Away),
-        (2, hull_core::PresenceMode::Present),
-    ] {
-        if mode == hull_core::PresenceMode::Present {
-            let (_, _, inside) = create_run(&store, project, owner);
-            store.begin_run(&inside).unwrap();
-            store
-                .finish_run(
-                    inside.id,
-                    hull_core::RunState::Failed,
-                    owner,
-                    Some("during"),
-                )
-                .unwrap();
-            let (_, _, foreign) = create_run(&store, foreign_project, foreign_owner);
-            store.begin_run(&foreign).unwrap();
-            store
-                .finish_run(
-                    foreign.id,
-                    hull_core::RunState::Failed,
-                    foreign_owner,
-                    Some("private"),
-                )
-                .unwrap();
+    store.finish_run(before.id, Failed, owner, None).unwrap();
+    let interval = AwayIntervalId::new();
+    for (revision, mode) in [(1, PresenceMode::Away), (2, PresenceMode::Present)] {
+        if mode == PresenceMode::Present {
+            for (scope, seat) in [(project, owner), (foreign_project, foreign_owner)] {
+                let (_, _, run) = create_run(&store, scope, seat);
+                store.begin_run(&run).unwrap();
+                store.finish_run(run.id, Failed, seat, None).unwrap();
+            }
         }
         store
-            .set_presence(hull_core::SetPresenceInput {
+            .set_presence(SetPresenceInput {
                 command_id: CommandId::new(),
-                actor: hull_core::Actor::User,
-                expected_revision: hull_core::AwayPolicyRevision::new(revision).unwrap(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::new(revision).unwrap(),
                 mode,
                 interval: Some(interval),
             })
@@ -92,19 +71,17 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
     }
     let (_, _, after) = create_run(&store, project, owner);
     store.begin_run(&after).unwrap();
-    store
-        .finish_run(after.id, hull_core::RunState::Failed, owner, Some("after"))
-        .unwrap();
-    let input = hull_core::AwayBriefingInput {
+    store.finish_run(after.id, Failed, owner, None).unwrap();
+    let input = AwayBriefingInput {
         interval,
-        actor: hull_core::Actor::User,
+        actor: Actor::User,
         authorized_projects: vec![project],
     };
     let first = store.away_briefing(input.clone()).unwrap();
     let failures: Vec<_> = first
         .items
         .iter()
-        .filter(|item| item.kind == hull_core::BriefingKind::Failure)
+        .filter(|item| item.kind == BriefingKind::Failure)
         .collect();
     assert_eq!(failures.len(), 1);
     assert_ne!(failures[0].run, Some(before.id));
