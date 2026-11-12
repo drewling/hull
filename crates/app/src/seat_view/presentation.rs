@@ -586,12 +586,12 @@ mod tests {
     #[test]
     fn seat_header_shows_the_model_not_the_internal_route_id() {
         assert_eq!(
-            model_label(&seat_with_route("openai_siwc / gpt-6-luna")),
-            Some("gpt-6-luna")
+            model_label(&seat_with_route("openai_siwc / test-model")),
+            Some("test-model")
         );
         assert_eq!(
-            model_label(&seat_with_route("gpt-6-luna")),
-            Some("gpt-6-luna")
+            model_label(&seat_with_route("test-model")),
+            Some("test-model")
         );
     }
 }
