@@ -201,6 +201,12 @@ impl Render for ModelMenu {
             .bg(cx.hull_theme().surface)
             .border_1()
             .border_color(cx.hull_theme().border)
+            .on_action(
+                cx.listener(|_, _: &gpui_kit::base::actions::Cancel, _, cx| {
+                    cx.emit(DismissEvent);
+                    cx.stop_propagation();
+                }),
+            )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers != gpui::Modifiers::default() {
                     return;
