@@ -1,3 +1,4 @@
+use hull_core::CreateWorkInput;
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, AwayIntervalId, BlockedWorkContext,
     BlockedWorkItem, CommandId, ContentBlock, ContentHash, DecisionAnswer, DecisionHopState,
@@ -14,8 +15,7 @@ use hull_runtime::{
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, CreateWorkInput,
-    Store,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, Store,
 };
 use std::{fs, path::Path, sync::Arc};
 

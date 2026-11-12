@@ -1,5 +1,6 @@
+use hull_core::CreateWorkInput;
 use hull_core::{CommandId, ProjectId, Scope, SeatId, TaskId};
-use hull_store::{CreateWorkInput, Store};
+use hull_store::Store;
 use tempfile::TempDir;
 
 #[test]
@@ -53,7 +54,7 @@ fn active_work_lists_all_work_for_the_project() {
     );
     assert!(page.items.iter().all(|item| {
         item.pending_obligations
-            == Ok(hull_store::PendingWorkObligations {
+            == Ok(hull_core::PendingWorkObligations {
                 count: 1,
                 owner_seat_ids: vec![seat],
             })

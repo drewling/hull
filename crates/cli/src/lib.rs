@@ -284,7 +284,7 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
         "tasks": snapshot
             .tasks
             .iter()
-            .filter(|task| task.state != hull_runtime::TaskState::Completed && task.state != hull_runtime::TaskState::Cancelled)
+            .filter(|task| task.state != hull_core::TaskState::Completed && task.state != hull_core::TaskState::Cancelled)
             .count(),
         "seats": seats.seats.len(),
         "running_seats": seats.seats.iter().filter(|seat| seat.execution == hull_core::ExecutionState::Running).count(),

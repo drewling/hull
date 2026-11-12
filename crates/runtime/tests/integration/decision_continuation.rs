@@ -1,3 +1,4 @@
+use hull_core::CreateWorkInput;
 use hull_core::{
     Actor, BlockedWorkContext, CommandId, DecisionHopState, DecisionId, DecisionOption,
     DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
@@ -5,9 +6,7 @@ use hull_core::{
     Scope, SeatId, TaskId, Timestamp,
 };
 use hull_runtime::{DecisionReadContext, Runtime, RuntimeError};
-use hull_store::{
-    AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput, Store, StoreError,
-};
+use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, Store, StoreError};
 use tempfile::TempDir;
 
 fn make_runtime(directory: &TempDir, database: &std::path::Path) -> (Runtime, Store) {

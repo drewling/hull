@@ -3,11 +3,12 @@ use crate::{
     CommandId, ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageDelivery,
     SeatMessageExecution, ToolExecutionContext,
 };
+use hull_core::CreateWorkInput;
 use hull_core::{
     Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp, ToolCall,
     ToolOutcome,
 };
-use hull_store::{CreateWorkInput, PendingMessage};
+use hull_store::PendingMessage;
 use serde::Deserialize;
 use tokio::sync::broadcast;
 

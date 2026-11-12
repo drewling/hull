@@ -1,8 +1,9 @@
 use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
+use hull_core::WorkSnapshot;
 use hull_core::{
     ArtifactRef, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, SeatId, TaskId,
 };
-use hull_store::{CommitReceipt, MAX_WORK_OUTCOME_EVIDENCE_REFS, StoreError, WorkSnapshot};
+use hull_store::{CommitReceipt, MAX_WORK_OUTCOME_EVIDENCE_REFS, StoreError};
 use std::{
     fs::{self, File},
     io::Read,
@@ -30,10 +31,7 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error if the runtime is shutting down or the store rejects the work.
-    pub async fn create_work(
-        &self,
-        input: hull_store::CreateWorkInput,
-    ) -> Result<(), RuntimeError> {
+    pub async fn create_work(&self, input: hull_core::CreateWorkInput) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.create_work(input))
             .await?;
