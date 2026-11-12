@@ -361,7 +361,6 @@ impl Runtime {
             effort: input.effort,
             wake_admission: Some(wake_admission),
             tool_dispatch: ToolDispatchMode::Enabled,
-            rewrite_pin: None,
             route_registry: Some(route_registry),
             use_seat_model_selection: true,
             seat_model_admission: Some(hull_store::SeatModelAdmission {

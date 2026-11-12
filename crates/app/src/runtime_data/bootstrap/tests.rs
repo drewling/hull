@@ -5,10 +5,9 @@ use super::{
 };
 use hull_core::CreateWorkInput;
 use hull_core::{
-    CommandId, ContentBlock, EventCursor, LearningControls, ModelScope, ModelStateRevision,
-    ProjectId, RunId, RunState, Scope, SeatId, TaskId, UserModelId,
+    CommandId, ContentBlock, EventCursor, ProjectId, RunId, RunState, Scope, SeatId, TaskId,
 };
-use hull_runtime::{ManualAnswerLearningStatus, ShutdownMode};
+use hull_runtime::ShutdownMode;
 use std::{
     fs,
     future::Future,
@@ -28,4 +27,5 @@ mod project_events;
 mod read_admission;
 mod seat_messages;
 mod seat_tool_dispatch;
+mod user_profile;
 mod work_start;

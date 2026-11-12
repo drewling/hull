@@ -135,7 +135,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
 
     let decision = &inbox.decisions[0].request;
     runtime
-        .answer_decision_with_learning(AnswerDecisionInput {
+        .answer_decision(AnswerDecisionInput {
             answer: hull_core::DecisionAnswer {
                 decision: decision.id,
                 expected_revision: decision.revision,

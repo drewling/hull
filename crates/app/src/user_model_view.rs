@@ -1,147 +1,48 @@
-//! What Hull has learned about how the owner decides: beliefs per dimension,
-//! the answers behind them, and the controls to correct, forget or rebuild.
-//!
-//! `actions`, `corrections`, and `navigation` hold the view's stateful actions.
-//! `interaction` holds pure key and selection rules, `render` the page frame,
-//! and `beliefs` and `evidence` the two lists.
+//! The global profile, its evidence and learning controls.
 
-mod actions;
-mod beliefs;
-mod corrections;
-mod evidence;
-mod interaction;
-mod navigation;
 mod render;
-#[cfg(test)]
-mod tests;
 
-use gpui::{
-    Bounds, Context, Entity, FocusHandle, Pixels, ScrollHandle, Task, Window, point, prelude::*, px,
-};
-use gpui_component::input::{InputEvent, InputState};
-use hull_core::{CommandId, ModelScope};
-use std::{cell::Cell, cell::RefCell, rc::Rc};
+use gpui::{Context, FocusHandle, Task, Window};
+use hull_core::{EventId, UserProfileSnapshot};
 
-use crate::runtime_data::{ProjectSelection, RuntimeProjectData, user_model::UserModelBundle};
-use interaction::{BeliefRowId, CorrectionTarget, UserModelActivity};
+use crate::runtime_data::{RuntimeProjectData, user_model::ProfileChange};
 
-struct EvidenceRenderContext<'a> {
-    row_id: &'a BeliefRowId,
-    dimension: hull_core::ModelDimension,
-    index: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum EvidencePageState {
-    #[default]
-    Idle,
-    Loading,
-    Failed,
+#[derive(Clone, Copy)]
+enum Confirmation {
+    Forget(EventId),
+    Reset,
 }
 
 pub(crate) struct UserModelView {
     data: RuntimeProjectData,
-    selection: ProjectSelection,
-    scope: ModelScope,
-    bundle: Option<UserModelBundle>,
+    profile: Option<UserProfileSnapshot>,
     loading: bool,
-    failed: bool,
-    evidence_page: EvidencePageState,
+    busy: bool,
     notice: Option<String>,
-    notice_is_error: bool,
-    notice_revision: u64,
-    notice_fading_revision: Option<u64>,
-    expanded: Option<hull_core::EvidenceEpisodeId>,
-    correcting: Option<CorrectionTarget>,
-    forgetting: Option<hull_core::ModelSourceId>,
-    activity: UserModelActivity,
-    correction_input: Entity<InputState>,
-    why_input: Entity<InputState>,
-    _correction_subscription: gpui::Subscription,
-    _why_subscription: gpui::Subscription,
+    confirmation: Option<Confirmation>,
+    focus: FocusHandle,
     load_task: Option<Task<()>>,
-    list_focus: FocusHandle,
-    scope_focus: FocusHandle,
-    learn_focus: FocusHandle,
-    suggest_focus: FocusHandle,
-    update_focus: FocusHandle,
-    expanded_belief: Option<BeliefRowId>,
-    show_all_evidence: Option<BeliefRowId>,
-    show_all_focus: RefCell<Option<(BeliefRowId, FocusHandle)>>,
-    pending_show_all_reveal: Rc<Cell<bool>>,
-    selected_belief: Option<BeliefRowId>,
-    scroll_handle: ScrollHandle,
-    pending_belief_reveal: Rc<Cell<bool>>,
+    change_task: Option<Task<()>>,
 }
 
 impl UserModelView {
     pub(crate) fn new(
         data: RuntimeProjectData,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let scope = ModelScope::Project(data.project());
-        let selection = ProjectSelection::new(data.project(), CommandId::new());
-        let correction_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("What should Hull know instead?"));
-        let why_input = cx.new(|cx| InputState::new(window, cx).placeholder("Why? (optional)"));
-        let correction_subscription = cx.subscribe(&correction_input, |_, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
-        let why_subscription = cx.subscribe(&why_input, |_, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
-        let scroll_handle = ScrollHandle::new();
         let mut view = Self {
             data,
-            selection,
-            scope,
-            bundle: None,
+            profile: None,
             loading: false,
-            failed: false,
-            evidence_page: EvidencePageState::Idle,
+            busy: false,
             notice: None,
-            notice_is_error: false,
-            notice_revision: 0,
-            notice_fading_revision: None,
-            expanded: None,
-            expanded_belief: None,
-            show_all_evidence: None,
-            show_all_focus: RefCell::new(None),
-            pending_show_all_reveal: Rc::new(Cell::new(false)),
-            correcting: None,
-            forgetting: None,
-            activity: UserModelActivity::Idle,
-            correction_input,
-            why_input,
-            _correction_subscription: correction_subscription,
-            _why_subscription: why_subscription,
+            confirmation: None,
+            focus: cx.focus_handle().tab_stop(true),
             load_task: None,
-            // `tab_stop(true)` on a div only applies to handles it creates, so
-            // tracked handles must carry it too or the window tab order skips
-            // them when it moves to or from Retry.
-            list_focus: cx.focus_handle().tab_stop(true),
-            scope_focus: cx.focus_handle().tab_stop(true),
-            learn_focus: cx.focus_handle().tab_stop(true),
-            suggest_focus: cx.focus_handle().tab_stop(true),
-            update_focus: cx.focus_handle().tab_stop(true),
-            selected_belief: None,
-            scroll_handle,
-            pending_belief_reveal: Rc::new(Cell::new(false)),
+            change_task: None,
         };
         view.reload(cx);
-        #[cfg(feature = "offscreen-capture")]
-        if let Some(scenario) = cx.try_global::<crate::offscreen_capture::CaptureScenario>()
-            && scenario.user_model_error
-        {
-            view.load_task = None;
-            view.loading = false;
-            view.failed = true;
-        }
         view
     }
 
@@ -151,46 +52,38 @@ impl UserModelView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.data.project() == data.project() {
-            return;
+        if self.data.project() != data.project() {
+            self.data = data;
+            self.profile = None;
+            self.confirmation = None;
+            self.reload(cx);
         }
-        self.data = data;
-        self.scope = ModelScope::Project(self.data.project());
-        self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
-        self.bundle = None;
-        self.expanded = None;
-        self.expanded_belief = None;
-        self.show_all_evidence = None;
-        self.selected_belief = None;
-        self.pending_belief_reveal.set(false);
-        self.correcting = None;
-        self.activity = UserModelActivity::Idle;
-        self.reload(cx);
     }
 
     pub(crate) fn focus_scope(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.scope_focus.focus(window, cx);
+        self.focus.focus(window, cx);
+    }
+
+    pub(crate) fn focus_tab_stop(
+        &self,
+        _backwards: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> bool {
+        false
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let selection = ProjectSelection::new(self.data.project(), CommandId::new());
-        self.selection = selection;
-        self.evidence_page = EvidencePageState::Idle;
-        let scope = self.scope.clone();
-        let data = self.data.clone();
         self.loading = true;
-        self.failed = false;
+        let data = self.data.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = data.load_user_model(selection, scope).await;
-            // The view or window may already be closed.
+            let result = data.load_user_profile().await;
+            // The view may have closed while the Store read was running.
             this.update(cx, |this, cx| {
-                if outcome.selection != this.selection {
-                    return;
-                }
                 this.loading = false;
-                this.failed = outcome.result.is_err();
-                if let Ok(bundle) = outcome.result {
-                    this.bundle = Some(bundle);
+                match result {
+                    Ok(profile) => this.profile = Some(profile),
+                    Err(_) => this.notice = Some("Could not load the profile. Try again.".into()),
                 }
                 cx.notify();
             })
@@ -199,80 +92,31 @@ impl UserModelView {
         cx.notify();
     }
 
-    fn load_more_evidence(&mut self, cx: &mut Context<Self>) {
-        if self.loading || self.evidence_page == EvidencePageState::Loading {
+    fn change(&mut self, change: ProfileChange, cx: &mut Context<Self>) {
+        if self.busy {
             return;
         }
-        let Some(bundle) = self.bundle.as_ref() else {
-            return;
-        };
-        let Some(cursor) = bundle.evidence.next.clone() else {
-            return;
-        };
-        let model = bundle.snapshot.model;
-        let scope = self.scope.clone();
-        let selection = self.selection;
+        if matches!(
+            &change,
+            ProfileChange::Forget { .. } | ProfileChange::Reset { .. }
+        ) {
+            self.load_task = None;
+            self.profile = None;
+        }
+        self.busy = true;
+        self.notice = None;
+        self.confirmation = None;
         let data = self.data.clone();
-        self.evidence_page = EvidencePageState::Loading;
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let result = data
-                .load_user_model_evidence_page(model, scope.clone(), cursor.clone())
-                .await;
-            // The view or window may already be closed.
+        self.change_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.change_user_profile(change).await;
+            // The view may have closed while the mutation was running.
             this.update(cx, |this, cx| {
-                if this.selection != selection || this.scope != scope {
-                    return;
-                }
-                this.evidence_page = EvidencePageState::Idle;
-                let Some(bundle) = this.bundle.as_mut() else {
-                    this.evidence_page = EvidencePageState::Failed;
-                    cx.notify();
-                    return;
-                };
-                if bundle.snapshot.model != model || bundle.evidence.next.as_ref() != Some(&cursor)
-                {
-                    return;
-                }
-                this.evidence_page =
-                    if evidence::append_evidence_page(&mut bundle.evidence, &cursor, result) {
-                        EvidencePageState::Idle
-                    } else {
-                        EvidencePageState::Failed
-                    };
-                cx.notify();
+                this.busy = false;
+                this.notice = result.err();
+                this.reload(cx);
             })
             .ok();
-        })
-        .detach();
-    }
-}
-
-fn reveal_scroll_bounds(bounds: Bounds<Pixels>, handle: &ScrollHandle, window: &Window) {
-    let viewport = handle.bounds();
-    let inset = px(crate::theme::spacing::XS);
-    let viewport_top = viewport.origin.y + inset;
-    let viewport_bottom = viewport.origin.y + viewport.size.height;
-    let visible_bottom = viewport_bottom - inset;
-    let visible_height = visible_bottom - viewport_top;
-    let bounds_bottom = bounds.origin.y + bounds.size.height;
-    let offset = handle.offset();
-    let max_offset = handle.max_offset();
-    let target_y = if bounds.size.height > visible_height {
-        // An expanded belief can be taller than the viewport. Keep its header
-        // visible rather than aligning the bottom and scrolling the header away.
-        offset.y + viewport_top - bounds.origin.y
-    } else if bounds.origin.y < viewport_top {
-        offset.y + viewport_top - bounds.origin.y
-    } else if bounds_bottom > visible_bottom {
-        offset.y + visible_bottom - bounds_bottom
-    } else {
-        return;
-    };
-    let target_y = target_y.clamp(-max_offset.y, px(0.));
-    if target_y != offset.y {
-        handle.set_offset(point(offset.x, target_y));
-        window.request_animation_frame();
+        }));
+        cx.notify();
     }
 }
