@@ -1,4 +1,4 @@
-use super::{RuntimeProjectData, WorkStartPlan};
+use super::super::{RuntimeProjectData, WorkStartPlan};
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
     RunId, Scope, SeatId, SourceRevision, TaskId, TodoItem, TodoItemId, TodoStatus, ToolCall,
@@ -714,7 +714,7 @@ fn run_app_hook_child(
         .args([
             "--ignored",
             "--exact",
-            "runtime_data::bootstrap::app_tool_flow::app_runtime_host_hook_veto_child_process",
+            "runtime_data::bootstrap::tests::seat_tool_dispatch::app_runtime_host_hook_veto_child_process",
             "--nocapture",
         ])
         .env("HULL_APP_HOOK_CHILD_MODE", mode)
