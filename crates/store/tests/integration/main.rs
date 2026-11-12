@@ -48,6 +48,70 @@ fn project_events_survive_reopening_with_tagged_scope() {
 }
 
 #[test]
+fn opening_an_unrecognized_database_keeps_its_contents() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE unrelated(value TEXT); INSERT INTO unrelated VALUES('keep me');",
+        )
+        .unwrap();
+    drop(connection);
+    match Store::open(&path) {
+        Ok(store) => {
+            let backup_name = store
+                .moved_aside_as()
+                .expect("moving unknown data must be reported");
+            let backup = rusqlite::Connection::open(directory.path().join(backup_name)).unwrap();
+            let value: String = backup
+                .query_row("SELECT value FROM unrelated", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(value, "keep me");
+        }
+        Err(_) => {
+            let original = rusqlite::Connection::open(&path).unwrap();
+            let value: String = original
+                .query_row("SELECT value FROM unrelated", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(value, "keep me");
+        }
+    }
+}
+
+#[test]
+fn portable_definition_schema_reset_preserves_old_mirror() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let store = Store::open(&path).unwrap();
+    drop(store);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE portable_project_definitions(project_id TEXT, source_hash TEXT);
+         INSERT INTO portable_project_definitions VALUES('original-project', 'original-hash');
+         PRAGMA user_version=80;",
+        )
+        .unwrap();
+    drop(connection);
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v80.bak"));
+    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v80.bak")).unwrap();
+    let (project, hash): (String, String) = backup
+        .query_row(
+            "SELECT project_id,source_hash FROM portable_project_definitions",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (project.as_str(), hash.as_str()),
+        ("original-project", "original-hash")
+    );
+}
+
+#[test]
 fn schema_78_database_is_preserved_and_reported_on_open() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");

@@ -88,9 +88,6 @@ pub enum DomainEvent {
         name: String,
         root: PathBuf,
     },
-    PortableProjectDefinitionImported {
-        source_hash: crate::ContentHash,
-    },
     ProjectRenamed {
         name: String,
     },
