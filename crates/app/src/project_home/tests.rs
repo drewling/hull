@@ -238,7 +238,7 @@ fn active_work_with_seats(
 fn queued_work_is_waiting_not_idle_and_unknown_pages_do_not_claim_idle() {
     let project = ProjectId::new();
     let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-    let seat = snapshot(project, hull_core::EventCursor::ZERO, vec![usage(0, 0, 0)])
+    let seat = snapshot(project, Default::default(), vec![usage(0, 0, 0)])
         .seats
         .remove(0);
     let mut seat = ProjectHomeSeat {
@@ -248,9 +248,9 @@ fn queued_work_is_waiting_not_idle_and_unknown_pages_do_not_claim_idle() {
     };
     let mut work = active_work_with_seats(
         project,
-        hull_core::EventCursor::ZERO,
+        Default::default(),
         Ok(hull_runtime::ActiveWorkSeatFreshness {
-            cursor: hull_core::EventCursor::ZERO,
+            cursor: Default::default(),
             observed_at: hull_core::Timestamp::now(),
         }),
         hull_core::TaskId::new(),
