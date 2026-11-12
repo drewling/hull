@@ -141,8 +141,8 @@ async fn validate_update(
         .store_call(move |store| store.portable_project_definition_sources(project))
         .await
     {
-        Ok(Some(sources)) => sources,
-        Ok(None) => {
+        Ok(sources) if !sources.is_empty() => sources,
+        Ok(_) => {
             return Err(project_edit::error(
                 "instructions_unavailable",
                 "this project has no imported portable seat instructions",
@@ -156,7 +156,6 @@ async fn validate_update(
         }
     };
     let Some(expected_source) = sources
-        .references
         .into_iter()
         .find(|reference| reference.entity == PortableDefinitionEntity::Seat(seat))
     else {

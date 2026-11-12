@@ -79,7 +79,7 @@ pub use project_completed_work::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
     ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, PortableDefinitionEntity,
-    PortableProjectDefinitionSources, PortableSourceReference, ProjectDefinitionImportOutcome,
+    PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
 pub use project_lead_work::{CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput};

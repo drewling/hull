@@ -69,12 +69,6 @@ CREATE TABLE portable_definition_sources(
     content_hash TEXT NOT NULL,
     PRIMARY KEY(project_id,entity_kind,entity_id)
 );
-CREATE TABLE portable_project_definitions(
-    project_id TEXT PRIMARY KEY REFERENCES projects(id),
-    source_hash TEXT NOT NULL,
-    manifest_version INTEGER NOT NULL CHECK(manifest_version=1),
-    manifest_hash TEXT NOT NULL
-);
 CREATE TABLE project_mutation_rounds(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
