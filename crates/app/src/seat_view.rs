@@ -759,7 +759,9 @@ impl SeatView {
                 this.provider_recovery_busy = false;
                 let options = data.provider_connection_options().unwrap_or_default();
                 let mut recovery = match result {
-                    provider_recovery::OperationResult::OpenSettings => provider_recovery::load(&data),
+                    provider_recovery::OperationResult::OpenSettings => {
+                        provider_recovery::load(&data)
+                    }
                     provider_recovery::OperationResult::Connected(Ok(outcome)) => Some(
                         provider_recovery::connect_outcome(outcome, &options, provider_name),
                     ),
