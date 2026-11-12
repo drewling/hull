@@ -134,7 +134,7 @@ fn create_routed_decision(
 
     let task = hull_core::TaskId::new();
     executor
-        .block_on(runtime.create_work(hull_runtime::CreateWorkInput {
+        .block_on(runtime.create_work(hull_core::CreateWorkInput {
             command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).expect("project scope is valid"),
@@ -916,7 +916,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         .expect("work owner is created");
     let task = hull_core::TaskId::new();
     executor
-        .block_on(runtime.create_work(hull_runtime::CreateWorkInput {
+        .block_on(runtime.create_work(hull_core::CreateWorkInput {
             command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).expect("project scope is valid"),
@@ -1095,7 +1095,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     // Make the previously missing task valid before retrying, so completion is observed
     // through the durable result rather than racing an immediately restored error.
     executor
-        .block_on(runtime.create_work(hull_runtime::CreateWorkInput {
+        .block_on(runtime.create_work(hull_core::CreateWorkInput {
             command_id: CommandId::new(),
             task: retry_task,
             scope: Scope::new(project, None, None).unwrap(),
@@ -1161,7 +1161,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     for index in 0..6 {
         let task = hull_core::TaskId::new();
         executor
-            .block_on(runtime.create_work(hull_runtime::CreateWorkInput {
+            .block_on(runtime.create_work(hull_core::CreateWorkInput {
                 command_id: CommandId::new(),
                 task,
                 scope: Scope::new(project, None, None).unwrap(),
@@ -1426,7 +1426,7 @@ fn create_race_result(
         .unwrap();
     let task = hull_core::TaskId::new();
     executor
-        .block_on(runtime.create_work(hull_runtime::CreateWorkInput {
+        .block_on(runtime.create_work(hull_core::CreateWorkInput {
             command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),

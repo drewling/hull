@@ -153,7 +153,7 @@ fn load_completion(
     transaction: &Transaction<'_>,
     task: TaskId,
     current_revision: i64,
-) -> Result<Option<super::project_work::WorkOutcomeRecord>, StoreError> {
+) -> Result<Option<hull_core::WorkOutcomeRecord>, StoreError> {
     type CompletionRow = (i64, String, String, String, String, Option<String>);
     let byte_limit = i64::try_from(MAX_WORK_OUTCOME_PAYLOAD_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
@@ -173,7 +173,7 @@ fn load_completion(
         let revision = u64::try_from(revision)
             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
         let current = i64::try_from(revision).ok() == Some(current_revision);
-        Ok(super::project_work::WorkOutcomeRecord {
+        Ok(hull_core::WorkOutcomeRecord {
             revision,
             result,
             actor: serde_json::from_str(&actor)?,

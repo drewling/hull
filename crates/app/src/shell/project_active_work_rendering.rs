@@ -305,7 +305,7 @@ fn active_work_meta(scope: &str, pending: &str, running: &str) -> String {
 }
 
 fn cancellation_declaration_label(
-    cancellation: Option<&hull_runtime::WorkCancellationRecord>,
+    cancellation: Option<&hull_core::WorkCancellationRecord>,
 ) -> Option<String> {
     let record = cancellation.filter(|record| record.current)?;
     let reason = record.reason.trim();
@@ -501,7 +501,7 @@ fn scope_kind_label(scope: &hull_core::Scope) -> String {
 }
 
 fn pending_obligations_label(
-    availability: &Result<hull_runtime::PendingWorkObligations, hull_core::ViewError>,
+    availability: &Result<hull_core::PendingWorkObligations, hull_core::ViewError>,
 ) -> String {
     match availability {
         Ok(pending) if pending.count == 0 => "Nothing queued".to_owned(),
@@ -612,7 +612,7 @@ mod tests {
             observed_active_seat_ids_coverage: Ok(()),
             recorded_running_seat_ids: Ok(Vec::new()),
             recorded_running_seat_ids_coverage: Ok(()),
-            pending_obligations: Ok(hull_runtime::PendingWorkObligations {
+            pending_obligations: Ok(hull_core::PendingWorkObligations {
                 count: 1,
                 owner_seat_ids: Vec::new(),
             }),
@@ -737,7 +737,7 @@ mod tests {
     fn pending_work_owner_name_is_shown_when_no_seat_is_running() {
         let owner = SeatId::new();
         let item = hull_runtime::ProjectActiveWorkItem {
-            pending_obligations: Ok(hull_runtime::PendingWorkObligations {
+            pending_obligations: Ok(hull_core::PendingWorkObligations {
                 count: 1,
                 owner_seat_ids: vec![owner],
             }),
@@ -778,7 +778,7 @@ mod tests {
     fn cancellation_declaration_keeps_pending_and_execution_facts_separate() {
         let seat = SeatId::new();
         let item = hull_runtime::ProjectActiveWorkItem {
-            cancellation: Some(hull_runtime::WorkCancellationRecord {
+            cancellation: Some(hull_core::WorkCancellationRecord {
                 revision: 7,
                 reason: "The requested scope is no longer needed".to_owned(),
                 actor: Actor::User,
