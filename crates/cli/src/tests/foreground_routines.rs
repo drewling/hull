@@ -171,7 +171,7 @@ async fn routine_wakes_idle_seat() {
     admit_routine(&fixture.runtime, fixture.project, routine, now).await;
 
     let mut retry_after = HashMap::new();
-    super::pipe::process_foreground_tick(
+    super::super::pipe::process_foreground_tick(
         &fixture.runtime,
         fixture.project,
         &fixture.host_routes,
@@ -226,7 +226,7 @@ async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
         "the routine must not be admitted before it is due"
     );
     assert!(
-        !super::pipe::process_foreground_tick(
+        !super::super::pipe::process_foreground_tick(
             &fixture.runtime,
             fixture.project,
             &fixture.host_routes,
@@ -239,7 +239,7 @@ async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
     admit_routine(&fixture.runtime, fixture.project, routine, scheduled_at).await;
 
     assert!(
-        super::pipe::process_foreground_tick(
+        super::super::pipe::process_foreground_tick(
             &fixture.runtime,
             fixture.project,
             &fixture.host_routes,
@@ -272,7 +272,7 @@ async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
 #[tokio::test]
 async fn foreground_shutdown_signal_stops_the_wait_loop() {
     let keep_running =
-        super::pipe::wait_for_foreground_tick_or_shutdown(std::future::ready(Ok(())))
+        super::super::pipe::wait_for_foreground_tick_or_shutdown(std::future::ready(Ok(())))
             .await
             .expect("shutdown signal is handled");
     assert!(

@@ -334,19 +334,6 @@ impl Runtime {
             }
         }
 
-        #[cfg(test)]
-        let operation_ref = project;
-        #[cfg(test)]
-        let before_admission_hook = self
-            .inner
-            .wake_before_admission_hook
-            .lock()
-            .ok()
-            .and_then(|mut hook| hook.take());
-        #[cfg(test)]
-        if let Some(hook) = before_admission_hook {
-            hook(operation_ref, input.wake.target).await;
-        }
         let wake_admission = hull_store::WakeGenerateAdmission {
             wake: wake_id,
             input: pin.artifact,
