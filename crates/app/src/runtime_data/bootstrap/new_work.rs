@@ -3,7 +3,7 @@ mod command;
 mod input;
 #[cfg(test)]
 mod project_selection_tests;
-use super::model_picker;
+use crate::model_picker;
 use crate::theme::ActiveHullTheme as _;
 mod read;
 #[cfg(test)]
