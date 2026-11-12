@@ -28,12 +28,8 @@ const EARLY_REFRESH: Duration = Duration::from_secs(60);
 const REQUIRED_SCOPES: [&str; 2] = ["resource.invoke", "chatgpt.tokens.use.direct"];
 const IDENTITY_SCOPES: &str =
     "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
-const KEYCHAIN_SERVICE: &str = "com.hull.desktop.openai-siwc";
+pub(super) const KEYCHAIN_SERVICE: &str = "com.hull.desktop.openai-siwc";
 const HOST_ID_ACCOUNT: &str = "ext-agent-host-id";
-
-fn siwc_keychain_disabled() -> bool {
-    std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_some()
-}
 
 /// Result of signing out. A failed remote revoke still clears local tokens.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,9 +49,6 @@ pub struct KeychainOpenAiSiwcStore {
 
 impl KeychainOpenAiSiwcStore {
     fn new() -> Result<Self, OAuthError> {
-        if siwc_keychain_disabled() {
-            return Err(OAuthError::Other);
-        }
         Ok(Self {
             keychain: KeychainService::open(KEYCHAIN_SERVICE)?,
         })
@@ -68,27 +61,19 @@ impl KeychainOpenAiSiwcStore {
         }
     }
 
-    /// Recheck at the operation boundary so an existing manager cannot bypass the flag.
-    fn keychain(&self) -> Result<&KeychainService, OAuthError> {
-        if siwc_keychain_disabled() {
-            return Err(OAuthError::Other);
-        }
-        Ok(&self.keychain)
-    }
-
     fn load_host_id(&self) -> Result<Option<String>, OAuthError> {
         Ok(self
-            .keychain()?
+            .keychain
             .get(HOST_ID_ACCOUNT)?
             .filter(|value| !value.trim().is_empty()))
     }
 
     fn save_host_id(&self, host_id: &str) -> Result<(), OAuthError> {
-        self.keychain()?.set(HOST_ID_ACCOUNT, host_id)
+        self.keychain.set(HOST_ID_ACCOUNT, host_id)
     }
 
     fn load_profile(&self, reference: &CredentialRef) -> Result<Option<StoredProfile>, OAuthError> {
-        self.keychain()?.load(&profile_account(reference))
+        self.keychain.load(&profile_account(reference))
     }
 
     fn save_profile(
@@ -96,7 +81,7 @@ impl KeychainOpenAiSiwcStore {
         reference: &CredentialRef,
         profile: &StoredProfile,
     ) -> Result<(), OAuthError> {
-        self.keychain()?.save(&profile_account(reference), profile)
+        self.keychain.save(&profile_account(reference), profile)
     }
 }
 
@@ -164,9 +149,6 @@ impl OpenAiSiwcSessionManager {
     /// # Errors
     /// Returns an error when the Keychain store or HTTP client cannot be initialized.
     pub fn new_with_lock_root(lock_root: impl Into<PathBuf>) -> Result<Self, OAuthError> {
-        if siwc_keychain_disabled() {
-            return Err(OAuthError::Other);
-        }
         let store = KeychainOpenAiSiwcStore::new()?;
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
