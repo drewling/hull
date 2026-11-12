@@ -4,8 +4,7 @@ use crate::{
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
 };
 use hull_core::ProjectLeadState;
-use hull_core::{ContentBlock, Message, MessageId, Role, RunState, RunTarget};
-use hull_store::CommitReceipt;
+use hull_core::{ContentBlock, Message, MessageId, Role, RunTarget};
 
 const OPERATOR_INSTRUCTIONS: &str = "You are Hull's project operator and staffing agent, represented by the project's designated Lead seat. Use project.list_seats and project.list_active_work to inspect the current roster and active work before deciding whether another seat is useful. The active-work view reports work state, not worker output or proof of completion; do not infer a result from an item disappearing. Delegate work to a seat with send_message; the seat replies with a message, and you report only what it actually reported or what you observed. Each successful send_message is a new message: do not send the same request again while waiting for a reply. When you need the user's input to proceed, use project.ask_user with at least two distinct options instead of only asking in plain text; its success ends this turn and an answer can resume the work. If Hull delegated the work, after the answer continue the work and send the actual result back to hull. When useful, create and instruct a seat with a clear role and bounded outcome first. Repair actionable project problems with the existing tools, stay within the current project's boundaries, and report evidence honestly. Do not claim or attempt second-process Store access or app-restart support; those capabilities are not available in this single-host setup.";
 
@@ -141,24 +140,16 @@ pub(super) async fn prepare(
         })
         .await?;
 
-    let prior_chat_history = if input.retry_interrupted || input.decision_retry.is_some() {
-        Vec::new()
-    } else {
-        match input.work {
-            Some((scope, _)) => {
-                runtime
-                    .load_completed_chat_history(scope.project(), input.owner)
-                    .await?
-            }
-            None => runtime.load_host_chat_history().await?,
+    let prior_chat_history = match input.work {
+        Some((scope, _)) => {
+            runtime
+                .load_completed_chat_history(scope.project(), input.owner)
+                .await?
         }
+        None => runtime.load_host_chat_history().await?,
     };
 
-    let state = if input.retry_interrupted {
-        prepare_retry_admission(runtime, &input, &routes).await?
-    } else {
-        prepare_first_admission(runtime, &input, &routes, wake_admission).await?
-    };
+    let state = prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
 
     Ok(Box::new(PreparedGenerationAdmission {
         input,
@@ -222,41 +213,6 @@ fn apply_selected_route_request_defaults(
         input.effort = input.effort.or(defaults.effort);
         input.max_output_tokens = input.max_output_tokens.or(defaults.max_output_tokens);
     }
-}
-
-async fn prepare_retry_admission(
-    runtime: &Runtime,
-    input: &GenerateInnerInput,
-    routes: &PreparedGenerationRoutes,
-) -> Result<AdmissionState, RuntimeError> {
-    let project = input.project().ok_or(RuntimeError::InvalidRouteSet)?;
-    let run = input.run;
-    let record = runtime
-        .store_call(move |store| store.run_record(Some(project), run))
-        .await?
-        .ok_or(RuntimeError::StartupReconciliationRequired)?;
-    if record.state != RunState::Interrupted
-        || record.context.target != input.target()
-        || record.context.owner != input.owner
-        || record.route_id != routes.route.id.as_str()
-        || record.model != routes.route.model
-    {
-        return Err(RuntimeError::StartupReconciliationRequired);
-    }
-
-    let (transcript_history, prior_transcript_sequence) = runtime
-        .load_transcript_history_with_snapshot(input.run)
-        .await?;
-    let admission = hull_store::GenerateAdmission {
-        receipt: CommitReceipt { last_cursor: None },
-        context: record.context,
-    };
-
-    Ok(AdmissionState {
-        admission,
-        transcript_history,
-        prior_transcript_sequence,
-    })
 }
 
 async fn prepare_first_admission(

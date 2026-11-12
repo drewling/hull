@@ -191,8 +191,6 @@ impl Runtime {
             messages,
             max_output_tokens: Some(MAX_REWRITE_OUTPUT_TOKENS),
             effort: Some(ProviderEffort::Low),
-            decision_retry: None,
-            retry_interrupted: false,
             wake_admission: None,
             tool_dispatch: crate::ToolDispatchMode::Disabled,
             rewrite_pin: Some(pin),

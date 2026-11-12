@@ -48,7 +48,6 @@ impl Runtime {
             messages,
             max_output_tokens,
             effort,
-            retry_interrupted: _,
             tool_dispatch,
             rewrite_pin,
             has_tools,

@@ -58,8 +58,7 @@ mod runtime_builder;
 mod runtime_error;
 mod runtime_lifecycle;
 use message_helpers::{
-    close_mcp_sessions, has_hook_completion, hook_diagnostic_message, latest_user_prompt,
-    tool_outcome_class,
+    close_mcp_sessions, hook_diagnostic_message, latest_user_prompt, tool_outcome_class,
 };
 mod runtime_read;
 mod seat_credentials;
@@ -478,24 +477,6 @@ impl Runtime {
         })
         .await
         .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)
-    }
-
-    async fn cleanup_failed_attempt_admission(
-        &self,
-        project: ProjectId,
-        run: RunId,
-        owner: SeatId,
-    ) -> Result<(), RuntimeError> {
-        let record = self
-            .store_call(move |store| store.run_record(Some(project), run))
-            .await?;
-        if record.is_some_and(|record| record.state == RunState::Running) {
-            self.store_call(move |store| {
-                store.finish_run(CommandId::new(), run, RunState::Failed, owner, None)
-            })
-            .await?;
-        }
-        Ok(())
     }
 
     async fn store_call<T, F>(&self, operation: F) -> Result<T, RuntimeError>
