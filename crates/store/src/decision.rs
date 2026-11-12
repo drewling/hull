@@ -58,12 +58,6 @@ pub struct AnswerDecisionInput {
     pub continuation_wake: Option<WakeId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DecisionRecord {
-    pub snapshot: DecisionSnapshot,
-    pub answer: Option<DecisionAnswer>,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DecisionInboxFilter {
@@ -78,7 +72,7 @@ pub struct DecisionInboxPage {
     pub next_after_id: Option<DecisionId>,
 }
 
-pub use hull_core::DecisionHistoryPage;
+pub use hull_core::{DecisionHistoryPage, DecisionRecord};
 
 mod commands;
 mod queries;
