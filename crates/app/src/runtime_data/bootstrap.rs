@@ -2,7 +2,7 @@ mod away;
 mod compact;
 mod decisions;
 mod loop_stop_retry;
-pub(crate) mod model_picker;
+mod model_routes;
 pub(crate) mod new_work;
 mod portable_project;
 mod project_contexts;

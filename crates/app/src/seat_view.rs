@@ -123,7 +123,7 @@ pub(crate) struct SeatView {
     composer: Entity<Composer>,
     _composer_subscription: Subscription,
     window_handle: gpui::AnyWindowHandle,
-    model_picker: Option<Entity<crate::runtime_data::model_picker::ModelPicker>>,
+    model_picker: Option<Entity<crate::model_picker::ModelPicker>>,
     composer_sending: bool,
     composer_send_generation: u64,
     pending_sent_drafts: Vec<PendingSentDraft>,
@@ -338,7 +338,7 @@ impl SeatView {
         composer_focus.focus(window, cx);
         let provider_recovery = provider_recovery::load(&data);
         let model_picker = project_seat.as_ref().map(|(project, _)| {
-            let picker = crate::runtime_data::model_picker::create(project.clone(), cx);
+            let picker = crate::model_picker::create(project.clone(), cx);
             cx.observe(&picker, |_, _, cx| cx.notify()).detach();
             picker
         });
@@ -487,7 +487,7 @@ impl SeatView {
                 })
             });
             self.model_picker = project_seat.as_ref().map(|(project, _)| {
-                let picker = crate::runtime_data::model_picker::create(project.clone(), cx);
+                let picker = crate::model_picker::create(project.clone(), cx);
                 cx.observe(&picker, |_, _, cx| cx.notify()).detach();
                 picker
             });
