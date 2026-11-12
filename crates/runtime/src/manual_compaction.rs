@@ -118,7 +118,7 @@ impl Runtime {
             model: record.model,
         };
         let mut entries = self
-            .store_call(move |store| store.completed_chat_history(project, seat, None))
+            .store_call(move |store| store.completed_chat_history(project, seat))
             .await?;
         if entries.is_empty() {
             let run = target.run;
