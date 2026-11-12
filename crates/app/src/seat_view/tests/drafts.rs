@@ -24,13 +24,13 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
             .output().unwrap();
         assert!(output.status.success(), "isolated child failed: {}", String::from_utf8_lossy(&output.stderr));
         assert_eq!(std::fs::read(owner_preferences).unwrap(), sentinel, "owner preferences must not be modified");
-        let scratch = std::fs::read_to_string(data.join("preferences.json")).unwrap();
-        assert!(scratch.contains("isolated draft"), "scratch data directory owns its draft");
+        assert_eq!(std::fs::read(data.join("preferences.json")).unwrap(), b"{}trailing corruption", "unreadable scratch preferences are preserved");
         return;
     };
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let mut host = crate::runtime_data::test_support::start_test_host(std::path::PathBuf::from(data_dir)).unwrap();
+    let data_dir = std::path::PathBuf::from(data_dir);
+    let mut host = crate::runtime_data::test_support::start_test_host(data_dir.clone()).unwrap();
     let data = host.data();
     let target = SeatViewTarget { project: None, seat: hull_core::SeatId::HULL_LEAD };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
@@ -46,8 +46,29 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
     });
     window.simulate_input("isolated draft");
     window.run_until_parked();
+    let scratch = data_dir.join("preferences.json");
+    assert!(std::fs::read_to_string(&scratch).unwrap().contains("isolated draft"), "scratch data directory owns its draft");
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
+    drop(host);
+    std::fs::write(&scratch, b"{}trailing corruption").unwrap();
+    let mut reopened = crate::runtime_data::test_support::start_test_host(data_dir).unwrap();
+    let data = reopened.data();
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.condition(&view, |view, _| matches!(view.current_run, Ok(None))).await;
+    window.update(|window, cx| {
+        assert_eq!(view.read(cx).composer_error.as_deref(), Some(DRAFT_LOAD_ERROR));
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+    });
+    window.simulate_input("do not overwrite");
+    window.update(|_, cx| assert_eq!(view.read(cx).composer_error.as_deref(), Some(DRAFT_SAVE_ERROR)));
+    assert_eq!(std::fs::read(&scratch).unwrap(), b"{}trailing corruption");
+    drop(data);
+    crate::runtime_data::test_support::shutdown_test_host(&mut reopened);
 }
 
 #[gpui::test]
