@@ -1,4 +1,3 @@
-use hull_core::{EventId, Timestamp};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeError, ShutdownMode,
@@ -13,9 +12,7 @@ use tokio_util::sync::CancellationToken;
 async fn competing_profile_rewrites_publish_only_one_revision() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    store
-        .edit_user_profile(0, "Original".into(), EventId::new(), Timestamp::now())
-        .unwrap();
+    super::profile_cadence::seed_profile(&store, root.path(), "Original");
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = Arc::new(

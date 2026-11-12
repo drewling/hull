@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use hull_core::{
-    Actor, AwayIntervalId, CommandId, ContentBlock, EventId, Message, MessageId, PresenceMode,
-    ProjectId, Role, RunId, Scope, SeatId, SetPresenceInput, TaskId, Timestamp,
+    Actor, AwayIntervalId, CommandId, ContentBlock, Message, MessageId, PresenceMode, ProjectId,
+    Role, RunId, Scope, SeatId, SetPresenceInput, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -15,16 +15,10 @@ use hull_store::Store;
 async fn away_profile_reaches_only_leads_as_untrusted_non_system_context() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    store
-        .edit_user_profile(
-            0,
-            "Prefers measured releases".into(),
-            EventId::new(),
-            Timestamp::now(),
-        )
-        .unwrap();
+    super::profile_cadence::seed_profile(&store, root.path(), "Prefers measured releases");
     // Pausing learning does not disable use of an already clean profile in Away mode.
-    store.set_profile_learning(1, false).unwrap();
+    let revision = store.user_profile().unwrap().revision;
+    store.set_profile_learning(revision, false).unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![
         text_turn("one"),
         text_turn("two"),

@@ -1,6 +1,5 @@
 use super::*;
 use crate::runtime_data::user_model::ProfileChange;
-use hull_core::{EventId, Timestamp};
 
 #[test]
 fn forgetting_while_paused_clears_prose_and_rebuilds_on_resume() {
@@ -9,15 +8,13 @@ fn forgetting_while_paused_clears_prose_and_rebuilds_on_resume() {
     fixture.store.answer_decision(answer).unwrap();
     let recorded = fixture.store.user_profile().unwrap();
     let first = recorded.evidence[0].id;
-    let second = EventId::new();
+    let answer = super::super::test_support::create_routed_question(&fixture.data, &fixture.store);
+    fixture.store.answer_decision(answer).unwrap();
+    let recorded = fixture.store.user_profile().unwrap();
+    let second = recorded.evidence[1].id;
     fixture
         .store
-        .edit_user_profile(
-            recorded.revision,
-            "Second preference".into(),
-            second,
-            Timestamp::now(),
-        )
+        .commit_profile_rewrite(recorded.revision, "Second preference".into())
         .unwrap();
     let revision = fixture.store.user_profile().unwrap().revision;
     fixture.store.set_profile_learning(revision, false).unwrap();
@@ -63,17 +60,22 @@ fn forgetting_while_paused_clears_prose_and_rebuilds_on_resume() {
 #[test]
 fn forgetting_last_evidence_does_not_call_provider() {
     let fixture = ComposerStartFixture::new();
-    let evidence = EventId::new();
+    let answer = super::super::test_support::create_routed_question(&fixture.data, &fixture.store);
+    fixture.store.answer_decision(answer).unwrap();
+    let recorded = fixture.store.user_profile().unwrap();
+    let evidence = recorded.evidence[0].id;
     fixture
         .store
-        .edit_user_profile(0, "Only preference".into(), evidence, Timestamp::now())
+        .commit_profile_rewrite(recorded.revision, "Only preference".into())
         .unwrap();
+    let revision = fixture.store.user_profile().unwrap().revision;
     fixture
         .executor
-        .block_on(fixture.data.change_user_profile(ProfileChange::Forget {
-            revision: 1,
-            evidence,
-        }))
+        .block_on(
+            fixture
+                .data
+                .change_user_profile(ProfileChange::Forget { revision, evidence }),
+        )
         .unwrap();
     let profile = fixture
         .executor

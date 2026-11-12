@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use hull_core::{EventId, Timestamp};
 use hull_providers::{ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{ProviderRegistration, Runtime, ShutdownMode, testing::ScriptedProvider};
 use hull_store::Store;
@@ -11,14 +10,7 @@ use tokio_util::sync::CancellationToken;
 async fn profile_rewrite_uses_one_tool_free_call_without_a_chat_run() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    store
-        .edit_user_profile(
-            0,
-            "Prefer careful releases".into(),
-            EventId::new(),
-            Timestamp::now(),
-        )
-        .unwrap();
+    super::profile_cadence::seed_profile(&store, root.path(), "Prefer careful releases");
     let provider = Arc::new(ScriptedProvider::new(vec![vec![
         Ok(ProviderEvent::TextDelta("Prefers careful releases.".into())),
         Ok(ProviderEvent::Completed),
@@ -66,14 +58,7 @@ async fn profile_rewrite_uses_one_tool_free_call_without_a_chat_run() {
 async fn pausing_learning_during_rewrite_rejects_stale_publication() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    store
-        .edit_user_profile(
-            0,
-            "Prefer careful releases".into(),
-            EventId::new(),
-            Timestamp::now(),
-        )
-        .unwrap();
+    super::profile_cadence::seed_profile(&store, root.path(), "Prefer careful releases");
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = Arc::new(

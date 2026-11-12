@@ -1,6 +1,5 @@
 use std::{sync::Arc, time::Duration};
 
-use hull_core::{EventId, Timestamp};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode,
@@ -13,10 +12,8 @@ use tokio::sync::Notify;
 async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let first = EventId::new();
-    store
-        .edit_user_profile(0, "Original".into(), first, Timestamp::now())
-        .unwrap();
+    let (project, seat, first) =
+        super::profile_cadence::seed_profile(&store, root.path(), "Original");
     let revision = store.user_profile().unwrap().revision;
     // A decision-created evidence row is added by the shared cadence fixture.
     let started = Arc::new(Notify::new());
@@ -51,27 +48,6 @@ async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
             default_route: Some(route),
             ..HostProviderRouteSettings::default()
         })
-        .unwrap();
-    let project = hull_core::ProjectId::new();
-    let seat = hull_core::SeatId::new();
-    runtime
-        .create_project(
-            hull_core::CommandId::new(),
-            project,
-            "Profile".into(),
-            root.path().to_path_buf(),
-        )
-        .await
-        .unwrap();
-    runtime
-        .create_seat(
-            hull_core::CommandId::new(),
-            project,
-            seat,
-            "Requester".into(),
-            "worker".into(),
-        )
-        .await
         .unwrap();
     let answer = super::profile_cadence::create_question(&store, project, seat);
     runtime.answer_decision(answer).await.unwrap();
