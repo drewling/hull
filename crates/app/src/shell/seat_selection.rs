@@ -17,6 +17,17 @@ impl AppShell {
             .project_home
             .as_ref()
             .and_then(|home| home.header_role_for_seat(seat.project, seat.seat));
+        let is_project_lead = self
+            .project_home
+            .as_ref()
+            .filter(|home| home.project == seat.project)
+            .and_then(|home| match &home.lead_designation {
+                crate::project_home::ProjectHomeSection::Ready(designation) => Some(
+                    designation.state == hull_core::ProjectLeadState::Designated
+                        && designation.seat == Some(seat.seat),
+                ),
+                _ => None,
+            });
         let target = SeatViewTarget {
             project: Some(seat.project),
             seat: seat.seat,
@@ -53,7 +64,10 @@ impl AppShell {
                 view
             }
         };
-        view.update(cx, |view, cx| view.set_role(role, cx));
+        view.update(cx, |view, cx| {
+            view.set_role(role, cx);
+            view.set_project_lead(is_project_lead, cx);
+        });
         if let Some(started) = self.pending_run_stream.take_if(|pending| {
             pending.run.project == target.project && pending.run.owner == target.seat
         }) {
