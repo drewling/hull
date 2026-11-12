@@ -20,16 +20,15 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let narrow = window.bounds().size.width < px(960.);
-        let sidebar_visible = sidebar_is_visible(
-            narrow,
-            self.ui.roster.sidebar_overlay,
-            self.ui.roster.wide_sidebar_visibility,
-        );
+        let sidebar_visible = sidebar_is_visible(narrow, self.ui.roster.sidebar_overlay);
+        let sidebar_collapsed =
+            !narrow && self.ui.roster.wide_sidebar_visibility == WideSidebarVisibility::Hidden;
 
         let fullscreen = window.is_fullscreen();
         let layout = ShellLayout {
             narrow,
             sidebar_visible,
+            sidebar_collapsed,
             fullscreen,
         };
 
@@ -119,6 +118,16 @@ impl Render for AppShell {
                 cx.stop_propagation();
                 return;
             }
+            if this.ui.roster.sidebar_overlay
+                && !this.palette_is_open(cx)
+                && !event.is_held
+                && event.keystroke.key.eq_ignore_ascii_case("escape")
+            {
+                this.handle_roster_key_down(event, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
             let palette_shortcut = cx.try_global::<KeymapState>().is_some_and(|state| {
                 keymap::matches_state(event, ActionId::OpenCommandPalette, state)
             });
@@ -168,7 +177,7 @@ impl AppShell {
             .on_drag_move(cx.listener(AppShell::resize_sidebar));
 
         if layout.sidebar_visible {
-            if layout.narrow {
+            if layout.narrow || layout.sidebar_collapsed {
                 body = body.child(self.sidebar.clone());
             } else {
                 body = body.child(
@@ -178,9 +187,16 @@ impl AppShell {
                         .track_focus(&self.sidebar_region_focus)
                         .tab_stop(false)
                         .child(self.sidebar.clone())
-                        .child(sidebar_resize_handle(cx)),
+                        .when(!layout.sidebar_collapsed, |sidebar| {
+                            sidebar.child(sidebar_resize_handle(cx))
+                        }),
                 );
             }
+        } else if layout.narrow {
+            body = body.child(
+                self.sidebar
+                    .update(cx, |sidebar, cx| sidebar.compact_rail_underlay(window, cx)),
+            );
         }
 
         let content = self.render_main_content(window, cx);

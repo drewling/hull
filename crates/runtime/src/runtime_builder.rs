@@ -269,7 +269,6 @@ impl Runtime {
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
                 reservations: Mutex::new(HashSet::new()),
-                user_model_rewrites: Mutex::new(HashSet::new()),
                 provisional,
                 admitted,
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),

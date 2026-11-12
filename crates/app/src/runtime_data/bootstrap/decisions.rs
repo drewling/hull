@@ -7,9 +7,7 @@ use hull_core::{CommandId, DecisionId, DecisionSnapshot, EventId, ProjectId};
 use hull_runtime::{
     AnswerDecisionInput, DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage,
 };
-use hull_runtime::{
-    DecisionReadContext, ManualAnswerLearningStatus, ReviewLinkActivation, RuntimeError,
-};
+use hull_runtime::{DecisionReadContext, ReviewLinkActivation, RuntimeError};
 
 #[derive(Debug)]
 pub enum AnswerSubmissionError {
@@ -250,7 +248,7 @@ impl RuntimeHostData {
     pub async fn answer_decision(
         &self,
         input: AnswerDecisionInput,
-    ) -> Result<ManualAnswerLearningStatus, AnswerSubmissionError> {
+    ) -> Result<(), AnswerSubmissionError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(g) => g,
             ReadAdmission::Busy => {
@@ -268,7 +266,7 @@ impl RuntimeHostData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                runtime.answer_decision_with_learning(input).await
+                runtime.answer_decision(input).await
             })
             .await
             .map_err(|error| AnswerSubmissionError::RetrySameCommand(super::map_join_error(error)))?
@@ -280,7 +278,6 @@ pub(super) mod tests {
     use super::super::MAX_ACTIVE_READS;
     use super::super::tests::block_on_without_tokio;
     use super::*;
-    use hull_core::{ModelScope, UserModelId};
     use hull_runtime::{AnswerDecisionInput, Store};
 
     #[test]
@@ -405,52 +402,12 @@ pub(super) mod tests {
         block_on_without_tokio(setup).unwrap()
     }
 
-    fn enable_project_learning(data: &RuntimeProjectData, project: ProjectId) -> UserModelId {
-        let runtime = data.runtime.clone();
-        let setup = data.executor.spawn(async move {
-            let model = runtime
-                .get_or_create_default_user_model(ModelScope::Project(project))
-                .await
-                .unwrap();
-            runtime
-                .set_user_model_controls(
-                    CommandId::new(),
-                    model.model,
-                    ModelScope::Project(project),
-                    model.state_revision,
-                    hull_core::LearningControls::new(true, true),
-                )
-                .await
-                .unwrap();
-            model.model
-        });
-        block_on_without_tokio(setup).unwrap()
-    }
-
-    fn assert_manual_answer_was_learned(
-        data: &RuntimeProjectData,
-        project: ProjectId,
-        model: UserModelId,
-    ) {
-        let runtime = data.runtime.clone();
-        let evidence = block_on_without_tokio(data.executor.spawn(async move {
-            runtime
-                .user_model_evidence_page(model, ModelScope::Project(project), None, 10, 16 * 1024)
-                .await
-        }))
-        .unwrap()
-        .unwrap();
-        assert_eq!(evidence.episodes.len(), 1);
-        assert_eq!(evidence.episodes[0].selection_or_correction(), "Keep");
-    }
-
     #[test]
     fn routed_question_answer_uses_public_runtime_and_sqlite() {
         let (_root, store, runtime, executor, data) =
             super::super::test_support::decision_runtime_fixture();
         let project = data.project();
         let answer = create_routed_question(&data, &store);
-        let model = enable_project_learning(&data, project);
         let inbox = block_on_without_tokio(data.load_inbox(
             CommandId::new(),
             vec![project],
@@ -466,7 +423,9 @@ pub(super) mod tests {
             1
         );
         block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
-        assert_manual_answer_was_learned(&data, project, model);
+        let profile = executor.block_on(runtime.user_profile()).unwrap();
+        assert_eq!(profile.evidence.len(), 1);
+        assert!(profile.evidence[0].text.contains("Keep"));
         assert_eq!(
             block_on_without_tokio(data.load_inbox(
                 CommandId::new(),
