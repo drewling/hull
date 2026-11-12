@@ -13,7 +13,7 @@ o Question title  3h  | meta line, context, source
   [Load more]         | Or answer yourself: editor
                       |               [Snooze] [Answer]
 ```
-Below the compact breakpoint the detail replaces the list with a back control; content is a centred column (720 max) holding question, choices, editor and footer, with the footer directly under the editor unless content is taller than the pane. Changing tab always leaves detail and moves focus to the tab. Shortcuts appear in tooltips on the relevant rows and controls, not in the footer.
+Below the compact breakpoint the detail replaces the list with a back control; content is a centred column (720 max) holding question, choices, editor and footer, with the footer directly under the editor unless content is taller than the pane. Changing tab always leaves detail and moves focus to the tab. Navigation, choice and Retry shortcuts appear in tooltips on their rows and controls, not in the footer.
 
 ## States
 | State | What shows |
@@ -25,7 +25,7 @@ Below the compact breakpoint the detail replaces the list with a back control; c
 | More questions | Ghost "Load more" below the list; a failed page uses the refresh error. The list scrolls alone. |
 | Disconnected, busy, out of date | Existing copy; the draft is kept and says so. |
 | Row | Status dot, question (one line, full text in tooltip), age on the right (faint), subtitle "requester · summary". Same height for all rows; Answered rows quieter. |
-| Nothing chosen | No default answer: no row selected and Answer disabled until click, Enter or Space on a focused choice, digit, or typing. Cmd-Return without an answer shows "Choose an answer". Disabled label "Answer"; tooltip "Choose an answer first". |
+| Nothing chosen | No default answer: no row selected and Answer disabled until click, Enter or Space on a focused choice, digit, or typing. Cmd-Return without an answer shows "Choose an answer". Disabled label "Answer". |
 | Recommended | Agent-recommended row is marked "Recommended" with a one-line reason, still unselected. A pure acknowledgement ("Got it") may be the focused primary but needs a click or Enter. |
 | Answer source | One source is submitted. Picking a choice keeps an unsent custom draft untouched; typing in the editor clears the choice; empty editor and no choice disables Answer. Draft survives errors and switching questions. Focus alone never changes the source. An answer with an unknown outcome offers Retry with the draft kept and never claims failure. |
 | Long content | Question wraps in detail; choice labels wrap and the row grows; the radio stays top aligned. |

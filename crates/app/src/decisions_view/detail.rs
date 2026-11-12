@@ -6,7 +6,6 @@ use crate::theme::{
     STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName};
 
 mod list;
@@ -138,6 +137,8 @@ impl DecisionsView {
             .when(!self.state.can_answer(), gpui::Styled::flex_1);
         let detail = div()
             .id("decision-detail")
+            .track_focus(&self.detail_focus_handle)
+            .tab_stop(false)
             .flex_1()
             .min_h_0()
             .min_w_0()
@@ -477,17 +478,6 @@ impl DecisionsView {
         let can_answer = self.state.selected().is_some_and(|snapshot| {
             super::footer_can_answer(&snapshot.request, &self.state.draft, choice_selected)
         });
-        let answer_action_tooltip = inbox_shortcut_label(
-            cx.try_global::<crate::keymap::KeymapState>(),
-            crate::keymap::ActionId::AnswerInbox,
-            "⌘↵",
-            "Answer",
-        );
-        let answer_tooltip = if can_answer {
-            answer_action_tooltip
-        } else {
-            format!("{answer_action_tooltip}\nChoose an answer first")
-        };
         let answer_disabled = !can_answer || self.state.answer_in_flight;
         let snooze_tooltip = inbox_shortcut_label(
             cx.try_global::<crate::keymap::KeymapState>(),
@@ -528,25 +518,12 @@ impl DecisionsView {
                     .child(
                         Button::new("answer-decision-footer")
                             .debug_selector(|| "answer-decision-footer".to_owned())
-                            .accessibility_label("Answer")
+                            .label("Answer")
                             .small()
                             .primary()
-                            .px_0()
                             .disabled(answer_disabled)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.answer_footer(window, cx)),
-                            )
-                            .child(
-                                div()
-                                    .id("answer-decision-tooltip")
-                                    .h_full()
-                                    .px_2()
-                                    .flex()
-                                    .items_center()
-                                    .tooltip(move |window, cx| {
-                                        Tooltip::new(answer_tooltip.clone()).build(window, cx)
-                                    })
-                                    .child("Answer"),
                             ),
                     ),
             );
