@@ -1,4 +1,6 @@
 use super::*;
+use crate::{runtime_data::StartedRun, seat_view::SeatViewTarget};
+use hull_runtime::{ContextUsageSnapshot, ContextUsageState, ProvisionalOutput};
 
 #[gpui::test]
 #[expect(
@@ -112,6 +114,122 @@ async fn streamed_response_stays_visible_until_durable_completion(
                     .is_some_and(|label| label == "Assistant responding"))
         );
     });
+    drop(data);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+fn context_usage_snapshot(input: u64) -> ContextUsageSnapshot {
+    ContextUsageSnapshot {
+        tokens: hull_core::TokenUsage {
+            input,
+            output: 1,
+            cache_read: None,
+            cache_write: None,
+            cache_write_details: None,
+        },
+        context_window_tokens: Some(128),
+    }
+}
+
+fn context_usage_event(
+    run: RunId,
+    attempt: AttemptId,
+    sequence: u64,
+    context_usage: ContextUsageState,
+) -> ProvisionalOutput {
+    ProvisionalOutput {
+        run,
+        attempt,
+        sequence,
+        text: String::new(),
+        context_usage: Some(context_usage),
+    }
+}
+
+async fn settle_buffered_context(
+    test_cx: &mut gpui::TestAppContext,
+    data: crate::runtime_data::RuntimeHostData,
+    updates: &[(u64, ContextUsageState)],
+    initial: ContextUsageState,
+    expected: ContextUsageState,
+) {
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
+    });
+    let run = RunId::new();
+    let attempt = AttemptId::FIRST;
+    let (provisional_sender, provisional) = tokio::sync::broadcast::channel(3);
+    for (sequence, context_usage) in updates {
+        provisional_sender
+            .send(context_usage_event(run, attempt, *sequence, *context_usage))
+            .unwrap();
+    }
+    let (completion_sender, completion) = tokio::sync::oneshot::channel();
+    drop(completion_sender);
+    let started = StartedRun {
+        project: None,
+        task: None,
+        owner: hull_core::SeatId::HULL_LEAD,
+        run,
+        attempt,
+        tool_activity: None,
+        provisional,
+        completion,
+    };
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.attach_started_run(started, None, cx);
+            view.set_context_usage(initial, cx);
+            view.active_run_waiting = true;
+        })
+    });
+    window
+        .condition(&view, |view, _| {
+            view.context_usage == expected && !view.active_run_waiting
+        })
+        .await;
+}
+
+#[gpui::test]
+async fn completion_drains_buffered_usage_and_response_boundary_reset(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let prior = ContextUsageState::Reported(context_usage_snapshot(8));
+    let latest = ContextUsageState::Reported(context_usage_snapshot(40));
+    settle_buffered_context(
+        test_cx,
+        data.clone(),
+        &[
+            (1, ContextUsageState::Unknown),
+            (2, ContextUsageState::Reported(context_usage_snapshot(20))),
+            (1, ContextUsageState::Unknown),
+            (2, latest),
+        ],
+        prior,
+        latest,
+    )
+    .await;
+    settle_buffered_context(
+        test_cx,
+        data.clone(),
+        &[
+            (1, ContextUsageState::Reported(context_usage_snapshot(20))),
+            (1, ContextUsageState::Unknown),
+        ],
+        latest,
+        ContextUsageState::Unknown,
+    )
+    .await;
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
