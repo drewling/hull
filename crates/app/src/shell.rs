@@ -9,11 +9,10 @@ use gpui_component::kbd::Kbd;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, tooltip::Tooltip};
 use hull_core::SeatView;
 use std::sync::Arc;
-use std::time::Duration;
 
 use objc2_app_kit::NSWorkspace;
 
-use hull_core::{CommandId, Message, ProjectId};
+use hull_core::{CommandId, ProjectId};
 
 use crate::{
     launch::AppLaunch,
@@ -50,9 +49,9 @@ use crate::sidebar::Sidebar;
 use helpers::{
     DetailLayout, ShellLayout, WideFocusTarget, consume_palette_enter_key_up, focus_narrow_detail,
     focus_roster_seat, move_narrow_focus_for_tab, project_creation_from_root,
-    roster_handles_vertical_navigation, schedule_composer_on_next_frame, selected_seat_position,
-    set_keyboard_navigation_active, sidebar_is_visible, step_roster_index, step_wide_focus_target,
-    toggle_sidebar_state, watch_contrast_preference,
+    roster_handles_vertical_navigation, selected_seat_position, set_keyboard_navigation_active,
+    sidebar_is_visible, step_roster_index, step_wide_focus_target, toggle_sidebar_state,
+    watch_contrast_preference,
 };
 mod destination_navigation;
 mod destination_persistence;
@@ -66,11 +65,10 @@ mod project_management;
 mod project_root_recovery;
 mod project_scope_slices;
 mod run_changes;
-use crate::new_work::NewWorkComposer;
 use crate::routines_view::RoutinesView;
 use crate::runtime_data::{
     PortableProjectFolderOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
-    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun, valid_project_event_page,
+    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, valid_project_event_page,
 };
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
@@ -88,16 +86,10 @@ struct PortableImportNotice {
     choose_folder: bool,
 }
 
-struct PendingRunStream {
-    run: StartedRun,
-    authored_message: Option<Message>,
-}
-
 struct SettingsReturnState {
     destination: AppDestination,
     selected_index: Option<usize>,
     seat_view_target: Option<SeatViewTarget>,
-    reopen_new_work: bool,
     focus: Option<WeakFocusHandle>,
 }
 
@@ -116,11 +108,10 @@ pub struct AppShell {
     user_model_view: Option<gpui::Entity<UserModelView>>,
     settings_view: Option<gpui::Entity<crate::settings_view::SettingsView>>,
     settings_subscription: Option<gpui::Subscription>,
-    pub(crate) new_work: Option<gpui::Entity<NewWorkComposer>>,
-    new_work_subscription: Option<Subscription>,
     new_work_notice: Option<String>,
     lead_notice_task: Option<(String, Task<()>)>,
     pending_lead_chat: Option<(ProjectId, AppDestination)>,
+    pending_lead_command: Option<String>,
     destination: AppDestination,
     destination_generation: u64,
     settings_return: Option<SettingsReturnState>,
@@ -159,7 +150,6 @@ pub struct AppShell {
     _rename_subscription: Subscription,
     project_notice: Option<String>,
     portable_import_notice: Option<PortableImportNotice>,
-    pending_run_stream: Option<PendingRunStream>,
     started_seat_to_select: Option<hull_core::SeatId>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
     seat_view_target: Option<SeatViewTarget>,
@@ -192,7 +182,6 @@ pub struct AppShell {
     project_home_title_focus: FocusHandle,
     project_completed_work_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
-    new_work_return_focus: Option<WeakFocusHandle>,
     rail_index: usize,
     selected_index: Option<usize>,
     palette: Option<Entity<CommandPalette>>,
@@ -305,22 +294,6 @@ impl AppShell {
         }
     }
 
-    pub(crate) fn restore_focus_after_new_work(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(focus) = self
-            .new_work_return_focus
-            .take()
-            .and_then(|focus| focus.upgrade())
-        {
-            focus.focus(window, cx);
-        } else {
-            self.focus_handle.focus(window, cx);
-        }
-    }
-
     #[expect(
         clippy::too_many_lines,
         reason = "Initializes the shell's owned views, focus handles, and runtime state as one setup sequence."
@@ -409,11 +382,10 @@ impl AppShell {
             user_model_view: None,
             settings_view: None,
             settings_subscription: None,
-            new_work: None,
-            new_work_subscription: None,
             new_work_notice: None,
             lead_notice_task: None,
             pending_lead_chat: None,
+            pending_lead_command: None,
             destination,
             destination_generation: 0,
             settings_return: None,
@@ -451,7 +423,6 @@ impl AppShell {
             _rename_subscription: rename_subscription,
             project_notice: None,
             portable_import_notice: None,
-            pending_run_stream: None,
             started_seat_to_select: None,
             seat_view: None,
             seat_view_target: None,
@@ -487,7 +458,6 @@ impl AppShell {
             project_home_title_focus,
             project_completed_work_focus,
             overlay_focus_handle,
-            new_work_return_focus: None,
             rail_index: 0,
             selected_index: None,
             palette: None,
@@ -720,164 +690,4 @@ pub(crate) fn current_increase_contrast(cx: &gpui::App) -> bool {
     cx.try_global::<crate::theme::AppearanceOverrides>()
         .and_then(|overrides| overrides.increase_contrast)
         .unwrap_or_else(system_increase_contrast_enabled)
-}
-
-impl AppShell {
-    fn initialize_new_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.new_work.is_some() {
-            return;
-        }
-        let Some(data) = self.runtime_data.clone() else {
-            return;
-        };
-        let composer = cx.new(|cx| NewWorkComposer::new(data, window, cx));
-        cx.subscribe_in(
-            &composer,
-            window,
-            |shell, _, _: &crate::new_work::NewWorkClosed, window, cx| {
-                shell.restore_focus_after_new_work(window, cx);
-            },
-        )
-        .detach();
-        self.new_work_subscription = Some(cx.observe_in(
-            &composer,
-            window,
-            |shell, composer, window, cx| {
-                let started = composer.update(cx, |composer, _| composer.take_started_work());
-                let queued_routine =
-                    composer.update(cx, |composer, _| composer.take_queued_routine());
-                let routine_notice =
-                    composer.update(cx, |composer, _| composer.take_routine_notice());
-                if let Some(notice) = routine_notice {
-                    shell.new_work_notice = Some(notice.clone());
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(Duration::from_secs(6)).await;
-                        this.update(cx, |shell, cx| {
-                            if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
-                                shell.new_work_notice = None;
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                    })
-                    .detach();
-                    cx.notify();
-                } else if let Some(started) = started {
-                    let Some(project) = started.run.project else {
-                        shell.new_work_notice = Some("The work started without a project.".into());
-                        cx.notify();
-                        return;
-                    };
-                    let owner = started.run.owner;
-                    let notice = format!("Run started in {}", started.project_name);
-                    shell.new_work_notice = Some(notice.clone());
-                    if shell
-                        .runtime_data
-                        .as_ref()
-                        .is_none_or(|data| data.project() != project)
-                    {
-                        shell.reset_project_event_consumer();
-                        if let Some(host) = shell.runtime_host.as_ref() {
-                            shell.runtime_data = Some(
-                                host.data()
-                                    .for_project(project, started.project_name.clone()),
-                            );
-                            shell.request_project_entry_load(cx);
-                        }
-                    }
-                    shell.set_destination(AppDestination::Seats, cx);
-                    shell.pending_run_stream = Some(PendingRunStream {
-                        run: started.run,
-                        authored_message: started.authored_message,
-                    });
-                    shell.started_seat_to_select = Some(owner);
-                    shell.selected_index = shell
-                        .snapshot
-                        .seats
-                        .iter()
-                        .position(|seat| seat.seat == owner);
-                    shell.sync_seat_view(window, cx);
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(Duration::from_secs(4)).await;
-                        this.update(cx, |shell, cx| {
-                            if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
-                                shell.new_work_notice = None;
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                    })
-                    .detach();
-                    cx.notify();
-                } else if let Some(queued) = queued_routine {
-                    shell.new_work_notice = Some(format!(
-                        "Routine request is waiting for the lead in {}.",
-                        queued.project_name
-                    ));
-                    shell.navigate_to_queued_seat(queued, window, cx);
-                }
-            },
-        ));
-        self.new_work = Some(composer);
-    }
-
-    fn navigate_to_queued_seat(
-        &mut self,
-        queued: crate::new_work::QueuedRoutineIntent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let crate::new_work::QueuedRoutineIntent {
-            project,
-            project_name,
-            owner,
-        } = queued;
-        if self
-            .runtime_data
-            .as_ref()
-            .is_none_or(|data| data.project() != project)
-        {
-            self.reset_project_event_consumer();
-            if let Some(host) = self.runtime_host.as_ref() {
-                self.runtime_data = Some(host.data().for_project(project, project_name));
-                self.request_project_entry_load(cx);
-            }
-        }
-        self.set_destination(AppDestination::Seats, cx);
-        self.pending_run_stream = None;
-        self.started_seat_to_select = Some(owner);
-        self.selected_index = self
-            .snapshot
-            .seats
-            .iter()
-            .position(|seat| seat.seat == owner);
-        self.sync_seat_view(window, cx);
-        cx.notify();
-    }
-
-    fn open_new_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.remember_new_work_focus(window, cx);
-        self.initialize_new_work(window, cx);
-        if let (Some(data), Some(composer)) = (&self.runtime_data, &self.new_work) {
-            let project = data.project();
-            let project_name = data.project_name().to_owned();
-            composer.update(cx, |composer, cx| {
-                composer.open_for_project(project, project_name, window, cx);
-            });
-        } else {
-            self.new_work_notice =
-                Some("Open a project or reconnect to Hull to start work".to_owned());
-            cx.notify();
-        }
-    }
-
-    fn remember_new_work_focus(&mut self, window: &Window, cx: &Context<Self>) {
-        let composer_is_open = self
-            .new_work
-            .as_ref()
-            .is_some_and(|composer| composer.read(cx).is_open());
-        if !composer_is_open {
-            self.new_work_return_focus = window.focused(cx).map(|focus| focus.downgrade());
-        }
-    }
 }

@@ -1,12 +1,10 @@
 use super::*;
 use crate::hull_spinner::hull_spinner_inked;
 use crate::theme::{
-    BODY_SIZE, COMPOSER_ACTION_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
-    HULL_SPINNER_INLINE_SIZE, META_SIZE, spacing,
+    COMPOSER_ACTION_SIZE, CONTROL_HEIGHT, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE, META_SIZE,
+    spacing,
 };
-use crate::voice_controls::{
-    RecordingCancelVisibility, VoiceControlHandlers, render_voice_controls,
-};
+use crate::voice_controls::{VoiceControlHandlers, render_voice_controls};
 use gpui::{AnyElement, ClickEvent};
 use gpui_component::{
     Disableable, Icon, IconName, Selectable, Sizable,
@@ -17,47 +15,6 @@ use gpui_component::{
 impl Composer {
     pub(super) fn emit(cx: &Context<Self>, event: ComposerEvent) -> Listener {
         Rc::new(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(event.clone())))
-    }
-
-    fn chip(
-        id: String,
-        label: &str,
-        icon: IconName,
-        handler: &Listener,
-        focus: &FocusHandle,
-        window: &Window,
-        cx: &App,
-    ) -> gpui::Div {
-        let theme = cx.hull_theme();
-        let accessibility_label = label
-            .strip_prefix("Seat · ")
-            .map_or_else(|| format!("Choose {label}"), |name| format!("Seat, {name}"));
-        let click_handler = handler.clone();
-        let button = Button::new(id.clone())
-            .accessibility_id(id)
-            .accessibility_label(accessibility_label)
-            .icon(icon)
-            .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
-            .small()
-            .ghost()
-            .rounded(px(CONTROL_RADIUS))
-            .h(px(CONTROL_HEIGHT_SM))
-            .max_w(px(CHIP_MAX_WIDTH))
-            .min_w_0()
-            .flex_shrink_1()
-            .px(px(spacing::ICON_GAP))
-            .gap(px(spacing::ICON_GAP))
-            .text_size(px(META_SIZE))
-            .text_color(theme.text_muted)
-            .border_1()
-            .border_color(theme.border)
-            .dropdown_caret(true)
-            .tab_stop(false)
-            .on_click(move |event, window, cx| click_handler(event, window, cx))
-            .into_any_element();
-        Self::focusable_control(button, focus, window, handler, cx)
-            .min_w_0()
-            .flex_shrink_1()
     }
 
     fn routine_mode_button(
@@ -234,25 +191,13 @@ impl Composer {
         dictate_shortcut: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = |suffix: &str| format!("{}.{}", self.config.id_prefix, suffix);
         let mut selectors = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(spacing::ICON_GAP))
             .flex_1()
-            .min_w(px(0.0))
-            .when_some(self.status.project.clone(), |this, project| {
-                this.child(Self::chip(
-                    id("project"),
-                    &project,
-                    IconName::Folder,
-                    &Self::emit(cx, ComposerEvent::Project),
-                    &self.focus.project,
-                    window,
-                    cx,
-                ))
-            });
+            .min_w(px(0.0));
         if self.config.show_model_chip {
             selectors = selectors.child(self.model_chip(window, cx));
         }
@@ -286,8 +231,6 @@ impl Composer {
         };
         let tooltip = if status.stop_active {
             "Stop (Esc)".to_owned()
-        } else if self.is_new_work() && self.voice_state(cx) == VoiceControlState::Recording {
-            "Stop recording first".to_owned()
         } else {
             status
                 .send_disabled_reason
@@ -367,13 +310,7 @@ impl Composer {
         render_voice_controls(&crate::voice_controls::VoiceControlProps {
             id_prefix: &id("voice"),
             state: self.voice_state(cx),
-            recording_cancel_visibility: if self.is_new_work() {
-                RecordingCancelVisibility::Hidden
-            } else {
-                RecordingCancelVisibility::Visible
-            },
             status: None,
-            new_work_recording_presentation: self.is_new_work(),
             disabled_reason: missing
                 .then(|| crate::voice_controls::MODEL_MISSING_TOOLTIP.to_owned()),
             shortcut,
@@ -385,88 +322,5 @@ impl Composer {
             cx,
             window: Some(window),
         })
-    }
-
-    pub(crate) fn title_row(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let theme = cx.hull_theme();
-        let title = self.config.title?;
-        let close_id = format!("{}.close", self.config.id_prefix);
-        let handler = Self::emit(cx, ComposerEvent::Close);
-        let click_handler = handler.clone();
-        let close = Button::new(close_id.clone())
-            .accessibility_id(close_id)
-            .accessibility_label("Close New work")
-            .icon(IconName::Close)
-            .small()
-            .ghost()
-            .tooltip("Close (Esc)")
-            .text_color(theme.text)
-            .tab_stop(false)
-            .on_click(move |event, window, cx| click_handler(event, window, cx))
-            .into_any_element();
-        Some(
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child(title),
-                )
-                .child(Self::focusable_control(
-                    close,
-                    &self.focus.close,
-                    window,
-                    &handler,
-                    cx,
-                ))
-                .into_any_element(),
-        )
-    }
-
-    pub(super) fn example_buttons(
-        &self,
-        visible: bool,
-        interactive: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let theme = cx.hull_theme();
-        if !visible {
-            return Vec::new();
-        }
-        NEW_WORK_EXAMPLES
-            .iter()
-            .enumerate()
-            .map(|(index, (label, _prompt))| {
-                let handler = Self::emit(cx, ComposerEvent::Example(index));
-                let click_handler = handler.clone();
-                let button_id = format!("{}.example-{index}", self.config.id_prefix);
-                let button = Button::new(button_id.clone())
-                    .accessibility_id(button_id)
-                    .label(*label)
-                    .small()
-                    .ghost()
-                    .rounded(px(CONTROL_RADIUS))
-                    .h(px(CONTROL_HEIGHT_SM))
-                    .px(px(spacing::SM))
-                    .border_1()
-                    .border_color(theme.border)
-                    .text_color(theme.text_muted)
-                    .tab_stop(false)
-                    .disabled(!interactive)
-                    .on_click(move |event, window, cx| click_handler(event, window, cx))
-                    .into_any_element();
-                match self.focus.examples.get(index).filter(|_| interactive) {
-                    Some(focus) => Self::focusable_control(button, focus, window, &handler, cx)
-                        .into_any_element(),
-                    None => button,
-                }
-            })
-            .collect()
     }
 }

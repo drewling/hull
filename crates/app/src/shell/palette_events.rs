@@ -1,7 +1,4 @@
-use super::helpers::{
-    WideFocusTarget, focus_narrow_detail, schedule_composer_on_next_frame,
-    set_keyboard_navigation_active,
-};
+use super::helpers::{WideFocusTarget, focus_narrow_detail, set_keyboard_navigation_active};
 use super::{AppDestination, AppShell, selected_seat_unavailability};
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::palette::{
@@ -31,13 +28,7 @@ impl AppShell {
             .selected_index
             .and_then(|index| self.snapshot.seats.get(index))
             .map(|seat| seat.seat);
-        let start_work_reason = self
-            .new_work
-            .as_ref()
-            .map_or(Some("Open New work first"), |composer| {
-                composer.read(cx).palette_start_reason()
-            });
-        let mut items = app_palette_results(&self.snapshot, selected_id, start_work_reason);
+        let mut items = app_palette_results(&self.snapshot, selected_id);
         let expanded = if window.bounds().size.width < gpui::px(960.) {
             self.ui.roster.sidebar_overlay
         } else {
@@ -83,11 +74,7 @@ impl AppShell {
         if let Some(palette) = &self.palette {
             palette.update(cx, CommandPalette::close);
         }
-        if let Some(composer) = &self.new_work
-            && composer.read(cx).is_open()
-        {
-            composer.update(cx, |composer, cx| composer.focus_editor(window, cx));
-        } else if let Some(focus_handle) = self.palette_return_focus.take() {
+        if let Some(focus_handle) = self.palette_return_focus.take() {
             focus_handle.focus(window, cx);
         } else {
             self.focus_handle.focus(window, cx);
@@ -112,12 +99,7 @@ impl AppShell {
         if toggle_palette {
             self.close_palette(window, cx);
         } else if switch_project {
-            if !event.is_held
-                && self
-                    .new_work
-                    .as_ref()
-                    .is_none_or(|composer| !composer.read(cx).is_open())
-            {
+            if !event.is_held {
                 self.close_palette(window, cx);
                 self.sidebar
                     .update(cx, |sidebar, cx| sidebar.set_switcher_open(true, cx));
@@ -232,23 +214,11 @@ impl AppShell {
                 PaletteCommandId::OpenSettings | PaletteCommandId::OpenShortcuts,
             ) => {
                 self.close_palette(window, cx);
-                self.open_settings_from_interaction(window, cx);
+                self.open_settings(window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::NewWork) => {
                 self.close_palette(window, cx);
-                self.open_new_work(window, cx);
-            }
-            PaletteResultId::Command(PaletteCommandId::ScheduleWork) => {
-                self.close_palette(window, cx);
-                if let Some(composer) = self.new_work.clone() {
-                    schedule_composer_on_next_frame(composer, window);
-                }
-            }
-            PaletteResultId::Command(PaletteCommandId::StartWork) => {
-                self.close_palette(window, cx);
-                if let Some(composer) = &self.new_work {
-                    composer.update(cx, crate::new_work::NewWorkComposer::start_from_palette);
-                }
+                self.open_lead_chat(window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
                 self.select_next_seat_needing_you(keyboard_navigation, window, cx);
@@ -273,24 +243,12 @@ impl AppShell {
     ) {
         let arguments = prompt_command_arguments(query, name);
         self.close_palette(window, cx);
-        self.initialize_new_work(window, cx);
-        if let (Some(data), Some(composer)) = (&self.runtime_data, &self.new_work) {
-            let project = data.project();
-            let project_name = data.project_name().to_owned();
-            composer.update(cx, |composer, cx| {
-                composer.open_for_prompt_command(
-                    project,
-                    project_name,
-                    name,
-                    &arguments,
-                    window,
-                    cx,
-                );
-            });
+        self.pending_lead_command = Some(if arguments.is_empty() {
+            format!("/{name}")
         } else {
-            self.new_work_notice = Some("Connect Hull before using project commands".to_owned());
-            cx.notify();
-        }
+            format!("/{name} {arguments}")
+        });
+        self.open_lead_chat(window, cx);
     }
 
     fn open_selected_seat_from_palette(

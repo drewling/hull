@@ -464,8 +464,8 @@ fn project_home_header(
                 )
                 .child(
                     h_flex().items_center().gap(px(spacing::XS)).child(
-                        Button::new("project-home-new-work")
-                            .label("New work")
+                        Button::new("project-home-message-lead")
+                            .label("Message lead")
                             .small()
                             .primary()
                             .h(px(CONTROL_HEIGHT))
@@ -477,7 +477,7 @@ fn project_home_header(
                             )
                             .on_click(move |_, window, cx| {
                                 // The view or window may already be closed.
-                                weak.update(cx, |shell, cx| shell.open_new_work(window, cx))
+                                weak.update(cx, |shell, cx| shell.open_lead_chat(window, cx))
                                     .ok();
                             }),
                     ),

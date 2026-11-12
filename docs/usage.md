@@ -12,9 +12,9 @@ Hull is alpha software. This guide is organised by what you want to do.
 
 ## Give work to a project
 
-1. Press ⌘N or choose **New work**.
-2. Describe the task and choose a project. Optionally pick a seat (or **Auto**) and a model.
-3. Choose **Run now** or **Schedule**, then press Send or ⌘Enter. Nothing is sent until you do.
+1. Choose a project, then press ⌘N or choose **Message lead**. With no project selected, ⌘N opens Hull chat.
+2. Describe the task in the project lead chat. The lead chooses how to delegate it.
+3. Choose **Run now** or **Schedule**, then send the message. For a schedule, the lead asks for missing details before creating a routine.
 
 Select a seat in the sidebar to watch it work. A message sent mid-run is read on the seat's next turn.
 
