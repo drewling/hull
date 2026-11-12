@@ -350,7 +350,7 @@ fn switching_questions_keeps_their_drafts_and_cancels_recording(
             view.state.rows = vec![first, second];
             view.state.authorized_projects = vec![project];
             view.state.status = crate::decisions::InboxStatus::Ready;
-            view.select(second_id, window, cx);
+            view.select(second_id, true, window, cx);
             view.editor.read(cx).focus_handle(cx).focus(window, cx);
             (first_id, second_id, microphone)
         })
@@ -358,7 +358,7 @@ fn switching_questions_keeps_their_drafts_and_cancels_recording(
     window.simulate_input("Second answer");
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.select(first_id, window, cx);
+            view.select(first_id, true, window, cx);
             view.editor.read(cx).focus_handle(cx).focus(window, cx);
         });
     });
@@ -373,7 +373,7 @@ fn switching_questions_keeps_their_drafts_and_cancels_recording(
     });
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.select(second_id, window, cx);
+            view.select(second_id, true, window, cx);
             assert!(!*microphone.capturing.borrow());
             view.dictation
                 .update(cx, |dictation, cx| dictation.stop(cx));
@@ -402,9 +402,9 @@ fn switching_questions_keeps_their_drafts_and_cancels_recording(
     window.simulate_input("Second answer edited");
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.select(first_id, window, cx);
+            view.select(first_id, true, window, cx);
             assert_eq!(view.editor.read(cx).value(), "First answer");
-            view.select(second_id, window, cx);
+            view.select(second_id, true, window, cx);
             assert_eq!(view.state.draft, "Second answer edited");
         });
     });

@@ -54,7 +54,7 @@ impl DecisionsView {
             if !event.is_held
                 && let Some(id) = self.state.selected
             {
-                self.select(id, window, cx);
+                self.select(id, true, window, cx);
             }
             window.prevent_default();
             return true;

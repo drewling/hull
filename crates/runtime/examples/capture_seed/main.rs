@@ -25,6 +25,7 @@ use std::{fs, path::PathBuf, process::ExitCode};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CaptureFixture {
     Standard,
+    InboxHandling,
     ProjectHome,
     BusySeatSend,
     Sidebar,
@@ -160,6 +161,10 @@ fn parse_args(
 ) -> Result<(CaptureFixture, PathBuf), ()> {
     let first = args.next().ok_or(())?;
     let (fixture, root) = match first.to_str() {
+        Some("--inbox-handling-fixture") => (
+            CaptureFixture::InboxHandling,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some("--project-home-fixture") => (
             CaptureFixture::ProjectHome,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -207,7 +212,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -267,6 +272,15 @@ async fn seed(
     } else {
         seed_questions(&store, project, &seat_ids)?
     };
+    if fixture == CaptureFixture::InboxHandling {
+        seed_question(
+            &store,
+            project,
+            seat,
+            "Which audit item should the team handle next?",
+            &["Review the current work", "Choose another item"],
+        )?;
+    }
     if fixture == CaptureFixture::AwayLong {
         for _ in 0..3 {
             seed_questions(&store, project, &seat_ids)?;
@@ -346,7 +360,7 @@ fn format_seed_summary(
                 CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
             ))
             + usize::from(fixture == CaptureFixture::Standard),
-        question_count,
+        question_count.saturating_add(usize::from(fixture == CaptureFixture::InboxHandling)),
         if matches!(fixture, CaptureFixture::ProjectHome) {
             ", synthetic Project Home capture data"
         } else if matches!(fixture, CaptureFixture::AskUserResult) {
@@ -641,15 +655,21 @@ fn seed_questions(
             .iter()
             .find_map(|(name, id)| (name == asker).then_some(*id))
             .ok_or("question asker is not a seeded seat")?;
-        requests.push((
-            seed_question(store, project, seat, question, options)?,
-            seat,
-        ));
+        let request = seed_question(store, project, seat, question, options)?;
+        store.advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision: request.id,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(seat),
+            owner: Some(seat),
+            user_override_reason: None,
+        })?;
+        requests.push((request, seat));
     }
     Ok(requests)
 }
 
-/// Opens one question from `seat` and routes it to the user, as a seat asking would.
+/// Opens one question at its asking seat; capture scenarios decide when to route it.
 fn seed_question(
     store: &Store,
     project: ProjectId,
@@ -701,20 +721,11 @@ fn seed_question(
         proposal: None,
         review_links: Vec::new(),
     };
-    let decision = request.id;
     store.create_decision(CreateDecisionInput {
         command_id: CommandId::new(),
         actor: Actor::Seat(seat),
         owner: seat,
         request: request.clone(),
-    })?;
-    store.advance_decision_route(AdvanceDecisionRouteInput {
-        command_id: CommandId::new(),
-        decision,
-        expected_revision: DecisionRevision::FIRST,
-        actor: Actor::Seat(seat),
-        owner: Some(seat),
-        user_override_reason: None,
     })?;
     Ok(request)
 }
