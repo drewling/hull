@@ -722,6 +722,93 @@ mod tests {
     }
 
     #[gpui::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Exercises missing-default recovery through the mounted Settings round trip."
+    )]
+    fn saved_metadata_without_a_default_opens_settings_with_honest_recovery(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(crate::theme::init_test_app);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let root = tempfile::tempdir().expect("scratch data");
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("executor");
+        let runtime = hull_runtime::Runtime::new(
+            hull_runtime::Store::open(root.path().join("hull.sqlite")).expect("store"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("runtime");
+        runtime
+            .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+                route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
+                    id: hull_runtime::RouteId::from("saved-profile"),
+                    provider_id: "saved-provider".into(),
+                    credential_route: None,
+                    model: "saved-model".into(),
+                    provider_name: "OpenAI",
+                    oauth_provider: None,
+                    has_credential_metadata: true,
+                }],
+                ..Default::default()
+            })
+            .expect("route metadata");
+        let project = ProjectId::new();
+        let data = RuntimeProjectData::for_test_with_data_dir(
+            runtime,
+            executor.handle().clone(),
+            project,
+            "Project",
+            root.path().to_path_buf(),
+        );
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| {
+            let shell = harness.read(cx).shell.clone();
+            let composer = harness.read(cx).composer.clone();
+            shell.update(cx, |shell, _| shell.new_work = Some(composer.clone()));
+            composer.update(cx, |composer, cx| {
+                composer.status.selected_project = Some(project);
+                composer.status.roster_authority = RosterAuthority::Authoritative;
+                composer.fill_example("Keep this draft", window, cx);
+                let notice = composer
+                    .presentation()
+                    .recovery_notice
+                    .expect("recovery notice");
+                assert_eq!(
+                    notice.message,
+                    "No provider is selected for new work. Open Settings to reconnect a provider."
+                );
+                assert_eq!(notice.action_label, "Open Settings");
+            });
+            window.draw(cx).clear(cx);
+        });
+        let action = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Open Settings"))
+                .expect("recovery action")
+                .bounds()
+        });
+        window.simulate_click(action.center(), gpui::Modifiers::default());
+        window.run_until_parked();
+        window.update(|window, cx| {
+            let shell = harness.read(cx).shell.clone();
+            let composer = harness.read(cx).composer.clone();
+            assert!(!composer.read(cx).is_open());
+            shell.update(cx, |shell, cx| {
+                assert!(shell.return_from_settings(window, cx))
+            });
+            assert_eq!(composer.read(cx).editor.read(cx).value(), "Keep this draft");
+        });
+    }
+
+    #[gpui::test]
     fn returning_from_settings_restores_the_open_new_work_draft(
         test_cx: &mut gpui::TestAppContext,
     ) {
