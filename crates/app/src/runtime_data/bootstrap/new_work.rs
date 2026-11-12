@@ -575,7 +575,11 @@ impl NewWorkComposer {
             .update(cx, |picker, cx| picker.refresh_for_events(events, cx));
     }
 
-    fn select_model(&mut self, target: hull_core::SeatModelTarget, cx: &mut Context<Self>) {
+    fn select_model(
+        &mut self,
+        target: crate::composer_pill::ModelChoiceTarget,
+        cx: &mut Context<Self>,
+    ) {
         self.model_picker
             .update(cx, |picker, cx| picker.select(target, cx));
     }
