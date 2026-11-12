@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn send_message_reports_unknown_outcome_when_store_worker_is_unavailable() {
+async fn send_message_reports_definite_rejection_before_persistence() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime_with_tools(
         root.path(),
@@ -26,7 +26,7 @@ async fn send_message_reports_unknown_outcome_when_store_worker_is_unavailable()
     let outcome = crate::tools::messaging::send_message(&runtime, context.clone(), &call).await;
     assert!(
         matches!(outcome, ToolOutcome::Error { ref code, ref message }
-        if code == "send_outcome_unknown" && message.contains("may or may not have been saved") && message.contains("before resending"))
+        if code == "send_failed" && message == "The message was not saved.")
     );
     let invalid = hull_core::ToolCall::new(
         hull_core::ToolCallId::new(),
