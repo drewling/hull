@@ -13,10 +13,8 @@ pub(super) async fn advance(
         Role::System,
         vec![ContentBlock::Text {
             text: format!(
-                "Provider route {} failed ({failure}) before output or tool dispatch. Continuing on {} ({}).",
-                previous.id.as_str(),
-                next.id.as_str(),
-                next.model,
+                "Hull couldn't get a response from {} ({failure}). It will try {} instead.",
+                previous.model, next.model,
             ),
         }],
     );

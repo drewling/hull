@@ -64,7 +64,7 @@ impl RuntimeHost {
                     .build()
                 else {
                     if ready_tx
-                        .send(Err("Hull couldn't start its agents.".to_owned()))
+                        .send(Err("The agent service could not be prepared.".to_owned()))
                         .is_err()
                     {
                         tracing::debug!("Runtime startup receiver was dropped");
@@ -144,10 +144,10 @@ impl RuntimeHost {
                     project_contexts.shutdown().await;
                 });
             })
-            .map_err(|_| "Hull couldn't start its agents.".to_owned())?;
+            .map_err(|_| "The agent service thread could not be started.".to_owned())?;
         let (data, selected_project, data_reset) = ready_rx
             .recv()
-            .map_err(|_| "Hull couldn't start its agents.".to_owned())??;
+            .map_err(|_| "The agent service stopped before it was ready.".to_owned())??;
         Ok(Self {
             data,
             selected_project,
@@ -252,9 +252,6 @@ fn host_runtime_startup_error(
             "store_open",
             "Hull could not open its database. Keep the data folder unchanged, then restart Hull.",
         ),
-        hull_runtime::OpenHostRuntimeError::ProviderConfig(_) => {
-            ("provider_config", "Provider settings could not be loaded")
-        }
         hull_runtime::OpenHostRuntimeError::McpConfig(_) => (
             "mcp_config",
             "Project MCP configuration could not be loaded",
@@ -262,7 +259,9 @@ fn host_runtime_startup_error(
         hull_runtime::OpenHostRuntimeError::ProjectRoot(_) => {
             ("project_root", "Project directory could not be opened")
         }
-        hull_runtime::OpenHostRuntimeError::Runtime(_) => ("runtime", "Hull could not start"),
+        hull_runtime::OpenHostRuntimeError::Runtime(_) => {
+            ("runtime", "The agent service could not finish starting.")
+        }
     }
 }
 

@@ -1,7 +1,8 @@
 //! Store/provider startup, separate from opt-in project tools and MCP.
 
 use super::{
-    OpenHostRuntime, OpenHostRuntimeError, load_host_provider_routes, load_project_mcp_servers,
+    HostProviderRoutes, OpenHostRuntime, OpenHostRuntimeError, load_host_provider_routes,
+    load_project_mcp_servers,
 };
 use crate::{Runtime, RuntimeError};
 use hull_core::ProjectId;
@@ -13,9 +14,11 @@ use std::{fs, path::Path};
 /// No project identity, project tools, MCP servers, or project hooks are installed. The caller must create
 /// the data directory first. Explicit project entry uses [`Runtime::register_host_project_context`].
 ///
+/// Invalid or unreadable provider route files leave the Runtime without providers and remain
+/// available for repair in Settings. Store or Runtime initialization failures are returned.
+///
 /// # Errors
-/// Returns an error if the Store or host provider configuration cannot be opened, or Runtime
-/// initialization fails.
+/// Returns an error if the Store cannot be opened or Runtime initialization fails.
 pub async fn open_project_free_host_runtime(
     data_dir: &Path,
     shell_environment: crate::ShellEnvironment,
@@ -37,15 +40,16 @@ pub async fn open_project_free_host_runtime(
     let config_data_dir = data_dir.to_path_buf();
     // Started blocking work cannot be aborted. Cancellation can leave startup finishing in the
     // background until the blocking task returns, under the Store's existing coordinator lock.
-    let (store, host_routes) = tokio::task::spawn_blocking(move || {
-        let routes = load_host_provider_routes(&config_data_dir)
-            .map_err(OpenHostRuntimeError::ProviderConfig)?;
-        let store = Store::open(store_path).map_err(OpenHostRuntimeError::from)?;
-        Ok::<_, OpenHostRuntimeError>((store, routes))
-    })
-    .await
-    .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
-    let route_settings = host_routes.settings();
+    let (store, host_routes, provider_config_unavailable) =
+        tokio::task::spawn_blocking(move || {
+            let (routes, config_unavailable) = load_routes_for_startup(&config_data_dir);
+            let store = Store::open(store_path).map_err(OpenHostRuntimeError::from)?;
+            Ok::<_, OpenHostRuntimeError>((store, routes, config_unavailable))
+        })
+        .await
+        .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
+    let mut route_settings = host_routes.settings();
+    route_settings.provider_config_unavailable = provider_config_unavailable;
     let data_reset = store.moved_aside_as().map(str::to_owned);
     let result = async {
         let runtime = Runtime::new_with_mcp_servers_and_hooks(
@@ -83,11 +87,12 @@ pub async fn open_project_free_host_runtime(
 /// Opens the shared host Store and registers project-bound tools, hooks and MCP alongside providers.
 ///
 /// The caller owns project identity and project creation. The data directory must already exist.
-/// Missing route configuration is valid and produces an empty route set; malformed configuration
-/// fails closed. Existing project-scoped CLI startup retains its fallback-root behavior.
+/// Missing, malformed or unreadable route configuration starts without providers and remains
+/// available for repair in Settings. Existing project-scoped CLI startup retains its fallback-root
+/// behavior. Store, project configuration or root, and Runtime failures are returned.
 ///
 /// # Errors
-/// Returns an error if the Store cannot be opened, configuration or project root is invalid, or
+/// Returns an error if the Store cannot be opened, project configuration or root is invalid, or
 /// Runtime initialization fails.
 pub async fn open_host_runtime(
     data_dir: &Path,
@@ -119,21 +124,22 @@ pub async fn open_host_runtime(
         let config_data_dir = runtime_data_dir.clone();
         // This startup read is not cancellable once the blocking task starts. It has no side effects,
         // and the Store coordinator lock remains governed by the existing Store::open lifecycle.
-        let (project_root, host_routes) = tokio::task::spawn_blocking(move || {
-            let project_root =
-                fs::canonicalize(project_root).map_err(OpenHostRuntimeError::ProjectRoot)?;
-            if !project_root.is_dir() {
-                return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
-                    "not a directory",
-                )));
-            }
-            let host_routes = load_host_provider_routes(&config_data_dir)
-                .map_err(OpenHostRuntimeError::ProviderConfig)?;
-            Ok::<_, OpenHostRuntimeError>((project_root, host_routes))
-        })
-        .await
-        .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
-        let route_settings = host_routes.settings();
+        let (project_root, host_routes, provider_config_unavailable) =
+            tokio::task::spawn_blocking(move || {
+                let project_root =
+                    fs::canonicalize(project_root).map_err(OpenHostRuntimeError::ProjectRoot)?;
+                if !project_root.is_dir() {
+                    return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
+                        "not a directory",
+                    )));
+                }
+                let (host_routes, config_unavailable) = load_routes_for_startup(&config_data_dir);
+                Ok::<_, OpenHostRuntimeError>((project_root, host_routes, config_unavailable))
+            })
+            .await
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
+        let mut route_settings = host_routes.settings();
+        route_settings.provider_config_unavailable = provider_config_unavailable;
         let tools = crate::tools::host_tool_registrations_with_user_root(
             project,
             &project_root,
@@ -187,6 +193,16 @@ pub async fn open_host_runtime(
     result.map_err(|source| reset_error(data_reset, source))
 }
 
+fn load_routes_for_startup(data_dir: &Path) -> (HostProviderRoutes, bool) {
+    match load_host_provider_routes(data_dir) {
+        Ok(routes) => (routes, false),
+        Err(error) => {
+            tracing::warn!(%error, "provider settings are unavailable; starting without providers");
+            (HostProviderRoutes::empty(), true)
+        }
+    }
+}
+
 fn reset_error(backup: Option<String>, source: OpenHostRuntimeError) -> OpenHostRuntimeError {
     match backup {
         Some(backup) => OpenHostRuntimeError::DataReset {
@@ -213,26 +229,88 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn invalid_routes_leave_the_previous_database_in_place() {
+    async fn malformed_routes_allow_start_without_rewriting_config_or_replacing_data() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("hull.sqlite");
-        drop(Store::open(&path).unwrap());
-        let connection = rusqlite::Connection::open(&path).unwrap();
-        connection.pragma_update(None, "user_version", 77).unwrap();
-        drop(connection);
-        fs::write(directory.path().join("provider-routes.json"), "{").unwrap();
+        let database = directory.path().join("hull.sqlite");
+        let route_path = directory.path().join("provider-routes.json");
+        drop(Store::open(&database).unwrap());
+        fs::write(&route_path, b"{").unwrap();
 
-        assert!(matches!(
+        let opened =
             open_project_free_host_runtime(directory.path(), environment(directory.path()).await)
-                .await,
-            Err(OpenHostRuntimeError::ProviderConfig(_))
+                .await
+                .unwrap();
+        assert!(opened.route_settings.provider_config_unavailable);
+        assert!(opened.route_settings.configured_routes.is_empty());
+        assert!(opened.route_settings.default_route.is_none());
+        assert!(matches!(
+            opened.route_settings.provider_recovery_status(),
+            crate::ProviderRecoveryStatus::Unavailable {
+                reason: crate::PROVIDER_CHECK_FAILED_MESSAGE
+            }
         ));
+        assert!(opened.data_reset.is_none());
         assert!(!directory.path().join("hull.sqlite.v77.bak").exists());
-        let connection = rusqlite::Connection::open(path).unwrap();
-        let version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
+        assert_eq!(fs::read(&route_path).unwrap(), b"{");
+
+        opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        drop(opened);
+        drop(Store::open(database).unwrap());
+    }
+
+    #[tokio::test]
+    async fn duplicate_provider_ids_and_native_model_colons_allow_start_without_rewriting_config() {
+        let directory = tempfile::tempdir().unwrap();
+        let route_path = directory.path().join("provider-routes.json");
+        let invalid_configs = [
+            serde_json::json!({
+                "default_route": "primary",
+                "routes": [
+                    {
+                        "id": "primary",
+                        "provider_id": "shared-provider",
+                        "provider": "openai",
+                        "endpoint": "https://api.openai.com/v1",
+                        "model": "gpt-6"
+                    },
+                    {
+                        "id": "secondary",
+                        "provider_id": "shared-provider",
+                        "provider": "anthropic",
+                        "endpoint": "https://api.anthropic.com",
+                        "model": "claude-haiku-5-5"
+                    }
+                ]
+            })
+            .to_string(),
+            serde_json::json!({
+                "default_route": "primary",
+                "routes": [{
+                    "id": "primary",
+                    "provider_id": "openai-primary",
+                    "provider": "openai",
+                    "endpoint": "https://api.openai.com/v1",
+                    "model": "gpt-6:latest"
+                }]
+            })
+            .to_string(),
+        ];
+
+        for config in invalid_configs {
+            fs::write(&route_path, config.as_bytes()).unwrap();
+            let opened = open_project_free_host_runtime(
+                directory.path(),
+                environment(directory.path()).await,
+            )
+            .await
             .unwrap();
-        assert_eq!(version, 77);
+            assert!(opened.route_settings.provider_config_unavailable);
+            assert!(opened.route_settings.configured_routes.is_empty());
+            assert!(opened.route_settings.default_route.is_none());
+            assert_eq!(fs::read(&route_path).unwrap(), config.as_bytes());
+            opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+            drop(opened);
+        }
     }
 
     #[tokio::test]

@@ -1,6 +1,7 @@
 use super::{
     HostMcpConfigError, HostProviderConfigError, OpenHostRuntimeError, configured_oauth_profiles,
     host_provider_routes_path, initialize_host_provider_routes, load_host_provider_routes,
+    set_default_route,
 };
 use hull_core::{CommandId, ProjectId};
 use hull_providers::ProviderEffort;
@@ -252,29 +253,56 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
 }
 
 #[tokio::test]
-async fn host_runtime_preserves_invalid_route_config_and_releases_store_lock() {
+async fn host_runtime_starts_without_invalid_routes_and_preserves_the_file() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
     let project_root = directory.path().join("project");
     fs::create_dir_all(&data_dir).unwrap();
     fs::create_dir_all(&project_root).unwrap();
-    fs::write(host_provider_routes_path(&data_dir), b"{").unwrap();
+    let route_path = host_provider_routes_path(&data_dir);
+    fs::write(&route_path, b"{").unwrap();
 
+    let opened = crate::open_host_runtime(
+        &data_dir,
+        ProjectId::new(),
+        &project_root,
+        environment(directory.path()).await,
+    )
+    .await
+    .unwrap();
+    assert!(opened.route_settings.provider_config_unavailable);
+    assert!(opened.route_settings.configured_routes.is_empty());
     assert!(matches!(
-        crate::open_host_runtime(
-            &data_dir,
-            ProjectId::new(),
-            &project_root,
-            environment(directory.path()).await
-        )
-        .await,
-        Err(OpenHostRuntimeError::ProviderConfig(
-            HostProviderConfigError::InvalidJson(_)
-        ))
+        opened.route_settings.provider_recovery_status(),
+        crate::ProviderRecoveryStatus::Unavailable {
+            reason: crate::PROVIDER_CHECK_FAILED_MESSAGE
+        }
     ));
+    assert_eq!(fs::read(&route_path).unwrap(), b"{");
 
-    let _store = hull_store::Store::open(data_dir.join("hull.sqlite"))
-        .expect("failed startup releases the Store coordinator lock");
+    opened
+        .runtime
+        .shutdown(crate::ShutdownMode::Drain)
+        .await
+        .unwrap();
+    drop(opened);
+    drop(
+        hull_store::Store::open(data_dir.join("hull.sqlite"))
+            .expect("shutdown releases the Store coordinator lock"),
+    );
+}
+
+#[test]
+fn default_route_write_refuses_invalid_config_without_rewriting_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = host_provider_routes_path(directory.path());
+    let contents = br#"{"default_route":"primary","routes":[{"id":"primary","provider_id":"shared","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"},{"id":"secondary","provider_id":"shared","provider":"anthropic","endpoint":"https://api.anthropic.com","model":"claude-haiku-5-5"}]}"#;
+    fs::write(&path, contents).unwrap();
+
+    assert!(
+        set_default_route(directory.path(), &hull_providers::RouteId::from("primary")).is_err()
+    );
+    assert_eq!(fs::read(path).unwrap(), contents);
 }
 
 #[tokio::test]
@@ -469,10 +497,7 @@ fn rejects_oversized_route_config_without_echoing_its_contents() {
     let Err(error) = load_host_provider_routes(directory.path()) else {
         panic!("oversized route config should be rejected");
     };
-    assert_eq!(
-        error.to_string(),
-        "could not read provider route configuration"
-    );
+    assert_eq!(error.to_string(), "Provider settings could not be read.");
     assert!(!error.to_string().contains("private-config-marker"));
 }
 
@@ -503,7 +528,7 @@ fn rejects_credentials_embedded_in_provider_endpoint() {
     let Err(error) = load_host_provider_routes(directory.path()) else {
         panic!("endpoint credentials must not be accepted");
     };
-    assert_eq!(error.to_string(), "provider route configuration is invalid");
+    assert_eq!(error.to_string(), "Provider settings are invalid.");
 }
 
 #[test]
@@ -516,7 +541,7 @@ fn malformed_route_json_retains_parse_cause_without_echoing_config() {
     let Err(error) = load_host_provider_routes(directory.path()) else {
         panic!("malformed route config should be rejected");
     };
-    assert_eq!(error.to_string(), "provider route configuration is invalid");
+    assert_eq!(error.to_string(), "Provider settings are invalid.");
     assert!(
         error
             .source()
@@ -558,7 +583,7 @@ fn oauth_route_retains_auth_metadata_cause_without_changing_message() {
     let Err(error) = load_host_provider_routes(directory.path()) else {
         panic!("malformed auth metadata should be rejected");
     };
-    assert_eq!(error.to_string(), "provider route configuration is invalid");
+    assert_eq!(error.to_string(), "Provider settings are invalid.");
     let auth_error = error.source().expect("auth metadata error is retained");
     assert!(
         auth_error

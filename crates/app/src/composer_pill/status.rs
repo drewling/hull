@@ -474,8 +474,10 @@ impl Composer {
                         .text_ellipsis()
                         .id(format!("{id_prefix}.recovery-status"))
                         .role(gpui::Role::Status)
+                        .aria_label(notice.message.clone())
                         .text_color(theme.status_waiting)
-                        .child(notice.message),
+                        .child(notice.message)
+                        .test_support(),
                 )
                 .into_any_element(),
         )
