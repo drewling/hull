@@ -304,13 +304,7 @@ fn send_message_summary(
 /// Text from a tool call a person can read: control and bidi characters dropped, URLs redacted,
 /// bounded.
 fn clean_tool_text(value: &serde_json::Value, limit: usize) -> Option<String> {
-    let clean = value
-        .as_str()?
-        .chars()
-        .filter(|character| {
-            !character.is_control() && !('\u{202a}'..='\u{202e}').contains(character)
-        })
-        .collect::<String>();
+    let clean = super::without_control_and_bidi(value.as_str()?);
     Some(bounded_text(&redact_embedded_urls(clean.trim()), limit))
 }
 

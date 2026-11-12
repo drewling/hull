@@ -96,3 +96,46 @@ fn paired_pre_tool_use_failure_remains_visible_as_safe_diagnostic() {
         Some(("Hook", "Invalid JSON output".to_owned()))
     );
 }
+
+#[test]
+fn relayed_seat_messages_show_their_sender_and_never_unsafe_text() {
+    let relayed = |label: &str| {
+        Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Message from Lead on Hull:\n\nDone".to_owned(),
+            }],
+        )
+        .with_sender_label(label.to_owned())
+    };
+    let typed = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "hello".to_owned(),
+        }],
+    );
+
+    assert_eq!(
+        sender_display_label(&relayed("Lead")).as_deref(),
+        Some("Lead")
+    );
+    assert_eq!(sender_display_label(&typed), None);
+    assert_eq!(
+        sender_display_label(&relayed("Le\u{202e}ad\n")).as_deref(),
+        Some("Lead")
+    );
+    assert_eq!(
+        sender_display_label(&relayed(
+            "\u{202e}\n\u{061c}\u{200e}\u{200f}\u{2066}\u{2069}"
+        )),
+        None
+    );
+    assert_eq!(
+        sender_display_label(&relayed("L\u{200f}e\u{2067}a\u{061c}d")).as_deref(),
+        Some("Lead")
+    );
+    let long = sender_display_label(&relayed(&"x".repeat(200))).expect("a long label is kept");
+    assert!(long.chars().count() <= 41, "long label is bounded: {long}");
+}
