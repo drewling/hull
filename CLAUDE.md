@@ -1,6 +1,7 @@
 @AGENTS.md
 
 ## Lessons
+- Gate even targeted Clippy on host load before starting it; printing the load does not prevent overload.
 - Check whether each Runtime project argument is optional before passing it to a scoped invalidation API.
 - When deleting a journal event, update count-based assertions as well as direct variant matches and keep the underlying behavior checks.
 - Stop a multi-command merge sequence on fetch failure; do not proceed using a locally available commit by accident.
