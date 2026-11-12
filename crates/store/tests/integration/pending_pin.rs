@@ -87,6 +87,22 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
     );
     assert!(store.pending_messages(Some(project)).unwrap().is_empty());
     assert!(store.work_snapshot(project, task, 1).is_err());
+    let forged = serde_json::to_vec(&WorkExecutionInputV1 {
+        version: 1,
+        messages: vec![initial.clone().with_sender_label("Impostor".into())],
+    })
+    .unwrap();
+    let forged = ArtifactRef {
+        content_hash: ContentHash::sha256(&forged),
+        ..artifact.clone()
+    };
+    assert!(
+        store
+            .insert_pending_message(&pending, Some(&work), Some(&forged))
+            .is_err()
+    );
+    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
+    assert!(store.work_snapshot(project, task, 1).is_err());
     store
         .insert_pending_message(&pending, Some(&work), Some(&artifact))
         .unwrap();

@@ -174,9 +174,11 @@ fn consume_pending_message(
             false
         };
     if !has_pin {
-        let expected = super::pending_messages::framed_pending_text(transaction, pending)?;
+        let (expected, sender) =
+            super::pending_messages::framed_pending_text(transaction, pending)?;
         if initial_user_turn.is_none_or(|message| {
-            !matches!(message.content(), [hull_core::ContentBlock::Text { text }] if text == &expected)
+            message.sender_label().is_some_and(|label| label != sender)
+                || !matches!(message.content(), [hull_core::ContentBlock::Text { text }] if text == &expected)
         }) {
             return Err(StoreError::InvalidTransition);
         }
