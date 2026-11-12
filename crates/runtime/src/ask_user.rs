@@ -69,7 +69,7 @@ pub(super) fn tool_registration(
 ) -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
-        "description": "Create an Inbox question with optional inert review references. This does not open a reference, deliver externally, or imply an answer.",
+        "description": "Ask the user for a decision needed to continue this work. Creates an Inbox question and ends this turn; an answer can resume the work. Provide at least two distinct options and optional inert review references. This does not open a reference, deliver externally, or imply an answer.",
         "properties": {
             "question": {
                 "type": "string",
