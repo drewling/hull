@@ -4,16 +4,16 @@ Primary action: Answer (Cmd-Return), one primary button, disabled until an answe
 
 ## Layout
 ```text
-Inbox   3 unanswered                       [Refresh]
+Inbox   3 unanswered
 [Waiting on you 3] [Elsewhere 1] [Answered 12]
 GROUP  count          | Question (wraps, never cut)
 o Question title  3h  | meta line, context, source
   project · Waiting.. | Review links (optional)
-  ...  (rows 68 min)  | Choose an answer: radio rows 1, 2
+  ...  (rows 68 min)  | Choose an answer: radio rows
   [Load more]         | Or answer yourself: editor
-                      | hint        [Snooze H] [Answer]
+                      |               [Snooze] [Answer]
 ```
-Below the compact breakpoint the detail replaces the list with a back control; content is a centred column (720 max) holding question, choices, editor and footer, with the footer directly under the editor unless content is taller than the pane. Changing tab always leaves detail and moves focus to the tab. Key hint "J next, K previous" is a muted footer line or list tooltip, never in the tab row.
+Below the compact breakpoint the detail replaces the list with a back control; content is a centred column (720 max) holding question, choices, editor and footer, with the footer directly under the editor unless content is taller than the pane. Changing tab always leaves detail and moves focus to the tab. Shortcuts appear in tooltips on the relevant rows and controls, not in the footer.
 
 ## States
 | State | What shows |
@@ -25,13 +25,13 @@ Below the compact breakpoint the detail replaces the list with a back control; c
 | More questions | Ghost "Load more" below the list; a failed page uses the refresh error. The list scrolls alone. |
 | Disconnected, busy, out of date | Existing copy; the draft is kept and says so. |
 | Row | Status dot, question (one line, full text in tooltip), age on the right (faint), subtitle "requester · summary". Same height for all rows; Answered rows quieter. |
-| Nothing chosen | No default answer: no row selected and Answer disabled until a click, Space, digit or typing. Enter on an unselected row only shows "Choose an answer". Disabled label "Answer"; tooltip "Choose an answer first". |
+| Nothing chosen | No default answer: no row selected and Answer disabled until click, Enter or Space on a focused choice, digit, or typing. Cmd-Return without an answer shows "Choose an answer". Disabled label "Answer"; tooltip "Choose an answer first". |
 | Recommended | Agent-recommended row is marked "Recommended" with a one-line reason, still unselected. A pure acknowledgement ("Got it") may be the focused primary but needs a click or Enter. |
 | Answer source | One source is submitted. Picking a choice keeps an unsent custom draft untouched; typing in the editor clears the choice; empty editor and no choice disables Answer. Draft survives errors and switching questions. Focus alone never changes the source. An answer with an unknown outcome offers Retry with the draft kept and never claims failure. |
-| Long content | Question wraps in detail; choice labels wrap and the row grows; radio and shortcut chip stay top aligned. |
+| Long content | Question wraps in detail; choice labels wrap and the row grows; the radio stays top aligned. |
 | Review links | Optional rows after the context: label plus destination. Nothing fetched or opened on render. URL asks "Open example.com/x in your browser?" (Open, Cancel). Files and artifacts reveal in Finder, checked against the project root or artifact store at open time, never run, symlinks rejected, no hashes or ids shown. Links stay with the question across restart. Problems show a muted line "File not found." or "Outside this project."; refusals say "Could not open this link." Rows that cannot act are plain text. |
 | Stopped-run lookup | "Checking for a stopped run..." while pending; found: retry guidance and "Retry run"; failed: "Couldn't check for a stopped run." with "Check again". A saved retry request keeps "Retry run" regardless and resubmits that exact saved request. Never changes the answer or draft. |
 
 ## Keys
-J and K move, Enter opens or accepts, Cmd-Return answers, X rejects, R retries, H snoozes (with Undo), Esc goes detail to list, Left and Right switch tabs. Choices are one radio group: Up and Down move, Space or click selects, digits 1 and 2 select only when focus is not in the editor. Esc in the editor returns to the choices and keeps the draft.
+J and K move, Enter opens or accepts, Cmd-Return answers, X rejects, R retries, H snoozes (with Undo), Esc goes detail to list, Left and Right switch tabs. Choices are one radio group: Up and Down move, Enter, Space or click selects, digits 1 and 2 select only when focus is not in the editor. Esc in the editor returns to the choices and keeps the draft.
 Reference: [ClickUp agent asks](../references/mobbin/05-clickup-agent-asks.webp)

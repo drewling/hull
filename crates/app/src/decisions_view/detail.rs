@@ -7,7 +7,7 @@ use crate::theme::{
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, IconName, kbd::Kbd};
+use gpui_component::{Icon, IconName};
 
 mod list;
 mod review_links;
@@ -262,23 +262,19 @@ impl DecisionsView {
         );
         if self.state.can_retry_answer() || self.state.answer_retry_in_flight {
             let retry_label = if self.state.answer_retry_in_flight {
-                "Retrying…".to_owned()
+                "Retrying…"
             } else {
-                cx.try_global::<crate::keymap::KeymapState>()
-                    .and_then(|keymap| {
-                        crate::keymap::display_state_chord(
-                            crate::keymap::ActionId::RetryInbox,
-                            keymap,
-                        )
-                    })
-                    .map_or_else(
-                        || "Retry".to_owned(),
-                        |shortcut| format!("Retry ({shortcut})"),
-                    )
+                "Retry"
             };
             row.child(
                 Button::new("retry-inbox-inline")
                     .label(retry_label)
+                    .tooltip(inbox_shortcut_label(
+                        cx.try_global::<crate::keymap::KeymapState>(),
+                        crate::keymap::ActionId::RetryInbox,
+                        "R",
+                        "Retry",
+                    ))
                     .small()
                     .disabled(self.state.answer_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
@@ -372,7 +368,7 @@ impl DecisionsView {
             .map(|(index, (_, _, label))| {
                 let checked = self.choice_selection == Some((decision_id, index));
                 let keyboard_focused = active && focus_index == index;
-                let mut row = HullRow::new(("answer-choice", index))
+                let row = HullRow::new(("answer-choice", index))
                     .selected(checked)
                     .radio(checked)
                     .keyboard_focused(keyboard_focused)
@@ -410,14 +406,11 @@ impl DecisionsView {
                         this.select_answer_choice(decision_id, index, window, cx);
                     }));
                 if index < 2 {
-                    let key = (index + 1).to_string();
-                    let hint = gpui::Keystroke::parse(&key).map_or_else(
-                        |_| div().child(key.clone()).into_any_element(),
-                        |stroke| Kbd::new(stroke).into_any_element(),
-                    );
-                    row = row.child(hint);
+                    row.tooltip(format!("Choose · {}", index + 1))
+                        .into_any_element()
+                } else {
+                    row.into_any_element()
                 }
-                row.into_any_element()
             })
             .collect::<Vec<_>>();
         content
@@ -507,27 +500,13 @@ impl DecisionsView {
             .gap_3()
             .when(!self.inline, |footer| {
                 footer.child(
-                    div()
-                        .id("inbox-keyboard-hint")
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .truncate()
-                        .child(inbox_keyboard_hint_for(
-                            cx.try_global::<crate::keymap::KeymapState>(),
-                            self.can_retry_selected(),
-                        )),
-                )
-            })
-            .when(!self.inline, |footer| {
-                footer.child(
                     Button::new("snooze-decision-footer")
-                        .label(inbox_action_label(
+                        .label("Snooze")
+                        .tooltip(inbox_shortcut_label(
+                            cx.try_global::<crate::keymap::KeymapState>(),
                             crate::keymap::ActionId::SnoozeInbox,
                             "H",
                             "Snooze",
-                            cx,
                         ))
                         .small()
                         .disabled(self.state.answer_in_flight)
@@ -553,16 +532,7 @@ impl DecisionsView {
                             .child(
                                 Button::new("answer-decision-footer")
                                     .debug_selector(|| "answer-decision-footer".to_owned())
-                                    .label(if can_answer {
-                                        inbox_action_label(
-                                            crate::keymap::ActionId::AnswerInbox,
-                                            "⌘↵",
-                                            "Answer",
-                                            cx,
-                                        )
-                                    } else {
-                                        "Answer".to_owned()
-                                    })
+                                    .label("Answer")
                                     .small()
                                     .primary()
                                     .disabled(answer_disabled)
@@ -669,10 +639,7 @@ impl DecisionsView {
     }
 }
 
-fn inbox_keyboard_hint_for(
-    keymap: Option<&crate::keymap::KeymapState>,
-    retry_available: bool,
-) -> String {
+fn inbox_keyboard_hint_for(keymap: Option<&crate::keymap::KeymapState>) -> String {
     use crate::keymap::{ActionId, display_state_chord};
 
     let chord = |action: ActionId, fallback: &str| match keymap {
@@ -681,33 +648,11 @@ fn inbox_keyboard_hint_for(
     };
     let next = chord(ActionId::NextInbox, "J");
     let previous = chord(ActionId::PreviousInbox, "K");
-    let mut hints = Vec::new();
     match (next, previous) {
-        (Some(next), Some(previous)) => hints.push(format!("{next}/{previous} move")),
-        (Some(chord), None) | (None, Some(chord)) => hints.push(format!("{chord} move")),
-        (None, None) => hints.push("Move between questions".to_owned()),
+        (Some(next), Some(previous)) => format!("{next}/{previous} move"),
+        (Some(chord), None) | (None, Some(chord)) => format!("{chord} move"),
+        (None, None) => "Move between questions".to_owned(),
     }
-    if let Some(action) = chord(ActionId::SnoozeInbox, "H") {
-        hints.push(format!("{action} snooze"));
-    }
-    if retry_available {
-        hints.extend(chord(ActionId::RetryInbox, "R").map(|action| format!("{action} retry")));
-    }
-    hints.join(" · ")
-}
-
-fn inbox_action_label(
-    action: crate::keymap::ActionId,
-    fallback: &str,
-    label: &str,
-    cx: &Context<DecisionsView>,
-) -> String {
-    inbox_shortcut_label(
-        cx.try_global::<crate::keymap::KeymapState>(),
-        action,
-        fallback,
-        label,
-    )
 }
 
 fn inbox_shortcut_label(
@@ -843,9 +788,9 @@ mod inbox_shortcut_hint_tests {
             .set(ActionId::RetryInbox, None)
             .expect("unbind Retry");
 
-        let hint = inbox_keyboard_hint_for(Some(&keymap), true);
+        let hint = inbox_keyboard_hint_for(Some(&keymap));
         assert_eq!(hint, "N move");
-        assert_eq!(inbox_keyboard_hint_for(None, false), "J/K move · H snooze");
+        assert_eq!(inbox_keyboard_hint_for(None), "J/K move");
         keymap
             .set(ActionId::AnswerInbox, Some("secondary-shift-a".to_owned()))
             .expect("customize Answer");

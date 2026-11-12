@@ -152,9 +152,7 @@ impl DecisionsView {
             .and_then(|state| {
                 crate::keymap::display_state_chord(crate::keymap::ActionId::RetryStoppedRun, state)
             });
-        let label = shortcut
-            .filter(|_| !busy)
-            .map_or_else(|| label.to_owned(), |key| format!("{label} · {key}"));
+        let tooltip = shortcut.map_or_else(|| label.to_owned(), |key| format!("{label} · {key}"));
         content = content
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
@@ -162,6 +160,7 @@ impl DecisionsView {
             .child(
                 Button::new("retry-stopped-run")
                     .label(label)
+                    .tooltip(tooltip)
                     .small()
                     .disabled(!self.can_retry_stopped_run())
                     .on_click(cx.listener(|this, _, _, cx| this.retry_stopped_run(cx))),
