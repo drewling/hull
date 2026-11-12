@@ -254,6 +254,7 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
                 owner: seat,
                 source_revision: None,
             }),
+            None,
         )
         .unwrap();
     let mut admitted = runtime.subscribe_run_admitted();
@@ -330,6 +331,7 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                 owner: bravo,
                 source_revision: None,
             }),
+            None,
         )
         .unwrap();
     drop(store);

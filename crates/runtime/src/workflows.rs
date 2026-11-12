@@ -101,11 +101,15 @@ impl Runtime {
         if bytes.len() > super::MAX_PROJECT_FILE_BYTES {
             return Err(RuntimeError::InvalidWorkExecutionInput);
         }
-        let path = ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
-            .map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
+        let content_hash = ContentHash::sha256(&bytes);
+        let path = ProjectRelativePath::new(format!(
+            "{project}/work-execution-inputs/{task}/{}.json",
+            content_hash.as_str()
+        ))
+        .map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
         let artifact = ArtifactRef {
             path: path.clone(),
-            content_hash: ContentHash::sha256(&bytes),
+            content_hash,
             media_type: Some("application/json".to_owned()),
         };
         let artifact_root = self.inner.artifact_root.clone();
