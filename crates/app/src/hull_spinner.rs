@@ -1,12 +1,17 @@
-//! Keep the old static loading mark for Increase Contrast and use the shared Spinner otherwise.
+//! Shared animated box loader for labeled in-flight work states.
+
+use std::sync::OnceLock;
+use std::time::Instant;
 
 use crate::theme::ActiveHullTheme as _;
-use gpui::{AnyElement, Bounds, Hsla, IntoElement, PathBuilder, Styled, Window, canvas, point, px};
-use gpui_component::{Sizable, spinner::Spinner};
+use gpui::{AnyElement, Hsla, IntoElement, Styled, canvas, px};
 
+use crate::hull_spinner_motion::{
+    MOVER_OPACITY, ORBIT_SECONDS, REDUCED_MOTION_OPACITY, TRAIL_SECONDS, mover_at, trail_at,
+};
 use crate::theme::HULL_SPINNER_INLINE_SIZE;
 
-const ROTATION: f32 = std::f32::consts::FRAC_PI_4;
+static EPOCH: OnceLock<Instant> = OnceLock::new();
 
 pub(crate) fn hull_spinner(size: f32, muted: bool, cx: &gpui::App) -> AnyElement {
     let theme = cx.hull_theme();
@@ -24,74 +29,67 @@ pub(crate) fn hull_spinner_inked(
     static_ink: gpui::Rgba,
     cx: &gpui::App,
 ) -> AnyElement {
-    let theme = cx.hull_theme();
     let size = if size <= 0.0 {
         HULL_SPINNER_INLINE_SIZE
     } else {
         size
     };
-
-    if theme.increase_contrast {
-        high_contrast_spinner(size, static_ink)
-    } else {
-        Spinner::new()
-            .with_size(px(size))
-            .color(ink.into())
-            .into_any_element()
-    }
-}
-
-fn high_contrast_spinner(size: f32, color: gpui::Rgba) -> AnyElement {
-    let cell_size = (size / (2.0 * std::f32::consts::SQRT_2) * 2.0).floor() / 2.0;
-    let color: Hsla = color.into();
+    let theme = cx.hull_theme();
+    let high_contrast = theme.increase_contrast;
+    let ink: Hsla = ink.into();
+    let static_ink: Hsla = static_ink.into();
+    let cell_size = cell_size_for_footprint(size);
 
     canvas(
         |_, _, _| (),
-        move |bounds, (), window, _| {
-            paint_static_spinner(bounds, cell_size, window, color);
+        move |bounds, (), window, cx| {
+            let static_opacity = if high_contrast {
+                Some(1.0)
+            } else if cx.reduce_motion() {
+                Some(REDUCED_MOTION_OPACITY)
+            } else {
+                None
+            };
+            if let Some(opacity) = static_opacity {
+                crate::hull_spinner_grid::paint(
+                    bounds,
+                    crate::hull_spinner_grid::LoaderFrame {
+                        trail: [opacity; 4],
+                        mover: None,
+                    },
+                    crate::hull_spinner_grid::LoaderStyle {
+                        cell_size,
+                        mover_opacity: 1.0,
+                        color: static_ink,
+                    },
+                    window,
+                );
+                return;
+            }
+
+            window.request_animation_frame();
+            let elapsed = EPOCH.get_or_init(Instant::now).elapsed().as_secs_f32();
+            crate::hull_spinner_grid::paint(
+                bounds,
+                crate::hull_spinner_grid::LoaderFrame {
+                    trail: trail_at((elapsed / TRAIL_SECONDS).fract()),
+                    mover: Some(mover_at((elapsed / ORBIT_SECONDS).fract())),
+                },
+                crate::hull_spinner_grid::LoaderStyle {
+                    cell_size,
+                    mover_opacity: MOVER_OPACITY,
+                    color: ink,
+                },
+                window,
+            );
         },
     )
     .size(px(size))
     .into_any_element()
 }
 
-fn paint_static_spinner(
-    bounds: Bounds<gpui::Pixels>,
-    cell_size: f32,
-    window: &mut Window,
-    color: Hsla,
-) {
-    let center = bounds.center();
-    let cells = [
-        (-cell_size, -cell_size),
-        (0.0, -cell_size),
-        (0.0, 0.0),
-        (-cell_size, 0.0),
-    ];
-
-    for (left, top) in cells {
-        let corners = [
-            (left, top),
-            (left + cell_size, top),
-            (left + cell_size, top + cell_size),
-            (left, top + cell_size),
-        ]
-        .map(|(x, y)| {
-            let rotated_x = x * ROTATION.cos() - y * ROTATION.sin();
-            let rotated_y = x * ROTATION.sin() + y * ROTATION.cos();
-            point(center.x + px(rotated_x), center.y + px(rotated_y))
-        });
-
-        let mut path = PathBuilder::fill();
-        path.move_to(corners[0]);
-        for corner in corners.into_iter().skip(1) {
-            path.line_to(corner);
-        }
-        path.close();
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-    }
+fn cell_size_for_footprint(size: f32) -> f32 {
+    (size / (2.0 * std::f32::consts::SQRT_2) * 2.0).floor() / 2.0
 }
 
 #[cfg(test)]

@@ -13,6 +13,8 @@ mod format;
 mod hull_conversation;
 mod hull_row;
 mod hull_spinner;
+mod hull_spinner_grid;
+mod hull_spinner_motion;
 mod keymap;
 mod launch;
 mod list_nav;

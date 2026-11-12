@@ -9,6 +9,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 - **2026-11-06 No take-control mode.** No take-control or hand-back mode, lease, typing guard or held queue. Seat chat sends normally; a mid-run message goes to the seat's next turn. Automatic messages never touch an unsent draft.
 - **2026-10-23 Projects-first app map.** `docs/design/ia.md` is the UX authority: inbox above a projects-first sidebar, no pods nav level, seat rows lead with task title.
 - **2026-10-23 Toolkit.** Use `gpui-pre` 0.3.9 with `gpui-kit` / `gpui-component` 0.8.0 on Rust 1.99.1. Fix defects in place; no second renderer.
+- **2026-11-11 Hull loading indicator.** Keep Hull's branded animated spinner for loading states, with a static alternative for reduced motion and increased contrast. Toolkit widgets remain the default elsewhere.
 - **2026-10-22 Icons.** Lucide (ISC); status marks are Hull's own SVGs.
 - **2026-10-22 Defaults.** Choose the current maintained open-source default when clear. Escalate paid, irreversible or direction-changing choices.
 
