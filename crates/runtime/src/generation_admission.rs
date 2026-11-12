@@ -112,6 +112,16 @@ pub(super) async fn prepare(
     add_operator_instructions(runtime, &mut input).await?;
     let wake_admission = input.wake_admission.take();
     let mut route_registry = input.route_registry.take();
+    if route_registry.is_none() {
+        route_registry = Some(runtime.route_registry_snapshot()?);
+    }
+    if route_registry
+        .as_ref()
+        .and_then(|registry| registry.host_settings.as_ref())
+        .is_some_and(|settings| settings.provider_config_unavailable)
+    {
+        return Err(RuntimeError::ProviderConfigurationUnavailable);
+    }
 
     add_portable_instructions(runtime, &mut input).await?;
 

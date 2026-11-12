@@ -45,9 +45,10 @@ const MODEL_ROUTE_UNAVAILABLE_MESSAGE: &str = "Choose a model first.";
 
 fn unavailable_model_reason(reason: Option<SeatModelUnavailableReason>) -> &'static str {
     match reason {
-        Some(SeatModelUnavailableReason::HostRouteSettingsUnavailable) => {
-            PROVIDER_CHECK_FAILED_MESSAGE
-        }
+        Some(
+            SeatModelUnavailableReason::HostRouteSettingsUnavailable
+            | SeatModelUnavailableReason::ProviderConfigurationUnavailable,
+        ) => PROVIDER_CHECK_FAILED_MESSAGE,
         Some(SeatModelUnavailableReason::NoHostDefault) => "No default model is set up.",
         Some(SeatModelUnavailableReason::RouteRemoved) => "The saved model is no longer available.",
         Some(SeatModelUnavailableReason::ProviderRegistrationMissing) => {
@@ -798,6 +799,12 @@ mod tests {
         assert_eq!(
             unavailable_model_reason(Some(
                 SeatModelUnavailableReason::HostRouteSettingsUnavailable
+            )),
+            PROVIDER_CHECK_FAILED_MESSAGE
+        );
+        assert_eq!(
+            unavailable_model_reason(Some(
+                SeatModelUnavailableReason::ProviderConfigurationUnavailable
             )),
             PROVIDER_CHECK_FAILED_MESSAGE
         );

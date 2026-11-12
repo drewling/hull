@@ -10,4 +10,6 @@
 - Use window-scoped or offscreen captures when possible. Before a whole-screen capture, check for unrelated sensitive content; before sending untargeted keys, verify the intended app is frontmost. Run scratch apps and tests with an isolated HOME as well as --data-dir; verify the fixture source path before copying; composer preferences live under HOME; check the concrete GPUI component's sizing API because Sizable defaults to medium without a `.medium()` method.
 - When changing the provider fallback transcript notice, update integration assertions that inspect committed transcript content.
 - In GPUI snapshot assertions, inspect labels inside the snapshot iterator instead of collecting borrowed strings from snapshot values.
+- After merging main into a branch, compile the combined tree before treating the merge as integrated; upstream additions can expose missing cross-module imports.
+- Shell arguments containing backticks need quoting in rig sends as well as queue notes, or command substitution changes the message.
 - GPUI TestSupport snapshots expose accessibility labels, not rendered child text; label semantic status elements when their copy needs accessible verification.
