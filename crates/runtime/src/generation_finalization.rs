@@ -42,16 +42,16 @@ pub(super) async fn persist_terminal_state(
     let TerminalTransition::Finish { state, error } = input.transition else {
         return None;
     };
-    let changes = runtime.inner.run_changes.clone();
+    let changes = runtime.inner.changes.clone();
     runtime
         .store_call(move |store| {
             store.finish_run(input.run, state, input.owner, error.as_deref())?;
-            drop(changes.send(crate::RunChange {
+            drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
                 project: input.project,
                 owner: input.owner,
                 run: input.run,
                 state: None,
-            }));
+            })));
             Ok(())
         })
         .await

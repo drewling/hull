@@ -296,6 +296,20 @@ pub struct RunChange {
     pub state: Option<RunState>,
 }
 
+/// An invalidation hint. Subscribe before reading authority and re-read on lag.
+/// A closed stream means observation is unavailable, not that work completed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RuntimeChange {
+    /// A durable mutation changed data. A missing project invalidates all scopes, including the
+    /// project list and host; a missing decision requires an inbox and questions reread.
+    Data {
+        project: Option<ProjectId>,
+        decision: Option<DecisionId>,
+    },
+    /// A run hint. Only a terminal state is a finalization barrier.
+    Run(RunChange),
+}
+
 /// An adapter registration binds a provider identity to a concrete implementation.
 #[derive(Clone)]
 pub struct ProviderRegistration {
@@ -334,7 +348,7 @@ struct RuntimeInner {
     reservations: Mutex<HashSet<RunId>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
-    run_changes: broadcast::Sender<RunChange>,
+    changes: broadcast::Sender<RuntimeChange>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
@@ -412,10 +426,11 @@ impl Runtime {
         self.inner.admitted.subscribe()
     }
 
-    /// Subscribes to post-commit invalidation hints; on lag, re-read durable state.
+    /// Subscribes to change hints. Subscribe before reading and re-read authority on lag.
+    /// A closed receiver means observation is unavailable, not that work completed.
     #[must_use]
-    pub fn subscribe_run_changes(&self) -> broadcast::Receiver<RunChange> {
-        self.inner.run_changes.subscribe()
+    pub fn subscribe_changes(&self) -> broadcast::Receiver<RuntimeChange> {
+        self.inner.changes.subscribe()
     }
 
     /// Reads wall time from the clock shared by scheduled routines and host wake dispatch.

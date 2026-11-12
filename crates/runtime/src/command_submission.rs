@@ -12,9 +12,11 @@ impl Runtime {
     /// Returns the authoritative answer error or an error if Runtime is shutting down.
     pub async fn answer_decision(&self, input: AnswerDecisionInput) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.answer_decision(input))
-            .await?;
-        self.inner.routine_scheduler_changed.notify_one();
+        let decision = input.answer.decision;
+        self.store_change(None, Some(decision), move |store| {
+            store.answer_decision(input)
+        })
+        .await?;
         Ok(())
     }
 
@@ -31,9 +33,10 @@ impl Runtime {
         owner: SeatId,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.create_task(command_id, project, task, &title, owner))
-            .await?;
-        self.inner.routine_scheduler_changed.notify_one();
+        self.store_change(Some(project), None, move |store| {
+            store.create_task(command_id, project, task, &title, owner)
+        })
+        .await?;
         Ok(())
     }
 
@@ -57,7 +60,7 @@ impl Runtime {
             workflows::read_work_execution_input(&artifact_root, project, &artifact)
         })
         .await?;
-        self.store_call(move |store| {
+        self.store_change(Some(project), None, move |store| {
             store.create_task_with_input(hull_store::CreateTaskWithInput {
                 command_id,
                 project,
@@ -68,7 +71,6 @@ impl Runtime {
             })
         })
         .await?;
-        self.inner.routine_scheduler_changed.notify_one();
         Ok(())
     }
 
@@ -95,7 +97,7 @@ impl Runtime {
             workflows::read_work_execution_input(&artifact_root, project, &artifact)
         })
         .await?;
-        self.store_call(move |store| {
+        self.store_change(Some(project), None, move |store| {
             store.set_work_execution_input(
                 command_id,
                 project,
@@ -106,7 +108,6 @@ impl Runtime {
             )
         })
         .await?;
-        self.inner.routine_scheduler_changed.notify_one();
         Ok(())
     }
 
@@ -132,9 +133,10 @@ impl Runtime {
                 Ok(canonical)
             })
             .await?;
-        self.store_call(move |store| store.create_project(command_id, project, &name, &root))
-            .await?;
-        self.inner.routine_scheduler_changed.notify_one();
+        self.store_change(None, None, move |store| {
+            store.create_project(command_id, project, &name, &root)
+        })
+        .await?;
         Ok(())
     }
 
@@ -149,9 +151,10 @@ impl Runtime {
         name: String,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.rename_project(command_id, project, &name))
-            .await?;
-        self.inner.routine_scheduler_changed.notify_one();
+        self.store_change(None, None, move |store| {
+            store.rename_project(command_id, project, &name)
+        })
+        .await?;
         Ok(())
     }
 
@@ -166,9 +169,10 @@ impl Runtime {
         archived: bool,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.set_project_archived(command_id, project, archived))
-            .await?;
-        self.inner.routine_scheduler_changed.notify_one();
+        self.store_change(None, None, move |store| {
+            store.set_project_archived(command_id, project, archived)
+        })
+        .await?;
         Ok(())
     }
 
@@ -185,9 +189,10 @@ impl Runtime {
         role: String,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.create_seat(command_id, project, seat, &name, &role))
-            .await?;
-        self.inner.routine_scheduler_changed.notify_one();
+        self.store_change(Some(project), None, move |store| {
+            store.create_seat(command_id, project, seat, &name, &role)
+        })
+        .await?;
         Ok(())
     }
 }
