@@ -77,6 +77,7 @@ pub(crate) struct ComposerPillFocusHandles {
     pub model_chip_state: Rc<Cell<ModelChipState>>,
     pub voice: FocusHandle,
     pub voice_cancel: FocusHandle,
+    pub context_usage: FocusHandle,
     pub voice_stop: FocusHandle,
     pub voice_discard: FocusHandle,
     pub send: FocusHandle,
@@ -180,6 +181,7 @@ pub(crate) struct ComposerStatus {
     pub editor_disabled: bool,
     pub progress: Option<String>,
     pub sending: bool,
+    pub context_usage: Option<hull_runtime::ContextUsageState>,
 }
 
 /// A single-surface, multiline composer. It owns no project, seat, or runtime state.
@@ -257,6 +259,7 @@ impl Composer {
             model_chip_state: Rc::new(Cell::new(ModelChipState::Quiet)),
             voice: cx.focus_handle(),
             voice_cancel: cx.focus_handle(),
+            context_usage: cx.focus_handle(),
             voice_stop: cx.focus_handle(),
             voice_discard: cx.focus_handle(),
             send: cx.focus_handle(),

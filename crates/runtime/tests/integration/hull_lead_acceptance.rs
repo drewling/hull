@@ -772,8 +772,12 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
             .is_some()
     );
     let mut hull_runs = 0;
+    let mut delegated_task = None;
     while hull_runs < 2 {
         let event = admitted.recv().await.unwrap();
+        if event.owner == lead {
+            delegated_task = event.task;
+        }
         if event.owner == SeatId::HULL_LEAD {
             assert_eq!((event.project, event.task), (None, None));
             hull_runs += 1;
@@ -785,6 +789,12 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         let first = user_texts(&requests[0].messages);
         assert!(first.iter().any(|text| text.contains("Plant tomatoes")));
         assert!(first.iter().any(|text| text.contains("Hull")));
+        assert!(
+            requests[0]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "project.ask_user")
+        );
         assert!(
             requests[0]
                 .tools
@@ -805,6 +815,20 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         }
         let listed = format!("{:?}", requests[1].messages);
         assert!(listed.contains("Garden"), "{listed}");
+        let after_send = format!("{:?}", requests[2].messages);
+        assert!(
+            after_send.contains("Message accepted for delivery to Garden lead"),
+            "{after_send}"
+        );
+        assert!(after_send.contains(&format!("seat {lead}")), "{after_send}");
+        assert!(
+            after_send.contains(&format!("task {}", delegated_task.unwrap())),
+            "{after_send}"
+        );
+        assert!(
+            after_send.contains("Do not resend while waiting for a reply"),
+            "{after_send}"
+        );
         let last = requests[3].messages.last().unwrap();
         assert!(user_texts(std::slice::from_ref(last))[0].contains("Tomatoes planted"));
         assert!(
@@ -984,7 +1008,12 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
     let event = admitted.recv().await.unwrap();
     assert_eq!(event.run, first);
     started.notified().await;
-    let partial = provisional.recv().await.unwrap();
+    let partial = loop {
+        let event = provisional.recv().await.unwrap();
+        if !event.text.is_empty() {
+            break event;
+        }
+    };
     assert_eq!(partial.run, first);
     assert_eq!(partial.text, "first");
     let second = RunId::new();

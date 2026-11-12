@@ -1,0 +1,184 @@
+use super::*;
+
+fn runtime_with_context_model(root: &Path, adapter: Arc<dyn Provider>) -> Runtime {
+    let store = Store::open(root.join("store.sqlite")).unwrap();
+    let provider_id = ProviderId::from("openai");
+    let route = Route::new(
+        RouteId::from("scripted-route"),
+        provider_id.clone(),
+        "https://example.invalid",
+        "gpt-6-luna",
+        None,
+    );
+    let provider = ProviderRegistration {
+        id: provider_id,
+        name: "scripted context fixture".to_owned(),
+        adapter,
+    };
+    Runtime::new(store, root.join("artifacts"), vec![route], vec![provider]).unwrap()
+}
+
+async fn generate_hull_response(
+    runtime: &Runtime,
+    run: RunId,
+    text: &str,
+) -> Result<(), RuntimeError> {
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: hull_core::SeatId::HULL_LEAD,
+            message: hull_core::Message::new(
+                MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: text.to_owned(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run,
+                work: None,
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(64),
+            },
+        })
+        .await
+        .map(|_| ())
+}
+
+fn context_updates(events: &[ProvisionalOutput]) -> Vec<ContextUsageState> {
+    events
+        .iter()
+        .filter_map(|event| event.context_usage)
+        .collect()
+}
+
+fn drain_provisional(
+    receiver: &mut tokio::sync::broadcast::Receiver<ProvisionalOutput>,
+) -> Vec<ProvisionalOutput> {
+    let mut events = Vec::new();
+    while let Ok(event) = receiver.try_recv() {
+        events.push(event);
+    }
+    events
+}
+
+#[tokio::test]
+async fn context_usage_resets_at_response_boundaries_and_stays_unknown_when_usage_is_missing() {
+    let root = tempfile::tempdir().unwrap();
+    let tokens = TokenUsage {
+        input: 800_000,
+        output: 24,
+        cache_read: Some(100),
+        cache_write: Some(0),
+        cache_write_details: None,
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        vec![
+            Ok(ProviderEvent::TextDelta("measured".to_owned())),
+            Ok(ProviderEvent::Usage(tokens)),
+            Ok(ProviderEvent::Completed),
+        ],
+        vec![
+            Ok(ProviderEvent::TextDelta("usage omitted".to_owned())),
+            Ok(ProviderEvent::Completed),
+        ],
+    ]));
+    let runtime = runtime_with_context_model(root.path(), provider);
+    let mut provisional = runtime.subscribe_provisional();
+
+    let first_run = RunId::new();
+    generate_hull_response(&runtime, first_run, "report response usage")
+        .await
+        .unwrap();
+    let first_events = drain_provisional(&mut provisional);
+    assert_eq!(
+        context_updates(&first_events),
+        vec![
+            ContextUsageState::Unknown,
+            ContextUsageState::Reported(ContextUsageSnapshot {
+                tokens,
+                context_window_tokens: Some(1_050_000),
+            }),
+        ]
+    );
+
+    let second_run = RunId::new();
+    generate_hull_response(&runtime, second_run, "start response without usage")
+        .await
+        .unwrap();
+    let second_events = drain_provisional(&mut provisional);
+    assert_eq!(
+        context_updates(&second_events),
+        vec![ContextUsageState::Unknown, ContextUsageState::Unknown]
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn context_usage_stays_unknown_when_response_is_interrupted() {
+    let root = tempfile::tempdir().unwrap();
+    let tokens = TokenUsage {
+        input: 800_000,
+        output: 24,
+        cache_read: Some(100),
+        cache_write: Some(0),
+        cache_write_details: None,
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![
+        Ok(ProviderEvent::Usage(tokens)),
+        Ok(ProviderEvent::Incomplete),
+    ]]));
+    let runtime = runtime_with_context_model(root.path(), provider);
+    let mut provisional = runtime.subscribe_provisional();
+
+    assert!(
+        generate_hull_response(&runtime, RunId::new(), "interrupt after usage")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        context_updates(&drain_provisional(&mut provisional)),
+        vec![ContextUsageState::Unknown]
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn context_usage_is_not_published_for_project_seat_responses() {
+    let root = tempfile::tempdir().unwrap();
+    let tokens = TokenUsage {
+        input: 800_000,
+        output: 24,
+        cache_read: Some(100),
+        cache_write: Some(0),
+        cache_write_details: None,
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![
+        Ok(ProviderEvent::TextDelta("worker response".to_owned())),
+        Ok(ProviderEvent::Usage(tokens)),
+        Ok(ProviderEvent::Completed),
+    ]]));
+    let runtime = runtime_with_context_model(root.path(), provider);
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    let mut provisional = runtime.subscribe_provisional();
+
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::of_project(project),
+        seat,
+        MessageId::new(),
+        "respond as a project seat",
+        Some(64),
+    )
+    .await
+    .unwrap();
+
+    assert!(context_updates(&drain_provisional(&mut provisional)).is_empty());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
