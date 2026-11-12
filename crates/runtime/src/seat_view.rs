@@ -115,8 +115,10 @@ impl Runtime {
         if matches!(limit, SeatTurnLimit::Limited(0)) {
             return Err(RuntimeError::InvalidSeatTurnLimit);
         }
-        self.store_call(move |store| store.set_seat_turn_limit(seat, limit))
-            .await
+        self.store_change(None, None, move |store| {
+            store.set_seat_turn_limit(seat, limit)
+        })
+        .await
     }
 
     /// Clears a seat's explicit unattended turn limit so unattended work is unlimited again.
@@ -124,7 +126,7 @@ impl Runtime {
     /// # Errors
     /// Returns [`RuntimeError::Store`] if the seat is missing or persistence fails.
     pub async fn clear_seat_turn_limit(&self, seat: SeatId) -> Result<(), RuntimeError> {
-        self.store_call(move |store| store.clear_seat_turn_limit(seat))
+        self.store_change(None, None, move |store| store.clear_seat_turn_limit(seat))
             .await
     }
 
@@ -150,14 +152,16 @@ impl Runtime {
         seat: SeatId,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.clear_transcript_context(project, seat))
-            .await
-            .map_err(|error| match error {
-                RuntimeError::Store(hull_store::StoreError::InvalidTransition) => {
-                    RuntimeError::ContextClearWhileRunActive
-                }
-                error => error,
-            })
+        self.store_change(Some(project), None, move |store| {
+            store.clear_transcript_context(project, seat)
+        })
+        .await
+        .map_err(|error| match error {
+            RuntimeError::Store(hull_store::StoreError::InvalidTransition) => {
+                RuntimeError::ContextClearWhileRunActive
+            }
+            error => error,
+        })
     }
 
     /// Lists a seat's runs newest first. `None` selects the project-free Hull lead.
@@ -239,8 +243,10 @@ impl Runtime {
             candidate: input.candidate_seat,
             explicitly_selected: input.explicitly_selected_seat,
         };
-        self.store_call(move |store| store.ensure_native_seat_for_start(store_input))
-            .await
+        self.store_change(Some(input.project), None, move |store| {
+            store.ensure_native_seat_for_start(store_input)
+        })
+        .await
     }
 
     /// Reads a bounded page of committed transcript messages without waking the run.

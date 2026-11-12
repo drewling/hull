@@ -6,7 +6,6 @@ use super::{
     ProjectListPage, ProjectMissionSnapshot, ProjectRoster, ProjectSeatCursor, ProjectSeatPage,
     RunId, Runtime, RuntimeError, SeatId, SnapshotWithCursor, StoreError, TaskId,
 };
-use hull_core::DecisionSnapshot;
 use std::path::PathBuf;
 
 /// A review-link target revalidated for an explicit user action.
@@ -219,7 +218,7 @@ impl Runtime {
         .await
     }
 
-    /// Reads the current snapshot for one decision in a host-authorized project set.
+    /// Reads the current decision and its recorded answer in a host-authorized project set.
     ///
     /// `Ok(None)` means the decision is missing or the project is outside the authorized set.
     /// Other Store, worker-admission, and shutdown failures remain errors so callers can keep the
@@ -233,12 +232,12 @@ impl Runtime {
         context: &DecisionReadContext,
         project: ProjectId,
         decision: DecisionId,
-    ) -> Result<Option<DecisionSnapshot>, RuntimeError> {
+    ) -> Result<Option<hull_core::DecisionRecord>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         self.store_call(move |store| {
             match store.get_decision(Actor::User, &projects, project, decision) {
-                Ok(record) => Ok(Some(record.snapshot)),
+                Ok(record) => Ok(Some(record)),
                 Err(StoreError::DecisionNotFound) => Ok(None),
                 Err(error) => Err(error),
             }
@@ -262,9 +261,10 @@ impl Runtime {
         decision: DecisionId,
         selected: &hull_core::ReviewLink,
     ) -> Result<Option<ReviewLinkActivation>, RuntimeError> {
-        let Some(snapshot) = self.get_decision(context, project, decision).await? else {
+        let Some(record) = self.get_decision(context, project, decision).await? else {
             return Ok(None);
         };
+        let snapshot = record.snapshot;
         if !snapshot
             .request
             .review_links
