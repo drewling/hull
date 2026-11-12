@@ -127,9 +127,9 @@ impl ProviderProfiles {
                 > 1;
             let label = multiple.then(|| {
                 if option.selected {
-                    "Default route".to_owned()
+                    "Default model".to_owned()
                 } else {
-                    format!("Route {ordinal}")
+                    format!("Model {ordinal}")
                 }
             });
             let previous = previous_rows
@@ -253,7 +253,7 @@ impl ProviderProfiles {
                 div()
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
-                    .child("No provider sign-ins are set up. Add a provider route to Hull's config, then reopen Settings."),
+                    .child("No provider sign-ins are set up. Add a provider to Hull's config, then reopen Settings."),
             );
         } else {
             let mut groups = Vec::new();
@@ -466,7 +466,7 @@ async fn complete_profile_action(
         ProfileAction::SignOut => ActionCompletion {
             feedback: Some(match data.logout_provider(route_id.clone()).await {
                 Ok(()) => ProfileFeedback {
-                    message: "Signed out of this profile. Route selection was left unchanged.",
+                    message: "Signed out of this profile. Your model choice was left unchanged.",
                     is_error: false,
                     retry_sign_in: false,
                     retry_route_refresh: false,
@@ -484,7 +484,7 @@ async fn complete_profile_action(
         ProfileAction::RetryRoutes => match data.retry_provider_routes(route_id.clone()).await {
             Ok(_) => ActionCompletion {
                 feedback: Some(ProfileFeedback {
-                    message: "Provider routes refreshed.",
+                    message: "Provider models refreshed.",
                     is_error: false,
                     retry_sign_in: false,
                     retry_route_refresh: false,
@@ -494,7 +494,7 @@ async fn complete_profile_action(
             },
             Err(_) => ActionCompletion {
                 feedback: Some(ProfileFeedback {
-                    message: "Hull could not refresh provider routes. Try again.",
+                    message: "Hull could not refresh provider models. Try again.",
                     is_error: true,
                     retry_sign_in: false,
                     retry_route_refresh: true,
@@ -581,7 +581,7 @@ fn render_route_retry_action(
 ) -> Button {
     let restore_focus = focus.clone();
     Button::new(format!("{row_id}-retry-routes"))
-        .label("Retry routes")
+        .label("Refresh models")
         .small()
         .outline()
         .track_focus(focus)
@@ -656,7 +656,7 @@ fn render_profile_action(
                 .label("Sign out")
                 .small()
                 .outline()
-                .tooltip("Removes saved credentials for this route from this Mac")
+                .tooltip("Removes saved credentials for this sign-in from this Mac")
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let parent_focus = this.focus.clone();
@@ -828,7 +828,7 @@ fn reconnect_message(outcome: &ProviderReconnectOutcome) -> &'static str {
             "Sign-in completed. Provider access is not verified until a request succeeds."
         }
         ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. } => {
-            "Sign-in is saved, but Hull could not refresh provider routes. Retry routes."
+            "Sign-in is saved, but Hull could not refresh provider models. Refresh models."
         }
     }
 }
@@ -869,7 +869,7 @@ fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion
                 "Provider settings are invalid or unavailable. Review the configuration and try again."
             }
             ProviderConnectionError::SafeUpdateUnavailable => {
-                "Provider route settings could not be updated safely. Refresh and try again."
+                "Provider settings could not be updated safely. Refresh and try again."
             }
             ProviderConnectionError::RuntimeUnavailable => {
                 "Hull is unavailable. Reopen the project and try again."
@@ -927,7 +927,7 @@ fn status_presentation(status: ProfileStatus) -> String {
         }) => "Keychain couldn't read the saved sign-in. Retry.",
         ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
             reason: CredentialUninspectable::InvalidRouteMetadata,
-        }) => "Provider route details are invalid. Check this route's settings.",
+        }) => "Provider settings are invalid. Check this provider's settings.",
         ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
             reason: CredentialUninspectable::LocalMetadataUnavailable,
         }) => "Local sign-in details are unavailable. Retry.",

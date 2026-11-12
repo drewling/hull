@@ -38,7 +38,7 @@ pub(super) fn notice(
         SeatModelCredentialStatus::Unknown { .. } => {
             "Unknown (authentication cannot be inspected locally)"
         }
-        SeatModelCredentialStatus::RouteUnavailable { .. } => "Unknown (saved route unavailable)",
+        SeatModelCredentialStatus::RouteUnavailable { .. } => "Unknown (saved model unavailable)",
         SeatModelCredentialStatus::StaleSelection
         | SeatModelCredentialStatus::StaleRouteConfiguration => {
             "Unknown (selection or configuration changed)"
