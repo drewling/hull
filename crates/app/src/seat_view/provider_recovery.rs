@@ -405,7 +405,14 @@ pub(super) fn operation_error(message: String, action: Action) -> Feedback {
 
 pub(super) fn success_feedback(action: &Action, provider_name: &'static str) -> Feedback {
     let message = match action {
-        Action::OpenSettings => "Open Settings to continue.".to_owned(),
+        Action::OpenSettings => {
+            return Feedback {
+                message: "Open Settings to continue.".to_owned(),
+                action_label: "Open Settings".to_owned(),
+                actions: vec![Action::OpenSettings],
+                blocks_send: true,
+            };
+        }
         Action::Connect { .. } => {
             format!(
                 "Signed in to {provider_name}. Provider acceptance is checked when work starts."
