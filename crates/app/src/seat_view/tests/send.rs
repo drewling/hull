@@ -660,6 +660,101 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
         .unwrap();
 }
 
+struct HullChatResponseFixture {
+    root: TempDir,
+    runtime: Runtime,
+    executor: tokio::runtime::Runtime,
+    data: crate::runtime_data::RuntimeHostData,
+    provider_started: Arc<Notify>,
+    provider_release: Arc<Notify>,
+}
+
+impl HullChatResponseFixture {
+    fn new() -> Self {
+        let root = TempDir::new().unwrap();
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let route_id = RouteId::from("hull-chat-focus-route");
+        let provider_id = ProviderId::from("hull-chat-focus-provider");
+        let routes = serde_json::json!({
+            "default_route": "hull-chat-focus-route",
+            "routes": [{
+                "id": "hull-chat-focus-route",
+                "provider_id": "hull-chat-focus-provider",
+                "provider": "chat_completions",
+                "endpoint": "https://example.invalid/v1",
+                "api_key_env": "PATH",
+                "model": "fixture-model"
+            }]
+        });
+        std::fs::write(
+            root.path().join("provider-routes.json"),
+            serde_json::to_vec(&routes).unwrap(),
+        )
+        .unwrap();
+        let provider_started = Arc::new(Notify::new());
+        let provider_release = Arc::new(Notify::new());
+        let provider = Arc::new(
+            ScriptedProvider::new(vec![text_turn("Hull replied")])
+                .with_gate(provider_started.clone(), provider_release.clone()),
+        );
+        let runtime = Runtime::new(
+            Store::open(root.path().join("hull.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            vec![Route::new(
+                route_id.clone(),
+                provider_id.clone(),
+                "https://example.invalid",
+                "fixture-model",
+                Some(hull_runtime::CredentialRef::from("hull-focus-credential")),
+            )],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "Hull focus fixture".into(),
+                adapter: provider,
+            }],
+        )
+        .unwrap();
+        let route_settings = hull_runtime::HostProviderRouteSettings {
+            default_route: Some(route_id.clone()),
+            route_source: None,
+            request_defaults: Vec::new(),
+            configured_routes: vec![route_id.clone()],
+            route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
+                id: route_id,
+                provider_id: "hull-chat-focus-provider".into(),
+                credential_route: None,
+                model: "fixture-model".into(),
+                provider_name: "OpenAI",
+                oauth_provider: None,
+                has_credential_metadata: true,
+            }],
+            provider_config_unavailable: false,
+        };
+        runtime
+            .set_initial_host_provider_route_settings(route_settings.clone())
+            .unwrap();
+        let data = RuntimeProjectData::for_test_with_data_dir(
+            runtime.clone(),
+            executor.handle().clone(),
+            hull_core::ProjectId::new(),
+            "Hull focus fixture",
+            root.path().to_path_buf(),
+        )
+        .host_data();
+        Self {
+            root,
+            runtime,
+            executor,
+            data,
+            provider_started,
+            provider_release,
+        }
+    }
+}
+
 fn seat_stop_test_route() -> Route {
     Route::new(
         RouteId::from("seat-stop-test-route"),
@@ -668,6 +763,91 @@ fn seat_stop_test_route() -> Route {
         "fixture-model",
         None,
     )
+}
+
+#[gpui::test]
+async fn hull_chat_keeps_composer_focus_after_a_scripted_reply(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let fixture = HullChatResponseFixture::new();
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let data = fixture.data.clone();
+    let draft_path = fixture.root.path().join("composer-draft.json");
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            SeatView::new_with_draft_preferences_path(data, target, None, draft_path, window, cx)
+        });
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+    });
+    window.simulate_input("Hello Hull");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let send_bounds = window
+        .debug_bounds("seat-chat.send")
+        .expect("the Hull composer renders its Send control");
+    window.simulate_click(send_bounds.center(), Modifiers::default());
+    fixture
+        .executor
+        .block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                fixture.provider_started.notified(),
+            )
+            .await
+        })
+        .expect("the scripted Hull provider starts the reply");
+    fixture.provider_release.notify_one();
+    window
+        .condition(&view, |view, cx| {
+            !view.composer_sending
+                && matches!(view.current_run, Ok(None))
+                && view.editor.read(cx).value().is_empty()
+        })
+        .await;
+    let runs = fixture
+        .executor
+        .block_on(fixture.data.load_seat_transcript_runs(target))
+        .unwrap();
+    assert_eq!(runs.len(), 1);
+    let page = fixture
+        .executor
+        .block_on(
+            fixture
+                .data
+                .load_transcript_content_page(target, runs[0].run, None),
+        )
+        .unwrap();
+    assert!(page.blocks.iter().any(|block| {
+        block.message.role() == hull_core::Role::Assistant
+            && block.message.content().iter().any(|content| {
+                matches!(content, hull_core::ContentBlock::Text { text } if text == "Hull replied")
+            })
+    }));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx)
+                .editor
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
+            "the composer retains focus after Hull replies"
+        );
+    });
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
 }
 
 #[gpui::test]
