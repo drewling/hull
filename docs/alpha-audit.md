@@ -356,7 +356,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-15 Window chrome and sidebar: nothing bisects the traffic lights, visible collapse and resize**, high, fix, S
 - Evidence: at the 760 minimum the 48px rail divider crosses the yellow traffic light and header controls sit on a second row under a 27px strip (`main.rs` `traffic_light_position`, `theme.rs` `SIDEBAR_RAIL_WIDTH`). The sidebar collapses only through the palette (Cmd-backslash) or by narrowing, with no visible control and no drag resize.
-- How: one title-bar row holds the lights, sidebar toggle, project switcher and actions, dividers start below it, and a drag handle with min and max width is remembered across restarts (`title_bar` and `sidebar` from gpui-component if they fit, P2-46). Accept: at 760 and 1280 no divider crosses a light, collapse, expand and resize work by mouse and Cmd-backslash, checked natively in light and dark.
+- How: one title-bar row holds the lights, sidebar toggle, project switcher and actions, dividers start below it, and a drag handle with min and max width resets each launch (`title_bar` and `sidebar` from gpui-component if they fit, P2-46). Accept: at 760 and 1280 no divider crosses a light, collapse, expand and resize work by mouse and Cmd-backslash, checked natively in light and dark.
 
 **P3-16 Model picker lists what the connected provider offers**, high, fix, M
 - Evidence: the seat picker is Auto plus one entry per route in `provider-routes.json` (`model_picker/choices.rs`), and the default file seeds one model per provider, so a signed-in user sees two.
