@@ -222,6 +222,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
             oauth_provider: None,
             has_credential_metadata: true,
         }],
+        provider_config_unavailable: false,
     };
     runtime
         .set_initial_host_provider_route_settings(data.route_settings.clone())
@@ -485,6 +486,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
             oauth_provider: None,
             has_credential_metadata: true,
         }],
+        provider_config_unavailable: false,
     };
     runtime
         .set_initial_host_provider_route_settings(data.route_settings.clone())

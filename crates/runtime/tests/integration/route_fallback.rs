@@ -113,7 +113,7 @@ async fn rate_limited_or_unavailable_route_completes_on_next_route_with_transcri
             })
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(text.contains("Continuing on fallback"));
+        assert!(text.contains("Hull couldn't get a response from scripted-model"));
         assert!(text.contains("Recovered"));
         assert_eq!(
             transcript
@@ -179,7 +179,7 @@ async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
         .transcript_content_page(Some(project), run, None, 100, 65536)
         .await
         .unwrap();
-    assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|content| matches!(content, ContentBlock::Text { text } if text.contains("Continuing on fallback"))));
+    assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|content| matches!(content, ContentBlock::Text { text } if text.contains("Hull couldn't get a response from scripted-model"))));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -356,7 +356,7 @@ async fn failed_notice_does_not_advance_or_dispatch_the_fallback() {
     assert!(!transcript.blocks.iter().any(|block| {
         block.message.content().iter().any(|content| {
             matches!(
-                content, ContentBlock::Text { text } if text.contains("Continuing on fallback")
+                content, ContentBlock::Text { text } if text.contains("Hull couldn't get a response from scripted-model")
             )
         })
     }));

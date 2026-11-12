@@ -121,7 +121,7 @@ fn accepted_run_is_queued(
 
 fn run_now_blocked_reason(command_busy: bool, queued: bool) -> Option<&'static str> {
     if queued {
-        Some("A Run now request is already queued for this routine.")
+        Some("A Run now request is already waiting for this routine.")
     } else if command_busy {
         Some("Finish or retry the current routine change before running another.")
     } else {

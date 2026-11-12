@@ -72,6 +72,7 @@ impl ComposerStartFixture {
                 oauth_provider: None,
                 has_credential_metadata: true,
             }],
+            provider_config_unavailable: false,
         };
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())

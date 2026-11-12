@@ -196,6 +196,63 @@ fn scratch_launch(root: &Path, shell: &Path) -> crate::launch::AppLaunch {
 }
 
 #[gpui::test]
+async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable_settings(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let route_path = root.path().join("provider-routes.json");
+    std::fs::write(&route_path, b"{").unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path(), &shell_path);
+    let (view, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&view, |view, _| {
+            view.runtime_host.is_some()
+                && view.hull_conversation.is_some()
+                && view.runtime_bootstrap_task.is_none()
+                && view.runtime_startup_error.is_none()
+        })
+        .await;
+
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots.iter().any(|snapshot| {
+                snapshot.visible()
+                    && snapshot
+                        .label()
+                        .is_some_and(|label| label == hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE)
+            }),
+            "Hull chat visibly reports that provider settings are unavailable"
+        );
+        view.update(cx, |view, cx| view.open_settings(window, cx));
+        assert!(view.read(cx).settings_view.is_some());
+    });
+    let data = window.update(|_, cx| {
+        view.read(cx)
+            .runtime_host
+            .as_ref()
+            .expect("host is available")
+            .data()
+    });
+    assert!(matches!(
+        data.provider_recovery_status(),
+        hull_runtime::ProviderRecoveryStatus::Unavailable {
+            reason: hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE
+        }
+    ));
+    assert_eq!(std::fs::read(route_path).unwrap(), b"{");
+}
+
+#[gpui::test]
 async fn failed_login_shell_is_visible_and_retry_runs_it_again(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
@@ -216,27 +273,72 @@ async fn failed_login_shell_is_visible_and_retry_runs_it_again(test_cx: &mut gpu
             view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
         })
         .await;
+    let details_bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|snapshot| {
+            snapshot
+                .label()
+                .is_some_and(|label| label == "Hull couldn't start its agents.")
+        }));
+        assert!(!snapshots.iter().any(|snapshot| {
+            snapshot.label().is_some_and(|label| {
+                label.contains("login shell environment") || label.contains("private-shell-output")
+            })
+        }));
+        snapshots
+            .iter()
+            .find(|snapshot| {
+                snapshot
+                    .label()
+                    .is_some_and(|label| label == "Show details")
+            })
+            .expect("collapsed details action")
+            .bounds()
+    });
+    assert_eq!(std::fs::read(root.path().join("attempts")).unwrap(), b"x");
+    window.simulate_click(details_bounds.center(), Modifiers::default());
     let retry_bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(snapshots.iter().any(|s| {
-            s.label()
+        assert!(snapshots.iter().any(|snapshot| {
+            snapshot
+                .label()
                 .is_some_and(|label| label == "Hull could not load your login shell environment.")
         }));
-        assert!(!snapshots.iter().any(|s| {
-            s.label()
+        assert!(snapshots.iter().any(|snapshot| {
+            snapshot
+                .label()
+                .is_some_and(|label| label == "Hide details")
+        }));
+        assert!(!snapshots.iter().any(|snapshot| {
+            snapshot
+                .label()
                 .is_some_and(|label| label.contains("private-shell-output"))
         }));
         snapshots
             .iter()
-            .find(|s| s.label().is_some_and(|label| label == "Retry"))
+            .find(|snapshot| snapshot.label().is_some_and(|label| label == "Retry"))
             .expect("visible retry action")
             .bounds()
     });
-    assert_eq!(std::fs::read(root.path().join("attempts")).unwrap(), b"x");
     window.simulate_click(retry_bounds.center(), Modifiers::default());
     window
         .condition(&view, |view, _| view.runtime_bootstrap_task.is_none())
         .await;
     assert_eq!(std::fs::read(root.path().join("attempts")).unwrap(), b"xx");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|snapshot| {
+            snapshot
+                .label()
+                .is_some_and(|label| label == "Show details")
+        }));
+        assert!(!snapshots.iter().any(|snapshot| {
+            snapshot
+                .label()
+                .is_some_and(|label| label.contains("login shell environment"))
+        }));
+    });
 }

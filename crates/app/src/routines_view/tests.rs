@@ -94,7 +94,7 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
     assert!(run_now_blocked_reason(true, false).is_some());
     assert_eq!(
         run_now_blocked_reason(false, true),
-        Some("A Run now request is already queued for this routine.")
+        Some("A Run now request is already waiting for this routine.")
     );
 }
 

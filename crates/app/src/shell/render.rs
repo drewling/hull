@@ -9,6 +9,8 @@ use crate::settings_view::SettingsView;
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt;
 
+const RUNTIME_STARTUP_SUMMARY: &str = "Hull couldn't start its agents.";
+
 fn render_titlebar(
     layout: ShellLayout,
     selected_seat: Option<&SeatView>,
@@ -146,9 +148,9 @@ impl Render for AppShell {
         let mut notices = self.new_work_notice.iter().cloned().collect::<Vec<_>>();
         if self.destination != AppDestination::HullConversation
             && !self.destination.is_inbox()
-            && let Some(error) = &self.runtime_startup_error
+            && self.runtime_startup_error.is_some()
         {
-            notices.push(error.clone());
+            notices.push(RUNTIME_STARTUP_SUMMARY.to_owned());
         }
         if !self.capture_mode
             && self.destination_restore_overridden
@@ -426,9 +428,7 @@ impl AppShell {
     ) -> gpui::AnyElement {
         self.prepare_no_project_open_folder_focus(window, cx);
         if self.destination == AppDestination::HullConversation {
-            if self.hull_conversation.is_none()
-                && let Some(error) = self.runtime_startup_error.clone()
-            {
+            if let Some(error) = self.runtime_startup_error.clone() {
                 return self.render_runtime_startup_error(error, cx);
             }
             if let Some(view) = &self.hull_conversation {
@@ -520,6 +520,9 @@ impl AppShell {
     }
 
     fn render_inbox_main_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if let Some(error) = self.runtime_startup_error.clone() {
+            return self.render_runtime_startup_error(error, cx);
+        }
         if self.snapshot.project_name.is_none() {
             return no_project_empty_state(self.project_notice.as_deref(), cx).into_any_element();
         }
@@ -530,9 +533,6 @@ impl AppShell {
                 .min_h_0()
                 .child(inbox.clone())
                 .into_any_element();
-        }
-        if let Some(error) = self.runtime_startup_error.clone() {
-            return self.render_runtime_startup_error(error, cx);
         }
         div()
             .flex_1()
@@ -561,7 +561,9 @@ impl AppShell {
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         let retry_disabled = self.runtime_bootstrap_task.is_some();
-        let shell = cx.entity().downgrade();
+        let details_expanded = self.runtime_startup_details_expanded;
+        let retry_shell = cx.entity().downgrade();
+        let details_shell = cx.entity().downgrade();
         div()
             .flex_1()
             .h_full()
@@ -572,26 +574,50 @@ impl AppShell {
             .gap(px(spacing::SM))
             .child(error_state_with_debug_selector(
                 "runtime-bootstrap-retry",
-                "Hull could not start",
+                RUNTIME_STARTUP_SUMMARY,
                 retry_disabled,
                 move |_, _, app| {
                     // The view or window may already be closed.
-                    shell.update(app, super::AppShell::retry_runtime_host).ok();
+                    retry_shell
+                        .update(app, super::AppShell::retry_runtime_host)
+                        .ok();
                 },
                 "runtime-bootstrap-retry",
                 cx,
             ))
             .child(
-                div()
-                    .id("runtime-bootstrap-error-category")
-                    .role(gpui::Role::Label)
-                    .max_w_full()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .aria_label(error.clone())
-                    .child(error)
-                    .test_support(),
+                Button::new("runtime-bootstrap-error-details-toggle")
+                    .label(if details_expanded {
+                        "Hide details"
+                    } else {
+                        "Show details"
+                    })
+                    .small()
+                    .ghost()
+                    .on_click(move |_, _, app| {
+                        // The view or window may already be closed.
+                        details_shell
+                            .update(app, |shell, cx| {
+                                shell.runtime_startup_details_expanded =
+                                    !shell.runtime_startup_details_expanded;
+                                cx.notify();
+                            })
+                            .ok();
+                    }),
             )
+            .when(details_expanded, |element| {
+                element.child(
+                    div()
+                        .id("runtime-bootstrap-error-detail")
+                        .role(gpui::Role::Label)
+                        .max_w_full()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .aria_label(error.clone())
+                        .child(error)
+                        .test_support(),
+                )
+            })
             .into_any_element()
     }
 
