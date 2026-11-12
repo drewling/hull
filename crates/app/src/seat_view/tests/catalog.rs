@@ -103,7 +103,7 @@ fn assert_model_chip_focused(window: &mut gpui::VisualTestContext, view: &Entity
             view.read(cx)
                 .composer
                 .read(cx)
-                .focus_handles()
+                .focus
                 .model
                 .is_focused(window),
             "model chip regains focus after selection; editor={}, menu_open={}",

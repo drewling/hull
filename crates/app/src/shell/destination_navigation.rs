@@ -75,6 +75,7 @@ impl AppShell {
                 self.new_work_notice = None;
             }
             self.pending_lead_chat = None;
+            self.pending_lead_command = None;
             self.destination_generation = self.destination_generation.wrapping_add(1);
             self.no_project_open_folder_focus_pending = self.snapshot.project_name.is_none()
                 && (destination == AppDestination::ProjectHome || destination.is_inbox());
@@ -184,7 +185,13 @@ impl AppShell {
 
     pub(super) fn open_lead_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.runtime_data.as_ref().map(|data| data.project()) else {
+            let command = self.pending_lead_command.take();
             self.open_hull_conversation(window, cx);
+            if let (Some(view), Some(command)) = (&self.hull_conversation, command) {
+                view.update(cx, |view, cx| {
+                    view.insert_palette_command(&command, window, cx)
+                });
+            }
             return;
         };
         if self.project_home.as_ref().is_none_or(|home| {
@@ -202,13 +209,21 @@ impl AppShell {
         }
         self.pending_lead_chat = None;
         let Some(index) = self.project_lead_index(project, cx) else {
+            self.pending_lead_command = None;
             return;
         };
+        let command = self.pending_lead_command.take();
         self.selected_index = Some(index);
         self.set_destination(AppDestination::Seats, cx);
         self.sync_seat_view(window, cx);
         if let Some(view) = &self.seat_view {
-            view.update(cx, |view, cx| view.focus_composer(window, cx));
+            view.update(cx, |view, cx| {
+                if let Some(command) = command {
+                    view.insert_palette_command(&command, window, cx);
+                } else {
+                    view.focus_composer(window, cx);
+                }
+            });
         }
         cx.notify();
     }
@@ -264,10 +279,6 @@ impl AppShell {
                 destination: self.destination,
                 selected_index: self.selected_index,
                 seat_view_target: self.seat_view_target,
-                reopen_new_work: self
-                    .new_work
-                    .as_ref()
-                    .is_some_and(|composer| composer.read(cx).is_open()),
                 focus: window.focused(cx).map(|focus| focus.downgrade()),
             });
         }
@@ -302,30 +313,6 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(crate) fn open_settings_from_interaction(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(composer) = self
-            .new_work
-            .clone()
-            .filter(|composer| composer.read(cx).is_open())
-        else {
-            self.open_settings(window, cx);
-            return;
-        };
-
-        let shell = cx.entity().downgrade();
-        window.defer(cx, move |window, cx| {
-            // The view or window may already be closed.
-            shell
-                .update(cx, |shell, cx| shell.open_settings(window, cx))
-                .ok();
-            composer.update(cx, |composer, cx| composer.close(cx));
-        });
-    }
-
     pub(crate) fn return_from_settings(
         &mut self,
         window: &mut Window,
@@ -341,19 +328,10 @@ impl AppShell {
         self.selected_index = return_state.selected_index;
         self.seat_view_target = return_state.seat_view_target;
         self.sync_seat_view(window, cx);
-        let resumed_new_work = return_state.reopen_new_work
-            && self.new_work.as_ref().is_some_and(|composer| {
-                composer.update(cx, |composer, cx| {
-                    composer.resume_after_settings(window, cx);
-                });
-                true
-            });
-        if !resumed_new_work {
-            if let Some(focus) = return_state.focus.and_then(|focus| focus.upgrade()) {
-                focus.focus(window, cx);
-            } else {
-                self.main_content_focus.focus(window, cx);
-            }
+        if let Some(focus) = return_state.focus.and_then(|focus| focus.upgrade()) {
+            focus.focus(window, cx);
+        } else {
+            self.main_content_focus.focus(window, cx);
         }
         cx.notify();
         true

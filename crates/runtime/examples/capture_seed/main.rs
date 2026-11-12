@@ -516,7 +516,7 @@ fn seed_failed_project_run(
         route_id: "route".to_owned(),
         model: "model".to_owned(),
     })?;
-    store.finish_run(CommandId::new(), run, RunState::Failed, seat, None)?;
+    store.finish_run(run, RunState::Failed, seat, None)?;
     Ok(())
 }
 
@@ -544,7 +544,7 @@ fn seed_transcript(
     })?;
     let attempt = AttemptId::FIRST;
     let commit_message = |message: Message| -> Result<(), Box<dyn std::error::Error>> {
-        store.append_transcript(run, attempt, message)?;
+        store.append_transcript(run, attempt, &message)?;
         Ok(())
     };
     let mut last_message = None;

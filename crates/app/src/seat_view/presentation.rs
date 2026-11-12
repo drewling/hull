@@ -58,6 +58,37 @@ impl SeatView {
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
     }
 
+    pub(crate) fn insert_palette_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.composer_sending || self.dictation_active(cx) {
+            self.composer_notice =
+                Some("Finish the current composer action before inserting a command.".to_owned());
+            cx.notify();
+            return;
+        }
+        let existing = self.editor.read(cx).value().to_string();
+        let text = if existing.is_empty() {
+            format!("{command} ")
+        } else {
+            format!("{command}\n{existing}")
+        };
+        self.editor.update(cx, |editor, cx| {
+            editor.replace_all(&text, window, cx);
+            editor.set_selected_range(text.len()..text.len(), cx);
+        });
+        if !existing.is_empty() {
+            self.composer_notice = Some(
+                "Command inserted before your existing draft. Review before sending.".to_owned(),
+            );
+        }
+        self.focus_composer(window, cx);
+        cx.notify();
+    }
+
     fn stop_action(&self, cx: &Context<Self>) -> Option<Button> {
         let run = self.active_run()?;
         let target = self.target;

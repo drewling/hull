@@ -17,8 +17,8 @@ use gpui_component::{
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
     theme::{
-        COMPOSER_ACTION_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE,
-        ICON_SIZE_SM, META_SIZE, spacing,
+        COMPOSER_ACTION_SIZE, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE, ICON_SIZE_SM, META_SIZE,
+        spacing,
     },
 };
 
@@ -50,13 +50,6 @@ pub(crate) enum VoiceControlState {
     DraftEdited,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum RecordingCancelVisibility {
-    #[default]
-    Visible,
-    Hidden,
-}
-
 impl VoiceControlState {
     pub(crate) const fn is_busy(self) -> bool {
         matches!(self, Self::Starting | Self::Recording | Self::Transcribing)
@@ -76,9 +69,7 @@ pub(crate) struct VoiceControlHandlers {
 pub(crate) struct VoiceControlProps<'a> {
     pub id_prefix: &'a str,
     pub state: VoiceControlState,
-    pub recording_cancel_visibility: RecordingCancelVisibility,
     pub status: Option<String>,
-    pub new_work_recording_presentation: bool,
     pub disabled_reason: Option<String>,
     pub shortcut: Option<String>,
     pub handlers: &'a VoiceControlHandlers,
@@ -177,32 +168,6 @@ fn record_tooltip(reason: &str, shortcut: Option<&str>, enabled: bool) -> String
     }
 }
 
-fn dictate_button_presentation(
-    button: Button,
-    props: &VoiceControlProps<'_>,
-    new_work_dictate: bool,
-) -> Button {
-    if !new_work_dictate {
-        return button.size(px(COMPOSER_ACTION_SIZE));
-    }
-    let button = button
-        .label("Dictate")
-        .small()
-        .h(px(CONTROL_HEIGHT_SM))
-        .px(px(spacing::SM))
-        .gap(px(spacing::XS));
-    if let Some(shortcut) = props.shortcut.clone() {
-        button.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(props.cx.hull_theme().text_muted)
-                .child(shortcut),
-        )
-    } else {
-        button
-    }
-}
-
 fn voice_button_tooltip(
     props: &VoiceControlProps<'_>,
     tooltip: String,
@@ -231,27 +196,22 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         (Some(reason), "voice-record") => format!("{} unavailable: {reason}", spec.label),
         _ => spec.label.to_owned(),
     };
-    let new_work_stop = props.new_work_recording_presentation && spec.suffix == "voice-stop";
-    let new_work_dictate = props.new_work_recording_presentation && spec.suffix == "voice-record";
-    let mut control = dictate_button_presentation(
-        Button::new(id.clone())
-            .debug_selector(move || selector)
-            .accessibility_id(id.clone())
-            .accessibility_label(accessibility_label)
-            .icon(spec.icon),
-        props,
-        new_work_dictate,
-    )
-    .border_1()
-    .border_color(props.cx.hull_theme().border)
-    .rounded(px(CONTROL_RADIUS))
-    .tab_stop(spec.focus.is_none())
-    .when(spec.suffix == "voice-record", |button| {
-        button.disabled(!props.record_enabled)
-    })
-    .when_some(active_handler, |button, handler| {
-        button.on_click(move |event, window, cx| handler(event, window, cx))
-    });
+    let mut control = Button::new(id.clone())
+        .debug_selector(move || selector)
+        .accessibility_id(id.clone())
+        .accessibility_label(accessibility_label)
+        .icon(spec.icon)
+        .size(px(COMPOSER_ACTION_SIZE))
+        .border_1()
+        .border_color(props.cx.hull_theme().border)
+        .rounded(px(CONTROL_RADIUS))
+        .tab_stop(spec.focus.is_none())
+        .when(spec.suffix == "voice-record", |button| {
+            button.disabled(!props.record_enabled)
+        })
+        .when_some(active_handler, |button, handler| {
+            button.on_click(move |event, window, cx| handler(event, window, cx))
+        });
     if spec.suffix == "voice-record"
         && props.record_enabled
         && let Some(pointer_started) = spec.pointer_started.clone()
@@ -274,13 +234,6 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     } else {
         control.ghost()
     };
-    if new_work_stop {
-        control = control
-            .danger()
-            .bg(props.cx.hull_theme().status_error)
-            .border_color(props.cx.hull_theme().status_error)
-            .text_color(props.cx.hull_theme().bg);
-    }
     if let Some(focus) = spec.focus.as_ref() {
         control = control.track_focus(focus);
     }
@@ -547,16 +500,11 @@ fn render_cancel_control(props: &VoiceControlProps<'_>, recording: bool) -> Opti
 }
 
 fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
-    let new_work = props.new_work_recording_presentation;
     render_button(
         props,
         ButtonSpec {
             suffix: "voice-stop",
-            label: if new_work {
-                "Stop recording"
-            } else {
-                "Stop and transcribe"
-            },
+            label: "Stop and transcribe",
             icon: IconName::Square,
             handler: props.handlers.stop.clone(),
             focus: props.stop_focus.cloned().or_else(|| {
@@ -564,16 +512,8 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
                     .focus_handles
                     .map(|handles| handles.voice_stop.clone())
             }),
-            tooltip: if new_work {
-                "Stop recording (Esc)".into()
-            } else {
-                "Stop and transcribe".into()
-            },
-            icon_color: Some(if new_work {
-                props.cx.hull_theme().bg
-            } else {
-                props.cx.hull_theme().accent
-            }),
+            tooltip: "Stop and transcribe".into(),
+            icon_color: Some(props.cx.hull_theme().accent),
             show_shortcut: false,
             primary: true,
             pointer_started: None,
@@ -593,16 +533,10 @@ fn render_recording_controls(
         .flex()
         .items_center()
         .justify_center()
-        .when(!props.new_work_recording_presentation, |indicator| {
-            indicator
-                .border_1()
-                .border_color(props.cx.hull_theme().accent)
-                .rounded(px(CONTROL_RADIUS))
-                .text_color(props.cx.hull_theme().accent)
-        })
-        .when(props.new_work_recording_presentation, |indicator| {
-            indicator.text_color(props.cx.hull_theme().text_muted)
-        })
+        .border_1()
+        .border_color(props.cx.hull_theme().accent)
+        .rounded(px(CONTROL_RADIUS))
+        .text_color(props.cx.hull_theme().accent)
         .role(gpui::Role::Status)
         .aria_label("Recording")
         .child(Icon::new(IconName::Mic).size(px(ICON_SIZE_SM)))
@@ -614,11 +548,7 @@ fn render_recording_controls(
                 .map(|text| status_element(text, props.id_prefix, false, props.cx)),
         )
         .chain(render_stop_control(props))
-        .chain(
-            (props.recording_cancel_visibility == RecordingCancelVisibility::Visible)
-                .then(|| render_cancel_control(props, true))
-                .flatten(),
-        )
+        .chain(render_cancel_control(props, true))
         .collect()
 }
 
