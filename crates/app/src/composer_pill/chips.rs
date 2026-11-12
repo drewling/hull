@@ -456,11 +456,7 @@ impl Composer {
                     .px(px(spacing::SM))
                     .border_1()
                     .border_color(theme.border)
-                    .text_color(if theme.dark {
-                        theme.text_muted
-                    } else {
-                        theme.on_accent
-                    })
+                    .text_color(theme.text_muted)
                     .tab_stop(false)
                     .disabled(!interactive)
                     .on_click(move |event, window, cx| click_handler(event, window, cx))

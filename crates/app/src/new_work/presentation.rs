@@ -134,6 +134,19 @@ impl Render for NewWorkComposer {
         }));
         let focus_group = self.focus_group.clone();
         let close_focus = self.pill.read(cx).focus_handles().close.clone();
+        let recovery_focus = self.presentation().recovery_notice.and_then(|notice| {
+            (!notice.busy && !notice.actions.is_empty())
+                .then(|| {
+                    self.pill
+                        .read(cx)
+                        .focus_handles()
+                        .recovery_actions
+                        .first()
+                        .cloned()
+                })
+                .flatten()
+        });
+        let editor_focus = self.editor.read(cx).focus_handle(cx);
         let viewport = window.viewport_size();
         div()
             .absolute()
@@ -171,13 +184,20 @@ impl Render for NewWorkComposer {
                             && close_focus.is_focused(window)
                         {
                             window.prevent_default();
-                            crate::focus_trap::cycle_focus_within(
-                                &focus_group,
-                                &close_focus,
-                                event.keystroke.modifiers.shift,
-                                window,
-                                cx,
-                            );
+                            if event.keystroke.modifiers.shift {
+                                crate::focus_trap::cycle_focus_within(
+                                    &focus_group,
+                                    &close_focus,
+                                    true,
+                                    window,
+                                    cx,
+                                );
+                            } else {
+                                recovery_focus
+                                    .as_ref()
+                                    .unwrap_or(&editor_focus)
+                                    .focus(window, cx);
+                            }
                             cx.stop_propagation();
                         }
                     })
