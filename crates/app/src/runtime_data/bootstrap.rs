@@ -392,12 +392,6 @@ impl RuntimeProjectData {
         .map(SeatMessageResult::Started)
     }
 
-    /// Returns a project-scoped view sharing the same Runtime and read/shutdown tracker.
-    #[must_use]
-    pub fn for_project(&self, project: ProjectId, project_name: impl Into<String>) -> Self {
-        self.host.for_project(project, project_name)
-    }
-
     async fn project_runtime_context(
         &self,
         project: ProjectId,

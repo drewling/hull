@@ -1,9 +1,9 @@
 # Project home
-Job: "What is this project doing and what's stuck?" One scrolling page (max width 880) for a project: header, Active work, Completed results, and one Inbox link. Primary action: New work (Cmd-N). Section order and data are in [ia.md](../ia.md).
+Job: "What is this project doing and what's stuck?" One scrolling page (max width 880) for a project: header, Active work, Completed results, and one Inbox link. Primary action: Message lead (Cmd-N). Section order and data are in [ia.md](../ia.md).
 
 ## Layout
 ```
-Header: name, folder · N seats · {w} working, {i} idle · cost      [New work]
+Header: name, folder · N seats · {w} working, {i} idle · cost      [Message lead]
 (one muted project notice line, only when something is wrong)
 ACTIVE WORK · n
   o Title ............................................ Waiting on you
@@ -29,4 +29,4 @@ The sections share one bordered container. Mission and slice rows open a scoped 
 | Long and many | Titles truncate with a tooltip; Active work shows 8 rows then "Show all N" |
 
 ## Keys
-J and K move through selectable rows in page order, Enter on the Inbox link opens the Inbox, Cmd-N New work, Esc back to the sidebar. Completed-result Accept buttons are tabbable and activate with Enter or Space. In the scoped view Back is the first Tab stop.
+J and K move through selectable rows in page order, Enter on the Inbox link opens the Inbox, Cmd-N opens the lead chat, Esc back to the sidebar. Completed-result Accept buttons are tabbable and activate with Enter or Space. In the scoped view Back is the first Tab stop.

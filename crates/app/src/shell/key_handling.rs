@@ -1,8 +1,8 @@
 use super::{
     ActionId, AppDestination, AppShell, Context, KeymapState, ProjectHomeRow, WideFocusTarget,
     Window, consume_palette_enter_key_up, focus_narrow_detail, keymap, move_narrow_focus_for_tab,
-    px, roster_handles_vertical_navigation, schedule_composer_on_next_frame,
-    set_keyboard_navigation_active, sidebar_is_visible, step_roster_index, step_wide_focus_target,
+    px, roster_handles_vertical_navigation, set_keyboard_navigation_active, sidebar_is_visible,
+    step_roster_index, step_wide_focus_target,
 };
 use crate::sidebar::Sidebar;
 
@@ -35,10 +35,6 @@ impl AppShell {
             && !event.is_held
             && event.keystroke.modifiers == gpui::Modifiers::default()
             && !self.ui.roster.sidebar_overlay
-            && self
-                .new_work
-                .as_ref()
-                .is_none_or(|composer| !composer.read(cx).is_open())
         {
             self.dismiss_away_briefing(window, cx);
             window.prevent_default();
@@ -56,11 +52,7 @@ impl AppShell {
         let can_dismiss_import_notice = normalized_key == "escape"
             && !event.is_held
             && self.portable_import_notice.is_some()
-            && !self.ui.roster.sidebar_overlay
-            && self
-                .new_work
-                .as_ref()
-                .is_none_or(|composer| !composer.read(cx).is_open());
+            && !self.ui.roster.sidebar_overlay;
         if matches!(
             self.destination,
             AppDestination::Inbox
@@ -158,10 +150,6 @@ impl AppShell {
             .is_some_and(|state| keymap::matches_state(event, ActionId::SwitchProject, state))
             && !event.is_held
             && !self.palette_is_open(cx)
-            && self
-                .new_work
-                .as_ref()
-                .is_none_or(|composer| !composer.read(cx).is_open())
         {
             self.sidebar.update(cx, Sidebar::toggle_switcher);
             window.prevent_default();
@@ -192,15 +180,11 @@ impl AppShell {
             .is_some_and(|state| keymap::matches_state(event, ActionId::OpenSettings, state))
             && !event.is_held
         {
-            self.open_settings_from_interaction(window, cx);
+            self.open_settings(window, cx);
             window.prevent_default();
             return true;
         }
         if self.handle_contextual_shortcuts(event, window, cx) {
-            return true;
-        }
-        if self.schedule_shortcut_requested(event, window, cx) {
-            window.prevent_default();
             return true;
         }
         false
@@ -226,10 +210,6 @@ impl AppShell {
     ) -> bool {
         if self.destination != AppDestination::ProjectHome
             || self.palette_is_open(cx)
-            || self
-                .new_work
-                .as_ref()
-                .is_some_and(|composer| composer.read(cx).is_open())
             || !self.main_content_focus.contains_focused(window, cx)
             || event.is_held
         {
@@ -378,33 +358,6 @@ impl AppShell {
                 }
             }
             window.prevent_default();
-        }
-        true
-    }
-
-    pub(super) fn schedule_shortcut_requested(
-        &mut self,
-        event: &gpui::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !cx
-            .try_global::<KeymapState>()
-            .is_some_and(|state| keymap::matches_state(event, ActionId::ScheduleWork, state))
-            || event.is_held
-            || !self
-                .new_work
-                .as_ref()
-                .is_some_and(|composer| composer.read(cx).is_open())
-        {
-            return false;
-        }
-
-        if self.palette_is_open(cx) {
-            self.close_palette(window, cx);
-        }
-        if let Some(composer) = self.new_work.clone() {
-            schedule_composer_on_next_frame(composer, window);
         }
         true
     }

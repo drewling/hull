@@ -835,7 +835,7 @@ async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestA
                 .and_then(|snapshot| snapshot.label().map(str::to_owned))
         });
         if let Some(label) = focused
-            && (label == "New work" || label == "3 waiting in Inbox")
+            && (label == "Message lead" || label == "3 waiting in Inbox")
         {
             if !focus_order.contains(&label) {
                 focus_order.push(label);
@@ -846,7 +846,7 @@ async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestA
         }
         window.simulate_keystrokes("tab");
     }
-    assert_eq!(focus_order, ["New work", "3 waiting in Inbox"]);
+    assert_eq!(focus_order, ["Message lead", "3 waiting in Inbox"]);
     let button = window
         .debug_bounds("project-home-inbox")
         .expect("Inbox link");
@@ -1491,6 +1491,98 @@ fn create_race_result(
         )
         .unwrap();
     task
+}
+
+#[gpui::test]
+async fn deferred_palette_navigation_is_cancelled_on_destination_change(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Deferred lead");
+    let data = runtime_data(runtime, &executor, project, "Deferred lead");
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    let (mut started, release) = hold_request(project, RequestKind::Home);
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
+            shell.destination = super::super::AppDestination::ProjectHome;
+            shell.pending_lead_command = Some("/review".to_owned());
+            shell.open_lead_chat(window, cx);
+            assert_eq!(shell.pending_lead_chat, Some((project, shell.destination)));
+        })
+    });
+    receive_with_window(&mut started, window).await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(super::super::AppDestination::Settings, cx);
+            assert!(shell.pending_lead_chat.is_none());
+            assert!(shell.pending_lead_command.is_none());
+        })
+    });
+    release.send(()).unwrap();
+    window
+        .condition(&shell, |shell, _| shell.project_home_task.is_none())
+        .await;
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.destination, super::super::AppDestination::Settings);
+        assert!(shell.pending_lead_command.is_none());
+    });
+}
+
+#[gpui::test]
+async fn deferred_palette_navigation_is_cancelled_on_project_change(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let (project, _) = open_test_project(&executor, &runtime, root.path(), "First");
+    let (other, _) = open_test_project(&executor, &runtime, root.path(), "Second");
+    let data = runtime_data(runtime, &executor, project, "First");
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    let (mut started, release) = hold_request(project, RequestKind::Home);
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
+            shell.destination = super::super::AppDestination::ProjectHome;
+            shell.pending_lead_command = Some("/review".to_owned());
+            shell.open_lead_chat(window, cx);
+        })
+    });
+    receive_with_window(&mut started, window).await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.switch_project(other, "Second".to_owned(), false, cx);
+            assert!(shell.pending_lead_chat.is_none());
+            assert!(shell.pending_lead_command.is_none());
+        })
+    });
+    release.send(()).unwrap();
+    window
+        .condition(&shell, |shell, _| shell.project_home_task.is_none())
+        .await;
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.runtime_data.as_ref().unwrap().project(), other);
+        assert!(shell.pending_lead_command.is_none());
+    });
 }
 
 #[gpui::test]

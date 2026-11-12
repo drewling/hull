@@ -302,6 +302,7 @@ impl AppShell {
                                 crate::project_home::ProjectHomeSection::Loading
                             )
                         }) {
+                            shell.pending_lead_command = None;
                             shell.show_lead_notice(
                                 "The project lead could not be loaded. Try again.",
                                 cx,

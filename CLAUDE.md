@@ -1,6 +1,8 @@
 @AGENTS.md
 
 ## Lessons
+- Before replacing similarly named Runtime host and project methods in tests, verify each fixture's concrete receiver type.
+- In mounted seat tests, do not equate the startup admission-check task with message submission; compare send state or persisted messages instead.
 - Enforce the load gate in the same shell command that starts a heavy check; printing uptime alone does not prevent an over-limit run.
 - Route retry may recover only an absent or unusable host default; preserve a valid configured default and make concurrency fixtures exercise the intended stale-default case.
 - Never place backticks inside a double-quoted `rig send` argument; use a single-quoted heredoc to prevent command substitution.
