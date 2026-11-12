@@ -103,6 +103,30 @@ async fn eight_user_answers_start_one_bounded_background_rewrite() {
     assert!(profile.text.is_empty());
 }
 
+pub(super) fn seed_profile(
+    store: &Store,
+    root: &std::path::Path,
+    text: &str,
+) -> (ProjectId, SeatId, hull_core::EventId) {
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Profile fixture", root)
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Requester", "worker")
+        .unwrap();
+    store
+        .answer_decision(create_question(store, project, seat))
+        .unwrap();
+    let snapshot = store.user_profile().unwrap();
+    let evidence = snapshot.evidence[0].id;
+    store
+        .commit_profile_rewrite(snapshot.revision, text.to_owned())
+        .unwrap();
+    (project, seat, evidence)
+}
+
 pub(super) fn create_question(
     store: &Store,
     project: ProjectId,

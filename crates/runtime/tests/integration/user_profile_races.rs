@@ -1,4 +1,3 @@
-use hull_core::{EventId, Timestamp};
 use hull_providers::{ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{ProviderRegistration, Runtime, ShutdownMode, testing::ScriptedProvider};
 use hull_store::Store;
@@ -10,14 +9,7 @@ use tokio_util::sync::CancellationToken;
 async fn reset_during_rewrite_cannot_restore_forgotten_text() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    store
-        .edit_user_profile(
-            0,
-            "Private preference".into(),
-            EventId::new(),
-            Timestamp::now(),
-        )
-        .unwrap();
+    super::profile_cadence::seed_profile(&store, root.path(), "Private preference");
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = Arc::new(

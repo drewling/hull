@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use hull_core::{EventId, Timestamp, USER_PROFILE_MAX_BYTES};
+use hull_core::USER_PROFILE_MAX_BYTES;
 use hull_providers::{ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeError, ShutdownMode,
@@ -13,14 +13,7 @@ use tokio_util::sync::CancellationToken;
 async fn profile_rewrite_rejects_oversized_output_without_publishing() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    store
-        .edit_user_profile(
-            0,
-            "Original profile".into(),
-            EventId::new(),
-            Timestamp::now(),
-        )
-        .unwrap();
+    super::profile_cadence::seed_profile(&store, root.path(), "Original profile");
     let provider = Arc::new(ScriptedProvider::new(vec![vec![
         Ok(ProviderEvent::TextDelta(
             "a".repeat(USER_PROFILE_MAX_BYTES / 2),
@@ -66,14 +59,7 @@ async fn profile_rewrite_rejects_oversized_output_without_publishing() {
 async fn profile_rewrite_rejects_a_tool_proposal_without_dispatch_or_publication() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    store
-        .edit_user_profile(
-            0,
-            "Original profile".into(),
-            EventId::new(),
-            Timestamp::now(),
-        )
-        .unwrap();
+    super::profile_cadence::seed_profile(&store, root.path(), "Original profile");
     let provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
         "call-1",
         "host.shell",
