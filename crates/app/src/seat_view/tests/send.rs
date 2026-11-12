@@ -146,9 +146,13 @@ async fn externally_configured_non_oauth_route_recovery_opens_settings(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
     let data = host.data();
-    assert!(matches!(data.provider_recovery_status(), hull_runtime::ProviderRecoveryStatus::NoRoute));
+    assert!(matches!(
+        data.provider_recovery_status(),
+        hull_runtime::ProviderRecoveryStatus::NoRoute
+    ));
     std::fs::write(
         hull_runtime::host_provider_routes_path(root.path()),
         r#"{"default_route":"local","routes":[{"id":"local","provider_id":"ollama","provider":"chat_completions","preset":"ollama","model":"llama3.2:latest"}]}"#,
@@ -156,24 +160,40 @@ async fn externally_configured_non_oauth_route_recovery_opens_settings(
     let configured = hull_runtime::load_host_provider_routes(root.path()).unwrap();
     assert_eq!(configured.routes.len(), 1);
     assert!(data.provider_connection_options().unwrap().is_empty());
-    assert!(matches!(data.provider_recovery_status(), hull_runtime::ProviderRecoveryStatus::NoRoute));
-    let target = SeatViewTarget { project: None, seat: hull_core::SeatId::HULL_LEAD };
+    assert!(matches!(
+        data.provider_recovery_status(),
+        hull_runtime::ProviderRecoveryStatus::NoRoute
+    ));
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
-        RecoverySettingsHarness { view, opened: false }
+        RecoverySettingsHarness {
+            view,
+            opened: false,
+        }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
-    window.condition(&view, |view, _| matches!(view.current_run, Ok(None))).await;
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let composer = view.read(cx).composer.clone();
-        composer.update(cx, |_, cx| cx.emit(crate::composer_pill::ComposerEvent::RecoveryAction(0)));
+        composer.update(cx, |_, cx| {
+            cx.emit(crate::composer_pill::ComposerEvent::RecoveryAction(0))
+        });
     });
     window.run_until_parked();
     let opened = window.update(|_, cx| harness.read(cx).opened);
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
-    assert!(opened, "the recovery action should open Settings for the empty-profile state");
+    assert!(
+        opened,
+        "the recovery action should open Settings for the empty-profile state"
+    );
 }
 
 #[gpui::test]
