@@ -48,9 +48,9 @@ impl AppShell {
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::ToggleSidebar))
         {
             item.label = if expanded {
-                "Hide sidebar"
+                "Collapse sidebar"
             } else {
-                "Show sidebar"
+                "Expand sidebar"
             }
             .to_owned();
         }
