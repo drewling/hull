@@ -37,14 +37,7 @@ async fn dynamic_seat_runs_in_large_team_without_manifest_while_imported_seat_ke
     .unwrap();
     let task = TaskId::new();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "dynamic".into(),
-            QueueItemId::new(),
-            added,
-        )
+        .create_task(CommandId::new(), project, task, "dynamic".into(), added)
         .await
         .unwrap();
     let result = generate_command(
@@ -133,14 +126,7 @@ async fn assert_imported_source_unavailable(
         }
         let task = TaskId::new();
         runtime
-            .create_task(
-                CommandId::new(),
-                project,
-                task,
-                source_state.into(),
-                QueueItemId::new(),
-                lead,
-            )
+            .create_task(CommandId::new(), project, task, source_state.into(), lead)
             .await
             .unwrap();
         let result = generate_command(

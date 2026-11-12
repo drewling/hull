@@ -2,8 +2,8 @@ mod diagnostics;
 mod interrupted;
 
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
-    Scope, SeatId, TaskId, ToolOutcome,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope,
+    SeatId, TaskId, ToolOutcome,
 };
 use hull_mcp::StdioServer;
 use hull_providers::{ProviderError, ProviderId, Route, RouteId};
@@ -177,7 +177,6 @@ async fn create_project_and_task(runtime: &Runtime, project: ProjectId) -> (Task
             project,
             task,
             "exercise MCP through Runtime".into(),
-            QueueItemId::new(),
             owner,
         )
         .await
@@ -204,7 +203,6 @@ async fn create_task_for_project(runtime: &Runtime, project: ProjectId) -> (Task
             project,
             task,
             "exercise MCP session reuse".into(),
-            QueueItemId::new(),
             owner,
         )
         .await

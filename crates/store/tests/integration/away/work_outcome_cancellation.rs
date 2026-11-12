@@ -1,6 +1,6 @@
-use super::{create_project, start_run};
-use hull_core::{Actor, CommandId, SeatId};
-use hull_store::Store;
+use super::create_project;
+use hull_core::{Actor, AttemptId, CommandId, RunId, RunTarget, SeatId, TaskId};
+use hull_store::{CreateWorkInput, NewRun, Store};
 use tempfile::TempDir;
 
 #[test]
@@ -10,16 +10,39 @@ fn declared_work_cancellation_is_durable_after_reopen() {
     let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Declared cancellation project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, _) = start_run(&store, project, owner);
-    let revision = store.work_snapshot(project, task, 10).unwrap().revision;
+    let task = TaskId::new();
+    store
+        .create_seat(CommandId::new(), project, owner, "Worker", "worker")
+        .unwrap();
+    store
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: hull_core::Scope::new(project, None, None).unwrap(),
+            title: "Work".to_owned(),
+            outcome: "Complete the work".to_owned(),
+            done_condition: "The work is no longer needed".to_owned(),
+            owner,
+            source_revision: None,
+        })
+        .unwrap();
+    let run = RunId::new();
+    store
+        .begin_run(&NewRun {
+            id: run,
+            target: RunTarget::Project { project, task },
+            seat: owner,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    let attempt = AttemptId::FIRST;
     store
         .declare_work_cancelled(
             CommandId::new(),
             task,
-            item,
             run,
             attempt,
-            revision,
             owner,
             "Work is no longer needed".to_owned(),
             Vec::new(),
@@ -35,7 +58,7 @@ fn declared_work_cancellation_is_durable_after_reopen() {
         .unwrap();
     assert_eq!(cancellation.reason, "Work is no longer needed");
     assert_eq!(cancellation.actor, Actor::Seat(owner));
-    assert_eq!(cancellation.source_item, item);
+    assert_eq!(cancellation.source_task, task);
     assert_eq!(cancellation.source_run, run);
     assert_eq!(cancellation.source_attempt, attempt);
     assert!(cancellation.current);

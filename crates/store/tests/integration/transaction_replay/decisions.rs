@@ -6,7 +6,7 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (run, attempt, task, source_item) = start_attempt_with_source(&store, project, owner);
+    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
     store
         .create_decision_for_run(CreateDecisionForRunInput {
             command_id: CommandId::new(),
@@ -14,7 +14,7 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
             attempt,
             actor: Actor::Seat(owner),
             owner,
-            request: run_decision_request(project, owner, task, source_item),
+            request: run_decision_request(project, owner, task),
         })
         .unwrap();
     let new_run = hull_store::NewRun {
@@ -48,13 +48,13 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
 }
 
 #[test]
-fn briefing_includes_pre_interval_waiting_from_its_source_event() {
+fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (run, attempt, task, source_item) = start_attempt_with_source(&store, project, owner);
-    let request = run_decision_request(project, owner, task, source_item);
+    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
+    let request = run_decision_request(project, owner, task);
     let decision = request.id;
     let option = request.response_options[0].id;
     store
@@ -74,7 +74,7 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
         .find(|event| {
             matches!(
                 event.event,
-                hull_core::DomainEvent::ObligationBlocked { item, .. } if item == source_item
+                hull_core::DomainEvent::TaskBlocked { task: blocked_task, .. } if blocked_task == task
             )
         })
         .unwrap();
@@ -104,7 +104,8 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
         .find(|item| item.kind == hull_core::BriefingKind::Waiting && item.decision.is_none())
         .unwrap();
     assert_eq!(waiting.task, Some(task));
-    assert_eq!(waiting.cursor, source.cursor);
+    assert!(waiting.event.is_none());
+    assert!(waiting.cursor > source.cursor);
     assert_eq!(waiting.summary.as_deref(), Some("Replay task"));
     assert!(
         waiting
@@ -148,9 +149,8 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (run, attempt, _, _) = start_attempt_with_source(&store, project, owner);
+    let (run, attempt, _) = start_attempt_with_source(&store, project, owner);
     let foreign_task = TaskId::new();
-    let foreign_source = QueueItemId::new();
     store
         .create_work(CreateWorkInput {
             command_id: CommandId::new(),
@@ -159,7 +159,6 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
             title: "Unrelated same-scope task".into(),
             outcome: "Complete unrelated work".into(),
             done_condition: "The unrelated task is complete".into(),
-            first_obligation: foreign_source,
             owner,
             source_revision: None,
         })
@@ -170,7 +169,7 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
         attempt,
         actor: Actor::Seat(owner),
         owner,
-        request: run_decision_request(project, owner, foreign_task, foreign_source),
+        request: run_decision_request(project, owner, foreign_task),
     };
 
     assert!(matches!(

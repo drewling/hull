@@ -13,7 +13,6 @@ pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
             created_at: now,
             origin: DecisionOrigin {
                 task: None,
-                obligation: None,
                 requester: SeatId::new(),
             },
             route: vec![DecisionRouteHop {

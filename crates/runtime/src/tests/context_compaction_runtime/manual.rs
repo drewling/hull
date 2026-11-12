@@ -67,7 +67,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
             project,
             task,
             "finish the migration plan".into(),
-            None,
             seat,
             authored_input,
         )

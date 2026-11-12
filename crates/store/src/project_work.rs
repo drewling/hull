@@ -1,8 +1,7 @@
 use super::{
     Actor, ArtifactRef, CommandId, CommitReceipt, DomainEvent, EventCursor, MissionId, ProjectId,
-    QueueItemId, Scope, SeatId, SliceId, SourceRevision, Store, StoreError, TaskId, Timestamp,
-    append_event, parse_id, parse_timestamp, project_receipt, timestamp_text,
-    validate_project_exists,
+    Scope, SeatId, SliceId, SourceRevision, Store, StoreError, TaskId, Timestamp, append_event,
+    parse_id, parse_timestamp, project_receipt, timestamp_text, validate_project_exists,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -114,44 +113,24 @@ pub struct CreateWorkInput {
     pub title: String,
     pub outcome: String,
     pub done_condition: String,
-    pub first_obligation: QueueItemId,
     pub owner: SeatId,
     pub source_revision: Option<SourceRevision>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum QueueItemState {
+pub enum TaskState {
     Pending,
     Completed,
     Cancelled,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WorkObligationRecord {
-    pub id: QueueItemId,
-    pub owner: SeatId,
-    pub state: QueueItemState,
-    pub queue_version: u64,
-    pub blocked_reason: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WorkEvidenceRecord {
     pub task: TaskId,
-    pub item: QueueItemId,
     pub artifact: ArtifactRef,
     pub actor: Actor,
     pub attached_at: Timestamp,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WorkAcceptanceRecord {
-    pub revision: u64,
-    pub actor: Actor,
-    pub accepted_at: Timestamp,
-    pub evidence: Vec<ArtifactRef>,
-    pub outcome_revision: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -160,10 +139,9 @@ pub struct WorkOutcomeRecord {
     pub result: String,
     pub actor: Actor,
     pub declared_at: Timestamp,
-    pub source_item: QueueItemId,
+    pub source_task: TaskId,
     pub evidence: Vec<ArtifactRef>,
     pub current: bool,
-    pub accepted: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -172,7 +150,7 @@ pub struct WorkCancellationRecord {
     pub reason: String,
     pub actor: Actor,
     pub declared_at: Timestamp,
-    pub source_item: QueueItemId,
+    pub source_task: TaskId,
     pub source_run: hull_core::RunId,
     pub source_attempt: hull_core::AttemptId,
     pub evidence: Vec<ArtifactRef>,
@@ -186,15 +164,16 @@ pub struct WorkSnapshot {
     pub task: TaskId,
     pub scope: Scope,
     pub title: String,
-    pub outcome: String,
-    pub done_condition: String,
-    pub revision: u64,
+    pub accepted_at: Option<Timestamp>,
+    pub outcome: Option<String>,
+    pub done_condition: Option<String>,
     pub execution_input: Option<hull_core::WorkExecutionInputPin>,
-    pub obligations: Vec<WorkObligationRecord>,
+    pub owner: SeatId,
+    pub state: TaskState,
+    pub blocked_reason: Option<String>,
     pub evidence: Vec<WorkEvidenceRecord>,
     pub completion: Option<WorkOutcomeRecord>,
     pub cancellation: Option<WorkCancellationRecord>,
-    pub acceptance: Option<WorkAcceptanceRecord>,
     pub cursor: EventCursor,
 }
 

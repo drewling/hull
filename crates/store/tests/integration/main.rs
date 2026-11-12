@@ -335,6 +335,8 @@ mod transactions;
 mod user_model;
 mod workflows;
 
+mod completed_results;
+
 #[test]
 fn pending_messages_keep_chronological_order_across_fractional_precision_and_reopen() {
     let directory = TempDir::new().unwrap();

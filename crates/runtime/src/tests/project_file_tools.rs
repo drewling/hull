@@ -186,14 +186,7 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "generate".into(),
-            QueueItemId::new(),
-            seat,
-        )
+        .create_task(CommandId::new(), project, task, "generate".into(), seat)
         .await
         .unwrap();
 

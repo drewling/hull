@@ -54,7 +54,9 @@ use helpers::{
     toggle_sidebar_state, watch_contrast_preference,
 };
 mod destination_navigation;
+mod project_acceptance;
 mod project_active_work_rendering;
+mod project_completed_work_rendering;
 mod project_events;
 mod project_home_rendering;
 mod project_lead_recovery;
@@ -147,6 +149,8 @@ pub struct AppShell {
     project_load_task: Option<Task<()>>,
     project_home: Option<ProjectHomeModel>,
     project_home_task: Option<Task<()>>,
+    completed_work_task: Option<Task<()>>,
+    completed_work_refresh_pending: bool,
     mission_usage_task: Option<Task<()>>,
     mission_usage_refresh: crate::project_home::MissionUsageRefresh,
     project_root_recovery_task: Option<Task<()>>,
@@ -163,6 +167,7 @@ pub struct AppShell {
     no_project_open_folder_focus: FocusHandle,
     no_project_open_folder_focus_pending: bool,
     project_home_title_focus: FocusHandle,
+    project_completed_work_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
     new_work_return_focus: Option<WeakFocusHandle>,
     rail_index: usize,
@@ -334,6 +339,7 @@ impl AppShell {
         let no_project_open_folder_focus = cx.focus_handle().tab_stop(true);
         let no_project_open_folder_focus_pending = snapshot.project_name.is_none();
         let project_home_title_focus = cx.focus_handle().tab_stop(true);
+        let project_completed_work_focus = cx.focus_handle().tab_stop(true);
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
@@ -400,6 +406,8 @@ impl AppShell {
             project_load_task: None,
             project_home: None,
             project_home_task: None,
+            completed_work_task: None,
+            completed_work_refresh_pending: false,
             mission_usage_task: None,
             mission_usage_refresh: crate::project_home::MissionUsageRefresh::default(),
             project_root_recovery_task: None,
@@ -419,6 +427,7 @@ impl AppShell {
             no_project_open_folder_focus,
             no_project_open_folder_focus_pending,
             project_home_title_focus,
+            project_completed_work_focus,
             overlay_focus_handle,
             new_work_return_focus: None,
             rail_index: 0,

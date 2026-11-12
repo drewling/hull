@@ -1,5 +1,5 @@
 use super::open_store;
-use hull_core::{CommandId, EventCursor, ProjectId, QueueItemId, RunId, RunTarget, SeatId, TaskId};
+use hull_core::{CommandId, EventCursor, ProjectId, RunId, RunTarget, SeatId, TaskId};
 use hull_store::{NewRun, Store, StoreError};
 use tempfile::TempDir;
 
@@ -24,14 +24,7 @@ fn create_run(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, Seat
     let task = TaskId::new();
     super::ensure_test_seat(store, project, owner).unwrap();
     store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Recovery task",
-            QueueItemId::new(),
-            owner,
-        )
+        .create_task(CommandId::new(), project, task, "Recovery task", owner)
         .unwrap();
     let run = NewRun {
         id: RunId::new(),

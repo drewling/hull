@@ -2,7 +2,7 @@ use hull_core::{
     Actor, BlockedWorkContext, CommandId, DecisionHopState, DecisionId, DecisionOption,
     DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, ProjectId,
-    QueueItemId, Scope, SeatId, SliceId, TaskId, Timestamp,
+    Scope, SeatId, SliceId, TaskId, Timestamp,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, CreateDecisionInput, CreateMissionInput, CreateSliceInput,
@@ -115,7 +115,7 @@ fn create_slice_decisions(
     slice: SliceId,
 ) -> (DecisionId, DecisionOptionId) {
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     let scope = Scope::new(project, Some(mission), Some(slice)).unwrap();
     store
         .create_work(CreateWorkInput {
@@ -125,7 +125,6 @@ fn create_slice_decisions(
             title: "Implement projection".to_owned(),
             outcome: "Sidebar has durable tree data".to_owned(),
             done_condition: "Projection returns counts".to_owned(),
-            first_obligation: item,
             owner: seat,
             source_revision: None,
         })
@@ -188,7 +187,7 @@ fn decision_request(
     scope: Scope,
     requester: SeatId,
     task: TaskId,
-    item: QueueItemId,
+    _item: TaskId,
 ) -> DecisionRequest {
     let now = Timestamp::now();
     DecisionRequest {
@@ -198,7 +197,6 @@ fn decision_request(
         created_at: now,
         origin: DecisionOrigin {
             task: Some(task),
-            obligation: Some(item),
             requester,
         },
         route: vec![

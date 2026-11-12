@@ -55,7 +55,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             project,
             task,
             "inspect the large output and finish".into(),
-            None,
             seat,
             source_input,
         )
@@ -137,7 +136,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             project,
             followup_task,
             "continue after summary restart".into(),
-            None,
             seat,
             followup_input,
         )
@@ -273,7 +271,6 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
             project,
             verify_task,
             "verify the saved plan after restart".into(),
-            QueueItemId::new(),
             seat,
         )
         .await

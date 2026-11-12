@@ -73,14 +73,7 @@ impl Store {
             let at = timestamp_text(event.occurred_at);
             if starting {
                 transaction.execute("INSERT INTO away_intervals(id,started_at,start_cursor,start_revision) VALUES(?1,?2,?3,?4)", params![interval.to_string(), at, cursor, revision])?;
-                transaction.execute(
-                    "INSERT INTO away_interval_blockers(interval_id,project_id,event_cursor)
-                     SELECT ?1,t.project_id,q.blocked_event_cursor
-                     FROM queue_items q JOIN tasks t ON t.id=q.task_id
-                     WHERE q.state='pending' AND q.blocked_reason IS NOT NULL
-                       AND q.blocked_event_cursor IS NOT NULL",
-                    params![interval.to_string()],
-                )?;
+                snapshot_blockers(&transaction, interval)?;
             } else {
                 transaction.execute("UPDATE away_intervals SET ended_at=?2,end_cursor=?3,end_revision=?4 WHERE id=?1", params![interval.to_string(), at, cursor, revision])?;
             }
@@ -104,6 +97,22 @@ impl Store {
             Ok(result)
         })
     }
+}
+
+fn snapshot_blockers(
+    transaction: &Transaction<'_>,
+    interval_id: AwayIntervalId,
+) -> Result<(), StoreError> {
+    transaction.execute(
+        "UPDATE away_intervals SET blockers_json=(
+             SELECT json_group_array(json_object(
+                 'project_id',project_id,'task_id',id,'title',substr(title,1,513),
+                 'blocked_reason',substr(blocked_reason,1,513),'evidence',json(evidence_json)))
+             FROM (SELECT * FROM tasks WHERE state='pending' AND blocked_reason IS NOT NULL ORDER BY id)
+         ) WHERE id=?1",
+        [interval_id.to_string()],
+    )?;
+    Ok(())
 }
 
 pub(super) fn load_presence(

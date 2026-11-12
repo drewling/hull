@@ -194,7 +194,6 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
 
 fn create_running_test_run(store: &Store, project: ProjectId, seat: SeatId) -> hull_core::RunId {
     let task = hull_core::TaskId::new();
-    let queue_item = hull_core::QueueItemId::new();
     let run = hull_core::RunId::new();
     store
         .create_task(
@@ -202,21 +201,20 @@ fn create_running_test_run(store: &Store, project: ProjectId, seat: SeatId) -> h
             project,
             task,
             "Boundary route fixture",
-            queue_item,
             seat,
         )
         .unwrap();
     store
         .with_connection(|connection| {
             connection.execute(
-                "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at,source_queue_item_id)
+                "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at,source_task_id)
                  VALUES(?1,?2,?3,?4,'running','route','model','2026-01-01T00:00:00Z',?5)",
                 params![
                     run.to_string(),
                     project.to_string(),
                     task.to_string(),
                     seat.to_string(),
-                    queue_item.to_string(),
+                    task.to_string(),
                 ],
             )?;
             Ok(())

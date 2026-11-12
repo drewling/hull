@@ -105,6 +105,10 @@ pub enum CliCommand {
     WorkList {
         project: Option<String>,
     },
+    WorkAccept {
+        task: String,
+        project: Option<String>,
+    },
     WorkStatus {
         task: String,
         project: Option<String>,
@@ -235,6 +239,10 @@ pub async fn execute_with_cancellation(
         CliCommand::WorkList { project: selected } => {
             work::work_list(runtime, project, selected.as_deref()).await
         }
+        CliCommand::WorkAccept {
+            task,
+            project: selected,
+        } => work::work_accept(runtime, project, selected.as_deref(), task).await,
         CliCommand::WorkStatus {
             task,
             project: selected,
@@ -277,7 +285,7 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
         "tasks": snapshot
             .tasks
             .iter()
-            .filter(|task| !task.queue_items.is_empty())
+            .filter(|task| task.state != hull_runtime::TaskState::Completed && task.state != hull_runtime::TaskState::Cancelled)
             .count(),
         "seats": seats.seats.len(),
         "running_seats": seats.seats.iter().filter(|seat| seat.execution == hull_core::ExecutionState::Running).count(),

@@ -1,4 +1,7 @@
-use hull_core::{CommandId, ContentBlock, Message, MessageId, Role, RunId, RunState, SeatId};
+use hull_core::{
+    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId,
+    TaskId,
+};
 use hull_providers::{ProviderError, ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, HostProviderRouteSettings, ProviderRegistration, Runtime,
@@ -122,6 +125,62 @@ async fn rate_limited_or_unavailable_route_completes_on_next_route_with_transcri
         );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, primary, fallback) = runtime(
+        root.path(),
+        vec![vec![Err(ProviderError::Transient)]],
+        vec![text_turn("Recovered")],
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Project".into(),
+            root.path().to_path_buf(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .await
+        .unwrap();
+    let run = RunId::new();
+    let mut input = message(run);
+    input.seat = seat;
+    input.execution.work = Some((Scope::new(project, None, None).unwrap(), task));
+    runtime.deliver_seat_message(input).await.unwrap();
+    let record = runtime
+        .run_record(Some(project), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.attempt.get(), 2);
+    assert_eq!(record.route_id, "fallback");
+    assert_eq!(record.state, RunState::Completed);
+    assert_eq!((primary.request_count(), fallback.request_count()), (1, 1));
+    let transcript = runtime
+        .transcript_content_page(Some(project), run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|content| matches!(content, ContentBlock::Text { text } if text.contains("Continuing on fallback"))));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]

@@ -49,6 +49,24 @@ pub struct ProjectActiveWorkSnapshot {
 }
 
 impl Runtime {
+    /// Reads the newest completed work with declared results for Project Home.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is shutting down or Store cannot read the work.
+    pub async fn project_completed_work(
+        &self,
+        project: ProjectId,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<super::WorkSnapshot>, RuntimeError> {
+        if limit == 0 || limit > hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE + 1 {
+            return Err(RuntimeError::Store(hull_store::StoreError::LimitExceeded));
+        }
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.project_completed_work(project, limit, offset))
+            .await
+    }
+
     /// Reads the complete Project Home Active-work projection without claiming a cross-section
     /// snapshot. Task, scope, pending obligations, and `work_cursor` share one Store transaction;
     /// active-seat associations and their freshness come from a separate seat snapshot. If that
@@ -258,12 +276,7 @@ fn project_seats_for_task(
         Ok(())
     };
     let seat_ids = if active_seats.is_empty() {
-        match &coverage {
-            Ok(()) => Ok(active_seats),
-            Err(ViewError::Unknown) => Err(ViewError::Unknown),
-            Err(ViewError::Unavailable) => Err(ViewError::Unavailable),
-            Err(ViewError::Unsupported) => Err(ViewError::Unsupported),
-        }
+        coverage.map(|()| active_seats)
     } else {
         Ok(active_seats)
     };
@@ -273,7 +286,7 @@ fn project_seats_for_task(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{CommandId, ProjectId, QueueItemId};
+    use hull_core::{CommandId, ProjectId, TaskId};
     use hull_store::{ProjectActiveWorkCandidate, Store};
 
     #[test]
@@ -326,43 +339,8 @@ mod tests {
         let project = ProjectId::new();
         let seat = SeatId::new();
         let task = TaskId::new();
-        let runtime = Runtime::new(
-            Store::open(root.path().join("store.sqlite")).unwrap(),
-            root.path().join("artifacts"),
-            Vec::new(),
-            Vec::new(),
-        )
-        .unwrap();
-        runtime
-            .create_project(
-                CommandId::new(),
-                project,
-                "Active work".to_owned(),
-                std::env::temp_dir(),
-            )
-            .await
-            .unwrap();
-        runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                "Builder".to_owned(),
-                "implementer".to_owned(),
-            )
-            .await
-            .unwrap();
-        runtime
-            .create_task(
-                CommandId::new(),
-                project,
-                task,
-                "Ship feature".to_owned(),
-                QueueItemId::new(),
-                seat,
-            )
-            .await
-            .unwrap();
+        let runtime = crate::tests::test_runtime(root.path());
+        crate::tests::create_project_and_task(&runtime, project, seat, task).await;
 
         let seat_view = runtime
             .seat_view_snapshot(project, ACTIVE_WORK_SEAT_LIMIT)
@@ -427,14 +405,7 @@ mod tests {
         }
         let task = TaskId::new();
         store
-            .create_task(
-                CommandId::new(),
-                project,
-                task,
-                "Ship feature",
-                QueueItemId::new(),
-                owner,
-            )
+            .create_task(CommandId::new(), project, task, "Ship feature", owner)
             .unwrap();
         let runtime =
             Runtime::new(store, root.path().join("artifacts"), Vec::new(), Vec::new()).unwrap();

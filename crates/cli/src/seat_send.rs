@@ -178,7 +178,6 @@ pub(super) async fn send(
                 .chars()
                 .take(160)
                 .collect(),
-            None,
             seat_id,
             input,
         )

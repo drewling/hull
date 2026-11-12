@@ -3,7 +3,7 @@ use hull_core::{
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
     DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
     DecisionState, DecisionUrgency, DecisionValue, EventCursor, ProjectId, ProjectRelativePath,
-    QueueItemId, ReviewLink, Scope, SeatId, TaskId, Timestamp,
+    ReviewLink, Scope, SeatId, TaskId, Timestamp,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
@@ -40,21 +40,13 @@ fn assert_answered_history_and_outbox(store: &Store, project: ProjectId, decisio
     }));
 }
 
-fn setup() -> (
-    TempDir,
-    Store,
-    ProjectId,
-    SeatId,
-    TaskId,
-    QueueItemId,
-    SeatId,
-) {
+fn setup() -> (TempDir, Store, ProjectId, SeatId, TaskId, TaskId, SeatId) {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("decision.sqlite3")).unwrap();
     let project = ProjectId::new();
     let requester = SeatId::new();
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     store
         .create_project(
             CommandId::new(),
@@ -74,7 +66,6 @@ fn setup() -> (
             title: "Work".to_owned(),
             outcome: "Outcome".to_owned(),
             done_condition: "Done".to_owned(),
-            first_obligation: item,
             owner: requester,
             source_revision: None,
         })
@@ -83,12 +74,7 @@ fn setup() -> (
     (directory, store, project, requester, task, item, requester)
 }
 
-fn request(
-    project: ProjectId,
-    requester: SeatId,
-    task: TaskId,
-    item: QueueItemId,
-) -> DecisionRequest {
+fn request(project: ProjectId, requester: SeatId, task: TaskId, _item: TaskId) -> DecisionRequest {
     let now = Timestamp::now();
     DecisionRequest {
         id: DecisionId::new(),
@@ -97,7 +83,6 @@ fn request(
         created_at: now,
         origin: DecisionOrigin {
             task: Some(task),
-            obligation: Some(item),
             requester,
         },
         route: vec![
@@ -759,11 +744,11 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
 fn create_inbox_project_scope(
     store: &Store,
     index: usize,
-) -> (ProjectId, SeatId, TaskId, QueueItemId, SeatId) {
+) -> (ProjectId, SeatId, TaskId, TaskId, SeatId) {
     let project = ProjectId::new();
     let requester = SeatId::new();
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     store
         .create_project(
             CommandId::new(),
@@ -783,7 +768,6 @@ fn create_inbox_project_scope(
             title: "Inbox work".to_owned(),
             outcome: "Answer the question".to_owned(),
             done_condition: "The choice is recorded".to_owned(),
-            first_obligation: item,
             owner: requester,
             source_revision: None,
         })

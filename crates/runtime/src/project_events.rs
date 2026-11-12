@@ -76,7 +76,7 @@ impl ProjectEventSubscription {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{CommandId, DomainEvent, QueueItemId, SeatId, TaskId};
+    use hull_core::{CommandId, DomainEvent, SeatId, TaskId};
     use hull_store::Store;
     use std::{path::Path, time::Duration};
     use tempfile::TempDir;
@@ -102,14 +102,7 @@ mod tests {
     fn create_task(store: &Store, project: ProjectId, seat: SeatId) -> TaskId {
         let task = TaskId::new();
         store
-            .create_task(
-                CommandId::new(),
-                project,
-                task,
-                "Review changes",
-                QueueItemId::new(),
-                seat,
-            )
+            .create_task(CommandId::new(), project, task, "Review changes", seat)
             .expect("task creates");
         task
     }
@@ -118,14 +111,7 @@ mod tests {
         let task = TaskId::new();
         runtime
             .store_call(move |store| {
-                store.create_task(
-                    CommandId::new(),
-                    project,
-                    task,
-                    "Review changes",
-                    QueueItemId::new(),
-                    seat,
-                )
+                store.create_task(CommandId::new(), project, task, "Review changes", seat)
             })
             .await
             .expect("task creates through Runtime");
