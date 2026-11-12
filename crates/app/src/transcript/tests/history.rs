@@ -15,8 +15,8 @@ async fn empty_hull_chat_invites_a_conversation(test_cx: &mut gpui::TestAppConte
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx.add_window_view(move |_, cx| {
-        TranscriptView::new(data.clone(), target, "Hull".into(), None, cx)
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
     });
     window
         .condition(&view, |view, _| {
