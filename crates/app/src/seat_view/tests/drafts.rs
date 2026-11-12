@@ -1,6 +1,52 @@
 use super::*;
 
 #[gpui::test]
+#[expect(clippy::too_many_lines, reason = "a subprocess protects the owner HOME while exercising public view actions")]
+async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui::TestAppContext) {
+    const CHILD: &str = "HULL_TEST_ISOLATED_DRAFT_DATA";
+    let Some(data_dir) = std::env::var_os(CHILD) else {
+        let root = TempDir::new().unwrap();
+        let home = root.path().join("home");
+        let data = root.path().join("data");
+        let owner_preferences = home.join("Library/Application Support/Hull/preferences.json");
+        std::fs::create_dir_all(owner_preferences.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let sentinel = b"not valid json: must remain untouched";
+        std::fs::write(&owner_preferences, sentinel).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "seat_view::tests::drafts::explicit_data_dir_never_reads_or_writes_home_drafts", "--nocapture"])
+            .env("HOME", &home)
+            .env(CHILD, &data)
+            .output().unwrap();
+        assert!(output.status.success(), "isolated child failed: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(std::fs::read(owner_preferences).unwrap(), sentinel, "owner preferences must not be modified");
+        let scratch = std::fs::read_to_string(data.join("preferences.json")).unwrap();
+        assert!(scratch.contains("isolated draft"), "scratch data directory owns its draft");
+        return;
+    };
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let mut host = crate::runtime_data::test_support::start_test_host(std::path::PathBuf::from(data_dir)).unwrap();
+    let data = host.data();
+    let target = SeatViewTarget { project: None, seat: hull_core::SeatId::HULL_LEAD };
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.condition(&view, |view, _| matches!(view.current_run, Ok(None))).await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(view.read(cx).composer_error.is_none(), "fresh scratch must not read invalid owner preferences");
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+    });
+    window.simulate_input("isolated draft");
+    window.run_until_parked();
+    drop(data);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Covers typing, seat isolation, relaunch, and the failed history path together."
