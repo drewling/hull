@@ -27,40 +27,21 @@ fn hook_failure_detail(
     outcome: &ToolOutcome,
     parse_error: &str,
 ) -> String {
-    let (status, stderr) = match outcome {
-        ToolOutcome::Error { code, message } => {
-            let status = message
-                .lines()
-                .find_map(|line| line.strip_prefix("exit_status: "))
-                .map_or_else(
-                    || code.as_str().to_owned(),
-                    |status| format!("exit {status}"),
-                );
-            let stderr = message
-                .lines()
-                .skip_while(|line| *line != "stderr:")
-                .skip(1)
-                .find(|line| !line.trim().is_empty());
-            (status, stderr)
-        }
-        ToolOutcome::Success { .. } => ("exit 0".to_owned(), None),
-        ToolOutcome::Denied { reason } => ("denied".to_owned(), Some(reason.as_str())),
-        ToolOutcome::Cancelled => ("cancelled".to_owned(), None),
+    let status = match outcome {
+        ToolOutcome::Error { code, message } => message
+            .lines()
+            .find_map(|line| line.strip_prefix("exit_status: "))
+            .map_or_else(
+                || code.as_str().to_owned(),
+                |status| format!("exit {status}"),
+            ),
+        ToolOutcome::Success { .. } => "exit 0".to_owned(),
+        ToolOutcome::Denied { .. } => "denied".to_owned(),
+        ToolOutcome::Cancelled => "cancelled".to_owned(),
     };
-    let command = hooks::redact_sensitive_text(&handler.command)
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .take(160)
-        .collect::<String>();
     if matches!(outcome, ToolOutcome::Error { code, .. } if code == "process_timeout") {
         let detail = format!(
-            "{} hook '{command}' timed out after {}s",
+            "{} hook timed out after {}s",
             handler.event.as_str(),
             handler.timeout.as_secs(),
         );
@@ -70,18 +51,8 @@ fn hook_failure_detail(
             _ => detail,
         };
     }
-    let stderr = stderr
-        .map(hooks::redact_sensitive_text)
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| line.chars().take(240).collect::<String>());
-    let mut detail = format!(
-        "{} hook '{command}' failed ({status})",
-        handler.event.as_str()
-    );
-    if let Some(stderr) = stderr {
-        detail.push_str("; stderr: ");
-        detail.push_str(&stderr);
-    }
+    // Commands and stderr can contain credentials in arbitrary formats, so neither is persisted.
+    let mut detail = format!("{} hook failed ({status})", handler.event.as_str());
     if parse_error != "hook process did not exit successfully" {
         detail.push_str("; ");
         detail.push_str(parse_error);

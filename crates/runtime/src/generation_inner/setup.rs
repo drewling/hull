@@ -1,3 +1,4 @@
+use crate::message_helpers::hook_event_notes;
 use crate::{
     ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, generation_activation,
     has_hook_completion, hooks, latest_user_prompt,
@@ -8,15 +9,9 @@ async fn prepare_session_start(
     runtime: &Runtime,
     activation: &mut generation_activation::GenerationActivation,
 ) -> Result<(), RuntimeError> {
-    let hooks_already_ran = activation.transcript_history.iter().any(|message| {
-        message.role() == Role::HookNote
-            && message.content().iter().any(|block| {
-                matches!(
-                    block,
-                    ContentBlock::Text { text } if text.starts_with("SessionStart:")
-                )
-            })
-    });
+    let hooks_already_ran = hook_event_notes(&activation.transcript_history, "SessionStart")
+        .next()
+        .is_some();
     if let Some(paths) = runtime.hook_paths_for_run(activation.context.project())
         && !hooks_already_ran
     {
@@ -66,6 +61,19 @@ pub(super) async fn prepare(
 
     let mut prompt_veto = None;
     let mut pre_dispatch_error = None;
+    if activation.retry_interrupted {
+        let previous =
+            hook_event_notes(&activation.transcript_history, "UserPromptSubmit").rfind(|text| {
+                text.starts_with("started (") || matches!(*text, "accepted" | "vetoed" | "failed")
+            });
+        match previous {
+            Some("accepted") => return Ok((None, None)),
+            Some("vetoed") => return Ok((Some("prompt was blocked by a configured hook".into()), None)),
+            Some("failed") => return Ok((None, Some(RuntimeError::HookFailed("The previous prompt hook failed; start a new turn.".into())))),
+            Some(_) => return Ok((None, Some(RuntimeError::HookFailed("The previous prompt hook was interrupted; its outcome is unknown and it was not replayed.".into())))),
+            None => {}
+        }
+    }
     if let Some(paths) = runtime.hook_paths_for_run(activation.context.project()) {
         let prompt = latest_user_prompt(&activation.messages);
         if let Some(prompt) = prompt {
@@ -85,23 +93,6 @@ pub(super) async fn prepare(
                             activation.prior_transcript_sequence.saturating_add(1);
                     }
                     activation.transcript_history.extend(hook_messages);
-                    if let Some(context_text) = decision.additional_context() {
-                        let message = Message::new(
-                            MessageId::new(),
-                            Role::System,
-                            vec![ContentBlock::Text {
-                                text: format!(
-                                    "Context from UserPromptSubmit hooks:\n{context_text}"
-                                ),
-                            }],
-                        );
-                        runtime
-                            .persist_transcript(activation.run, activation.attempt, message.clone())
-                            .await?;
-                        activation.prior_transcript_sequence =
-                            activation.prior_transcript_sequence.saturating_add(1);
-                        activation.transcript_history.push(message);
-                    }
                     if let hooks::BeforeDispatchDecision::Veto { reason } = decision {
                         prompt_veto = Some(reason);
                     }
