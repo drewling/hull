@@ -1,5 +1,7 @@
 #![cfg(test)]
 
+mod pending_admission;
+
 use hull_core::{CommandId, DomainEvent, EventCursor, JournalScope, ProjectId, Scope, SeatId};
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;

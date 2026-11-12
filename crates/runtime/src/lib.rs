@@ -292,6 +292,7 @@ struct ActiveRun {
 struct QueuedSeatMessage {
     input: DeliverSeatMessageInput,
     use_seat_model_selection: bool,
+    pending_message: Option<hull_store::PendingMessage>,
     started: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
     completion: oneshot::Sender<Result<(), RuntimeError>>,
 }

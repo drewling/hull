@@ -179,12 +179,13 @@ impl Runtime {
         let runtime = self.clone();
         tokio::spawn(async move {
             if let Err(error) = runtime.deliver_pending_message(message).await {
-                tracing::warn!(%error, "message stays saved and is delivered at the next startup");
+                tracing::warn!(%error, "message delivery did not complete");
             }
         });
     }
 
     async fn deliver_pending_message(&self, message: PendingMessage) -> Result<(), RuntimeError> {
+        let pending_message = message.clone();
         let PendingMessage {
             id,
             seat,
@@ -214,16 +215,10 @@ impl Runtime {
         let input = DeliverSeatMessageInput {
             command_id: CommandId::from_uuid(uuid::Uuid::new_v5(&id.as_uuid(), b"deliver")),
             seat,
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text { text: framed }],
-            ),
+            message: Message::new(id, Role::User, vec![ContentBlock::Text { text: framed }]),
             execution,
         };
-        self.wait_for_handoff(input, run).await?;
-        self.store_call(move |store| store.delete_pending_message(id))
-            .await
+        self.wait_for_handoff(input, run, pending_message).await
     }
 
     /// Who a message is from, in words the receiving seat can answer.
@@ -261,11 +256,15 @@ impl Runtime {
         &self,
         input: DeliverSeatMessageInput,
         run: RunId,
+        pending_message: PendingMessage,
     ) -> Result<(), RuntimeError> {
         let mut admitted = self.subscribe_run_admitted();
         let runtime = self.clone();
         let mut delivery = tokio::spawn(async move {
-            match runtime.send_to_seat(input).await? {
+            match runtime
+                .send_to_seat_with_pending(input, Some(pending_message))
+                .await?
+            {
                 SeatMessageDelivery::Queued {
                     started,
                     completion,
