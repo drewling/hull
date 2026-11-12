@@ -4,6 +4,23 @@ use hull_core::{CommandId, ProjectId, RunTarget, SeatId};
 use hull_runtime::{NewRun, Runtime, Store};
 
 #[gpui::test]
+async fn empty_hull_chat_invites_a_conversation(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let target = SeatViewTarget { project: None, seat: SeatId::HULL_LEAD };
+    let (view, window) = test_cx.add_window_view(move |_, cx| TranscriptView::new(data.clone(), target, "Hull".into(), None, cx));
+    window.condition(&view, |view, _| view.history_load_state == super::super::TranscriptHistoryLoadState::Loaded).await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(gpui_kit::base::test_support::snapshots(window).iter().any(|item| item.label() == Some("Start a conversation with Hull.")));
+    });
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "the loopback failure must be saved and reopened"

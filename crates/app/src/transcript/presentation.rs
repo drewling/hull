@@ -267,6 +267,11 @@ impl TranscriptView {
 
     fn render_empty_content(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
+        let message = self.error.unwrap_or(if self.target.project.is_none() {
+            "Start a conversation with Hull."
+        } else {
+            "No messages yet."
+        });
         let mut empty = div()
             .flex_1()
             .flex()
@@ -275,7 +280,7 @@ impl TranscriptView {
             .justify_center()
             .gap_2()
             .text_color(theme.text_muted)
-            .child(self.error.unwrap_or("No messages yet."));
+            .child(div().id("transcript-empty-status").role(gpui::Role::Status).aria_label(message).child(message).test_support());
         if self.error.is_some() {
             empty = empty.child(
                 Button::new("transcript-retry")
@@ -291,6 +296,10 @@ impl TranscriptView {
     fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
         let rows = self.rows.clone();
         let provisional_text = self.provisional_text.clone();
+        if rows.is_empty() && !provisional_text.is_empty() {
+            return div().flex_1().min_h_0().w_full().flex().justify_center()
+                .child(chat_column().child(render_provisional(&provisional_text, cx)));
+        }
         let weak = weak.clone();
         let copied_target = self.copied_target;
         let code_scroll_controls = self.code_scroll_controls.clone();
@@ -311,7 +320,7 @@ impl TranscriptView {
             Some((loaded.metadata.run, notice))
         }).collect();
         let find_results = self.find.as_ref().map(|find| find.results.clone());
-        let mut content = div().flex_1().min_h_0().w_full().flex().flex_col().child(
+        let content = div().flex_1().min_h_0().w_full().flex().flex_col().child(
             div()
                 .w_full()
                 .flex_1()
@@ -334,7 +343,7 @@ impl TranscriptView {
                                 find: find_results.as_ref(),
                                 window,
                             };
-                            rows.get(index).map_or_else(
+                            let rendered = rows.get(index).map_or_else(
                                 || div().into_any(),
                                 |row| {
                                     let Some(display_message) =
@@ -402,22 +411,18 @@ impl TranscriptView {
                                         rendered
                                     }
                                 },
-                            )
+                            );
+                            if index.checked_add(1) == Some(rows.len()) && !provisional_text.is_empty() {
+                                div().w_full().child(rendered).child(render_provisional(&provisional_text, render_context.cx)).into_any()
+                            } else {
+                                rendered
+                            }
                         })
                         .w_full()
                         .h_full(),
                     ),
                 ),
         );
-        if !provisional_text.is_empty() {
-            content = content.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .child(chat_column().child(render_provisional(&provisional_text, cx))),
-            );
-        }
         content
     }
 

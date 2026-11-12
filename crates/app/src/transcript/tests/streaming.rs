@@ -76,17 +76,17 @@ async fn streamed_response_stays_visible_until_durable_completion(
     };
     window.update(|_, cx| view.update(cx, |view, cx| view.attach_started_run(started, None, cx)));
     window
-        .condition(&view, |view, _| view.provisional_text == "streamed answer")
+        .condition(&view, |view, _| view.provisional_text == "streamed answer" && !view.rows.is_empty())
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item
-                    .label()
-                    .is_some_and(|label| label == "Assistant responding"))
-        );
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let provisional = snapshots.iter().find(|item| item.label() == Some("Assistant responding"))
+            .expect("streamed reply is visible").bounds();
+        let transcript = view.read(cx);
+        let last = transcript.rows.len().checked_sub(1).unwrap();
+        let row = transcript.list.bounds_for_item(last).expect("last transcript row is visible");
+        assert!(provisional.top() >= row.top() && provisional.bottom() <= row.bottom(), "streaming content follows the last message within the scrollable transcript");
     });
     release.send(()).unwrap();
     window.condition(&view, |view, _| view.provisional_text.is_empty() && view.rows.iter().any(|row| row.message().content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text == "streamed answer")))).await;

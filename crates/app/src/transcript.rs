@@ -609,6 +609,7 @@ impl TranscriptView {
         self.copy_task = None;
         self.copy_generation = self.copy_generation.wrapping_add(1);
         self.provisional_text.clear();
+        self.remeasure_provisional_row();
         self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
         self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
@@ -711,6 +712,7 @@ impl TranscriptView {
         if !event.text.is_empty() {
             self.active_run_waiting = false;
         }
+        self.remeasure_provisional_row();
         cx.notify();
     }
 
@@ -724,6 +726,7 @@ impl TranscriptView {
             return;
         }
         self.provisional_text.clear();
+        self.remeasure_provisional_row();
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
         self.active_run_waiting = false;
@@ -753,8 +756,15 @@ impl TranscriptView {
         self.tool_activity_task = None;
         self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
         self.provisional_text.clear();
+        self.remeasure_provisional_row();
         self.provisional_attempt = None;
         self.refresh_run_content(run, cx);
+    }
+
+    fn remeasure_provisional_row(&self) {
+        if let Some(index) = self.rows.len().checked_sub(1) {
+            self.list.remeasure_items(index..index + 1);
+        }
     }
 
     fn run_waiting(&self) -> bool {
