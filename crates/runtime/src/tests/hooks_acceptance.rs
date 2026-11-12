@@ -21,8 +21,8 @@ async fn hook_context_never_exposes_sensitive_values_to_provider_or_transcript()
     let user_data_dir = root.path().join("user-data");
     fs::create_dir_all(&project_root).unwrap();
     fs::create_dir_all(&user_data_dir).unwrap();
-    let start = r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"safe start\nOPENAI_API_KEY=fixture-session-secret"}}'"#;
-    let prompt = r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"safe prompt\nOPENAI_API_KEY=fixture-prompt-secret"}}'"#;
+    let start = r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"safe start\nCookie:\nfixture-session-value"}}'"#;
+    let prompt = r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"safe prompt\nCredential:\nfixture-prompt-value"}}'"#;
     write_hook_config(
         &user_data_dir,
         &serde_json::json!({"hooks":{
@@ -58,10 +58,8 @@ async fn hook_context_never_exposes_sensitive_values_to_provider_or_transcript()
             < persisted.find("UserPromptSubmit: accepted").unwrap()
     );
     for text in [&provider_text, &persisted] {
-        assert!(text.contains("safe start") && text.contains("safe prompt"));
-        assert!(
-            !text.contains("fixture-session-secret") && !text.contains("fixture-prompt-secret")
-        );
+        assert!(text.contains("[redacted sensitive hook context]"));
+        assert!(!text.contains("fixture-session-value") && !text.contains("fixture-prompt-value"));
     }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
