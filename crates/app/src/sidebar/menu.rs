@@ -316,46 +316,56 @@ fn switcher_button(
         .accessibility_label(format!(
             "Project switcher, {project_name}. Press Command-Shift-O to open."
         ))
+        .child(switcher_contents(props, compact, cx))
+}
+
+fn switcher_contents(props: &SidebarProps, compact: bool, cx: &gpui::App) -> impl IntoElement {
+    let theme = cx.hull_theme();
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .when(compact, gpui::Styled::justify_center)
+        .gap(px(SIDEBAR_HEADER_GAP))
         .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
+            div()
+                .size(px(SIDEBAR_MARK_BOX_SIZE))
+                .rounded(px(CONTROL_RADIUS))
+                .when(!compact, |tile| tile.bg(theme.raised))
+                .flex()
                 .items_center()
-                .when(compact, gpui::Styled::justify_center)
-                .gap(px(SIDEBAR_HEADER_GAP))
+                .justify_center()
                 .child(
-                    div()
-                        .size(px(SIDEBAR_MARK_BOX_SIZE))
-                        .rounded(px(CONTROL_RADIUS))
-                        .when(!compact, |tile| tile.bg(theme.raised))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            svg()
-                                .data(include_bytes!(
-                                    "../../../../assets/icon/Hull.icon/Assets/icon.svg"
-                                ))
-                                .size(px(SIDEBAR_MARK_GLYPH_SIZE))
-                                .text_color(theme.text_muted),
-                        ),
-                )
-                .when(!compact, |this| {
-                    this.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(SIDEBAR_WORDMARK_SIZE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text)
-                            .child(project_name.clone()),
-                    )
-                    .child(
-                        Icon::new(IconName::ChevronsUpDown)
-                            .size(px(12.))
-                            .text_color(theme.text_faint),
-                    )
-                }),
+                    svg()
+                        .data(include_bytes!(
+                            "../../../../assets/icon/Hull.icon/Assets/icon.svg"
+                        ))
+                        .size(px(SIDEBAR_MARK_GLYPH_SIZE))
+                        .text_color(theme.text_muted),
+                ),
         )
+        .when(compact, |this| {
+            this.child(
+                Icon::new(IconName::ChevronsUpDown)
+                    .size(px(12.))
+                    .text_color(theme.text_faint),
+            )
+        })
+        .when(!compact, |this| {
+            this.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(SIDEBAR_WORDMARK_SIZE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(props.project_name.clone()),
+            )
+            .child(
+                Icon::new(IconName::ChevronsUpDown)
+                    .size(px(12.))
+                    .text_color(theme.text_faint),
+            )
+        })
 }

@@ -1,7 +1,7 @@
 use hull_core::{
     Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionRequest,
     DecisionRevision, DecisionSnapshot, DecisionState, DecisionUrgency, EventCursor, EventEnvelope,
-    ProjectId, RunId, RunStopReason, SeatId, TaskId, WakeId,
+    ProjectId, RunId, SeatId, TaskId, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,6 @@ pub struct StopRunWithDecisionInput {
     pub command_id: hull_core::CommandId,
     pub run: RunId,
     pub attempt: AttemptId,
-    pub reason: RunStopReason,
     pub owner: SeatId,
     pub decision: DecisionRequest,
 }
@@ -88,11 +87,7 @@ pub struct DecisionHistoryPage {
 }
 
 mod commands;
-mod loop_stop;
 mod queries;
-
-pub use loop_stop::InterruptedRunDecisionLink;
-pub(crate) use loop_stop::load_current_link;
 
 fn canonical_projects(projects: &[ProjectId]) -> Result<Vec<ProjectId>, StoreError> {
     if projects.is_empty() || projects.len() > MAX_PROJECT_CONTEXT {
