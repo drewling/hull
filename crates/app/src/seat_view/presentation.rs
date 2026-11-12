@@ -46,15 +46,10 @@ pub(super) fn turn_failure_message(
 /// The role line of a seat header, or nothing when the title already says it ("Designer" over
 /// "Designer").
 fn header_role(role: &str, title: &str) -> Option<String> {
-    // The project lead seat is stored with the role "operator", so that is what a person sees.
-    let role = if role.eq_ignore_ascii_case("operator") || role.eq_ignore_ascii_case("lead") {
-        "Project lead".to_owned()
-    } else {
-        let mut characters = role.chars();
-        characters.next().map_or_else(String::new, |first| {
-            first.to_uppercase().chain(characters).collect()
-        })
-    };
+    let mut characters = role.chars();
+    let role: String = characters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(characters).collect()
+    });
     (!role.eq_ignore_ascii_case(title)).then_some(role)
 }
 
@@ -570,17 +565,14 @@ mod tests {
     }
 
     #[test]
-    fn seat_header_names_the_project_lead_and_drops_a_role_the_title_repeats() {
+    fn seat_header_capitalizes_roles_and_drops_one_the_title_repeats() {
         assert_eq!(
             header_role("designer", "Plan the launch").as_deref(),
             Some("Designer")
         );
-        assert_eq!(
-            header_role("operator", "Lead").as_deref(),
-            Some("Project lead")
-        );
+        assert_eq!(header_role("operator", "Lead").as_deref(), Some("Operator"));
         assert_eq!(header_role("designer", "Designer"), None);
-        assert_eq!(header_role("operator", "project lead"), None);
+        assert_eq!(header_role("Project lead", "project lead"), None);
     }
 
     #[test]
