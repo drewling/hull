@@ -295,6 +295,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: there is no onboarding. Sign-in is a ghost link on No project. `hull.md:12` defers project-free startup. `seat.webp` stacks 3-4 provider errors. Two recovery implementations disagree on copy (`hull_conversation.rs:387-402` and `seat_view/provider_recovery.rs:145-160`), plus "Saved model unavailable" and "No model" chips.
 - How: one `provider_notice(status) -> (message, action)` rendered as a single composer banner (about -150 LOC). First run: connect a provider, then open a folder, then land in Hull chat with the project lead staffed. About 200 LOC new.
 - Depends on: none.
+- Update: signed-main observation used copied-in auth metadata; on clean no-auth data, the composer was unavailable until Connect OpenAI, but clicking showed no visible flow; QA is investigating.
 
 **P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
 - Merges: UX-04.
@@ -320,10 +321,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: one "Learn from my answers" switch (default per Q7). Use follows away mode. One global profile with per-belief Correct and Forget. Move it under Settings. About 1.5K LOC.
 - Depends on: P2-12.
 
-**P3-10 Plain words in user copy**, medium, fix, S
-- Evidence: route, driver and executor wording is replaced on the provider, New Work, Project home and seat screens; the routine "Queued" label (`routines_view/presentation/labels.rs`) and the runtime start failure still show internal wording.
-- How: "Hull couldn't start its agents" with an expandable details row (`runtime_host.rs`).
-
 **P3-11 Project home: consistent status and less duplication**, medium, fix, M
 - Merges: UX-21, UX-M6.
 - Evidence: the header says "0 working · 4 idle · 1 status unknown" next to three "Pending · 1 queued request" rows. Needs you duplicates the Inbox (`project_home_rendering.rs:498-612`), and ia.md:66 keeps it deliberately. Project home is about 3.2K LOC.
@@ -345,6 +342,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-16 Model picker lists what the connected provider offers**, high, fix, M
 - Evidence: the seat picker is Auto plus one entry per route in `provider-routes.json` (`model_picker/choices.rs`), and the default file seeds one model per provider, so a signed-in user sees two.
 - How: list each connected provider's models (`providers/src/catalog.rs` plus its list endpoint when it has one); picking one not in the file adds it. Per-seat model stays the one manual team control (DECISIONS; not the P3-07 New Work picker). Accept: the seat menu lists the provider's models, a pick applies at the next turn and survives restart.
+
+**P3-17 One rail item and one switcher placement**, medium, fix, S
+- Evidence: rail items mix `HullRow` (`theme.rs` `list_row`, square 32px hover) and gpui-component `Button` (rounded: the Away button in `away/footer.rs` and the rail switcher in `sidebar/menu.rs`). The Away on dot is `.absolute().right(-3).bottom(-3)` and is clipped, so Away on is nearly invisible in the rail. The rail footer has no bottom inset and Settings hover is cut by the window corner. The switcher is a title-row chip from 960 wide and the rail's top mark below it. Checked natively in light at 760; no code ends Away except an explicit `SetAway(false)` (`shell/sidebar_events.rs`, `away/requests.rs`, `store/away.rs`), so the one-off Away that ended within about a minute and opened "While you were away" needs a reproduction with an input log before any fix.
+- How: one `rail_item` in `sidebar/rail.rs` (HullRow, `SIDEBAR_RAIL_BUTTON`, `CONTROL_RADIUS`, focus, tooltip) for Hull chat, Inbox, seats, Settings, Away and the briefing button; delete the Button-based compact Away and rail switcher mark. Away on is the selected fill, an accent moon and the dot inside the box, with the tooltip "Away is on. Click to return."; the rail footer gets an inset of at least the window corner radius; the switcher lives only in the title row (name chip from 960, mark and chevron below).
+- Accept: light and dark at 760 and 1280, every rail icon centred in identical boxes on hover, selected and focus; Settings and Away fully visible at the corner; Away on is visible at a glance and clearly differs from off; the switcher never changes place; Away causes no extra process or dock change (`lsappinfo`).
+- Depends on: P3-15.
 
 ### Phase 4: release hardening
 
