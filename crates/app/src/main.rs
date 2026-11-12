@@ -131,7 +131,7 @@ fn main() {
         .run(move |cx: &mut App| {
             cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
-            install_app_commands(cx);
+            install_app_commands(cx, launch.data_dir.as_deref());
             cx.set_global(QuitWarningState::default());
             cx.set_global(voice_preferences::VoicePreferences::load(launch.data_dir.as_deref()));
             cx.set_global(appearance_overrides);
@@ -225,8 +225,8 @@ fn install_quit_guard(window: &mut Window, cx: &mut App) {
     });
 }
 
-fn install_app_commands(cx: &mut App) {
-    cx.set_global(keymap::KeymapState::load());
+fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
+    cx.set_global(keymap::KeymapState::load(data_dir));
     cx.bind_keys(routines_view::editor_tab_bindings());
     cx.bind_keys([
         KeyBinding::new("tab", gpui::NoAction, Some("Inbox > Input")),
