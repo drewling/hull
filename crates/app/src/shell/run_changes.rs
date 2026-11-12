@@ -22,24 +22,28 @@ impl AppShell {
                     let project = data.project();
                     let selection =
                         crate::runtime_data::ProjectSelection::new(project, CommandId::new());
-                    let outcome = loop {
+                    loop {
                         let mut changes = data.subscribe_run_changes();
                         let outcome = data.load_project_home(selection).await;
-                        if !data.run_changes_since(&mut changes) {
-                            break outcome;
+                        let applied = cx.update_window(window, |_, window, app| {
+                            if data.run_changes_since(&mut changes) {
+                                return false;
+                            }
+                            this.update(app, |shell, cx| {
+                                shell.apply_run_change_home(
+                                    (project, generation),
+                                    &outcome,
+                                    window,
+                                    cx,
+                                );
+                            })
+                            .ok();
+                            true
+                        });
+                        if !matches!(applied, Ok(false)) {
+                            break;
                         }
-                    };
-                    cx.update_window(window, |_, window, app| {
-                        this.update(app, |shell, cx| {
-                            shell.apply_run_change_home(
-                                (project, generation),
-                                &outcome,
-                                window,
-                                cx,
-                            );
-                        })
-                    })
-                    .ok();
+                    }
                 }
             }
         }));

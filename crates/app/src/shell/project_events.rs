@@ -194,117 +194,124 @@ impl AppShell {
             if ensure_project_context && data.ensure_project_context().await.is_err() {
                 tracing::warn!("Could not open project context before loading its home");
             }
-            let outcome = loop {
+            loop {
                 let mut changes = data.subscribe_run_changes();
                 let outcome = data.load_project_home(selection).await;
                 #[cfg(test)]
                 tests::wait_for_request(selection.project(), tests::RequestKind::Home).await;
-                if !data.run_changes_since(&mut changes) {
-                    break outcome;
-                }
-            };
-            cx.update_window(window_handle, |_, window, app| {
-                this.update(app, |shell, cx| {
-                    let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
-                    let snapshot_cursor = seat_snapshot
-                        .as_ref()
-                        .filter(|snapshot| snapshot.project == selection.project())
-                        .map(|snapshot| snapshot.cursor);
-                    let selection_is_current = shell.project_event_generation == event_generation
-                        && shell.runtime_data.as_ref().map(RuntimeProjectData::project)
-                            == Some(selection.project())
-                        && shell
-                            .project_home
-                            .as_ref()
-                            .is_some_and(|model| model.selection == selection);
-                    let apply_home_projection = crate::project_home::home_seat_snapshot_is_current(
-                        snapshot_cursor,
-                        shell.project_event_progress.applied_cursor(),
-                    );
-                    let apply_completed_work = shell.completed_work_task.is_none()
-                        && shell.project_home.as_ref().is_some_and(|home| {
-                            matches!(home.completed_work, ProjectHomeSection::Loading)
-                        });
-                    if selection_is_current
-                        && apply_completed_work
-                        && let Some(model) = shell.project_home.as_mut()
-                        && model.completed_work_offset == 0
-                        && model.accepting_work.is_none()
-                    {
-                        model.completed_work = match &outcome.completed_work {
-                            Ok(work) => ProjectHomeSection::Ready(work.clone()),
-                            Err(error) => ProjectHomeSection::Failed(error.clone()),
-                        };
+                let applied = cx.update_window(window_handle, |_, window, app| {
+                    if data.run_changes_since(&mut changes) {
+                        return false;
                     }
-                    if selection_is_current
-                        && let Some(model) = shell.project_home.as_mut()
-                        && model.apply_sections(outcome, apply_home_projection)
-                    {
-                        if apply_home_projection {
-                            let selected_seat = shell
-                                .selected_index
-                                .and_then(|index| shell.snapshot.seats.get(index))
-                                .map(|seat| seat.seat);
-                            shell.snapshot = if let Some(snapshot) = seat_snapshot {
-                                if let Some(cursor) = snapshot_cursor {
-                                    shell.project_event_progress.try_apply_projection(cursor);
-                                }
-                                SeatRoster::from_runtime(project_name, snapshot)
-                            } else {
-                                SeatRoster::load_error(project_name)
-                            };
-                            shell.selected_index = selected_seat.and_then(|id| {
-                                shell.snapshot.seats.iter().position(|seat| seat.seat == id)
+                    this.update(app, |shell, cx| {
+                        let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
+                        let snapshot_cursor = seat_snapshot
+                            .as_ref()
+                            .filter(|snapshot| snapshot.project == selection.project())
+                            .map(|snapshot| snapshot.cursor);
+                        let selection_is_current = shell.project_event_generation
+                            == event_generation
+                            && shell.runtime_data.as_ref().map(RuntimeProjectData::project)
+                                == Some(selection.project())
+                            && shell
+                                .project_home
+                                .as_ref()
+                                .is_some_and(|model| model.selection == selection);
+                        let apply_home_projection =
+                            crate::project_home::home_seat_snapshot_is_current(
+                                snapshot_cursor,
+                                shell.project_event_progress.applied_cursor(),
+                            );
+                        let apply_completed_work = shell.completed_work_task.is_none()
+                            && shell.project_home.as_ref().is_some_and(|home| {
+                                matches!(home.completed_work, ProjectHomeSection::Loading)
                             });
-                            shell.rail_index = shell
-                                .selected_index
-                                .unwrap_or(0)
-                                .min(shell.snapshot.seats.len().saturating_sub(1));
-                        }
-                        #[cfg(feature = "offscreen-capture")]
-                        crate::offscreen_capture::CaptureScenario::initialize_project_home(
-                            shell.project_home.as_mut(),
-                            cx,
-                        );
-                        drop(shell.project_home_task.take());
-                        cx.notify();
-                    }
-                    if let (Some(cursor), Some(data)) =
-                        (snapshot_cursor, shell.runtime_data.clone())
-                        && data.project() == selection.project()
-                        && shell.project_event_generation == event_generation
-                        && shell.project_event_task.is_none()
-                    {
-                        let cursor = shell.project_event_progress.resume_cursor(cursor);
-                        shell.start_project_event_consumer(data, cursor, event_generation, cx);
-                    }
-                    shell.sync_seat_view(window, cx);
-                    if shell.pending_lead_chat == Some((selection.project(), shell.destination)) {
-                        shell.pending_lead_chat = None;
-                        if shell
-                            .runtime_data
-                            .as_ref()
-                            .is_none_or(|data| data.project() != selection.project())
+                        if selection_is_current
+                            && apply_completed_work
+                            && let Some(model) = shell.project_home.as_mut()
+                            && model.completed_work_offset == 0
+                            && model.accepting_work.is_none()
                         {
-                            return;
+                            model.completed_work = match &outcome.completed_work {
+                                Ok(work) => ProjectHomeSection::Ready(work.clone()),
+                                Err(error) => ProjectHomeSection::Failed(error.clone()),
+                            };
                         }
-                        if shell.project_home.as_ref().is_some_and(|home| {
-                            matches!(
-                                home.lead_designation,
-                                crate::project_home::ProjectHomeSection::Loading
-                            )
-                        }) {
-                            shell.new_work_notice =
-                                Some("The project lead could not be loaded. Try again.".to_owned());
+                        if selection_is_current
+                            && let Some(model) = shell.project_home.as_mut()
+                            && model.apply_sections(outcome, apply_home_projection)
+                        {
+                            if apply_home_projection {
+                                let selected_seat = shell
+                                    .selected_index
+                                    .and_then(|index| shell.snapshot.seats.get(index))
+                                    .map(|seat| seat.seat);
+                                shell.snapshot = if let Some(snapshot) = seat_snapshot {
+                                    if let Some(cursor) = snapshot_cursor {
+                                        shell.project_event_progress.try_apply_projection(cursor);
+                                    }
+                                    SeatRoster::from_runtime(project_name.clone(), snapshot)
+                                } else {
+                                    SeatRoster::load_error(project_name.clone())
+                                };
+                                shell.selected_index = selected_seat.and_then(|id| {
+                                    shell.snapshot.seats.iter().position(|seat| seat.seat == id)
+                                });
+                                shell.rail_index = shell
+                                    .selected_index
+                                    .unwrap_or(0)
+                                    .min(shell.snapshot.seats.len().saturating_sub(1));
+                            }
+                            #[cfg(feature = "offscreen-capture")]
+                            crate::offscreen_capture::CaptureScenario::initialize_project_home(
+                                shell.project_home.as_mut(),
+                                cx,
+                            );
+                            drop(shell.project_home_task.take());
                             cx.notify();
-                        } else {
-                            shell.open_lead_chat(window, cx);
                         }
-                    }
-                })
-                .ok();
-            })
-            .ok();
+                        if let (Some(cursor), Some(data)) =
+                            (snapshot_cursor, shell.runtime_data.clone())
+                            && data.project() == selection.project()
+                            && shell.project_event_generation == event_generation
+                            && shell.project_event_task.is_none()
+                        {
+                            let cursor = shell.project_event_progress.resume_cursor(cursor);
+                            shell.start_project_event_consumer(data, cursor, event_generation, cx);
+                        }
+                        shell.sync_seat_view(window, cx);
+                        if shell.pending_lead_chat == Some((selection.project(), shell.destination))
+                        {
+                            shell.pending_lead_chat = None;
+                            if shell
+                                .runtime_data
+                                .as_ref()
+                                .is_none_or(|data| data.project() != selection.project())
+                            {
+                                return;
+                            }
+                            if shell.project_home.as_ref().is_some_and(|home| {
+                                matches!(
+                                    home.lead_designation,
+                                    crate::project_home::ProjectHomeSection::Loading
+                                )
+                            }) {
+                                shell.new_work_notice = Some(
+                                    "The project lead could not be loaded. Try again.".to_owned(),
+                                );
+                                cx.notify();
+                            } else {
+                                shell.open_lead_chat(window, cx);
+                            }
+                        }
+                    })
+                    .ok();
+                    true
+                });
+                if !matches!(applied, Ok(false)) {
+                    break;
+                }
+            }
         }));
         cx.notify();
     }
@@ -339,17 +346,14 @@ impl AppShell {
                     break 'consumer;
                 }
 
-                let home_outcome = loop {
+                let (home_outcome, mut changes) = loop {
                     let selection = ProjectSelection::new(project, CommandId::new());
-                    let mut changes = data.subscribe_run_changes();
+                    let changes = data.subscribe_run_changes();
                     let outcome = data.load_project_home(selection).await;
                     #[cfg(test)]
                     data.wait_event_projection_barrier_for_test().await;
-                    if data.run_changes_since(&mut changes) {
-                        continue;
-                    }
                     if home_projection_covers_page(&outcome, project, page.next_cursor) {
-                        break outcome;
+                        break (outcome, changes);
                     }
                     if data.wait_for_project_event_retry().await.is_err() {
                         break 'consumer;
@@ -366,13 +370,19 @@ impl AppShell {
                     page: &page,
                 };
                 let applied = cx.update_window(window_handle, |_, window, app| {
-                    this.update(app, |shell, cx| {
+                    if data.run_changes_since(&mut changes) {
+                        return None;
+                    }
+                    Some(this.update(app, |shell, cx| {
                         shell.apply_project_event_snapshot(&projection, window, cx)
-                    })
+                    }))
                 });
+                if matches!(applied, Ok(None)) {
+                    continue 'consumer;
+                }
                 #[cfg(test)]
-                data.report_event_apply_for_test(matches!(applied, Ok(Ok(true))));
-                if !matches!(applied, Ok(Ok(true))) {
+                data.report_event_apply_for_test(matches!(applied, Ok(Some(Ok(true)))));
+                if !matches!(applied, Ok(Some(Ok(true)))) {
                     break 'consumer;
                 }
                 if !subscription.acknowledge(page.next_cursor) {
