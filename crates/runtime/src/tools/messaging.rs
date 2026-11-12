@@ -27,7 +27,7 @@ impl ToolRegistration {
             "send_message",
             serde_json::json!({
                 "type": "object",
-                "description": "Send a message to another seat in this project, such as its lead. An idle seat starts a turn with it; a busy seat gets it at its next turn. Replies arrive as messages: the receiver calls send_message back.",
+                "description": "Send a new message to another seat in this project, such as its lead or Hull. Each successful call creates a new message; wait for a reply instead of sending the same request again. An idle seat starts a turn with it; a busy seat gets it at its next turn. Replies arrive as messages: the receiver calls send_message back.",
                 "properties": {
                     "to": {"type": "string", "description": "The name of a seat in this project."},
                     "text": {"type": "string", "description": "The message."}
