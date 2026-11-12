@@ -69,7 +69,7 @@ pub(crate) struct SnapshotRestoreReport {
     pub(crate) conflicts: Vec<super::project_undo::ProjectUndoConflict>,
 }
 
-pub(crate) async fn restore_project_mutation_snapshots(
+pub(crate) fn restore_project_mutation_snapshots(
     root: PathBuf,
     snapshots: Vec<hull_store::ProjectMutationSnapshot>,
 ) -> Result<SnapshotRestoreReport, String> {
@@ -123,9 +123,8 @@ pub(crate) async fn restore_project_mutation_snapshots(
         Vec::new()
     } else {
         let paths = planned.iter().map(|change| change.path.clone()).collect();
-        install_patch(&root, planned, CancellationToken::new())
-            .await
-            .1
+        apply_changes(&root, &planned, || false)
+            .map(|_| ())
             .map_err(|outcome| match outcome {
                 ToolOutcome::Error { message, .. } => message,
                 ToolOutcome::Denied { reason } => reason,
@@ -399,29 +398,6 @@ async fn validate_project_patch(
             "patch_failed",
             "patch validation could not complete",
         )),
-    }
-}
-
-async fn install_patch(
-    root: &Path,
-    planned: Vec<PlannedFileChange>,
-    cancellation: CancellationToken,
-) -> (Vec<PlannedFileChange>, Result<(), ToolOutcome>) {
-    let root = root.to_path_buf();
-    match tokio::task::spawn_blocking(move || {
-        let result = apply_changes(&root, &planned, || cancellation.is_cancelled()).map(|_| ());
-        (planned, result)
-    })
-    .await
-    {
-        Ok(done) => done,
-        Err(_) => (
-            Vec::new(),
-            Err(patch_error(
-                "patch_failed",
-                "patch installation could not complete",
-            )),
-        ),
     }
 }
 
