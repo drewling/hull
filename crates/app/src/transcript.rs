@@ -400,6 +400,14 @@ impl TranscriptPageLoadState {
 }
 
 impl TranscriptView {
+    pub(crate) fn is_empty_hull_chat(&self) -> bool {
+        self.target.project.is_none()
+            && self.run.is_none()
+            && self.rows.is_empty()
+            && self.error.is_none()
+            && self.history_load_state == TranscriptHistoryLoadState::Loaded
+    }
+
     pub(crate) fn new(
         data: RuntimeHostData,
         target: SeatViewTarget,

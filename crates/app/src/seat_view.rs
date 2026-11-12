@@ -7,7 +7,9 @@ mod send;
 
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
+use gpui::{
+    Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window, prelude::*,
+};
 use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewError};
 
@@ -88,7 +90,15 @@ fn unknown_run_blocks_send(current_run: &Result<Option<RunId>, ViewError>) -> bo
     matches!(current_run, Err(ViewError::Unknown))
 }
 
+pub(crate) enum SeatViewEvent {
+    OpenFolder,
+}
+
+impl EventEmitter<SeatViewEvent> for SeatView {}
+
 pub(crate) struct SeatView {
+    show_open_folder: bool,
+    open_folder_error: Option<String>,
     data: RuntimeHostData,
     project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
     current_run: Result<Option<RunId>, ViewError>,
@@ -131,6 +141,23 @@ pub(crate) struct SeatView {
 }
 
 impl SeatView {
+    pub(crate) fn showing_open_folder(&self, cx: &gpui::App) -> bool {
+        self.show_open_folder && self.transcript.read(cx).is_empty_hull_chat()
+    }
+
+    pub(crate) fn set_open_folder_prompt(
+        &mut self,
+        show: bool,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.show_open_folder != show || self.open_folder_error != error {
+            self.show_open_folder = show;
+            self.open_folder_error = error;
+            cx.notify();
+        }
+    }
+
     fn dictation(&self, cx: &gpui::App) -> Option<Entity<Dictation>> {
         self.composer.read(cx).dictation().cloned()
     }
@@ -247,6 +274,7 @@ impl SeatView {
                 cx,
             )
         });
+        cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
         let todo_view = project_seat.as_ref().map(|(project, seat)| {
             cx.new(|cx| {
                 crate::seat_todo_view::SeatTodoView::new(
@@ -325,6 +353,8 @@ impl SeatView {
         });
         let composer_subscription = cx.subscribe_in(&composer, window, Self::on_composer_event);
         let mut view = Self {
+            show_open_folder: false,
+            open_folder_error: None,
             data,
             project_seat,
             current_run,

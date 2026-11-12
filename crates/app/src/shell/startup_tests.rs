@@ -13,6 +13,158 @@ fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
     shell
 }
 
+#[gpui::test]
+async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("first-project");
+    std::fs::create_dir(&folder).unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, cx| {
+            shell.destination_restore_finished
+                && shell.sidebar.read(cx).has_no_projects()
+                && shell.hull_conversation.is_some()
+        })
+        .await;
+    let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
+    window
+        .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
+        .await;
+    let provider_button = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots.iter().any(|s| s.label().is_some_and(
+                |label| label == "Add a project folder so Hull has somewhere to work."
+            ))
+        );
+        assert!(
+            snapshots.iter().any(|s| s
+                .label()
+                .is_some_and(|label| label == "Configure provider" || label == "Open Settings")),
+            "provider recovery stays visible beside the folder action"
+        );
+        assert!(
+            snapshots
+                .iter()
+                .any(|s| s.label().is_some_and(|label| label == "Open folder")),
+            "Open folder action in Hull chat"
+        );
+        snapshots
+            .iter()
+            .find(|s| s.label().is_some_and(|label| label == "Configure provider"))
+            .expect("provider menu")
+            .bounds()
+    });
+    window.simulate_click(provider_button.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|s| s
+                    .label()
+                    .is_some_and(|label| label.starts_with("Connect OpenAI"))),
+            "provider menu opens on click"
+        );
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert_eq!(
+            snapshots
+                .iter()
+                .find(|s| s.label().is_some_and(|label| label == "Open folder"))
+                .and_then(|s| s.focused()),
+            Some(true)
+        );
+    });
+    window.simulate_keystrokes("shift-tab");
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let labels = snapshots
+            .iter()
+            .filter_map(|s| s.label())
+            .collect::<Vec<_>>();
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.starts_with("Connect OpenAI")
+                    || label.starts_with("Connect Anthropic")),
+            "provider menu should open with keyboard: {labels:?}"
+        );
+    });
+    window.simulate_keystrokes("escape");
+    window.simulate_keystrokes("tab");
+    window.simulate_keystrokes("enter");
+    assert!(window.did_prompt_for_paths());
+    window.simulate_path_prompt_response(|_| None);
+    window
+        .condition(&shell, |shell, _| shell.project_picker_task.is_none())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focused = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|s| s.label().is_some_and(|label| label == "Message Hull"))
+            .and_then(|s| s.focused());
+        assert_eq!(
+            focused,
+            Some(true),
+            "focus returns to Hull composer after cancelling"
+        );
+    });
+    window.simulate_keystrokes("shift-tab");
+    window.simulate_keystrokes("enter");
+    assert!(window.did_prompt_for_paths());
+    window.simulate_path_prompt_response(move |options| {
+        assert!(options.directories && !options.files);
+        Some(vec![folder])
+    });
+    window
+        .condition(&shell, |shell, _| shell.project_picker_task.is_none())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focused = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|s| s.label().is_some_and(|label| label == "Message Hull"))
+            .and_then(|s| s.focused());
+        assert_eq!(
+            focused,
+            Some(true),
+            "focus returns to Hull composer after the picker closes"
+        );
+    });
+    window
+        .condition(&shell, |shell, cx| {
+            !shell.sidebar.read(cx).projects().is_empty() && shell.project_command_task.is_none()
+        })
+        .await;
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.destination, super::AppDestination::HullConversation);
+        assert_eq!(shell.sidebar.read(cx).projects().len(), 1);
+    });
+    window
+        .condition(&chat, |chat, cx| !chat.showing_open_folder(cx))
+        .await;
+}
+
 fn scratch_launch(root: &Path, shell: &Path) -> crate::launch::AppLaunch {
     crate::launch::AppLaunch {
         data_dir: Some(root.to_owned()),
