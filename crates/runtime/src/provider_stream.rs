@@ -79,6 +79,7 @@ impl Runtime {
             messages,
             &dispatch_context,
             include_saved_plan,
+            publish_provisional,
         )
         .await
         {

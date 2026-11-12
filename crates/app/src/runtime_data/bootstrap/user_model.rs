@@ -41,47 +41,46 @@ impl RuntimeProjectData {
             .spawn(async move {
                 let _guard = guard;
                 let needs_rewrite = match change {
-                    ProfileChange::Learning { revision, enabled } => {
-                        runtime
-                            .set_profile_learning(revision, enabled)
-                            .await
-                            .map_err(|error| error.to_string())?;
-                        enabled
-                    }
-                    ProfileChange::Forget { revision, evidence } => {
-                        runtime
-                            .forget_profile_evidence(revision, evidence)
-                            .await
-                            .map_err(|error| error.to_string())?;
-                        true
-                    }
-                    ProfileChange::Reset { revision } => {
-                        runtime
-                            .reset_user_profile(revision)
-                            .await
-                            .map_err(|error| error.to_string())?;
-                        false
-                    }
-                    ProfileChange::Rewrite => true,
-                };
-                if needs_rewrite {
-                    let profile = runtime
-                        .user_profile()
+                    ProfileChange::Learning { revision, enabled } => runtime
+                        .set_profile_learning(revision, enabled)
                         .await
-                        .map_err(|error| error.to_string())?;
-                    if profile.learning_enabled
-                        && !profile.evidence.is_empty()
-                        && (profile.rewrite_required || matches!(change, ProfileChange::Rewrite))
-                    {
-                        let route = route.map_err(|error| {
-                            format!("Profile saved, but it could not be rebuilt: {error}")
-                        })?;
-                        runtime
-                            .rewrite_user_profile(route, cancellation)
-                            .await
-                            .map_err(|error| {
-                                format!("Profile saved, but it could not be rebuilt: {error}")
-                            })?;
+                        .map(|()| enabled),
+                    ProfileChange::Forget { revision, evidence } => runtime
+                        .forget_profile_evidence(revision, evidence)
+                        .await
+                        .map(|()| true),
+                    ProfileChange::Reset { revision } => {
+                        runtime.reset_user_profile(revision).await.map(|()| false)
+                    }
+                    ProfileChange::Rewrite => Ok(true),
+                }
+                .map_err(|error| error.to_string())?;
+                if !needs_rewrite {
+                    return Ok(());
+                }
+                let profile = runtime
+                    .user_profile()
+                    .await
+                    .map_err(|error| error.to_string())?;
+                if profile.learning_enabled
+                    && !profile.evidence.is_empty()
+                    && (profile.forget_rebuild_required
+                        || profile.new_evidence_count >= 8
+                        || matches!(change, ProfileChange::Rewrite))
+                {
+                    let route = route.map_err(|error| {
+                        format!("Profile saved, but it could not be rebuilt: {error}")
+                    })?;
+                    if let Err(error) = runtime.rewrite_user_profile(route, cancellation).await {
+                        let already_rebuilt = error.is_revision_conflict()
+                            && runtime.user_profile().await.is_ok_and(|profile| {
+                                profile.learning_enabled
+                                    && !profile.rewrite_required
+                                    && !profile.text.trim().is_empty()
+                            });
+                        if !already_rebuilt {
+                            return Err(format!("Profile saved; rebuild failed: {error}"));
+                        }
                     }
                 }
                 Ok(())
