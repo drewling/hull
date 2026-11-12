@@ -106,7 +106,145 @@ fn assert_model_chip_focused(window: &mut gpui::VisualTestContext, view: &Entity
                 .focus_handles()
                 .model
                 .is_focused(window),
-            "model chip regains focus after selection"
+            "model chip regains focus after selection; editor={}, menu_open={}",
+            view.read(cx)
+                .editor
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
+            view.read(cx).model_picker.as_ref().unwrap().read(cx).open,
+        );
+    });
+}
+
+#[gpui::test]
+async fn signed_out_model_menu_offers_both_providers_and_restores_chip_focus(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let base = hull_runtime::catalog_models("openai").first().unwrap().id;
+    let (runtime, data, target, seat_view) = catalog_fixture(root.path(), &executor, base);
+    let document = serde_json::json!({"default_route":"base","routes":[
+        {"id":"base","provider_id":"openai-base","provider":"openai","endpoint":"https://api.openai.com/v1","model":base,"auth":"openai_siwc"},
+        {"id":"anthropic","provider_id":"anthropic-base","provider":"anthropic","endpoint":"https://api.anthropic.com","model":hull_runtime::catalog_models("anthropic").first().unwrap().id,"auth":"anthropic_subscription_oauth"}
+    ]});
+    std::fs::write(
+        root.path().join("provider-routes.json"),
+        serde_json::to_vec(&document).unwrap(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data, seat_view)),
+            window,
+            cx,
+        )
+        .unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| {
+            !picker.is_loading()
+                && picker
+                    .choices()
+                    .iter()
+                    .any(|choice| choice.label == "Connect OpenAI")
+        })
+        .await;
+    let chip = window
+        .debug_bounds("model-menu-trigger-button")
+        .expect("model chip");
+    window.simulate_click(chip.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| picker.open && !picker.is_loading())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        for label in ["Connect OpenAI", "Connect Anthropic"] {
+            assert!(
+                snapshots
+                    .iter()
+                    .any(|snapshot| snapshot.label().is_some_and(|text| text.starts_with(label))),
+                "missing {label}"
+            );
+        }
+    });
+    window.simulate_keystrokes("escape");
+    assert_model_chip_focused(window, &view);
+    window.simulate_keystrokes("enter");
+    window.condition(&picker, |picker, _| picker.open).await;
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let base = hull_runtime::catalog_models("openai").first().unwrap().id;
+    let (runtime, data, target, seat_view) = catalog_fixture(root.path(), &executor, base);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data, seat_view)),
+            window,
+            cx,
+        )
+        .unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    let chip = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(chip.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| {
+            picker.open && picker.error.is_some() && !picker.is_loading()
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot
+                    .label()
+                    .is_some_and(|label| label.starts_with("Couldn't load models. Retry")))
         );
     });
 }

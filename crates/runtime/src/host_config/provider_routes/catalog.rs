@@ -41,6 +41,18 @@ pub(crate) fn ensure_catalog_route(
     if hull_providers::model_info_for(provider, model).is_none() {
         return Err(HostProviderConfigError::Invalid);
     }
+    let oauth = match base.auth.unwrap_or(super::RouteAuth::ApiKey) {
+        super::RouteAuth::OpenaiSiwc => Some(super::AuthProvider::OpenAi),
+        super::RouteAuth::AnthropicSubscriptionOauth => Some(super::AuthProvider::Anthropic),
+        super::RouteAuth::ApiKey => None,
+    };
+    if let Some(provider) = oauth
+        && super::auth::route_credential_reference(data_dir, provider, &base.id)
+            .map_err(HostProviderConfigError::AuthMetadata)?
+            .is_none()
+    {
+        return Err(HostProviderConfigError::Invalid);
+    }
     if base.model == model {
         return Ok(base_id.clone());
     }
