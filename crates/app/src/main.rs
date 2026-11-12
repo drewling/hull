@@ -133,7 +133,7 @@ fn main() {
             gpui_kit::init(cx);
             install_app_commands(cx);
             cx.set_global(QuitWarningState::default());
-            cx.set_global(voice_preferences::VoicePreferences::default());
+            cx.set_global(voice_preferences::VoicePreferences::load(launch.data_dir.as_deref()));
             cx.set_global(appearance_overrides);
             #[cfg(feature = "offscreen-capture")]
             if let Some(capture) = &offscreen {
