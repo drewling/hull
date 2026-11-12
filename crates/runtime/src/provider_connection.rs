@@ -6,8 +6,8 @@ use crate::auth::AuthProvider;
 use crate::host_config::set_default_route;
 use crate::{
     HostProviderConfigError, HostProviderRouteSettings, RouteId, RouteRegistry, Runtime,
-    RuntimeError, auth, configured_oauth_profiles, host_provider_routes_path,
-    initialize_host_provider_routes, load_host_provider_routes,
+    RuntimeError, auth, configured_oauth_profiles, initialize_host_provider_routes,
+    load_host_provider_routes,
 };
 
 /// A configured Hull-managed OAuth profile the person may explicitly connect.
@@ -212,8 +212,8 @@ impl Runtime {
         }
     }
 
-    /// Reconnects an OAuth provider. Only the first sign-in on a new data directory selects the
-    /// route; an existing default is never changed.
+    /// Reconnects an OAuth provider and selects it only when the host default is unusable.
+    /// Re-sign-in preserves any usable existing default.
     ///
     /// # Errors
     /// Returns a redacted login or profile error. A post-login refresh problem is returned as a
@@ -224,7 +224,6 @@ impl Runtime {
         route_id: RouteId,
         import_claude_code: bool,
     ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
-        let first_sign_in = !host_provider_routes_path(data_dir).exists();
         let profile = find_profile(data_dir, &route_id)?;
         auth::login(
             data_dir,
@@ -239,7 +238,13 @@ impl Runtime {
                 reason: "Sign-in completed, but settings could not be updated. Refresh settings and try again.",
             });
         };
-        let selected = !first_sign_in || select_route(data_dir, &route_id).is_ok();
+        let default_is_configured = load_host_provider_routes(data_dir).is_ok_and(|routes| {
+            matches!(
+                routes.settings().provider_recovery_status(),
+                ProviderRecoveryStatus::Configured { .. }
+            )
+        });
+        let selected = default_is_configured || select_connected_route(data_dir, &route_id).is_ok();
         if !selected || self.refresh_host_provider_routes_locked(data_dir).is_err() {
             return Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
                 route_id,
@@ -375,10 +380,6 @@ fn provider_name(provider: AuthProvider) -> &'static str {
     }
 }
 
-fn select_route(data_dir: &Path, route_id: &RouteId) -> Result<(), ProviderConnectionError> {
-    set_default_route(data_dir, route_id).map_err(ProviderConnectionError::Configuration)
-}
-
 fn select_connected_route(
     data_dir: &Path,
     route_id: &RouteId,
@@ -387,25 +388,21 @@ fn select_connected_route(
     if auth::route_credential_reference(data_dir, profile.provider, &profile.route_id)?.is_none() {
         return Err(ProviderConnectionError::ProfileUnavailable);
     }
-    select_route(data_dir, route_id)
+    let routes = load_host_provider_routes(data_dir)?;
+    if !matches!(
+        routes.settings().provider_recovery_status(),
+        ProviderRecoveryStatus::Configured { .. }
+    ) {
+        set_default_route(data_dir, route_id).map_err(ProviderConnectionError::Configuration)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host_provider_routes_path;
     use std::fs;
-
-    #[test]
-    fn first_sign_in_initializes_routes_and_selects_connected_provider() {
-        let directory = tempfile::tempdir().unwrap();
-        assert!(!host_provider_routes_path(directory.path()).exists());
-
-        let anthropic = RouteId::from("anthropic_subscription_oauth");
-        select_route(directory.path(), &anthropic).unwrap();
-
-        let routes = load_host_provider_routes(directory.path()).unwrap();
-        assert_eq!(routes.default_route, Some(anthropic));
-    }
 
     #[test]
     fn signed_out_alias_recovers_through_its_base_profile() {
@@ -432,22 +429,41 @@ mod tests {
         assert_eq!(profiles[0].route_id, "base");
     }
 
-    #[test]
-    fn selecting_a_route_keeps_edits_made_to_other_keys() {
+    #[tokio::test]
+    async fn route_retry_keeps_unrelated_provider_config_edits() {
         let directory = tempfile::tempdir().unwrap();
-        initialize_host_provider_routes(directory.path()).unwrap();
-        let path = host_provider_routes_path(directory.path());
+        let data_dir = directory.path().join("data");
+        fs::create_dir_all(&data_dir).unwrap();
+        initialize_host_provider_routes(&data_dir).unwrap();
+        let path = host_provider_routes_path(&data_dir);
         let mut edited: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         edited["routes"][0]["model"] = serde_json::Value::String("edited-model".to_owned());
         fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
+        fs::write(
+            data_dir.join("provider-auth.json"),
+            r#"{"version":1,"profiles":{"anthropic_subscription_oauth":{"provider":"anthropic","credential_ref":"opaque-ref"}}}"#,
+        )
+        .unwrap();
+        let runtime = Runtime::new_with_tools(
+            crate::Store::open(directory.path().join("store.sqlite")).unwrap(),
+            directory.path().join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            None,
+        )
+        .unwrap();
 
         let anthropic = RouteId::from("anthropic_subscription_oauth");
-        select_route(directory.path(), &anthropic).unwrap();
+        let settings = runtime
+            .retry_provider_routes(&data_dir, &anthropic)
+            .unwrap();
 
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(saved["default_route"], "anthropic_subscription_oauth");
+        assert_eq!(settings.default_route, Some(anthropic));
         assert_eq!(saved["routes"][0]["model"], "edited-model");
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
     async fn concurrent_fixture(
@@ -461,9 +477,10 @@ mod tests {
     ) {
         let data_dir = directory.join("data");
         fs::create_dir_all(&data_dir).unwrap();
-        let document = serde_json::json!({"default_route":"base","routes":[
+        let document = serde_json::json!({"default_route":"unusable","routes":[
             {"id":"base","provider_id":"openai-base","provider":"openai","endpoint":"https://api.openai.com/v1","model":hull_providers::DEFAULT_OPENAI_MODEL},
-            {"id":"anthropic","provider_id":"anthropic-base","provider":"anthropic","endpoint":"https://api.anthropic.com","model":hull_providers::DEFAULT_ANTHROPIC_MODEL,"auth":"anthropic_subscription_oauth"}
+            {"id":"anthropic","provider_id":"anthropic-base","provider":"anthropic","endpoint":"https://api.anthropic.com","model":hull_providers::DEFAULT_ANTHROPIC_MODEL,"auth":"anthropic_subscription_oauth"},
+            {"id":"unusable","provider_id":"anthropic-unavailable","provider":"anthropic","endpoint":"https://api.anthropic.com","model":hull_providers::DEFAULT_ANTHROPIC_MODEL,"auth":"anthropic_subscription_oauth"}
         ]});
         fs::write(
             host_provider_routes_path(&data_dir),
@@ -558,7 +575,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(settings.default_route, Some(RouteId::from("anthropic")));
-        assert_eq!(settings.route_summaries.len(), 3);
+        assert_eq!(settings.route_summaries.len(), 4);
         let selection = runtime.seat_model_selection(project, seat).await.unwrap();
         assert!(
             matches!(selection.current_route, crate::SeatModelRouteStatus::Configured { ref model, .. } if model == hull_providers::models_for_provider("openai").nth(1).unwrap().id)

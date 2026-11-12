@@ -71,7 +71,6 @@ pub(crate) struct ComposerPillFocusHandles {
     pub close: FocusHandle,
     pub project: FocusHandle,
     pub open_folder: FocusHandle,
-    pub seat: FocusHandle,
     pub model: FocusHandle,
     pub provider_settings: FocusHandle,
     pub model_chip_state: Rc<Cell<ModelChipState>>,
@@ -119,7 +118,6 @@ pub(crate) enum ComposerEvent {
     Close,
     Project,
     OpenFolder,
-    Seat,
     RoutineIntent(bool),
     Retry,
     Example(usize),
@@ -161,7 +159,6 @@ pub(crate) struct ComposerStatus {
     pub project: Option<String>,
     pub show_open_folder: bool,
     pub open_folder_error: Option<String>,
-    pub seat: Option<String>,
     pub routine_selected: bool,
     pub model: String,
     pub model_chip_state: ModelChipState,
@@ -253,7 +250,6 @@ impl Composer {
             close: cx.focus_handle(),
             project: cx.focus_handle(),
             open_folder: cx.focus_handle(),
-            seat: cx.focus_handle(),
             model: cx.focus_handle(),
             provider_settings: cx.focus_handle(),
             model_chip_state: Rc::new(Cell::new(ModelChipState::Quiet)),
@@ -292,7 +288,6 @@ impl Composer {
             &self.editor.read(cx).focus_handle(cx),
             &focus.project,
             &focus.open_folder,
-            &focus.seat,
             &focus.model,
             &focus.voice,
             &focus.send,
@@ -411,7 +406,11 @@ impl Render for Composer {
         let focus_order =
             self.focus_order(&presentation, examples_visible, examples_interactive, cx);
         let status_messages = self.status_messages(window, cx.reduce_motion(), cx);
-        let recovery_notice = self.recovery_notice_element(cx);
+        let recovery_notice = if self.is_new_work() {
+            None
+        } else {
+            self.recovery_notice_element(cx)
+        };
         let examples = self.example_buttons(examples_visible, examples_interactive, window, cx);
         let border = if composer_focus_active {
             theme.accent
@@ -427,10 +426,17 @@ impl Render for Composer {
         if editor_focused {
             pill = pill.border_2().border_color(theme.focus);
         }
-        let pill = pill
-            .child(toolbar)
-            .children(status_messages)
-            .when_some(self.error_view(cx), gpui::ParentElement::child);
+        let pill = pill.child(toolbar).children(status_messages);
+        let error = self.error_view(cx);
+        let pill = if self.is_new_work() {
+            pill.child(
+                div()
+                    .min_h(px(crate::theme::CONTROL_HEIGHT_SM))
+                    .when_some(error, gpui::ParentElement::child),
+            )
+        } else {
+            pill.when_some(error, gpui::ParentElement::child)
+        };
         let open_folder = self.open_folder_element(cx);
         let composer = self.container(recovery_notice, open_folder, pill, examples);
         self.attach_focus_handlers(composer, focus_order, cx)

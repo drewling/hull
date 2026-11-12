@@ -1,8 +1,9 @@
 @AGENTS.md
 
 ## Lessons
-
 - Enforce the load gate in the same shell command that starts a heavy check; printing uptime alone does not prevent an over-limit run.
+- Route retry may recover only an absent or unusable host default; preserve a valid configured default and make concurrency fixtures exercise the intended stale-default case.
+- Never place backticks inside a double-quoted `rig send` argument; use a single-quoted heredoc to prevent command substitution.
 - Decode nullable Store revision columns as optional and test preexisting unpinned rows before changing admission.
 - Before relocating an existing Hull type, check whether its audit item replaces or deletes the underlying feature.
 - Use exact OpenRig session addresses from `rig ps` when sending review requests; use rig queue handoff or handoff-and-complete for successor custody; when moving a module, inventory its re-exports as well as direct references before compiling; re-exports cannot widen an item's visibility and module APIs must use their actual exported paths; after changing a function signature, inventory all production and test call sites; check changed crates independently so dependency feature unification cannot hide missing features; idle seat model changes are current for the next admission, while active turns retain pending changes; GPUI div tooltips need a stateful element id; box large error payloads instead of returning them inline; tests for control-flow status strings must use the shared constant; wait for asynchronous menu reloads rather than assuming a parked GPUI dispatcher means I/O finished; when cloning a concrete provider Arc into a trait-object field, type the concrete clone before unsizing it; compare seat-model selections as SeatModelTarget values, including their Explicit variant; use test fixture types that are imported in the current module or qualify them through crate::testing.
@@ -18,3 +19,7 @@
 - Project-home status copy is in `shell/project_home_rendering.rs`; locate symbols before guessing module paths.
 - Close handed-off queue work through `rig queue handoff` or `handoff-and-complete` to create a successor qitem; a PR URL is evidence, not a successor ID.
 - Keep newly added mounted GPUI tests and fixture constructors within the 60-line ratchet; inspect the metric before pushing, never raise its baseline.
+- The user authorizes resetting Hull application data and Hull-stored credentials for alpha work and clean-install tests; do not add preservation, backup or compatibility ceremony for Hull state (Hull-scoped only, never disclose secrets, say what was reset).
+- When splitting GPUI render paths, normalize branches to a common element type and preserve existing asset icon namespaces; mounted bounds tests need InteractiveElement in scope for debug_selector and must query it from VisualTestContext outside Window::update, with helper mutability matched exactly.
+- Collapsing the sidebar keeps the narrow icon rail; never remove navigation entirely (the user chose rail-on-collapse).
+- After any merge that prints a conflict or lock error, run git status and search for conflict markers before committing; never commit with -a blindly.

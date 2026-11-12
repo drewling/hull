@@ -27,11 +27,25 @@ pub(super) fn read_routes(
     };
     let mut file: RouteFile =
         serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
+    let configured_default = file.default_route.clone();
+    if !file
+        .routes
+        .iter()
+        .any(|route| route.id == configured_default)
+    {
+        // A removed selection is recoverable. Validate all route entries using a real route,
+        // then preserve the stale selection so Runtime can replace it after sign-in.
+        let Some(validation_default) = file.routes.first().map(|route| route.id.clone()) else {
+            return Err(HostProviderConfigError::Invalid);
+        };
+        file.default_route = validation_default;
+    }
     #[cfg(test)]
     file.prepare_loopback_fixture()
         .map_err(|_| HostProviderConfigError::Invalid)?;
     #[cfg(not(test))]
     file.prepare()
         .map_err(|_| HostProviderConfigError::Invalid)?;
+    file.default_route = configured_default;
     Ok(Some((file, contents)))
 }
