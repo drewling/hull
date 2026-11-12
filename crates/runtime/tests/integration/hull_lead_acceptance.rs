@@ -772,8 +772,12 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
             .is_some()
     );
     let mut hull_runs = 0;
+    let mut delegated_task = None;
     while hull_runs < 2 {
         let event = admitted.recv().await.unwrap();
+        if event.owner == lead {
+            delegated_task = event.task;
+        }
         if event.owner == SeatId::HULL_LEAD {
             assert_eq!((event.project, event.task), (None, None));
             hull_runs += 1;
@@ -832,6 +836,20 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
             send.schema
                 .to_string()
                 .contains("Each successful call creates a new message")
+        );
+        let after_send = format!("{:?}", requests[2].messages);
+        assert!(
+            after_send.contains("Message accepted for delivery to Garden lead"),
+            "{after_send}"
+        );
+        assert!(after_send.contains(&format!("seat {lead}")), "{after_send}");
+        assert!(
+            after_send.contains(&format!("task {}", delegated_task.unwrap())),
+            "{after_send}"
+        );
+        assert!(
+            after_send.contains("Do not resend while waiting for a reply"),
+            "{after_send}"
         );
         let last = requests[3].messages.last().unwrap();
         assert!(user_texts(std::slice::from_ref(last))[0].contains("Tomatoes planted"));
