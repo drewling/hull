@@ -3,9 +3,9 @@
 use super::ProjectCommandError;
 use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectData};
 use hull_core::{ArtifactRef, CommandId, RoutineDefinition, RoutineId};
-use hull_runtime::{
-    CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,
-    RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
+use hull_core::{
+    CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, Occurrence, RoutineListItem,
+    RoutineListPage, RunRoutineNowInput, SetRoutinePausedInput,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -204,7 +204,7 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: RunRoutineNowInput,
-    ) -> RoutineCommandOutcome<RunRoutineNowOutcome> {
+    ) -> RoutineCommandOutcome<Occurrence> {
         let command_id = input.command_id;
         let result = if selection.project() == self.project {
             let runtime = self.runtime.clone();
@@ -304,7 +304,7 @@ pub(crate) struct RoutinesViewState {
     selection: Option<ProjectSelection>,
     request: Option<CommandId>,
     pub rows: Vec<RoutineDefinition>,
-    pub last_runs: HashMap<RoutineId, Option<hull_runtime::RoutineLastRun>>,
+    pub last_runs: HashMap<RoutineId, Option<hull_core::RoutineLastRun>>,
     pub loading: bool,
     pub error: bool,
     pub next_offset: Option<usize>,
@@ -395,7 +395,7 @@ impl RoutinesViewState {
 mod tests {
     use super::*;
     use hull_core::ProjectId;
-    use hull_runtime::RoutineListItem;
+    use hull_core::RoutineListItem;
 
     #[test]
     fn project_switch_discards_a_late_routine_load() {
@@ -423,13 +423,13 @@ mod tests {
         let mut state = RoutinesViewState::default();
         let selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
         let mut current = routine_item(RoutineId::new(), "Current");
-        let last_run = hull_runtime::RoutineLastRun {
+        let last_run = hull_core::RoutineLastRun {
             project: selection.project(),
             routine: current.definition.id,
             occurrence: hull_core::OccurrenceId::new(),
             task: hull_core::TaskId::new(),
             run: hull_core::RunId::new(),
-            state: hull_runtime::RoutineLastRunState::Ok,
+            state: hull_core::RoutineLastRunState::Ok,
             at: hull_core::Timestamp::now(),
         };
         let current_id = current.definition.id;
