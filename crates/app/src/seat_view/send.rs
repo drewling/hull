@@ -35,11 +35,6 @@ impl SeatView {
         let run = RunId::new();
         self.record_pending_sent_draft(self.target, run, submitted_draft);
         self.composer_sending = true;
-        self.failed_sent_draft = None;
-        self.transcript.update(cx, |transcript, cx| {
-            transcript.live_failure = None;
-            cx.notify();
-        });
         self.composer_error = None;
         self.composer_notice = None;
         let data = self.data.clone();

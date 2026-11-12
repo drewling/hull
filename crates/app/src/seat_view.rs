@@ -17,6 +17,7 @@ use crate::{
     runtime_data::{RuntimeHostData, RuntimeProjectData},
 };
 
+const MAX_FAILED_DRAFTS: usize = 8;
 const DRAFT_LOAD_ERROR: &str = "Couldn't load the saved draft. The composer started empty.";
 const DRAFT_SAVE_ERROR: &str =
     "Couldn't save this draft. Copy it before leaving this chat or closing Hull.";
@@ -116,7 +117,7 @@ pub(crate) struct SeatView {
     composer_sending: bool,
     composer_send_generation: u64,
     pending_sent_drafts: Vec<PendingSentDraft>,
-    failed_sent_draft: Option<PendingSentDraft>,
+    failed_sent_drafts: Vec<(PendingSentDraft, String)>,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
     stop_error: Option<(SeatViewTarget, RunId, String)>,
     composer_error: Option<String>,
@@ -273,7 +274,7 @@ impl SeatView {
                     cx.notify();
                     return;
                 }
-                if view.failed_sent_draft.is_none() {
+                if view.failed_sent_drafts.is_empty() {
                     view.composer_error = None;
                 }
                 view.composer_notice = None;
@@ -350,7 +351,7 @@ impl SeatView {
             composer_sending: false,
             composer_send_generation: 0,
             pending_sent_drafts: Vec::new(),
-            failed_sent_draft: None,
+            failed_sent_drafts: Vec::new(),
             stop_requested_for: None,
             stop_error: None,
             composer_error: initial_draft_error,
@@ -419,7 +420,7 @@ impl SeatView {
             }
             self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
             self.pending_sent_drafts.clear();
-            self.failed_sent_draft = None;
+            self.failed_sent_drafts.clear();
             self.target = target;
             self.message_task = None;
             self.command_task = None;
@@ -701,10 +702,16 @@ impl SeatView {
                             .iter()
                             .position(|pending| pending.run == run)
                     {
-                        this.failed_sent_draft = Some(this.pending_sent_drafts.remove(index));
-                        this.composer_error = Some(failure);
+                        let draft = this.pending_sent_drafts.remove(index);
+                        this.failed_sent_drafts.push((draft, failure));
+                        this.failed_sent_drafts.sort_by_key(|(draft, _)| draft.send_generation);
+                        if this.failed_sent_drafts.len() > MAX_FAILED_DRAFTS {
+                            this.failed_sent_drafts.remove(0);
+                            this.composer_notice = Some("Earlier failed messages remain in the transcript.".to_owned());
+                        }
+                        let shown = this.failed_sent_drafts.first().map(|(draft, _)| draft.run);
                         this.transcript.update(cx, |transcript, cx| {
-                            transcript.live_failure = Some(run);
+                            transcript.live_failure = shown;
                             cx.notify();
                         });
                     }

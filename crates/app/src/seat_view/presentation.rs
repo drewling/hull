@@ -251,18 +251,15 @@ impl SeatView {
                     .or_else(|| picker.credential_notice.clone())
             }),
             recovery_notice,
-            error_action: self.failed_sent_draft.as_ref().and_then(|_| {
-                self.composer_error.as_ref().map(|_| {
-                    if self.editor.read(cx).value().is_empty() {
-                        "Edit and resend"
-                    } else {
-                        "Copy message"
-                    }
-                })
+            error_action: self.failed_sent_drafts.first().map(|_| {
+                if self.editor.read(cx).value().is_empty() {
+                    "Edit and resend"
+                } else {
+                    "Copy message"
+                }
             }),
-            error: self
-                .composer_error
-                .clone()
+            error: self.failed_sent_drafts.first().map(|(_, error)| error.clone())
+                .or_else(|| self.composer_error.clone())
                 .or(self.active_stop_error())
                 .or_else(|| {
                     (!has_recovery_notice)
@@ -304,17 +301,17 @@ impl SeatView {
         match event {
             ComposerEvent::Send => self.send_message(cx),
             ComposerEvent::Retry => {
-                if let Some(failed) = self.failed_sent_draft.as_ref() {
+                if let Some((failed, _)) = self.failed_sent_drafts.first() {
                     if self.editor.read(cx).value().is_empty() {
                         let text = failed.text.clone();
+                        self.failed_sent_drafts.remove(0);
+                        let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
                         self.editor
                             .update(cx, |editor, cx| editor.set_value(text, window, cx));
-                        self.failed_sent_draft = None;
                         self.transcript.update(cx, |transcript, cx| {
-                            transcript.live_failure = None;
+                            transcript.live_failure = shown;
                             cx.notify();
                         });
-                        self.composer_error = None;
                         self.focus_composer(window, cx);
                     } else {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(failed.text.clone()));
