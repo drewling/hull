@@ -177,6 +177,7 @@ pub struct AppShell {
     project_event_progress: project_events::ProjectEventProgress,
     capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
+    _window_bounds_subscription: Subscription,
     _contrast_task: Task<()>,
     ui: ShellUiState,
     pub(crate) focus_handle: FocusHandle,
@@ -338,6 +339,9 @@ impl AppShell {
         let destination = initial_destination(&launch);
         let appearance_subscription =
             cx.observe_window_appearance(window, |shell, _window, cx| shell.apply_theme(cx));
+        let window_bounds_subscription = cx.observe_window_bounds(window, |shell, window, cx| {
+            shell.close_sidebar_overlay_after_resize(window, cx);
+        });
         if !capture_mode {
             let shell = cx.entity().downgrade();
             let window_handle = window.window_handle();
@@ -461,6 +465,7 @@ impl AppShell {
             project_event_progress: project_events::ProjectEventProgress::default(),
             capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
+            _window_bounds_subscription: window_bounds_subscription,
             _contrast_task: contrast_task,
             ui: ShellUiState {
                 increase_contrast,

@@ -129,6 +129,25 @@ impl AppShell {
         );
         cx.notify();
     }
+
+    pub(super) fn close_sidebar_overlay_after_resize(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.bounds().size.width < px(960.) || !self.ui.roster.sidebar_overlay {
+            return;
+        }
+        let overlay_root_focused = self.overlay_focus_handle.is_focused(window);
+        let overlay_focus_unmounted = self.ui.roster.wide_sidebar_visibility
+            == WideSidebarVisibility::Hidden
+            && self.overlay_focus_handle.contains_focused(window, cx);
+        self.ui.roster.sidebar_overlay = false;
+        if overlay_root_focused || overlay_focus_unmounted {
+            self.sidebar_toggle_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
 }
 
 pub(super) fn sidebar_resize_handle(cx: &mut Context<AppShell>) -> impl IntoElement {

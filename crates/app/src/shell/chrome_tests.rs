@@ -584,6 +584,42 @@ fn hull_chat_escape_closes_narrow_overlay_from_sidebar_row_focus(cx: &mut gpui::
 }
 
 #[gpui::test]
+fn crossing_wide_breakpoint_closes_narrow_sidebar_overlay(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(959.), px(800.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let toggle = window.debug_bounds("sidebar-toggle").unwrap();
+    window.simulate_click(toggle.center(), Modifiers::default());
+    window.update(|window, cx| {
+        assert!(shell.read(cx).ui.roster.sidebar_overlay);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_resize(size(px(960.), px(800.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(!shell.read(cx).ui.roster.sidebar_overlay);
+        assert_eq!(
+            shell.read(cx).ui.roster.wide_sidebar_visibility,
+            WideSidebarVisibility::Visible
+        );
+    });
+    window.simulate_resize(size(px(959.), px(800.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(!shell.read(cx).ui.roster.sidebar_overlay);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("Expand sidebar (⌘\\)"))
+        );
+    });
+}
+
+#[gpui::test]
 fn shortcut_hands_off_focus_from_narrow_overlay(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
