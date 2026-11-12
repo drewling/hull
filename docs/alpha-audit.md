@@ -296,12 +296,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ### Phase 3: the UX core loop
 
-**P3-01 Launch into Hull chat and restore the last screen**, blocker, fix, S
-- Merges: UX-01, UX-M2.
-- Evidence: `destination_navigation.rs:37-50` always returns ProjectHome. ia.md:20 says "Pick up where I left off", GOAL 9 says Hull chat is primary, and GOAL 11 says "resume where you were". The README hero shows Project home.
-- How: persist the last destination with its IDs and restore it, validating that it still exists. Otherwise fall back to Hull chat. Fixture mode passes its destination through AppLaunch. Update the ia.md Launch row and its test. About 40 LOC.
-- Depends on: P2-05 for chat quality (this can land first).
-
 **P3-02 First-run path and one provider notice**, blocker, fix, M
 - Merges: UX-03, UX-M3.
 - Evidence: there is no onboarding. Sign-in is a ghost link on No project. `hull.md:12` defers project-free startup. `seat.webp` stacks 3-4 provider errors. Two recovery implementations disagree on copy (`hull_conversation.rs:387-402` and `seat_view/provider_recovery.rs:145-160`), plus "Saved model unavailable" and "No model" chips.

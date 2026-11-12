@@ -232,6 +232,8 @@ impl SeatView {
         let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
+            show_open_folder: self.showing_open_folder(cx),
+            open_folder_error: self.open_folder_error.clone(),
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_chip_state: picker.map_or(ModelChipState::Quiet, |picker| {
                 if provider_recovery_primary {
@@ -303,6 +305,7 @@ impl SeatView {
     ) {
         match event {
             ComposerEvent::Send => self.send_message(cx),
+            ComposerEvent::OpenFolder => cx.emit(super::SeatViewEvent::OpenFolder),
             ComposerEvent::Retry => {
                 if let Some((failed, _)) = self.failed_sent_drafts.first() {
                     if self.editor.read(cx).value().is_empty() {
@@ -479,7 +482,7 @@ impl SeatView {
                             "Open Settings".to_owned()
                         }
                         super::provider_recovery::Action::Connect { provider_name, .. } => {
-                            format!("Sign in to {provider_name}")
+                            format!("Connect {provider_name}")
                         }
                         super::provider_recovery::Action::UseRoute { provider_name, .. } => {
                             format!("Use {provider_name}")
