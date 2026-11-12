@@ -112,9 +112,43 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
     window.simulate_keystrokes("tab");
     window.simulate_keystrokes("enter");
     assert!(window.did_prompt_for_paths());
+    window.simulate_path_prompt_response(|_| None);
+    window
+        .condition(&shell, |shell, _| shell.project_picker_task.is_none())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focused = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|s| s.label().is_some_and(|label| label == "Message Hull"))
+            .and_then(|s| s.focused());
+        assert_eq!(
+            focused,
+            Some(true),
+            "focus returns to Hull composer after cancelling"
+        );
+    });
+    window.simulate_keystrokes("shift-tab");
+    window.simulate_keystrokes("enter");
+    assert!(window.did_prompt_for_paths());
     window.simulate_path_prompt_response(move |options| {
         assert!(options.directories && !options.files);
         Some(vec![folder])
+    });
+    window
+        .condition(&shell, |shell, _| shell.project_picker_task.is_none())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focused = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|s| s.label().is_some_and(|label| label == "Message Hull"))
+            .and_then(|s| s.focused());
+        assert_eq!(
+            focused,
+            Some(true),
+            "focus returns to Hull composer after the picker closes"
+        );
     });
     window
         .condition(&shell, |shell, cx| {

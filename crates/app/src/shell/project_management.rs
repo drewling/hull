@@ -12,6 +12,7 @@ impl AppShell {
             multiple: false,
             prompt: Some("Add project".into()),
         });
+        let window_handle = self.window_handle;
         self.project_picker_task = Some(cx.spawn(async move |this, cx| {
             let response = response.await;
             // The view or window may already be closed.
@@ -39,6 +40,18 @@ impl AppShell {
                     }
                 }
                 cx.notify();
+            })
+            .ok();
+            // The picker can outlive the window or a navigation away from Hull.
+            cx.update_window(window_handle, |_, window, cx| {
+                this.update(cx, |shell, cx| {
+                    if shell.destination == AppDestination::HullConversation
+                        && let Some(chat) = &shell.hull_conversation
+                    {
+                        chat.update(cx, |chat, cx| chat.focus_composer(window, cx));
+                    }
+                })
+                .ok();
             })
             .ok();
         }));
