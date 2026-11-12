@@ -1,16 +1,14 @@
 use std::{collections::HashMap, fs, path::Path, sync::Arc};
 
 use hull_core::{
-    CommandId, ContentHash, MissedRunPolicy, ProjectId, ProjectRelativePath, Recurrence, Scope,
-    SeatId, SourceRevision, Timestamp, WakeId,
+    CommandId, ContentHash, MissedRunPolicy, ProjectId, ProjectRelativePath, Recurrence, RoutineId,
+    Scope, SeatId, SourceRevision, Timestamp, WakeId,
 };
 use hull_runtime::{
     HostProviderRouteSettings, HostProviderRoutes, Provider, ProviderId, ProviderRegistration,
     Route, RouteId, Runtime, ShutdownMode, Store,
     testing::{ScriptedProvider, text_turn},
 };
-use tokio::time::Duration;
-
 struct ForegroundFixture {
     runtime: Runtime,
     project: ProjectId,
@@ -98,14 +96,13 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
     }
 }
 
-async fn create_due_routine(
+async fn create_routine(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
     scheduled_at: Timestamp,
-    admission_at: Timestamp,
-) -> WakeId {
-    use hull_core::{PinnedRoutineWork, RoutineDefinition, RoutineId, RoutineRevision};
+) -> RoutineId {
+    use hull_core::{PinnedRoutineWork, RoutineDefinition, RoutineRevision};
 
     let authored = runtime
         .author_routine_input(project, "Reply with hi.".into())
@@ -135,6 +132,15 @@ async fn create_due_routine(
         })
         .await
         .expect("create one-off routine");
+    routine
+}
+
+async fn admit_routine(
+    runtime: &Runtime,
+    project: ProjectId,
+    routine: RoutineId,
+    admission_at: Timestamp,
+) -> WakeId {
     let occurrence = runtime
         .prepare_scheduled_occurrence(project, routine, admission_at)
         .await
@@ -155,14 +161,14 @@ async fn routine_wakes_idle_seat() {
     let now = fixture.runtime.scheduler_now().expect("read Runtime time");
     let scheduled_at =
         Timestamp::from_utc(now.as_utc() - jiff::SignedDuration::from_secs(1)).unwrap();
-    create_due_routine(
+    let routine = create_routine(
         &fixture.runtime,
         fixture.project,
         fixture.seat,
         scheduled_at,
-        now,
     )
     .await;
+    admit_routine(&fixture.runtime, fixture.project, routine, now).await;
 
     let mut retry_after = HashMap::new();
     super::pipe::process_foreground_tick(
@@ -195,11 +201,30 @@ async fn routine_wakes_idle_seat() {
 }
 
 #[tokio::test]
-async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick() {
+async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
     let directory = tempfile::tempdir().expect("temporary foreground data directory");
     let fixture = foreground_fixture(directory.path()).await;
     let mut retry_after = HashMap::new();
 
+    let scheduled_at = fixture.runtime.scheduler_now().expect("read Runtime time");
+    let before_due =
+        Timestamp::from_utc(scheduled_at.as_utc() - jiff::SignedDuration::from_secs(1)).unwrap();
+    let routine = create_routine(
+        &fixture.runtime,
+        fixture.project,
+        fixture.seat,
+        scheduled_at,
+    )
+    .await;
+    assert!(
+        fixture
+            .runtime
+            .prepare_scheduled_occurrence(fixture.project, routine, before_due)
+            .await
+            .expect("check the routine before its due time")
+            .is_none(),
+        "the routine must not be admitted before it is due"
+    );
     assert!(
         !super::pipe::process_foreground_tick(
             &fixture.runtime,
@@ -208,25 +233,10 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick
             &mut retry_after,
         )
         .await
-        .expect("complete initial idle-check tick")
+        .expect("complete tick before routine admission")
     );
-
-    let scheduled_at = fixture
-        .runtime
-        .scheduler_now()
-        .expect("read Runtime time")
-        .as_utc()
-        + jiff::SignedDuration::from_secs(1);
-    let scheduled_at = Timestamp::from_utc(scheduled_at).unwrap();
-    create_due_routine(
-        &fixture.runtime,
-        fixture.project,
-        fixture.seat,
-        scheduled_at,
-        scheduled_at,
-    )
-    .await;
-    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    assert_eq!(fixture.provider.request_count(), 0);
+    admit_routine(&fixture.runtime, fixture.project, routine, scheduled_at).await;
 
     assert!(
         super::pipe::process_foreground_tick(
@@ -236,7 +246,7 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick
             &mut retry_after,
         )
         .await
-        .expect("dispatch newly due routine through foreground tick")
+        .expect("dispatch newly admitted routine through foreground tick")
     );
 
     assert_eq!(fixture.provider.request_count(), 1);
