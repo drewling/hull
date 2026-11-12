@@ -167,6 +167,7 @@ impl AppShell {
         preserve_hull: bool,
         cx: &mut Context<Self>,
     ) {
+        self.pending_lead_chat = None;
         let keep_hull = preserve_hull && self.destination == AppDestination::HullConversation;
         if self
             .runtime_data
