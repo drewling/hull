@@ -39,6 +39,8 @@ mod chrome_tests;
 mod helpers;
 mod key_handling;
 mod palette_events;
+#[cfg(test)]
+mod rail_focus_tests;
 mod render;
 mod seat_selection;
 mod sidebar_events;
