@@ -12,6 +12,11 @@ impl SeatView {
         if message.is_empty() || self.composer_sending || self.dictation_active(cx) {
             return;
         }
+        if let Some(reason) = self.schedule_block_reason() {
+            self.composer_error = Some(reason.to_owned());
+            cx.notify();
+            return;
+        }
         if unknown_run_blocks_send(&self.current_run) {
             cx.notify();
             return;
@@ -42,12 +47,30 @@ impl SeatView {
         let data = self.data.clone();
         let project_seat = self.project_seat.clone();
         let target = self.target;
+        let schedule = self.project_lead == Some(true) && self.schedule_selected;
         let submitted_run = run;
         let window_handle = self.window_handle;
         self.message_task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .send_seat_message(target, project_seat, message, submitted_run)
-                .await;
+            let result = if schedule {
+                match project_seat {
+                    Some((project, _)) => project
+                        .send_routine_intent_to_lead(
+                            message,
+                            None,
+                            Some(target.seat),
+                            submitted_run,
+                        )
+                        .await
+                        .map(|(_, result)| result),
+                    None => Err(
+                        "The project lead is unavailable. Keep this draft and try again."
+                            .to_owned(),
+                    ),
+                }
+            } else {
+                data.send_seat_message(target, project_seat, message, submitted_run)
+                    .await
+            };
             // The view or window may already be closed.
             window_handle
                 .update(cx, |_, _, cx| {
@@ -76,6 +99,7 @@ impl SeatView {
             target,
             run,
             text,
+            schedule: self.project_lead == Some(true) && self.schedule_selected,
             send_generation: self.composer_send_generation,
         });
     }
@@ -190,12 +214,25 @@ impl SeatView {
                 let can_clear = entity.update(cx, |view, cx| {
                     view.target == pending.target
                         && view.composer_send_generation == pending.send_generation
+                        && view.schedule_selected == pending.schedule
                         && !view.dictation_active(cx)
                 });
                 if can_clear {
-                    editor.update(cx, |editor, editor_cx| {
-                        editor.set_value(String::new(), window, editor_cx);
+                    let persisted = entity.update(cx, |view, cx| {
+                        if !view.persist_draft("", cx) {
+                            return false;
+                        }
+                        if view.schedule_selected == pending.schedule {
+                            view.schedule_selected = false;
+                            cx.notify();
+                        }
+                        true
                     });
+                    if persisted {
+                        editor.update(cx, |editor, editor_cx| {
+                            editor.set_value(String::new(), window, editor_cx);
+                        });
+                    }
                 }
             });
             if let Err(error) = result {

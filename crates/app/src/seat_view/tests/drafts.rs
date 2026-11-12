@@ -230,7 +230,8 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
             seat_id,
         )
         .unwrap()
-        .as_deref(),
+        .as_ref()
+        .map(|draft| draft.text.as_str()),
         Some(draft_text),
         "typing in the seat composer writes the existing preferences file"
     );
@@ -446,7 +447,8 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
             seat_id,
         )
         .unwrap()
-        .as_deref(),
+        .as_ref()
+        .map(|draft| draft.text.as_str()),
         Some(draft_text)
     );
     assert_eq!(
@@ -483,6 +485,121 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
     tokio_runtime
         .block_on(second_runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises scheduling draft persistence through the mounted composer and remount."
+)]
+fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let directory = TempDir::new().unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let seat = seat_view_with_route(Ok(None));
+    let target = SeatViewTarget {
+        project: Some(seat.project),
+        seat: seat.seat,
+    };
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        seat.project,
+        "project",
+        directory.path().to_path_buf(),
+    );
+    let path = directory.path().join("preferences.json");
+    let (first, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat.clone())),
+            path.clone(),
+            window,
+            cx,
+        )
+    });
+    window.update(|window, cx| {
+        first.update(cx, |view, cx| view.set_project_lead(Some(true), cx));
+        window.draw(cx).clear(cx);
+    });
+    let schedule = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Schedule"))
+            .expect("schedule control")
+            .bounds()
+    });
+    window.simulate_click(schedule.center(), gpui::Modifiers::default());
+    window.update(|window, cx| first.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Run this tomorrow");
+    let saved = crate::voice_preferences::load_seat_composer_draft(
+        &path,
+        Some(directory.path()),
+        target.project,
+        target.seat,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(saved.text, "Run this tomorrow");
+    assert!(saved.schedule);
+    drop(first);
+    let (reopened, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat.clone())),
+            path.clone(),
+            window,
+            cx,
+        )
+    });
+    window.update(|window, cx| {
+        reopened.update(cx, |view, cx| {
+            assert_eq!(view.editor.read(cx).value().as_str(), "Run this tomorrow");
+            assert!(view.schedule_selected);
+            assert!(
+                view.schedule_block_reason()
+                    .unwrap()
+                    .contains("Can't confirm")
+            );
+            view.set_project_lead(Some(false), cx);
+            assert!(
+                view.schedule_block_reason()
+                    .unwrap()
+                    .contains("project lead")
+            );
+            view.set_project_lead(Some(true), cx);
+            assert_eq!(view.schedule_block_reason(), None);
+            view.focus_composer(window, cx);
+        })
+    });
+    window.simulate_keystrokes("cmd-a backspace");
+    window.run_until_parked();
+    assert_eq!(
+        crate::voice_preferences::load_seat_composer_draft(
+            &path,
+            Some(directory.path()),
+            target.project,
+            target.seat
+        )
+        .unwrap(),
+        None
+    );
 }
 
 fn seat_view_with_route(route: Result<Option<String>, ViewError>) -> RuntimeSeatView {
@@ -552,7 +669,8 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
             target.seat
         )
         .unwrap()
-        .as_deref(),
+        .as_ref()
+        .map(|draft| draft.text.as_str()),
         Some("draft for Hull")
     );
     drop(view);

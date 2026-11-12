@@ -184,7 +184,7 @@ impl AppShell {
             .is_some_and(|state| keymap::matches_state(event, ActionId::NewWork, state))
             && !event.is_held
         {
-            self.open_new_work(window, cx);
+            self.open_lead_chat(window, cx);
             window.prevent_default();
             return true;
         }
