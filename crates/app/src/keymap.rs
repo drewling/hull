@@ -105,7 +105,7 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
     },
     ActionBinding {
         id: ActionId::NewWork,
-        label: "New work",
+        label: "Open lead chat",
         section: "Work",
         chord: "secondary-n",
         context: "Anywhere",
@@ -645,6 +645,15 @@ mod tests {
         );
         assert_eq!(state.chord(ActionId::ToggleSidebar), Some("secondary-b"));
         assert!(!state.is_customized(ActionId::OpenProjectFolder));
+    }
+
+    #[test]
+    fn lead_chat_shortcut_keeps_existing_action_id_and_discloses_its_target() {
+        let action = binding(ActionId::NewWork).unwrap();
+        assert_eq!(action.label, "Open lead chat");
+        assert_eq!(action.id.key(), "new_work");
+        assert_eq!(action.chord, "secondary-n");
+        assert_eq!(action.context, "Anywhere");
     }
 
     #[test]

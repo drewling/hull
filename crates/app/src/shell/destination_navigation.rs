@@ -187,6 +187,14 @@ impl AppShell {
                 }
                 _ => None,
             });
+        let no_lead = self.project_home.as_ref().is_some_and(|home| {
+            home.project == project
+                && matches!(
+                    &home.lead_designation,
+                    crate::project_home::ProjectHomeSection::Ready(designation)
+                        if designation.state != hull_core::ProjectLeadState::Designated
+                )
+        });
         let Some(index) = lead.and_then(|lead| {
             self.snapshot
                 .seats
@@ -194,7 +202,12 @@ impl AppShell {
                 .position(|seat| seat.project == project && seat.seat == lead)
         }) else {
             self.new_work_notice = Some(
-                "The project lead is not available yet. Open the project and try again.".to_owned(),
+                if no_lead {
+                    "This project has no lead. Restore the default lead from Project Home."
+                } else {
+                    "The project lead could not be confirmed. Try again after the project loads."
+                }
+                .to_owned(),
             );
             cx.notify();
             return;

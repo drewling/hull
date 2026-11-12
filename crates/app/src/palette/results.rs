@@ -82,7 +82,6 @@ pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &Key
             PaletteCommandId::OpenSettings | PaletteCommandId::OpenShortcuts => {
                 Some(ActionId::OpenSettings)
             }
-            PaletteCommandId::NewWork => Some(ActionId::NewWork),
             PaletteCommandId::ScheduleWork => Some(ActionId::ScheduleWork),
             PaletteCommandId::StartWork => Some(ActionId::StartWork),
             _ => None,
@@ -298,10 +297,10 @@ fn work_actions(start_work_reason: Option<&str>, no_project: bool) -> Vec<Palett
             if no_project {
                 NO_PROJECT_REASON.to_owned()
             } else {
-                "Open the composer for this project".to_owned()
+                "Open the New work sheet for this project".to_owned()
             },
             &["new", "work", "task", "composer"],
-            keymap::chord(ActionId::NewWork).map(str::to_owned),
+            None,
             if no_project {
                 project_unavailable()
             } else {
@@ -1093,6 +1092,18 @@ mod tests {
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::NewWork))
             .expect("New work command is registered");
         assert_eq!(new_work.availability, Availability::Available);
+        assert_eq!(new_work.detail, "Open the New work sheet for this project");
+        assert_eq!(new_work.shortcut, None);
+        let mut with_keymap = results.clone();
+        apply_keymap_shortcuts(&mut with_keymap, &KeymapState::default());
+        let modal = with_keymap
+            .iter()
+            .find(|item| item.id == new_work.id)
+            .unwrap();
+        assert_eq!(
+            modal.shortcut, None,
+            "the modal does not own the lead-chat shortcut"
+        );
         assert_eq!(rank_results(&results, "composer")[0].id, new_work.id);
 
         let start = results
