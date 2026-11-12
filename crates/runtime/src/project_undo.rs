@@ -25,9 +25,10 @@ pub struct ProjectUndoResult {
 impl Runtime {
     /// Restores unchanged files from the newest retained project mutation round for a seat.
     ///
-    /// Paths changed since their recorded after-image are reported individually and left alone;
-    /// other unchanged paths in that round are restored atomically as a group. Shell effects are
-    /// outside the snapshot protocol and are never undone.
+    /// Paths changed since their recorded after-image are reported individually and left alone.
+    /// Each clean path is replaced atomically, but a later failure can leave a partial restore.
+    /// If the caller is dropped, the outcome may be unknown; inspect files before another undo,
+    /// which may select an older round. Shell effects are never undone.
     ///
     /// # Errors
     /// Returns an error if the project, Store, or snapshot records cannot be read, or if restoring
@@ -38,7 +39,7 @@ impl Runtime {
         seat: SeatId,
     ) -> Result<ProjectUndoResult, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let _admission = self.project_write_lock(project).await;
+        let mut admission = self.project_write_lock(project).await;
         let roster = self.project_roster(project, 1).await?;
         let root = roster.project.root;
         let rounds = self
@@ -50,12 +51,19 @@ impl Runtime {
             let snapshots = self
                 .store_call(move |store| store.project_mutation_snapshots_for_undo(&lookup))
                 .await?;
-            let report = crate::project_apply_patch::restore_project_mutation_snapshots(
-                root.clone(),
-                snapshots,
-            )
-            .await
-            .map_err(RuntimeError::ProjectUndoFailed)?;
+            let restore_root = root.clone();
+            // Keep the gate with the tracked worker if the caller drops while restoration runs.
+            let (report, held_admission) = self
+                .blocking_call(move || {
+                    crate::project_apply_patch::restore_project_mutation_snapshots(
+                        restore_root,
+                        snapshots,
+                    )
+                    .map(|report| (report, admission))
+                    .map_err(RuntimeError::ProjectUndoFailed)
+                })
+                .await?;
+            admission = held_admission;
             if report.restored_paths.is_empty()
                 && report.conflicts.is_empty()
                 && !report.already_restored_paths.is_empty()

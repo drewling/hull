@@ -11,8 +11,8 @@ fn path(value: &str) -> ProjectRelativePath {
     ProjectRelativePath::new(value.to_owned()).unwrap()
 }
 
-#[tokio::test]
-async fn undo_restores_clean_paths_and_reports_conflicts_per_path() {
+#[test]
+fn undo_restores_clean_paths_and_reports_conflicts_per_path() {
     let temporary = TempDir::new().unwrap();
     let root = temporary.path().join("project");
     std::fs::create_dir_all(&root).unwrap();
@@ -50,9 +50,7 @@ async fn undo_restores_clean_paths_and_reports_conflicts_per_path() {
         other_root,
     ];
 
-    let report = restore_project_mutation_snapshots(root.clone(), snapshots)
-        .await
-        .unwrap();
+    let report = restore_project_mutation_snapshots(root.clone(), snapshots).unwrap();
 
     assert_eq!(report.restored_paths.len(), 3);
     assert_eq!(report.conflicts.len(), 2);
