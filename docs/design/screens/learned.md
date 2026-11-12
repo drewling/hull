@@ -1,36 +1,32 @@
 # What Hull has learned
 
-Job: "See what Hull thinks I want, and fix it." Beliefs about how the user decides, each with its evidence, correctable and forgettable. Product shape is in [ia.md](../ia.md).
-Primary action: Correct on the selected belief (opens the editor with the text selected).
+Job: See the global profile Hull has learned from answers and overrides, and control what it retains.
 
 ## Layout
 
-```text
-Learned                                        [Update now]
-How you decide, from past decisions and corrections.
-Scope  Learn  Suggest                   (one 720 max column)
- belief row (36 px, truncated)  Hull inferred  Not yet checked
- ...
-Detail: belief, scope (Everywhere or a project), [Belief actions: Correct, Forget source]
- Answers and sources: 3 evidence rows, Show all N / Show fewer, Load more evidence
-Footer: Settings, Shortcuts link
-```
-Home is one app-wide sidebar entry after Routines, not repeated per project; the page names its scope and never merges project data, and if a project is required but none exists it says why. Breadcrumb "Learned > belief name" only inside a belief (chevron icon, "Learned" is a link). Forget source is last, in error colour, behind "Forget this source?". No import path and no "Go to Inbox" button. Never claim measured quality or that Hull suggests Inbox answers.
+One centered reading column contains the page title, a short scope explanation, the learning toggle,
+Profile prose, Update now and Reset profile actions, and the evidence list. The page scrolls as one
+column. Each evidence row contains its text and a Forget action. Selecting Forget replaces that
+row's action with Confirm and Cancel, so the affected evidence stays visible. Reset asks for
+confirmation before forgetting all evidence and clearing the profile.
 
 ## States
 
 | State | What shows |
 |---|---|
-| Empty | "Nothing learned yet" and one muted line (Hull learns from corrections and what it has seen). No button, no icon. |
-| Loading | Skeleton rows, accessible label "Loading what Hull has learned…". |
-| Error | "Couldn't load what Hull has learned." with ghost Retry in place of the list. |
-| Update now | Ghost small, header right. Running: "Updating…" disabled with loader, page usable. Failed: "The rebuild task could not finish. Check the project, then try Update now again." with control enabled. Success: "Updated. Hull will use this from now on." until next interaction. Hidden only when learning is off and no active revision exists; otherwise visible, showing the disabled reason if learning is off. |
-| Confidence | "Not yet checked"; never Supported or Tentative. |
-| Evidence row | Origin chip (Corrected by you, Hull inferred), compact age (now, 5m, 3h, 2d, 4mo, 1y), exact date as tooltip, expand control. None: "No evidence recorded", no Show all. |
-| More evidence | "Load more evidence" under rows, disabled while busy; "Loading more evidence…"; failure "Couldn't load more evidence." with Retry, loaded rows kept. A scope or belief switch drops a late page. |
-| Long belief | List row truncates to one line, full text in tooltip; detail wraps it, page scrolls as one column. |
-| Unavailable / changed elsewhere | One muted line. |
+| Loading | "Loading profile…" |
+| Empty | "No profile yet." and "No evidence yet." Reset profile and Update now are disabled. |
+| Learning paused | One muted line: "Learning is paused. Update now is unavailable until learning resumes." Update now is disabled. |
+| Rebuild needed | When learning is on, explain that the profile needs rebuilding before it can be used for decisions. |
+| Updating | "Updating profile…" while the change runs; prevent another mutation. |
+| Failure | Show the actual operation failure or "Could not load the profile. Try again." |
+| Forget | Keep the selected evidence text beside its Confirm and Cancel controls; another row is not implicitly selected. |
+| Reset | Confirm and Cancel follow "Reset the profile and forget all evidence?"; disable Reset when the prose and evidence are both empty. |
+| Long text | Profile and evidence wrap within the column. |
 
 ## Keys
 
-Tab: Scope, Learn, Suggest, Update now (skipped when hidden), belief list, detail actions; Shift-Tab reverses. Up/Down move between beliefs, Enter opens detail, Esc returns to the same row. Evidence rows are Tab stops, Enter or Space expands. Show all and Show fewer keep focus on screen. Esc in the Correct editor cancels unchanged.
+Tab and Shift-Tab reach the learning control, actions, and each evidence action in order. Enter or
+Space activates a focused Forget, Confirm or Cancel; opening a confirmation moves focus to Confirm,
+and Cancel returns focus to the same evidence action. A confirmation never mutates data until the
+user confirms it.

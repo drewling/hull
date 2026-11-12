@@ -13,6 +13,46 @@ fn fixture(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
     AppShell::new(window, cx, launch)
 }
 
+#[gpui::test]
+fn new_work_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let (shell, window) = test_cx.add_window_view(fixture);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx)
+        });
+        window.draw(cx).clear(cx);
+    });
+    let project = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Project Project"))
+            .expect("project row")
+            .bounds()
+    });
+    window.simulate_click(project.center(), Modifiers::default());
+    window.simulate_keystrokes("cmd-n");
+    window.update(|_, cx| {
+        assert!(
+            shell
+                .read(cx)
+                .new_work
+                .as_ref()
+                .is_some_and(|composer| composer.read(cx).is_open())
+        );
+    });
+}
+
 #[test]
 fn sidebar_width_clamps_to_bounds_and_leaves_content_room() {
     assert_eq!(super::chrome::clamped_sidebar_width(100., 1280.), 220.);
@@ -389,6 +429,44 @@ fn shortcut_hands_off_focus_from_the_project_switcher(cx: &mut gpui::TestAppCont
         );
         assert!(shell.main_content_focus.is_focused(window));
     });
+}
+
+fn project_switcher_bounds(
+    window: &mut gpui::VisualTestContext,
+) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter(|snapshot| {
+                snapshot
+                    .label()
+                    .is_some_and(|label| label.starts_with("Project switcher"))
+            })
+            .map(|snapshot| snapshot.bounds())
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let (_shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(760.), px(800.)));
+    let switchers = project_switcher_bounds(window);
+    assert_eq!(
+        switchers.len(),
+        1,
+        "switcher must not be duplicated in the rail"
+    );
+    assert!(f32::from(switchers[0].origin.y) < crate::theme::TITLEBAR_HEIGHT);
+    assert_eq!(
+        f32::from(switchers[0].size.width),
+        crate::theme::SIDEBAR_RAIL_WIDTH
+    );
 }
 
 #[gpui::test]

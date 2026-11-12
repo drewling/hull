@@ -547,11 +547,6 @@ impl AppShell {
                 view.refresh_model_selection(&page.events, cx);
             });
         }
-        if let Some(composer) = &self.new_work {
-            composer.update(cx, |composer, cx| {
-                composer.refresh_model_selection(&page.events, cx);
-            });
-        }
         if page.events.iter().any(|envelope| {
             matches!(
                 &envelope.event,

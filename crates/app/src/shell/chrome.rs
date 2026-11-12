@@ -80,10 +80,15 @@ pub(super) fn render_titlebar(
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
     let toggle = sidebar_toggle(shell, layout, window, cx);
-    let switcher = (!layout.narrow && layout.sidebar_visible).then(|| {
-        shell.sidebar.update(cx, |sidebar, cx| {
-            sidebar.titlebar_switcher(crate::theme::TITLEBAR_SWITCHER_WIDTH, cx)
-        })
+    let switcher = (layout.narrow || layout.sidebar_visible).then(|| {
+        let width = if layout.narrow {
+            crate::theme::SIDEBAR_RAIL_WIDTH
+        } else {
+            crate::theme::TITLEBAR_SWITCHER_WIDTH
+        };
+        shell
+            .sidebar
+            .update(cx, |sidebar, cx| sidebar.titlebar_switcher(width, cx))
     });
     div()
         .h(px(TITLEBAR_HEIGHT))
