@@ -50,6 +50,19 @@ impl AppShell {
         if self.handle_user_model_tab(&normalized_key, event, window, cx) {
             return;
         }
+        if normalized_key == "escape"
+            && !event.is_held
+            && self.destination == AppDestination::HullConversation
+            && (self.sidebar_toggle_focus.is_focused(window)
+                || self.overlay_focus_handle.contains_focused(window, cx)
+                || self.sidebar_region_focus.contains_focused(window, cx))
+        {
+            self.main_content_focus.focus(window, cx);
+            set_keyboard_navigation_active(&mut self.ui.roster, false);
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
         if content_enter {
             return;
         }
@@ -67,6 +80,14 @@ impl AppShell {
                 | AppDestination::ProjectInbox(_)
                 | AppDestination::HullConversation
         ) {
+            if self.destination == AppDestination::HullConversation && normalized_key == "tab" {
+                if event.keystroke.modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                window.prevent_default();
+            }
             let inbox_handles_escape = self.destination.is_inbox()
                 && self
                     .inbox

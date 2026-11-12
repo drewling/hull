@@ -24,4 +24,6 @@
 - When splitting GPUI render paths, normalize branches to a common element type and preserve existing asset icon namespaces; mounted bounds tests need InteractiveElement in scope for debug_selector and must query it from VisualTestContext outside Window::update, with helper mutability matched exactly.
 - Collapsing the sidebar keeps the narrow icon rail; never remove navigation entirely (the user chose rail-on-collapse).
 - Check the actual pinned package before applying GPUI API assumptions; Hull uses `gpui-pre`, whose `Window::focus_next` takes `&mut App`.
+- When a file has duplicate code blocks, anchor edits to the target function and inspect the diff before compiling.
+- GPUI tracked focus handles are not tab stops by default; set `.tab_stop(true)` for keyboard traversal, and focusable `HullRow` clicks need explicit Enter/Space activation because `KeyUpEvent` lacks `KeyDownEvent` fields.
 - After any merge that prints a conflict or lock error, run git status and search for conflict markers before committing; never commit with -a blindly.
