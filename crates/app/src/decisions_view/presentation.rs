@@ -1,7 +1,6 @@
 use super::*;
 use crate::components::page_title;
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::IconName;
 
 pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) -> String {
     match payload {
@@ -60,7 +59,7 @@ impl DecisionsView {
         Some(toast_view)
     }
 
-    fn render_header(cx: &mut Context<Self>) -> gpui::Div {
+    fn render_header() -> gpui::Div {
         div()
             .w_full()
             .h(px(PAGE_TITLE_LINE + spacing::SM * 2.))
@@ -70,15 +69,6 @@ impl DecisionsView {
             .items_center()
             .justify_between()
             .child(page_title("Inbox"))
-            .child(
-                Button::new("refresh-inbox")
-                    .icon(IconName::RefreshCw)
-                    .small()
-                    .ghost()
-                    .accessibility_label("Refresh inbox")
-                    .tooltip("Refresh inbox")
-                    .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
-            )
     }
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -113,7 +103,7 @@ impl DecisionsView {
                     .flex()
                     .flex_col()
                     .justify_between()
-                    .child(
+                    .child(inbox_button_tooltip(
                         Button::new(("inbox-tab", index))
                             .label(label)
                             .small()
@@ -141,7 +131,8 @@ impl DecisionsView {
                                 this.confirmation = None;
                                 this.reload(false, cx);
                             })),
-                    )
+                        "Switch tabs · ←/→".to_owned(),
+                    ))
                     .child(div().h(px(spacing::XXXS)).w_full().bg(if selected {
                         theme.accent
                     } else {
@@ -203,7 +194,7 @@ impl Render for DecisionsView {
         }
         let theme = cx.hull_theme();
         let tabs = self.render_tabs(cx);
-        let list = self.render_list(window, cx);
+        let list = self.render_list(cx);
         let detail = self.render_detail(window, cx);
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
         let content = if narrow && self.detail_open {
@@ -239,7 +230,7 @@ impl Render for DecisionsView {
             .bg(theme.bg)
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
-            .child(Self::render_header(cx))
+            .child(Self::render_header())
             .child(tabs)
             .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
                 root.child(render_answer_confirmation(message, cx))

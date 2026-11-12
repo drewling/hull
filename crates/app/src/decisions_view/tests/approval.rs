@@ -253,6 +253,65 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
 }
 
 #[gpui::test]
+fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().expect("test data directory");
+    let project = hull_core::ProjectId::new();
+    let runtime = hull_runtime::Runtime::new(
+        hull_runtime::Store::open(root.path().join("inbox-compact.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Inbox compact test",
+    );
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        DecisionsView::new(
+            data,
+            hull_runtime::DecisionInboxFilter::WaitingOnYou,
+            window,
+            cx,
+        )
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(700.)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            let (snapshot, _) = crate::decisions::test_support::fixture();
+            let decision = snapshot.request.id;
+            view.state.rows = vec![snapshot];
+            view.state.status = crate::decisions::InboxStatus::Ready;
+            assert!(view.state.select(Some(decision)));
+            view.row_focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        let view = view.read(cx);
+        assert!(view.detail_open);
+        assert!(view.confirmation.is_none());
+        assert!(!view.state.answer_in_flight);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("‹ Questions"))
+        );
+    });
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Exercises the answer-choice keyboard, draft, and submission-source behavior in one flow."
@@ -301,11 +360,15 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
 
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
     let (decision, option) = window.update(|window, cx| {
-        let decision = view.update(cx, |view, cx| {
+        let decision = view.update(cx, |view, _cx| {
             view.load_task = None;
             let (mut snapshot, _) = crate::decisions::test_support::fixture();
-            snapshot.request.response_options.truncate(1);
+            let mut second = snapshot.request.response_options[0].clone();
+            second.id = hull_core::DecisionOptionId::new();
+            second.label = "Other".to_owned();
+            snapshot.request.response_options.push(second);
             snapshot.request.scope =
                 hull_core::Scope::new(project, None, None).expect("project scope");
             let decision = snapshot.request.id;
@@ -315,18 +378,47 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
             view.state.status = crate::decisions::InboxStatus::Ready;
             view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
             assert!(view.state.select(Some(decision)));
-            view.detail_open = true;
+            view.detail_open = false;
             let request = &view.state.selected().expect("selected question").request;
             assert!(!footer_can_answer(
                 request,
                 "",
                 view.selected_answer_choice().is_some(),
             ));
-            view.choice_focus_handle.focus(window, cx);
             (decision, option)
         });
         window.draw(cx).clear(cx);
+        window.blur(cx);
+        window.focus_next(cx);
         decision
+    });
+    for _ in 0..8 {
+        if window.update(|window, cx| view.read(cx).choice_focus_handle.is_focused(window)) {
+            break;
+        }
+        window.simulate_keystrokes("tab");
+    }
+    assert!(window.update(|window, cx| view.read(cx).choice_focus_handle.is_focused(window)));
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(700.)));
+    assert!(window.update(|window, cx| view.read(cx).row_focus_handle.is_focused(window)));
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        assert!(view.read(cx).detail_open);
+        assert!(!view.read(cx).state.answer_in_flight);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("‹ Questions"))
+        );
+    });
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.detail_open = false;
+            view.choice_focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
     });
 
     window.simulate_keystrokes("cmd-enter");
@@ -343,9 +435,45 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         unselected,
         (Some("Choose an answer".to_owned()), true, false, None)
     );
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let button = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|snapshot| snapshot.label() == Some("Answer"))
+            .expect("Answer button");
+        assert_eq!(button.disabled(), Some(true));
+    });
+    window.simulate_keystrokes("down");
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.state.selected, Some(decision));
+        assert_eq!(view.choice_focus, Some((decision, 1)));
+    });
+    window.simulate_keystrokes("1");
+    assert_eq!(
+        window.update(|_, cx| view.read(cx).choice_selection),
+        Some((decision, 0))
+    );
+    window.simulate_keystrokes("down space");
+    assert_eq!(
+        window.update(|_, cx| view.read(cx).choice_selection),
+        Some((decision, 1))
+    );
+    window.simulate_keystrokes("up space");
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.choice_selection, Some((decision, 0)));
+        let request = &view.state.selected().expect("selected question").request;
+        assert!(footer_can_answer(
+            request,
+            &view.state.draft,
+            view.selected_answer_choice().is_some(),
+        ));
+    });
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
+            view.state.rows[0].request.response_options.truncate(1);
             view.editor.read(cx).focus_handle(cx).focus(window, cx);
         });
     });

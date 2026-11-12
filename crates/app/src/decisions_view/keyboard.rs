@@ -62,7 +62,19 @@ impl DecisionsView {
             window.prevent_default();
             return true;
         }
-        let route = self.inbox_key_route_at_focus(named_action, focus, event, &key);
+        if focus == InboxFocusStop::Row
+            && !self.inbox_detail_is_visible(window)
+            && named_action == Some(InboxKeyAction::AcceptSelected)
+        {
+            if !event.is_held
+                && let Some(id) = self.state.selected
+            {
+                self.select(id, window, cx);
+            }
+            window.prevent_default();
+            return true;
+        }
+        let route = self.inbox_key_route_at_focus(named_action, focus, event, window);
         match route {
             InboxKeyRoute::AnswerManual => {
                 self.answer_manual_draft(window, cx);

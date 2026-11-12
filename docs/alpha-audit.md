@@ -316,8 +316,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-08 Inbox trim**, medium, simplify, M
 - Merges: UX-08, UX-26.
-- Evidence: decisions_view is 6,096 LOC. The Elsewhere tab is a store filter for questions owned by others. Snooze lasts only for the session (`decisions_view.rs:193/243/520`). There is a stopped-run retry (`loop_stop_retry` 268). The manual refresh button (`presentation.rs:81-85`) is unnecessary because the view is event-driven. Answer looks disabled while a choice row is focused.
-- How: replace Elsewhere with a collapsed "Hull is handling N" in Waiting, or move it into the briefing. Delete or persist snooze. Move stopped-run retry to an operator-posted question. Keep `review_links`' safety and trim only its presentation. Remove refresh, keep Retry on error, show key hints in tooltips, and make Answer primary whenever a choice is highlighted. About 4.5K LOC.
+- Evidence: the Elsewhere tab is a store filter for questions owned by others. Snooze lasts only for the session. The Inbox contains a stopped-run retry (`loop_stop_retry`), even though the user can continue by messaging the seat.
+- How: replace Elsewhere with a collapsed "Hull is handling N" in Waiting. Delete snooze and the Inbox stopped-run retry; keep answer retry and no-replay safety. Keep `review_links`' safety and trim only its presentation.
 - Depends on: owner (Q9).
 
 **P3-09 "What Hull has learned" becomes a Settings section**, high, simplify, M
