@@ -118,9 +118,8 @@ pub use prompt_context::{
     TokenMeasurement,
 };
 pub use provider_connection::{
-    PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectOutcome, ProviderConnectionError,
-    ProviderConnectionOption, ProviderReconnectOutcome, ProviderRecoveryStatus,
-    ProviderRouteSelectionOutcome,
+    PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectionError, ProviderConnectionOption,
+    ProviderReconnectOutcome, ProviderRecoveryStatus,
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use routine_scheduler_task::SchedulerClock;

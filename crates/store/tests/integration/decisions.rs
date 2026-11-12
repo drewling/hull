@@ -157,8 +157,39 @@ fn user_override_records_reason_only_when_learning_is_enabled() {
     assert!(forgotten.text.is_empty());
     assert!(forgotten.previous_text.is_none());
     assert!(forgotten.rewrite_required);
+    assert!(forgotten.forget_rebuild_required);
     assert_eq!(forgotten.new_evidence_count, 0);
     assert_eq!(forgotten.evidence.len(), 1);
+    store
+        .set_profile_learning(forgotten.revision, true)
+        .unwrap();
+    let question = request(project, requester, task, item);
+    let next = question.id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner,
+            request: question,
+        })
+        .unwrap();
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision: next,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::User,
+            owner: None,
+            user_override_reason: Some("Another choice".into()),
+        })
+        .unwrap();
+    let pending = store.user_profile().unwrap();
+    assert!(pending.forget_rebuild_required);
+    assert_eq!(pending.new_evidence_count, 1);
+    store
+        .commit_profile_rewrite(pending.revision, "Rebuilt".into())
+        .unwrap();
+    assert!(!store.user_profile().unwrap().forget_rebuild_required);
 }
 
 #[test]

@@ -93,16 +93,6 @@ impl Store {
                 RunState::Interrupted,
                 None,
             )?;
-            crate::append_run_event(
-                &transaction,
-                &context,
-                input.command_id,
-                DomainEvent::RunStopRecorded {
-                    run: input.run,
-                    attempt: input.attempt,
-                    reason: input.reason,
-                },
-            )?;
             let snapshot = DecisionSnapshot {
                 request: request.clone(),
                 blocker_pin: None,

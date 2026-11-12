@@ -1,6 +1,6 @@
 use super::{
-    CommitReceipt, InterruptedRunDecisionLink, RunRecord, Store, StoreError,
-    append_event_with_scope, parse_id, routine, timestamp_text,
+    CommitReceipt, RunRecord, Store, StoreError, append_event_with_scope, parse_id, routine,
+    timestamp_text,
 };
 use hull_core::{
     Actor, AttemptId, CommandId, DomainEvent, EventCursor, JournalScope, ProjectId, RunContext,

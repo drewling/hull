@@ -20,19 +20,17 @@ use crate::{
     palette::CommandPalette,
     theme::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
-        LABEL_SIZE, META_SIZE, PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH,
-        PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
-        SURFACE_RADIUS, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
-        TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
-        TITLEBAR_WINDOWED_LEADING_INSET, spacing,
+        LABEL_SIZE, META_SIZE, PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT,
+        PROJECT_HOME_SECTION_GAP, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, SURFACE_RADIUS, TITLE_SIZE,
+        TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
+        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, spacing,
     },
     view_model::{AppSeatStatus, SeatRoster},
 };
 
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{
-    NEEDS_YOU_PREVIEW_COUNT, ProjectCostSummary, ProjectHomeModel, ProjectHomeRow,
-    ProjectHomeSection,
+    ProjectCostSummary, ProjectHomeModel, ProjectHomeRow, ProjectHomeSection,
 };
 
 mod away_events;
@@ -48,7 +46,7 @@ mod sidebar_events;
 #[cfg(test)]
 mod startup_tests;
 mod widgets;
-use crate::sidebar::{Sidebar, status_dot};
+use crate::sidebar::Sidebar;
 use helpers::{
     DetailLayout, ShellLayout, WideFocusTarget, consume_palette_enter_key_up, focus_narrow_detail,
     focus_roster_seat, move_narrow_focus_for_tab, project_creation_from_root,
