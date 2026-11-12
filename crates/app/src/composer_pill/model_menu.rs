@@ -105,10 +105,19 @@ impl ModelMenu {
             cx.emit(DismissEvent);
             window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
         } else if let Some(choice) = self.choices.get(index).filter(|choice| enabled(choice))
-            && let (Some(target), Some(handler)) = (&choice.target, &self.handler)
+            && let Some(target) = &choice.target
         {
-            handler(target, window, cx);
-            cx.emit(DismissEvent);
+            if matches!(target, super::ModelChoiceTarget::OpenSettings) {
+                self.return_focus.focus(window, cx);
+                cx.emit(DismissEvent);
+                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
+            } else if let Some(handler) = &self.handler {
+                handler(target, window, cx);
+                if !matches!(target, super::ModelChoiceTarget::Retry) {
+                    self.return_focus.focus(window, cx);
+                    cx.emit(DismissEvent);
+                }
+            }
         }
     }
 
@@ -130,7 +139,16 @@ impl ModelMenu {
             .confirmed(choice.selected)
             .check_icon(IconName::Check)
             .text_size(px(META_SIZE))
-            .child(div().min_w_0().whitespace_normal().child(label))
+            .child(
+                div()
+                    .id(("model-choice-label", index))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(label.clone())
+                    .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx)),
+            )
             .child(
                 div()
                     .min_w_0()
@@ -163,12 +181,18 @@ impl Focusable for ModelMenu {
 impl EventEmitter<DismissEvent> for ModelMenu {}
 
 impl Render for ModelMenu {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings_index = self.choices.len();
+        let viewport = window.viewport_size();
         div()
             .id("model-menu")
             .track_focus(&self.focus)
-            .w(px(crate::theme::MODEL_MENU_MAX_WIDTH))
+            .w(
+                (viewport.width - px(spacing::MD * 2.0))
+                    .min(px(crate::theme::MODEL_MENU_MAX_WIDTH)),
+            )
+            .max_h(viewport.height * 0.6)
+            .overflow_y_scroll()
             .p(px(spacing::XS))
             .flex()
             .flex_col()
@@ -184,8 +208,15 @@ impl Render for ModelMenu {
                 match event.keystroke.key.as_str() {
                     "up" => this.step(false, cx),
                     "down" => this.step(true, cx),
-                    "enter" => this.activate(this.selected, window, cx),
-                    "escape" => cx.emit(DismissEvent),
+                    "enter" | "space" => this.activate(this.selected, window, cx),
+                    "escape" => {
+                        this.return_focus.focus(window, cx);
+                        cx.emit(DismissEvent);
+                    }
+                    "tab" => {
+                        cx.emit(DismissEvent);
+                        return;
+                    }
                     _ => return,
                 }
                 window.prevent_default();
@@ -193,9 +224,20 @@ impl Render for ModelMenu {
             }))
             .when_some(self.status.clone(), |menu, status| {
                 let unknown = status.contains("Unknown");
+                let loading = status == crate::model_picker::LOADING_MODEL_STATUS;
                 menu.child(
                     div()
                         .id("model-session-status")
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::XS))
+                        .when(loading, |row| {
+                            row.child(crate::hull_spinner::hull_spinner(
+                                crate::theme::HULL_SPINNER_INLINE_SIZE,
+                                false,
+                                cx,
+                            ))
+                        })
                         .aria_label(status.clone())
                         .min_w_0()
                         .whitespace_normal()
@@ -211,21 +253,31 @@ impl Render for ModelMenu {
                         .tooltip(move |window, cx| Tooltip::new(status.clone()).build(window, cx)),
                 )
             })
-            .children(
-                self.choices
-                    .iter()
-                    .enumerate()
-                    .map(|(index, choice)| self.row(index, choice, cx)),
-            )
+            .children(self.choices.iter().enumerate().map(|(index, choice)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .when_some(choice.heading.clone(), |row, heading| {
+                        row.child(
+                            div()
+                                .px(px(spacing::SM))
+                                .py(px(spacing::XS))
+                                .text_size(px(META_SIZE))
+                                .text_color(cx.hull_theme().text_muted)
+                                .child(heading),
+                        )
+                    })
+                    .child(self.row(index, choice, cx))
+            }))
             .child(
                 ListItem::new("model-settings")
                     .text_size(px(META_SIZE))
-                    .accessibility_label("Open Settings")
+                    .accessibility_label("Manage providers")
                     .selected(self.selected == settings_index)
                     .secondary_selected(self.selected == settings_index)
                     .border_t_1()
                     .border_color(cx.hull_theme().border)
-                    .child("Open Settings")
+                    .child("Manage providers…")
                     .suffix(|_, _| Icon::new(IconName::Settings).small())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.activate(settings_index, window, cx);

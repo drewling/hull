@@ -55,6 +55,278 @@ fn open_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runt
     runtime
 }
 
+async fn catalog_seat(runtime: &Runtime, root: &std::path::Path) -> (ProjectId, SeatId) {
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Catalog".into(),
+            root.to_path_buf(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Builder".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    (project, seat)
+}
+
+fn open_scripted_catalog_runtime(
+    root: &std::path::Path,
+    settings: HostProviderRouteSettings,
+) -> Runtime {
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
+        ProviderEvent::Completed,
+    )]]));
+    let routes = settings
+        .route_summaries
+        .iter()
+        .map(|summary| {
+            Route::new(
+                summary.id.clone(),
+                ProviderId::from(summary.provider_id.as_str()),
+                "https://example.invalid",
+                summary.model.clone(),
+                None,
+            )
+        })
+        .collect();
+    let providers = settings
+        .route_summaries
+        .iter()
+        .map(|summary| ProviderRegistration {
+            id: ProviderId::from(summary.provider_id.as_str()),
+            name: summary.provider_id.clone(),
+            adapter: provider.clone(),
+        })
+        .collect();
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.join("store.sqlite")).unwrap(),
+        root.join("artifacts"),
+        routes,
+        providers,
+        vec![ToolRegistration::skill(root)],
+        None,
+    )
+    .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(settings)
+        .unwrap();
+    runtime
+}
+
+fn catalog_request(
+    project: ProjectId,
+    seat: SeatId,
+    settings: HostProviderRouteSettings,
+) -> hull_runtime::CatalogModelRequest {
+    hull_runtime::CatalogModelRequest {
+        project,
+        seat,
+        expected_revision: 0,
+        source_route: RouteId::from("base"),
+        model: "gpt-6.1-sol".into(),
+        route_source: settings.route_source.unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn signed_out_base_cannot_create_catalog_route() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("provider-routes.json");
+    let original = br#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna","auth":"openai_siwc"}]}"#;
+    std::fs::write(&path, original).unwrap();
+    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    let settings = runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let (project, seat) = catalog_seat(&runtime, root.path()).await;
+    let request = catalog_request(project, seat, settings);
+    assert!(
+        runtime
+            .request_catalog_model_change(root.path(), CommandId::new(), request)
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), original);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+async fn generate_catalog_turn(
+    runtime: &Runtime,
+    scope: (ProjectId, SeatId, TaskId),
+    run: RunId,
+    text: &str,
+) -> Result<(), hull_runtime::RuntimeError> {
+    let (project, seat, task) = scope;
+    runtime
+        .generate_with_seat_model_selection(
+            run,
+            task,
+            Scope::of_project(project),
+            seat,
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text { text: text.into() }],
+            )],
+            Some(32),
+            None,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn active_turn_keeps_catalog_change_pending() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("provider-routes.json"), r#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna"}]}"#).unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![vec![Ok(ProviderEvent::Completed)]])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = open_runtime(root.path(), provider);
+    let (project, seat) = catalog_seat(&runtime, root.path()).await;
+    let task = TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .await
+        .unwrap();
+    let worker = runtime.clone();
+    let run = tokio::spawn(async move {
+        generate_catalog_turn(&worker, (project, seat, task), RunId::new(), "hello").await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    let settings = runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let saved = runtime
+        .request_catalog_model_change(
+            root.path(),
+            CommandId::new(),
+            catalog_request(project, seat, settings),
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved.current, SeatModelTarget::HostDefault);
+    assert!(saved.pending.is_some());
+    release.notify_one();
+    run.await.unwrap().unwrap();
+    let after = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(after.selection.pending, saved.pending);
+    let settings = runtime
+        .active_host_provider_route_settings()
+        .unwrap()
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    assert_catalog_applied_on_next_turn(
+        root.path(),
+        settings,
+        (project, seat, task),
+        saved.pending.unwrap(),
+    )
+    .await;
+}
+
+async fn assert_catalog_applied_on_next_turn(
+    root: &std::path::Path,
+    settings: HostProviderRouteSettings,
+    scope: (ProjectId, SeatId, TaskId),
+    target: SeatModelTarget,
+) {
+    let (project, seat, task) = scope;
+    let runtime = open_scripted_catalog_runtime(root, settings);
+    assert_eq!(
+        runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .pending,
+        Some(target.clone())
+    );
+    let run = RunId::new();
+    generate_catalog_turn(&runtime, (project, seat, task), run, "next")
+        .await
+        .unwrap();
+    let selection = runtime
+        .seat_model_selection(project, seat)
+        .await
+        .unwrap()
+        .selection;
+    assert_eq!(selection.current, target);
+    assert_eq!(selection.pending, None);
+    let SeatModelTarget::Explicit(route) = target else {
+        panic!("expected explicit catalog model")
+    };
+    assert_eq!(
+        runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .unwrap()
+            .route_id,
+        route.route_id
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn catalog_selection_creates_route_and_survives_restart() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("provider-routes.json"), r#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna"}]}"#).unwrap();
+    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    let settings = runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let (project, seat) = catalog_seat(&runtime, root.path()).await;
+    let request = catalog_request(project, seat, settings);
+    let saved = runtime
+        .request_catalog_model_change(root.path(), CommandId::new(), request.clone())
+        .await
+        .unwrap();
+    assert!(saved.pending.is_none());
+    let selected = saved.current.clone();
+    let settings_after = runtime
+        .active_host_provider_route_settings()
+        .unwrap()
+        .unwrap();
+    assert_eq!(settings_after.route_summaries.len(), 2);
+    let created = settings_after
+        .route_summaries
+        .iter()
+        .find(|route| route.model == "gpt-6.1-sol")
+        .unwrap();
+    assert_eq!(created.credential_route, Some(RouteId::from("base")));
+    assert_eq!(
+        selected,
+        SeatModelTarget::Explicit(SeatModelRoute {
+            route_id: created.id.as_str().to_owned()
+        })
+    );
+    assert!(
+        runtime
+            .request_catalog_model_change(root.path(), CommandId::new(), request)
+            .await
+            .is_err(),
+        "stale source cannot overwrite route configuration"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let reopened = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    reopened.refresh_host_provider_routes(root.path()).unwrap();
+    let restored = reopened.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(restored.selection.current, selected);
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
