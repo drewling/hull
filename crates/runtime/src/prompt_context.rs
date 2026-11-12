@@ -84,7 +84,7 @@ impl Runtime {
         options: PromptContextOptions,
     ) -> Result<PromptContextSnapshot, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let roster = self.project_roster(project, 1).await?;
+        let roster = self.project_roster_internal(project, 1).await?;
         let seat_record = self
             .store_call(move |store| store.project_seat(project, seat))
             .await
@@ -155,7 +155,7 @@ impl Runtime {
         seat: SeatId,
         include_skills: bool,
     ) -> Result<(Vec<Message>, Vec<String>), RuntimeError> {
-        let roster = self.project_roster(project, 1).await?;
+        let roster = self.project_roster_internal(project, 1).await?;
         let project_root = project_root(&roster.project).await?;
         let working_directory = self
             .seat_working_directory(project, seat, Some(project_root.as_path()))
