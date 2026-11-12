@@ -191,11 +191,6 @@ pub enum DomainEvent {
         run: RunId,
         state: RunState,
     },
-    RunStopRecorded {
-        run: RunId,
-        attempt: AttemptId,
-        reason: RunStopReason,
-    },
     TranscriptCommitted {
         run: RunId,
         message: Message,
@@ -252,14 +247,6 @@ pub enum DomainEvent {
 }
 
 /// Why a Runtime deliberately stopped an otherwise active generation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RunStopReason {
-    MaxTurns,
-    /// Retained to deserialize historical run-stop events; current runtime does not emit this reason.
-    LoopDetected,
-}
-
 #[cfg(test)]
 mod journal_scope_tests {
     use super::JournalScope;

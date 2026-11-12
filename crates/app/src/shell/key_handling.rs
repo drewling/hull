@@ -284,11 +284,11 @@ impl AppShell {
             return false;
         }
         match selected {
-            ProjectHomeRow::NeedsYou(decision_id) => {
+            ProjectHomeRow::Inbox => {
                 let Some(project) = self.project_home.as_ref().map(|home| home.project) else {
                     return false;
                 };
-                self.open_inbox_decision(project, decision_id, window, cx);
+                self.enter_project_inbox(project, window, cx);
             }
         }
         window.prevent_default();

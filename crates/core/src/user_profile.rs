@@ -31,6 +31,8 @@ pub struct UserProfileSnapshot {
     pub learning_enabled: bool,
     /// New retained answers and overrides since the latest rewrite or edit.
     pub new_evidence_count: u64,
+    /// A Forget cleared the prose and needs a rewrite as soon as learning resumes.
+    pub forget_rebuild_required: bool,
     /// Evidence changed since the last rewrite; stale text must not be used for decisions.
     pub rewrite_required: bool,
     pub revision: u64,

@@ -2,7 +2,6 @@ use super::ProjectLoadError::{Runtime, TaskFailed};
 use super::*;
 use crate::components::{page_title, section_heading};
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::FocusableExt;
 
 pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) model: Option<&'a ProjectHomeModel>,
@@ -70,14 +69,11 @@ pub(super) fn project_home_view(
                 cx,
             ));
     } else {
-        content = content
-            .child(super::widgets::loading_section_placeholder(
-                "Active work",
-                3,
-                None,
-                cx,
-            ))
-            .child(project_home_needs_you_loading_section(cx));
+        content = content.child(super::widgets::loading_section_placeholder(
+            "Active work",
+            3,
+            cx,
+        ));
     }
     div()
         .id("project-home-scroll")
@@ -148,12 +144,22 @@ pub(super) fn project_scope_view(
                 }),
         );
     content = if let Some((name, needs_you_count)) = resolved {
-        let mut content = content.child(page_title(name.to_owned())).child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(format!("{needs_you_count} waiting on you")),
-        );
+        let weak = shell.clone();
+        let mut content = content.child(page_title(name.to_owned()));
+        if needs_you_count > 0 {
+            content = content.child(
+                Button::new("project-scope-inbox")
+                    .label(format!("{needs_you_count} waiting on you"))
+                    .small()
+                    .ghost()
+                    .on_click(move |_, window, cx| {
+                        weak.update(cx, |shell, cx| {
+                            shell.enter_project_inbox(scope.project(), window, cx)
+                        })
+                        .ok();
+                    }),
+            );
+        }
         if scope.slice().is_none() {
             content = content.child(mission_usage_header(model, scope, shell, cx));
             if let Some(slices) =
@@ -162,12 +168,48 @@ pub(super) fn project_scope_view(
                 content = content.child(slices);
             }
         }
-        content.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Mission and slice details are not available yet."),
-        )
+        if let Some(model) = model {
+            match &model.active_work {
+                ProjectHomeSection::Ready(snapshot) => {
+                    let items = snapshot
+                        .items
+                        .iter()
+                        .filter(|item| {
+                            item.scope.as_ref().is_some_and(|item_scope| {
+                                item_scope.project() == scope.project()
+                                    && item_scope.mission() == scope.mission()
+                                    && (scope.slice().is_none()
+                                        || item_scope.slice() == scope.slice())
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    let rows =
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .children(items.iter().enumerate().map(|(index, item)| {
+                                super::project_active_work_rendering::project_home_active_work_row(
+                                    index, item, model, cx,
+                                )
+                            }));
+                    content = content.child(if items.is_empty() {
+                        crate::components::empty_state_note("Nothing running here yet.", cx)
+                            .into_any_element()
+                    } else {
+                        project_home_section("Active work", project_home_raised_group(rows, cx), cx)
+                            .into_any_element()
+                    });
+                }
+                ProjectHomeSection::Loading => {
+                    content = content.child(project_home_loading_section("Active work", 3, cx))
+                }
+                ProjectHomeSection::Failed(_) => {
+                    content = content.child(project_home_error_section("Active work", shell, cx))
+                }
+            }
+        }
+        content
     } else {
         let content = content.child(
             div()
@@ -312,12 +354,21 @@ fn project_home_metadata(
             ProjectHomeSection::Ready(seats) => {
                 let seat_count = seats.len();
                 let seat_suffix = if seat_count == 1 { "" } else { "s" };
-                properties = properties.child(format!("{seat_count} seat{seat_suffix}"));
-                if let Some((working, idle, unknown)) = project_seat_state_counts(model, seats) {
-                    properties = properties.child(seat_state_summary(working, idle, unknown, cx));
+                let mut seat_summary = h_flex()
+                    .gap(px(spacing::XXS))
+                    .child(format!("{seat_count} seat{seat_suffix}"));
+                if let Some((working, waiting, idle, unknown)) =
+                    project_seat_state_counts(model, seats)
+                {
+                    if working + waiting + idle + unknown > 0 {
+                        seat_summary = seat_summary
+                            .child("·")
+                            .child(seat_state_summary(working, waiting, idle, unknown, cx));
+                    }
                 } else {
                     live_status_note = Some("Live status is unconfirmed.".to_owned());
                 }
+                properties = properties.child(seat_summary);
             }
             ProjectHomeSection::Loading => properties = properties.child("Loading seats"),
             ProjectHomeSection::Failed(_) => {
@@ -412,28 +463,24 @@ fn project_home_header(
                         }),
                 )
                 .child(
-                    h_flex()
-                        .tab_group()
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .child(
-                            Button::new("project-home-new-work")
-                                .label("New work")
-                                .small()
-                                .primary()
-                                .h(px(CONTROL_HEIGHT))
-                                .rounded(px(CONTROL_RADIUS))
-                                .when_some(
-                                    new_work_shortcut
-                                        .and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
-                                    |button, shortcut| button.child(Kbd::new(shortcut)),
-                                )
-                                .on_click(move |_, window, cx| {
-                                    // The view or window may already be closed.
-                                    weak.update(cx, |shell, cx| shell.open_new_work(window, cx))
-                                        .ok();
-                                }),
-                        ),
+                    h_flex().items_center().gap(px(spacing::XS)).child(
+                        Button::new("project-home-new-work")
+                            .label("New work")
+                            .small()
+                            .primary()
+                            .h(px(CONTROL_HEIGHT))
+                            .rounded(px(CONTROL_RADIUS))
+                            .when_some(
+                                new_work_shortcut
+                                    .and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
+                                |button, shortcut| button.child(Kbd::new(shortcut)),
+                            )
+                            .on_click(move |_, window, cx| {
+                                // The view or window may already be closed.
+                                weak.update(cx, |shell, cx| shell.open_new_work(window, cx))
+                                    .ok();
+                            }),
+                    ),
                 ),
         )
         .child(metadata)
@@ -443,117 +490,48 @@ fn project_home_header(
 fn project_seat_state_counts(
     model: &ProjectHomeModel,
     seats: &[crate::project_home::ProjectHomeSeat],
-) -> Option<(usize, usize, usize)> {
+) -> Option<(usize, usize, usize, usize)> {
     if model.folder_issue.is_some() || model.recovery_issue.is_some() {
         return None;
     }
-    seat_state_counts(
-        seats
-            .iter()
-            .map(|seat| crate::view_model::app_seat_status_for_view(&seat.view)),
-    )
-}
-
-fn seat_state_counts(
-    statuses: impl IntoIterator<Item = AppSeatStatus>,
-) -> Option<(usize, usize, usize)> {
-    let (mut working, mut idle, mut unknown) = (0, 0, 0);
-    let mut total = 0;
-    for status in statuses {
-        total += 1;
-        match status {
-            AppSeatStatus::Running => working += 1,
-            AppSeatStatus::Idle => idle += 1,
-            AppSeatStatus::Waiting
-            | AppSeatStatus::Failed
-            | AppSeatStatus::Stale
-            | AppSeatStatus::Unknown => unknown += 1,
+    use crate::project_home::ProjectSeatStatus;
+    let (mut working, mut waiting, mut idle, mut unknown) = (0, 0, 0, 0);
+    for seat in seats {
+        match model.seat_status(seat) {
+            ProjectSeatStatus::Running => working += 1,
+            ProjectSeatStatus::Queued | ProjectSeatStatus::Waiting => waiting += 1,
+            ProjectSeatStatus::Idle => idle += 1,
+            ProjectSeatStatus::Unknown => unknown += 1,
         }
     }
-    (total == 0 || working + idle > 0).then_some((working, idle, unknown))
+    Some((working, waiting, idle, unknown))
 }
 
 fn seat_state_summary(
     working: usize,
+    waiting: usize,
     idle: usize,
     unknown: usize,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
-    h_flex()
-        .gap(px(spacing::XXXS))
-        .items_center()
+    let labels = [
+        (working, "working"),
+        (waiting, "waiting"),
+        (idle, "idle"),
+        (unknown, "status unknown"),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, label)| format!("{count} {label}"))
+    .collect::<Vec<_>>()
+    .join(" · ");
+    div()
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
-        .child(
-            h_flex()
-                .gap(px(spacing::ICON_GAP))
-                .items_center()
-                .child(status_dot(
-                    if working == 0 {
-                        AppSeatStatus::Idle
-                    } else {
-                        AppSeatStatus::Running
-                    },
-                    cx,
-                ))
-                .child(format!("{working} working")),
-        )
-        .child("·")
-        .child(
-            h_flex()
-                .gap(px(spacing::ICON_GAP))
-                .items_center()
-                .child(status_dot(AppSeatStatus::Idle, cx))
-                .child(format!("{idle} idle")),
-        )
-        .when(unknown > 0, |summary| {
-            summary
-                .child("·")
-                .child(format!("{unknown} status unknown"))
-        })
+        .child(labels)
 }
 
-fn needs_you_heading(visible_count: usize, total_count: usize, expanded: bool) -> String {
-    if !expanded && visible_count < total_count {
-        format!("Needs you · {visible_count} of {total_count}")
-    } else {
-        format!("Needs you · {total_count}")
-    }
-}
-
-fn needs_you_heading_for_page(
-    visible_count: usize,
-    exact_total: Option<usize>,
-    expanded: bool,
-) -> String {
-    exact_total.map_or_else(
-        || format!("Needs you · {visible_count} shown"),
-        |total| needs_you_heading(visible_count, total, expanded),
-    )
-}
-
-fn needs_you_toggle_label(
-    exact_total: Option<usize>,
-    loaded_count: usize,
-    expanded: bool,
-) -> Option<String> {
-    let count = exact_total.unwrap_or(loaded_count);
-    (count > NEEDS_YOU_PREVIEW_COUNT).then(|| {
-        if expanded {
-            "Show fewer".to_owned()
-        } else if let Some(total) = exact_total {
-            format!("Show all {total}")
-        } else {
-            "Show all loaded".to_owned()
-        }
-    })
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "Composes independent project sections into one ordered view."
-)]
 fn project_home_sections(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
@@ -561,7 +539,6 @@ fn project_home_sections(
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
-    let theme = cx.hull_theme();
     let mut sections = div()
         .flex()
         .flex_col()
@@ -581,215 +558,44 @@ fn project_home_sections(
                 cx,
             ),
         );
-    let needs_you = match &model.needs_you {
-        ProjectHomeSection::Ready(needs_you) => Some(needs_you),
-        _ => None,
-    };
-    let project = model.project;
-    if let Some(needs_you) = needs_you {
-        let all_visible_rows = model.visible_needs_you_rows().unwrap_or_default();
-        let visible_rows: Vec<_> = all_visible_rows
-            .iter()
-            .take(if model.needs_you_expanded {
-                usize::MAX
-            } else {
-                NEEDS_YOU_PREVIEW_COUNT
+    if let Some(count) = model
+        .exact_visible_needs_you_count()
+        .filter(|count| *count > 0)
+    {
+        let project = model.project;
+        let weak = shell.clone();
+        let focus = window
+            .use_keyed_state(ProjectHomeRow::Inbox.focus_key(), cx, |_, cx| {
+                cx.focus_handle()
             })
-            .copied()
-            .collect();
-        let has_more = needs_you.next.is_some();
-        if all_visible_rows.is_empty() && has_more {
-            let weak = shell.clone();
-            let empty = div()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XS))
-                .text_size(px(BODY_SIZE))
-                .text_color(theme.text_muted)
-                .child("No visible decisions on this page")
-                .child(
-                    Button::new("project-home-more-decisions-empty")
-                        .label("See all in Inbox")
-                        .ghost()
-                        .on_click(move |_, window, cx| {
-                            // The view or window may already be closed.
-                            weak.update(cx, |shell, cx| {
-                                shell.enter_project_inbox(project, window, cx);
-                                cx.notify();
-                            })
-                            .ok();
-                        }),
-                );
-            sections = sections.child(project_home_section(
-                "Needs you",
-                project_home_raised_group(empty, cx),
-                cx,
-            ));
-        } else if !visible_rows.is_empty() {
-            let mut rows = div().flex().flex_col().w_full();
-            for (index, row) in visible_rows.iter().enumerate() {
-                let title = row.decision.request.question.clone();
-                let requester = row.requester_name.as_deref().unwrap_or("A seat").to_owned();
-                let waiting = format!(
-                    "Waiting {}",
-                    crate::format::relative_age(row.waiting_seconds)
-                );
-                let decision_id = row.decision.request.id;
-                let project = row.decision.request.scope.project();
-                let weak = shell.clone();
-                let focus_handle = window
-                    .use_keyed_state(
-                        ProjectHomeRow::NeedsYou(decision_id).focus_key(),
-                        cx,
-                        |_, cx| cx.focus_handle(),
-                    )
-                    .read(cx)
-                    .clone();
-                rows = rows.child(
-                    h_flex()
-                        .track_focus(&focus_handle)
-                        .tab_stop(false)
-                        .w_full()
-                        .text_size(px(META_SIZE))
-                        .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .px(px(spacing::MD))
-                        .when(
-                            model.selected_row == Some(ProjectHomeRow::NeedsYou(decision_id)),
-                            |row| row.bg(theme.selected),
-                        )
-                        .when(index > 0, |this| {
-                            this.border_t_1().border_color(theme.border)
-                        })
-                        .when(focus_handle.contains_focused(window, cx), |mut this| {
-                            let style = std::mem::take(this.style());
-                            *this.style() = crate::theme::inset_focus_ring(cx)(style);
-                            this
-                        })
-                        .child(
-                            Button::new(format!("project-home-needs-you-{decision_id}"))
-                                .focus_ring(false)
-                                .text()
-                                .h_full()
-                                .flex_1()
-                                .min_w_0()
-                                .px(px(0.))
-                                .justify_start()
-                                .accessibility_label(format!("Open decision: {title}"))
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .min_w_0()
-                                        .gap(px(spacing::SM))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .flex()
-                                                .flex_col()
-                                                .gap(px(spacing::XXXS))
-                                                .child(
-                                                    div()
-                                                        .truncate()
-                                                        .text_size(px(BODY_SIZE))
-                                                        .child(title),
-                                                )
-                                                .child(
-                                                    h_flex()
-                                                        .gap(px(spacing::XS))
-                                                        .text_color(theme.text_muted)
-                                                        .child(requester)
-                                                        .child("·")
-                                                        .child(waiting),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(META_SIZE))
-                                                .text_color(theme.accent)
-                                                .child("Answer"),
-                                        ),
-                                )
-                                .on_click(move |_, window, cx| {
-                                    // The view or window may already be closed.
-                                    weak.update(cx, |shell, cx| {
-                                        shell.open_inbox_decision(project, decision_id, window, cx);
-                                    })
-                                    .ok();
-                                }),
-                        ),
-                );
-            }
-            let exact_count = model.exact_visible_needs_you_count();
-            let heading = needs_you_heading_for_page(
-                visible_rows.len(),
-                exact_count,
-                model.needs_you_expanded,
-            );
-            let toggle_label = needs_you_toggle_label(
-                exact_count,
-                all_visible_rows.len(),
-                model.needs_you_expanded,
-            );
-            let has_heading_actions = toggle_label.is_some() || needs_you.next.is_some();
-            let mut heading_actions = h_flex().items_center().gap(px(spacing::XS));
-            if let Some(label) = toggle_label {
-                let weak = shell.clone();
-                heading_actions = heading_actions.child(
-                    Button::new("project-home-toggle-needs-you")
-                        .label(label)
-                        .small()
-                        .ghost()
-                        .text_color(theme.accent)
-                        .on_click(move |_, _, cx| {
-                            // The view or window may already be closed.
-                            weak.update(cx, |shell, cx| {
-                                if let Some(home) = shell.project_home.as_mut() {
-                                    home.toggle_needs_you_expanded();
-                                }
-                                cx.notify();
-                            })
-                            .ok();
-                        }),
-                );
-            }
-            if needs_you.next.is_some() {
-                let weak = shell.clone();
-                heading_actions = heading_actions.child(
-                    Button::new("project-home-more-decisions")
-                        .label("See all in Inbox")
-                        .small()
-                        .ghost()
-                        .on_click(move |_, window, cx| {
-                            // The view or window may already be closed.
-                            weak.update(cx, |shell, cx| {
-                                shell.enter_project_inbox(project, window, cx);
-                                cx.notify();
-                            })
-                            .ok();
-                        }),
-                );
-            }
-            let trailing = has_heading_actions.then(|| heading_actions.into_any_element());
-            let section = div()
-                .flex()
-                .flex_col()
+            .read(cx)
+            .clone();
+        let label = format!("{count} waiting in Inbox");
+        sections = sections.child(
+            Button::new("project-home-inbox")
+                .debug_selector(|| "project-home-inbox".to_owned())
+                .accessibility_label(label.clone())
+                .track_focus(&focus)
+                .ghost()
                 .w_full()
-                .gap(px(spacing::XS))
-                .child(section_heading(heading, trailing, cx))
-                .child(project_home_raised_group(rows, cx));
-            sections = sections.child(section);
-        }
-    }
-    match &model.needs_you {
-        ProjectHomeSection::Ready(_) => {}
-        ProjectHomeSection::Loading => {
-            sections = sections.child(project_home_needs_you_loading_section(cx));
-        }
-        ProjectHomeSection::Failed(_) => {
-            sections = sections.child(project_home_error_section("Needs you", shell, cx));
-        }
+                .mt(-px(spacing::SM))
+                .px(px(spacing::MD))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .child(label)
+                        .child(Icon::new(IconName::ChevronRight).size(px(ICON_SIZE))),
+                )
+                .on_click(move |_, window, cx| {
+                    // The view or window may already be closed.
+                    weak.update(cx, |shell, cx| {
+                        shell.enter_project_inbox(project, window, cx)
+                    })
+                    .ok();
+                }),
+        );
     }
 
     sections
@@ -831,16 +637,7 @@ pub(super) fn project_home_loading_section(
     row_count: usize,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
-    super::widgets::loading_section_placeholder(title, row_count, None, cx)
-}
-
-fn project_home_needs_you_loading_section(cx: &gpui::App) -> impl IntoElement + use<> {
-    super::widgets::loading_section_placeholder(
-        "Needs you",
-        NEEDS_YOU_PREVIEW_COUNT,
-        Some(PROJECT_HOME_DECISION_ROW_HEIGHT),
-        cx,
-    )
+    super::widgets::loading_section_placeholder(title, row_count, cx)
 }
 
 pub(super) fn project_home_error_section(

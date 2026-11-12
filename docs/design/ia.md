@@ -6,7 +6,7 @@ The UX authority. The desktop captures below and screenshots in [`references/mob
 
 Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **projects**; the open project lists its seats. Footer: away switch and settings. The main area shows whatever is selected.
 
-- One rolled-up needs-you count sits on the open project row; seats carry no waiting badges. Missions show as Active work rows on Project Home.
+- One rolled-up needs-you count sits on the open project row; Project home shows it once as "N waiting in Inbox"; seats carry no waiting badges. Missions show as Active work rows on Project Home.
 - Seat rows are one line: the seat role, then the current task in muted text when there is one. A status dot only for a seat confirmed working.
 - Agents manage the team, so the tree only displays it. The one manual team control is a seat's provider and model.
 - Unknown values (cost, count, status) show as unknown or loading, never as zero.

@@ -85,6 +85,7 @@ fn forgetting_invalidates_an_in_flight_rewrite() {
     let forgotten = store.user_profile().unwrap();
     assert!(!forgotten.evidence.iter().any(|row| row.id == edit));
     assert!(!forgotten.rewrite_required);
+    assert!(!forgotten.forget_rebuild_required);
     assert!(forgotten.text.is_empty());
     assert!(forgotten.previous_text.is_none());
     assert!(matches!(

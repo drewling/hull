@@ -132,6 +132,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: step 1 adds `hull seed --data-dir <scratch> --scenario <name>` (or uses the `capture_seed` example) and switches the capture scripts to it, proving parity. Step 2 deletes `capture_fixtures.rs`, `away/capture.rs`, `bootstrap/fixtures.rs`, `voice_controls/fixture.rs`, CAPTURE_MODE and the branches. All scenario reads move into `offscreen_capture.rs`, which produces one CaptureScenario passed in at construction. Gate the CLI dotenv loader with `cfg(any(debug_assertions, feature="dev-env"))` and drop the manifest-dir fallback. About -900 LOC.
 - Depends on: none.
 
+**P1-09 Away: the app answers ordinary questions as the user would**, blocker, build, M
+- Evidence: GOAL 10 and DECISIONS (2026-10-25 Away and return) say the Away switch enables autonomous decisions (GOAL 8: the app can take care of things while the user is away), but no production caller exists. `project.ask_user` always ends the turn waiting (`tool_turn.rs:191-200`), the Hull lead has only `list_projects` and `send_message` (`tools/host.rs:22`), and `AnswerOrigin::Automatic` is constructed only in tests; Store validates it only while Away (`decision/commands.rs:266-270`). The profile never reaches a prompt.
+- How: while Away, route an ordinary waiting question to the lead that asked for it (or the Hull lead) with the bounded, labelled untrusted profile as context, and give that lead one answer tool that records `AnswerOrigin::Automatic` with its basis through the existing continuation transaction. Risky, destructive or unclear questions stay in the Inbox. The return briefing already lists decisions and basis. Reuse the existing seams; no new subsystem.
+- Accept: with Away on, a question from a seat is answered by the lead without the user, the seat continues, and the briefing shows the decision and basis; with Away off it still waits in the Inbox.
+- Depends on: P2-12.
+
 ### Phase 2: rewrite and collapse
 
 #### 2a. Store hot paths and store replacement
@@ -174,14 +180,16 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-13 Event delivery: one runtime event stream, no durable cursors in the UI**, high, simplify, L
 - Merges: RT-15, STORE-21, APP-12, ARCH-10, ARCH-M4.
-- Evidence: there are broadcasts for provisional, admitted and host_conversation (`runtime_builder.rs:226-228`), plus `tool_activity` and `call_events.rs:64`. ProjectEventSubscription and ProjectListEventSubscription poll every 250ms under the store mutex. App `project_list_events.rs` (587, `load_consistent_project_window`), `project_events.rs` (671) and its tests (737) depend on this, as do 58 EventCursor uses and "Cursor" in 553 places. Lagged is handled four different ways. `bootstrap.rs:855` ignores Lagged, so a run shows as started only when it completes.
+- Evidence: there are broadcasts for provisional, admitted and host_conversation (`runtime_builder.rs`), plus `tool_activity`. ProjectEventSubscription and ProjectListEventSubscription poll every 250ms under the store mutex. App `project_list_events.rs` (587, `load_consistent_project_window`), `project_events.rs` (671) and its tests (737) depend on this, as do 58 EventCursor uses and "Cursor" in 553 places. Lagged is handled four different ways. `runtime_data/bootstrap/seat_message.rs` ignores Lagged while waiting for admission and falls back to completion.
 - How: send_to_seat and start_work return a RunHandle with an mpsc of that run's deltas. Add one `broadcast<RuntimeEvent{ProjectChanged, SeatChanged, RunStateChanged, InboxChanged}>`. On Lagged, the only rule is to re-read the snapshot. Delete ToolActivityRegistry, the admitted and host channels, `project_events` and `project_list_events` in both crates, and every cursor type except `before_id` paging for transcripts and decision history. About -3.5K LOC.
+- Boundary: Runtime already exposes `subscribe_run_admitted` and queued `SeatMessageDelivery::Queued.started`; defer a unified per-intent handle until the P2-14 pop-to-active admission boundary is publicly observable.
 - Depends on: P2-14.
 
 **P2-14 Intent-level Runtime API; the app stops orchestrating**, high, rewrite, L
 - Merges: APP-02, ARCH-09, APP-M02, APP-M05.
-- Evidence: `runtime_data` is 14,154 LOC. `bootstrap.rs:813-875` picks run and attempt IDs, spawns generate, and races `subscribe_run_admitted` with a 5-field filter. `ProjectRuntimeContexts` (`project_contexts.rs:71-120`) is a `RwLock<HashMap<ProjectId,Runtime>>` with recovery state. `read_admission.rs` (210) is a 4-slot gate that doubles as drain-on-shutdown. Dropping a gpui Task does not cancel the tokio read (`transcript.rs:11-19`). Prompt-command expansion exists only in the app (`bootstrap/prompt_commands.rs`).
+- Evidence: `runtime_data` is 14,154 LOC. `runtime_data/bootstrap/seat_message.rs` spawns message delivery and races `subscribe_run_admitted` against completion with a multi-field filter; `runtime_data/bootstrap.rs:550-712` handles work-start dispatch. `ProjectRuntimeContexts` (`runtime_data/bootstrap/project_contexts.rs`) stores project contexts and a separate recovery-issues map. `read_admission.rs` (210) is a 4-slot gate that doubles as drain-on-shutdown. Dropping a gpui Task does not cancel the tokio read (`transcript.rs:11-19`). Prompt-command expansion exists only in the app (`bootstrap/prompt_commands.rs`).
 - How: each surface keeps one tokio host (the app's `runtime_host.rs`, like `zed/gpui_tokio`). `Runtime::start(handle, data_dir)` provides intent methods (`send_to_seat`, `start_work`, `answer_decision`, `set_away`, ...), and the runtime picks IDs and owns the multi-project host. Wrap `executor.spawn` in an AbortOnDrop JoinHandle (about 15 LOC). Replace `read_admission` with a TaskTracker. Move slash-command expansion into the runtime send path. App ProjectModel, SeatModel and InboxModel are gpui Entities. Target `runtime_data` about 3-4K LOC.
+- Boundary: a per-send handle needs a public pop-to-active barrier; revisit it with P2-43 shell and Runtime facade reshaping.
 - Depends on: P2-17.
 
 **P2-15 The Runtime facade stops leaking Store**, medium, fix, M
@@ -210,7 +218,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
-- Evidence: store `project_definition.rs` (766) plus tests is 980 LOC, with source_hash and manifest_hash CAS and its own three errors. Runtime `project_definition.rs` (842) has four size caps and change-during-read detection (`:19-22`, `:109`).
+- Evidence: Runtime `project_definition.rs` uses one shared file cap and Store keeps per-entity source pins without a manifest-hash mirror. Runtime still has about 551 production lines and Store about 682, including duplicate graph validation and transactional comparison of the existing graph, root and source pins.
 - How: parse the manifest, read the referenced files with the single file cap, and insert in one transaction. Use one optional `definition_files(project_id, path, hash)` if change detection is needed. About 350 runtime and 200 store LOC.
 - Depends on: none.
 
@@ -226,6 +234,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-04, RT-10, RT-M01.
 - Evidence: ToolBackend (`tools.rs:213`) has 34 variants, and `dispatch_tool` (`tool_dispatch.rs:110-870`) is a 760-line else-if chain with two allows, so adding one tool touches 7 files. Authorization (MCP project scope `:302-316`, lead-only team tools `:422-444`) lives in that chain. Read receipts are one-shot and only valid for the next round (`project_edit.rs:21-60`, page-scoped `:29,188-206`). The edit tool streams page-scoped replacements through its own line-ending engine (`:382-705`, 864 LOC).
 - How: `RuntimeTool { name, schema, scope: Host|Project|ProjectLead, execute(ctx, args) }`, with one file per tool family under `tools/`. Dispatch checks scope once, runs pre-hooks, executes, runs post-hooks and appends the result, in at most 150 LOC. MCP is an impl that carries its project. Read-before-edit becomes `HashMap<(SeatId, PathBuf), ContentHash>` set on read (a paged read records the whole-file hash) and on write. An edit fails with "file changed since you read it" when the hash differs. Edit reads the whole file under the cap, does an exact unique match with one normalized fallback, applies the dominant line ending, and writes atomically (about 250 LOC). All tools together come to about 5K LOC. Add an AGENTS rule: "a tool is one file plus one registration line".
+- Boundary: the dispatcher remains about 712 lines with live authorization, hook and effect checks; paged reads authorize only seen pages, so revisit the rewrite with P2-14.
 - Depends on: none.
 
 **P2-24 One agent loop; lib.rs back to a facade**, high, rewrite, L
@@ -240,7 +249,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-37 Deterministic tests instead of wall-clock polling**, medium, rewrite, L
 - Merges: TC-12.
-- Evidence: there are 35 sleeps, 17 deadline loops, about 25 `wait_for_*` helpers and 66 tokio runtimes in app tests. `routines_view/tests.rs:9-46` sleeps on its own runtime. CI uses `--test-threads=2` because of flakes.
+- Evidence: Four transcript cases remain: `crates/app/src/transcript/tests/history.rs::{reopened_short_history_loads_three_runs_in_chronological_order,scrolling_up_loads_older_runs_after_reopening,hull_lead_history_shows_project_free_transcript}` and `crates/app/src/transcript/questions/tests/continuation.rs::answering_a_project_seat_question_in_its_transcript_continues_once`. The multi-thread Tokio attempt panicked because GPUI's test scheduler was used from the wrong thread. Current-thread run `4ce9253e-36f1-47cf-b0c5-e4dd5e9c5083` failed all four: three `wait_for_view` calls timed out after five seconds; the continuation editor bounds remained absent after render, `run_until_parked`, and a second render. The four cases need a readiness signal that the view does not expose.
 - How: use gpui's `run_until_parked` and `advance_clock`, a paused tokio clock, and channels. Keep one `eventually()` per crate for subprocess tests. Add `disallowed-methods` for `thread::sleep` and `tokio::time::sleep`. Drop `--test-threads=2`.
 - Depends on: P2-36.
 
@@ -270,10 +279,10 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: where a spawn is stored, delete the counter. Where it is detached, store it and then delete the counter. Keep at most 5 for channel results, each with a one-line reason. About -500 LOC.
 - Depends on: P2-14 (AbortOnDrop).
 
-**P2-46 Adopt the gpui-component 0.8.0 widgets Hull hand-builds**, high, rewrite, L
+**P2-46 Assess remaining gpui-component 0.8.0 widgets**, high, simplify, M
 - Merges: APP-13, UX-16, UX-M1.
-- Evidence: the pinned 0.8.0 ships sidebar, command, list, setting, title_bar, spinner, empty, skeleton, notification, tab, dialog, virtual_list, diff, questionnaire, message_scroller and speech. Hull uses only input, button, tooltip, menu, scroll, switch, kbd and text. It hand-builds the sidebar (about 2K LOC), `hull_spinner`, empty and loading states (duplicated at `shell/widgets.rs:597`), tabs (4 renderers), the title bar, focus_trap and list_nav. `components/` is only 362 LOC. There are 138 raw `px(<digit>)`.
-- How: keep Hull's branded spinner per DECISIONS, with static reduced-motion and increased-contrast states. Adopt the other modules one at a time, verified with capture and score: Empty/Skeleton, TitleBar, setting::Settings, tab, dialog and notification, message_scroller, then try SidebarMenu. Add `page_header` and `row` to components. Each other kept hand-roll gets a `ponytail:` comment naming the gap. Add a check that bans `px(<digit>` outside `theme.rs` and components. Record a keep or adopt verdict per module in architecture.md. Roughly -3K LOC.
+- Evidence: command, list, virtual_list, questionnaire and speech remain unassessed for Hull's existing flows; diff is tracked by P3-04. Empty, Skeleton, Sidebar, MessageScroller, Settings, TitleBar, tabs, dialogs and notifications received source-level keep verdicts in PR #3167.
+- How: assess the remaining widgets against existing behavior, accessibility and net-deletion parity; adopt only where evidence supports it, otherwise record a keep verdict. Keep Hull's branded spinner per DECISIONS.
 - Depends on: none.
 
 **P2-47 View code out of the data layer**, high, split, M
@@ -286,16 +295,15 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: APP-25.
 - Evidence: 28 of the 73 constants in `theme.rs` are screen-specific. `shell.rs:34-42` imports 25 of them. There are 131 raw `px` literals.
 - How: `theme.rs` keeps spacing, type, radius, colour and control heights, and geometry moves into each view. Extend the ratchet to count `px\([0-9]`.
-- Depends on: P2-46.
+- Depends on: none.
 
 ### Phase 3: the UX core loop
 
 **P3-02 First-run path and one provider notice**, blocker, fix, M
 - Merges: UX-03, UX-M3.
-- Evidence: there is no onboarding. Sign-in is a ghost link on No project. `hull.md:12` defers project-free startup. `seat.webp` stacks 3-4 provider errors. Two recovery implementations disagree on copy (`hull_conversation.rs:387-402` and `seat_view/provider_recovery.rs:145-160`), plus "Saved model unavailable" and "No model" chips.
-- How: one `provider_notice(status) -> (message, action)` rendered as a single composer banner (about -150 LOC). First run: connect a provider, then open a folder, then land in Hull chat with the project lead staffed. About 200 LOC new.
+- Evidence: `no_provider_recovery_opens_settings` covers project-free startup before provider routes initialize; recovery loads two default OAuth profiles and exposes one Connect action that dispatches Settings. A real provider connection, message, answer and continuation remain unverified; QA did not sign in or send a model request.
+- How: replace the composer provider-choice popover with one Connect button that opens Settings directly. Keep provider selection in the model picker, use Connect for provider actions, and leave Open folder independently available. Acceptance: a clean no-project/no-provider install can connect, send in Hull chat and continue without opening a project.
 - Depends on: none.
-- Update: signed-main observation used copied-in auth metadata; on clean no-auth data, the composer was unavailable until Connect OpenAI, but clicking showed no visible flow; QA is investigating.
 
 **P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
 - Merges: UX-04.
@@ -307,7 +315,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: UX-18.
 - Evidence: there is no diff rendering anywhere in the app. edit and apply_patch show as generic tool cards. gpui-component ships `diff`.
 - How: `gpui_component::diff::{DiffState, Diff}`, collapsed by default inside the `tool_calls.rs` row, with a patch synthesised for edit. About 80 LOC.
-- Depends on: P2-46.
+- Depends on: applied-diff bytes; patch fragments do not prove what was applied and deletes lack before-content.
 
 **P3-07 New work: drop the seat and model pickers**, high, simplify, M
 - Merges: UX-07.
@@ -320,12 +328,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: `user_model_view/` is 3,333 LOC with a scope segment and Learn and Use toggles, both off by default (`core/user_model/controls.rs:3`, `render.rs:245-346`). GOAL 8 calls for no per-project gating.
 - How: one "Learn from my answers" switch (default per Q7). Use follows away mode. One global profile with per-belief Correct and Forget. Move it under Settings. About 1.5K LOC.
 - Depends on: P2-12.
-
-**P3-11 Project home: consistent status and less duplication**, medium, fix, M
-- Merges: UX-21, UX-M6.
-- Evidence: the header says "0 working · 4 idle · 1 status unknown" next to three "Pending · 1 queued request" rows. Needs you duplicates the Inbox (`project_home_rendering.rs:498-612`), and ia.md:66 keeps it deliberately. Project home is about 3.2K LOC.
-- How: derive the header counts and Active work from one per-seat status value, add a test that queued work is never counted as idle, and drop "Some scopes unavailable". Then propose replacing Needs you with "N waiting in Inbox", editing ia.md:66 in the same PR (Q5).
-- Depends on: P2-13.
 
 **P3-13 Recapture README screenshots from the pinned build**, medium, fix, S
 - Merges: UX-22.
@@ -415,7 +417,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **Install and first run**
 - [ ] A downloaded zip opens without a Gatekeeper override.
-- [ ] First run leads to: connect a provider, open a folder, land in Hull chat with the project lead staffed (P3-01, P3-02).
+- [ ] First run reaches Hull chat, connects a provider, sends and continues without requiring a project; Open folder remains available (P3-01, P3-02).
 - [ ] The README quick start works for someone outside the team.
 
 **Data safety and restart**
@@ -455,7 +457,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 | Q2 | Which licence? | A permissive licence (MIT or Apache-2.0) fits the "others install it" alpha and the GPL look-only policy for references. Block release.yml until it is chosen. |
 | Q3 | Get a paid Apple Developer ID for notarisation now? | Yes. Without it there is no alpha other people can install. |
 | Q4 | Approve the gate bundle (PR nextest, ratchet script, staged lint denies, cargo-deny at release). After that, collapse staging and dev to main only? | Approve the bundle now. Keep staging and dev until PR test time is measured under about 15 minutes, then collapse. A merge queue is not available on a private personal repo, so manual owner merge is the gate. |
-| Q5 | Cut missions and pods from the sidebar, and replace Project home's "Needs you" with an Inbox link (reversing ia.md:66)? | Yes to both. Missions stay in the runtime as Active work rows with cost. One place for questions (Inbox plus inline in the thread). |
 | Q6 | Undo: keep `hull undo` with a single-phase `undo_files` table, or rely on git? | Rely on git for alpha (GOAL 14 says "undo only if trivial"). Delete the CLI subcommand. Add a single-phase table only if users ask. |
 | Q7 | Should user-model learning default to on? | On by default, with a visible off switch in Settings. "Use" follows away mode. A model that does nothing by default cannot deliver away mode. |
 | Q8 | Keep the New work modal, or make Cmd-N focus the lead's chat with Schedule in the composer? | Make it the lead's chat. Schedule moves into the composer. Delete the modal once one-off scheduling is proven there. |
