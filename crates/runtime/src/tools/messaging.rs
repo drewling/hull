@@ -12,9 +12,21 @@ use hull_store::PendingMessage;
 use serde::Deserialize;
 use tokio::sync::broadcast;
 
+#[derive(Debug, PartialEq, Eq)]
 enum SendMessageFailure {
     BeforePersistence,
     PersistenceUnknown,
+}
+
+impl SendMessageFailure {
+    fn from_persistence(error: &RuntimeError) -> Self {
+        match error {
+            RuntimeError::ShuttingDown | RuntimeError::StoreWorkerAdmissionFailed => {
+                Self::BeforePersistence
+            }
+            _ => Self::PersistenceUnknown,
+        }
+    }
 }
 
 impl From<RuntimeError> for SendMessageFailure {
@@ -22,6 +34,9 @@ impl From<RuntimeError> for SendMessageFailure {
         Self::BeforePersistence
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -179,7 +194,7 @@ impl Runtime {
             store.insert_pending_message(&stored, work.as_ref(), input.as_ref())
         })
         .await
-        .map_err(|_| SendMessageFailure::PersistenceUnknown)?;
+        .map_err(|error| SendMessageFailure::from_persistence(&error))?;
         let task = message.work.map(|(_, task)| task);
         self.spawn_delivery(message);
         Ok(Some((seat, task)))

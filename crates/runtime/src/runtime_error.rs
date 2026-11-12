@@ -97,6 +97,8 @@ pub enum RuntimeError {
     ArtifactWriteCause(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("blocking Store worker failed")]
     StoreWorkerFailed,
+    #[error("blocking Store worker could not be admitted")]
+    StoreWorkerAdmissionFailed,
     #[error("blocking Store worker failed")]
     StoreWorkerFailedCause(#[source] tokio::task::JoinError),
     #[error("blocking command discovery worker failed")]

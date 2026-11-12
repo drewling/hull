@@ -40,6 +40,59 @@ async fn send_message_reports_definite_rejection_before_persistence() {
     );
 }
 
+#[tokio::test]
+async fn store_worker_distinguishes_rejection_before_dispatch_from_a_worker_failure() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let pool = Arc::new(crate::store_workers::StoreWorkerPool::new(1));
+    let invoked = Arc::new(AtomicBool::new(false));
+    let marker = invoked.clone();
+    let closed = Arc::new(Mutex::new(None));
+    let result = pool
+        .call(closed, move |_| {
+            marker.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+    assert!(matches!(result, Err(RuntimeError::ShuttingDown)));
+    assert!(!invoked.load(Ordering::SeqCst));
+
+    let poisoned = Arc::new(Mutex::new(None));
+    let lock = poisoned.clone();
+    assert!(
+        std::thread::spawn(move || {
+            let _guard = lock.lock().unwrap();
+            panic!("poison the test-only Store handle");
+        })
+        .join()
+        .is_err()
+    );
+    let marker = invoked.clone();
+    let result = pool
+        .call(poisoned, move |_| {
+            marker.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+    assert!(matches!(
+        result,
+        Err(RuntimeError::StoreWorkerAdmissionFailed)
+    ));
+    assert!(!invoked.load(Ordering::SeqCst));
+
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let marker = invoked.clone();
+    let result: Result<(), RuntimeError> = pool
+        .call(Arc::new(Mutex::new(Some(store))), move |_| {
+            marker.store(true, Ordering::SeqCst);
+            panic!("simulate worker failure after dispatch");
+        })
+        .await;
+    assert!(matches!(result, Err(RuntimeError::StoreWorkerFailed)));
+    assert!(invoked.load(Ordering::SeqCst));
+}
+
 /// Bespoke: two seats interleave their turns, so it answers by request content, not call order.
 /// Alpha messages Bravo, Bravo replies, and Alpha's next turn sees the reply.
 struct MessagingProvider {

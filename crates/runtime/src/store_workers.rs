@@ -52,7 +52,7 @@ impl StoreWorkerPool {
             .map_err(|_| RuntimeError::ShuttingDown)?;
         let store = store_handle
             .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .map_err(|_| RuntimeError::StoreWorkerAdmissionFailed)?
             .as_ref()
             .cloned()
             .ok_or(RuntimeError::ShuttingDown)?;
