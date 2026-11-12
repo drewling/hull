@@ -21,10 +21,11 @@ use gpui::{
     Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, Position, TextareaState};
+use hull_core::ProjectListItem;
 #[cfg(test)]
 use hull_core::{AttemptId, ContentBlock, RunId, TaskId};
 use hull_core::{ProjectId, SeatId};
-use hull_runtime::{PROVIDER_CHECK_FAILED_MESSAGE, ProjectListItem, SeatModelUnavailableReason};
+use hull_runtime::{PROVIDER_CHECK_FAILED_MESSAGE, SeatModelUnavailableReason};
 
 use crate::{
     composer_pill::{

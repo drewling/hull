@@ -6,8 +6,8 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex};
+use hull_core::ProjectListItem;
 use hull_core::SeatView;
-use hull_runtime::ProjectListItem;
 
 use super::menu::{ProjectMenu, project_actions_button, project_actions_menu};
 use super::rows::status_dot;

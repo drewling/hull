@@ -24,10 +24,11 @@ use hull_core::{
     Actor, AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, Role, RunId, RunState,
     Scope, SeatId, SeatView as RuntimeSeatView, TaskId,
 };
+use hull_core::{ProjectListChangePage, ProjectListPage};
 use hull_runtime::{CreateWorkInput, StoreError};
 use hull_runtime::{
-    HostProviderRouteSettings, ProjectListChangePage, ProjectListEventSubscription,
-    ProjectListPage, ProvisionalOutput, Runtime, RuntimeError, open_project_free_host_runtime,
+    HostProviderRouteSettings, ProjectListEventSubscription, ProvisionalOutput, Runtime,
+    RuntimeError, open_project_free_host_runtime,
 };
 pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
@@ -337,7 +338,7 @@ impl RuntimeProjectData {
             })?;
         let Some(lead) = designation
             .seat
-            .filter(|_| designation.state == hull_runtime::ProjectLeadState::Designated)
+            .filter(|_| designation.state == hull_core::ProjectLeadState::Designated)
         else {
             return Err(
                 "This project has no available lead. Keep this draft and retry later.".into(),

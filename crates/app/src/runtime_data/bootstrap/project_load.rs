@@ -1,5 +1,6 @@
+use hull_core::ProjectListSnapshot;
 use hull_core::{CommandId, ProjectId, Scope, SeatViewSnapshot};
-use hull_runtime::{ProjectListSnapshot, RuntimeError};
+use hull_runtime::RuntimeError;
 use std::sync::Arc;
 use tokio::task::JoinError;
 

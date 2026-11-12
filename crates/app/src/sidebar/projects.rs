@@ -1,6 +1,6 @@
 use gpui::Context;
+use hull_core::ProjectListItem;
 use hull_core::{EventCursor, ProjectId};
-use hull_runtime::ProjectListItem;
 
 use super::{Sidebar, SidebarEvent};
 use crate::runtime_data::{ProjectListSnapshotLoadOutcome, ProjectLoadError, RuntimeHostData};

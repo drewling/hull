@@ -1,47 +1,10 @@
 use super::{
-    Actor, CommandId, CommitReceipt, DomainEvent, ProjectId, RunId, Scope, SeatId, Store,
-    StoreError, Timestamp, append_event, project_lead, project_receipt, timestamp_text,
-    validate_run_owner, validate_seat_membership,
+    Actor, CommitReceipt, DomainEvent, ProjectId, RunId, Scope, SeatId, Store, StoreError,
+    Timestamp, append_event, project_lead, project_receipt, timestamp_text, validate_run_owner,
+    validate_seat_membership,
 };
-use hull_core::PodId;
+use hull_core::{CreatePodInput, RenamePodInput, RenameSeatInput, SetSeatPodInput};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CreatePodInput {
-    pub command_id: CommandId,
-    pub project: ProjectId,
-    pub pod: PodId,
-    pub name: String,
-    pub actor: Actor,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct RenamePodInput {
-    pub command_id: CommandId,
-    pub project: ProjectId,
-    pub pod: PodId,
-    pub name: String,
-    pub actor: Actor,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct RenameSeatInput {
-    pub command_id: CommandId,
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub name: String,
-    pub actor: Actor,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SetSeatPodInput {
-    pub command_id: CommandId,
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub pod: Option<PodId>,
-    pub actor: Actor,
-}
 
 impl Store {
     /// Renames a project seat and records its event atomically.

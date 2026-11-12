@@ -3,8 +3,9 @@ use crate::{
     generation_payload::{self, GenerateInnerInput},
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
 };
+use hull_core::ProjectLeadState;
 use hull_core::{ContentBlock, Message, MessageId, Role, RunState, RunTarget};
-use hull_store::{CommitReceipt, ProjectLeadState};
+use hull_store::CommitReceipt;
 
 const OPERATOR_INSTRUCTIONS: &str = "You are Hull's project operator and staffing agent, represented by the project's designated Lead seat. Use project.list_seats and project.list_active_work to inspect the current roster and active work before deciding whether another seat is useful. The active-work view reports work state, not worker output or proof of completion; do not infer a result from an item disappearing. Delegate work to a seat with send_message; the seat replies with a message, and you report only what it actually reported or what you observed. When useful, create and instruct a seat with a clear role and bounded outcome first. Repair actionable project problems with the existing tools, stay within the current project's boundaries, and report evidence honestly. Do not claim or attempt second-process Store access or app-restart support; those capabilities are not available in this single-host setup.";
 

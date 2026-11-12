@@ -1,26 +1,10 @@
 use super::{EventCursor, ProjectId, Store, StoreError, current_cursor, parse_id};
+use hull_core::ProjectListChangePage;
 use rusqlite::{TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 /// Maximum number of journal rows scanned by one project-list change read.
 pub const MAX_PROJECT_LIST_CHANGE_PAGE_SIZE: usize = 1_000;
-
-/// Project-list and Inbox invalidations found while advancing through the shared event journal.
-///
-/// `high_water` is fixed for a catch-up sequence. When `has_more` is true, continue with
-/// [`Store::project_list_changes_through`] and the same high-water value. Once caught up,
-/// `next_cursor` advances through that high-water even when the scanned events did not affect
-/// these projections.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectListChangePage {
-    pub changed_projects: Vec<ProjectId>,
-    pub changed_decision_projects: Vec<ProjectId>,
-    pub changed_seat_name_projects: Vec<ProjectId>,
-    pub next_cursor: EventCursor,
-    pub high_water: EventCursor,
-    pub has_more: bool,
-}
 
 impl Store {
     /// Scans a bounded range of the shared journal for project-list and Inbox invalidations.
