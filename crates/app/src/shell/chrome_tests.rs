@@ -246,6 +246,40 @@ fn clicking_seat_then_hiding_sidebar_focuses_composer_for_typing(cx: &mut gpui::
 }
 
 #[gpui::test]
+fn enter_on_sidebar_toggle_does_not_open_a_roster_seat(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.destination = AppDestination::Seats;
+            shell.selected_index = None;
+            shell.ui.roster.keyboard_navigation_active = true;
+            shell.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
+            shell.sidebar_toggle_focus.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(
+            shell.ui.roster.wide_sidebar_visibility,
+            WideSidebarVisibility::Hidden
+        );
+        assert!(
+            shell.selected_index.is_none(),
+            "Enter on toggle must not select a seat"
+        );
+        assert!(shell.sidebar_toggle_focus.is_focused(window));
+    });
+}
+
+#[gpui::test]
 fn sidebar_toggle_exposes_accessible_name_and_shortcut_tooltip(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
