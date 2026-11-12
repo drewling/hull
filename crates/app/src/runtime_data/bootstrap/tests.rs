@@ -26,4 +26,5 @@ mod project_and_host;
 mod project_events;
 mod read_admission;
 mod seat_messages;
+mod seat_tool_dispatch;
 mod work_start;
