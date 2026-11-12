@@ -35,21 +35,19 @@ fn sidebar_toggle(
     } else {
         "Show sidebar"
     };
-    let tooltip = cx
-        .try_global::<KeymapState>()
-        .and_then(|keymap| keymap::display_state_chord(ActionId::ToggleSidebar, keymap))
-        .map_or_else(|| label.to_owned(), |chord| format!("{label} ({chord})"));
+    let tooltip = sidebar_toggle_tooltip(label, cx.try_global::<KeymapState>());
     let toggle = Button::new("sidebar-toggle")
         .debug_selector(|| "sidebar-toggle".to_owned())
         .icon(Icon::new(gpui_kit::assets::IconName::PanelLeft))
         .ghost()
         .small()
         .accessibility_label(label)
-        .tooltip(tooltip)
         .on_click(
             cx.listener(|shell, _, window, cx| shell.toggle_sidebar_from_control(window, cx)),
         );
     div()
+        .id("sidebar-toggle-tooltip")
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
         .on_key_down(
             cx.listener(|shell, event: &gpui::KeyDownEvent, window, cx| {
                 if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
@@ -66,6 +64,12 @@ fn sidebar_toggle(
             cx,
         ))
         .into_any_element()
+}
+
+pub(super) fn sidebar_toggle_tooltip(label: &str, keymap: Option<&KeymapState>) -> String {
+    keymap
+        .and_then(|keymap| keymap::display_state_chord(ActionId::ToggleSidebar, keymap))
+        .map_or_else(|| label.to_owned(), |chord| format!("{label} ({chord})"))
 }
 
 pub(super) fn render_titlebar(
@@ -96,7 +100,14 @@ pub(super) fn render_titlebar(
         .border_b_1()
         .border_color(theme.border)
         .child(toggle)
-        .when_some(switcher, |row, switcher| row.child(switcher))
+        .when_some(switcher, |row, switcher| {
+            row.child(
+                div()
+                    .track_focus(&shell.sidebar_switcher_focus)
+                    .tab_stop(false)
+                    .child(switcher),
+            )
+        })
         .into_any_element()
 }
 

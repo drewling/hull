@@ -127,6 +127,8 @@ pub struct AppShell {
     sidebar: Entity<Sidebar>,
     sidebar_width: f32,
     sidebar_toggle_focus: FocusHandle,
+    sidebar_region_focus: FocusHandle,
+    sidebar_switcher_focus: FocusHandle,
     away_return_destination: Option<AppDestination>,
     away_return_focus: Option<FocusHandle>,
     runtime_data_dir: Option<std::path::PathBuf>,
@@ -366,6 +368,8 @@ impl AppShell {
         let window_handle = window.window_handle();
         let main_content_focus = cx.focus_handle();
         let sidebar_toggle_focus = cx.focus_handle().tab_stop(true);
+        let sidebar_region_focus = cx.focus_handle();
+        let sidebar_switcher_focus = cx.focus_handle();
         let no_project_open_folder_focus = cx.focus_handle().tab_stop(true);
         let no_project_open_folder_focus_pending = snapshot.project_name.is_none();
         let project_home_title_focus = cx.focus_handle().tab_stop(true);
@@ -424,6 +428,8 @@ impl AppShell {
             sidebar,
             sidebar_width: SIDEBAR_WIDTH,
             sidebar_toggle_focus,
+            sidebar_region_focus,
+            sidebar_switcher_focus,
             project_picker_task: None,
             inbox_count: crate::decisions::InboxCountState::Loading,
             session_snoozed_decisions: HashSet::new(),
@@ -593,17 +599,49 @@ impl AppShell {
 
     fn toggle_sidebar_from_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let narrow = window.bounds().size.width < px(960.);
+        let hiding = if narrow {
+            self.ui.roster.sidebar_overlay
+        } else {
+            self.ui.roster.wide_sidebar_visibility == WideSidebarVisibility::Visible
+        };
+        if hiding {
+            self.sidebar
+                .update(cx, |sidebar, cx| sidebar.set_switcher_open(false, cx));
+        }
         toggle_sidebar_state(&mut self.ui.roster, narrow);
         self.sidebar_toggle_focus.focus(window, cx);
         cx.notify();
     }
 
-    fn toggle_sidebar_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_sidebar_with_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let narrow = window.bounds().size.width < px(960.);
+        let hiding = if narrow {
+            self.ui.roster.sidebar_overlay
+        } else {
+            self.ui.roster.wide_sidebar_visibility == WideSidebarVisibility::Visible
+        };
+        let focused = if narrow {
+            self.overlay_focus_handle.contains_focused(window, cx)
+        } else {
+            self.sidebar_region_focus.contains_focused(window, cx)
+                || self.sidebar_switcher_focus.contains_focused(window, cx)
+        };
+        if hiding && focused {
+            self.main_content_focus.focus(window, cx);
+        }
+        if hiding {
+            self.sidebar
+                .update(cx, |sidebar, cx| sidebar.set_switcher_open(false, cx));
+        }
         toggle_sidebar_state(&mut self.ui.roster, narrow);
+        cx.notify();
+    }
+
+    fn toggle_sidebar_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette_is_open(cx) {
             self.close_palette(window, cx);
         }
+        self.toggle_sidebar_with_focus(window, cx);
     }
 
     fn select_next_seat_needing_you(

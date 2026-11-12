@@ -3,7 +3,7 @@ use super::{
     WideSidebarVisibility, Window, consume_palette_enter_key_up, focus_narrow_detail, keymap,
     move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
     schedule_composer_on_next_frame, set_keyboard_navigation_active, sidebar_is_visible,
-    step_roster_index, step_wide_focus_target, toggle_sidebar_state,
+    step_roster_index, step_wide_focus_target,
 };
 use crate::sidebar::Sidebar;
 
@@ -426,9 +426,7 @@ impl AppShell {
     }
 
     pub(super) fn toggle_roster_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let narrow = window.bounds().size.width < px(960.);
-        toggle_sidebar_state(&mut self.ui.roster, narrow);
-        cx.notify();
+        self.toggle_sidebar_with_focus(window, cx);
     }
 
     pub(super) fn move_roster_selection(
