@@ -996,15 +996,26 @@ pub(super) struct ToolFileCardDetails {
 /// The seat that sent a relayed message, so it is not shown as "You". The label is display text
 /// only: control and bidi characters dropped and the length bounded.
 pub(super) fn sender_display_label(message: &Message) -> Option<String> {
-    let label = message
-        .sender_label()?
-        .chars()
-        .filter(|character| {
-            !character.is_control() && !('\u{202a}'..='\u{202e}').contains(character)
-        })
-        .collect::<String>();
+    let label = without_control_and_bidi(message.sender_label()?);
     let label = bounded_text(label.trim(), 40);
     (!label.is_empty()).then_some(label)
+}
+
+/// Agent-supplied text a person reads: control and bidirectional formatting characters dropped.
+pub(super) fn without_control_and_bidi(text: &str) -> String {
+    text.chars()
+        .filter(|character| {
+            !character.is_control()
+                && !matches!(
+                    character,
+                    '\u{061c}'
+                        | '\u{200e}'
+                        | '\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .collect()
 }
 
 pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static str, String)> {
