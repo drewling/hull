@@ -1,6 +1,6 @@
 use crate::{ActiveRun, Runtime, RuntimeError};
+use hull_core::TaskState;
 use hull_core::{ArtifactRef, AttemptId, CommandId, ProjectId, RunId, RunState, SeatId, TaskId};
-use hull_store::TaskState;
 
 pub(super) struct TerminalStateInput {
     pub(super) run: RunId,

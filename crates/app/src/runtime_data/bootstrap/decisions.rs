@@ -304,7 +304,7 @@ pub(super) mod tests {
         store: &Store,
     ) -> AnswerDecisionInput {
         use hull_core::*;
-        use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput};
+        use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput};
         let runtime = data.runtime.clone();
         let store = store.clone();
         let project = data.project();

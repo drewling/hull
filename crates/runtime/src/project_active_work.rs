@@ -286,8 +286,9 @@ fn project_seats_for_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hull_core::ProjectActiveWorkCandidate;
     use hull_core::{CommandId, ProjectId, TaskId};
-    use hull_store::{ProjectActiveWorkCandidate, Store};
+    use hull_store::Store;
 
     #[test]
     fn unavailable_seat_snapshot_preserves_store_work_and_pending_facts() {

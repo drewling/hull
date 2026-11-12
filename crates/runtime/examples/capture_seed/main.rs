@@ -7,6 +7,7 @@
 
 mod root_preflight;
 
+use hull_core::CreateWorkInput;
 use hull_core::{
     Actor, AttemptId, AwayIntervalId, BlockedWorkContext, CommandId, ContentBlock, ContentHash,
     CreateMissionInput, CreatePodInput, CreateSliceInput, DecisionHopState, DecisionId,
@@ -18,10 +19,7 @@ use hull_core::{
     ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_runtime::{Runtime, ShutdownMode};
-use hull_store::{
-    AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput, ReplaceSeatTodoPlanInput,
-    Store,
-};
+use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, ReplaceSeatTodoPlanInput, Store};
 use std::{fs, path::PathBuf, process::ExitCode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

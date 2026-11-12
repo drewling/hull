@@ -256,7 +256,7 @@ fn active_work_with_seats(
                 Err(ViewError::Unavailable) => Err(ViewError::Unavailable),
                 Err(ViewError::Unsupported) => Err(ViewError::Unsupported),
             },
-            pending_obligations: Ok(hull_runtime::PendingWorkObligations {
+            pending_obligations: Ok(hull_core::PendingWorkObligations {
                 count: 1,
                 owner_seat_ids: Vec::new(),
             }),
@@ -265,4 +265,54 @@ fn active_work_with_seats(
         work_cursor,
         seat_snapshot,
     }
+}
+
+#[test]
+fn project_lead_header_role_follows_the_designation_not_the_role_string() {
+    let project = ProjectId::new();
+    let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+    let (former_lead, new_lead) = (SeatId::new(), SeatId::new());
+    let seats = [(former_lead, "operator"), (new_lead, "reviewer")]
+        .into_iter()
+        .map(|(seat, role)| {
+            let mut view = snapshot(project, hull_core::EventCursor::ZERO, vec![usage(0, 0, 0)])
+                .seats
+                .remove(0);
+            view.seat = seat;
+            ProjectHomeSeat {
+                view,
+                role: Some(role.to_owned()),
+                pod: None,
+            }
+        })
+        .collect();
+    let mut home = ProjectHomeModel::new(selection, "Project");
+    home.seats = ProjectHomeSection::Ready(seats);
+
+    let designate = |home: &mut ProjectHomeModel, seat| {
+        home.lead_designation = ProjectHomeSection::Ready(ProjectLeadDesignation {
+            state: hull_core::ProjectLeadState::Designated,
+            seat: Some(seat),
+        });
+    };
+    designate(&mut home, former_lead);
+    assert_eq!(
+        home.header_role_for_seat(project, former_lead).as_deref(),
+        Some("Project lead")
+    );
+    assert_eq!(
+        home.header_role_for_seat(project, new_lead).as_deref(),
+        Some("reviewer")
+    );
+
+    designate(&mut home, new_lead);
+    assert_eq!(
+        home.header_role_for_seat(project, new_lead).as_deref(),
+        Some("Project lead")
+    );
+    assert_eq!(
+        home.header_role_for_seat(project, former_lead).as_deref(),
+        Some("operator"),
+        "a seat that only has the old role string is no longer called the project lead"
+    );
 }

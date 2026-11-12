@@ -1,3 +1,4 @@
+use hull_core::CreateWorkInput;
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, AwayIntervalId, BlockedWorkContext,
     BlockedWorkItem, CommandId, ContentBlock, ContentHash, DecisionAnswer, DecisionHopState,
@@ -14,8 +15,7 @@ use hull_runtime::{
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, CreateWorkInput,
-    Store,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, Store,
 };
 use std::{fs, path::Path, sync::Arc};
 
@@ -112,7 +112,10 @@ async fn seed_project_work(
     );
     let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
         version: 1,
-        messages: vec![work_input.clone()],
+        messages: vec![
+            work_input.clone(),
+            Message::new(MessageId::new(), Role::User, work_input.content().to_vec()),
+        ],
     })
     .unwrap();
     let artifact = ArtifactRef {
@@ -143,6 +146,19 @@ fn create_routed_block(
             route_id: "automatic-answer-continuation-route".into(),
             model: "automatic-answer-continuation-model".into(),
         })
+        .unwrap();
+    store
+        .append_transcript(
+            run,
+            AttemptId::FIRST,
+            Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::Text {
+                    text: "Which routine option should I use?".into(),
+                }],
+            ),
+        )
         .unwrap();
     let decision = DecisionId::new();
     let option = DecisionOptionId::new();
@@ -321,10 +337,32 @@ fn assert_continuation_messages(h: &Harness) {
         .provider
         .requests(|requests| requests.last().map(|request| request.messages.clone()))
         .unwrap();
+    assert_eq!(
+        received
+            .iter()
+            .filter(|message| *message == &h.work_input)
+            .count(),
+        1
+    );
+    let repeated_inputs = received
+        .iter()
+        .filter(|message| {
+            message.role() == Role::User && message.content() == h.work_input.content()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(repeated_inputs.len(), 2);
+    assert_ne!(repeated_inputs[0].id(), repeated_inputs[1].id());
     let original_index = received
         .iter()
         .position(|message| message == &h.work_input)
         .expect("the continuation preserves the original routine input");
+    let question_index = received
+        .iter()
+        .position(|message| message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text == "Which routine option should I use?")
+        }))
+        .expect("the previous question stays in context");
+    assert!(original_index < question_index);
     let answer_index = received
         .iter()
         .position(|message| {

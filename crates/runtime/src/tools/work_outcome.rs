@@ -1,7 +1,7 @@
 use super::{ToolBackend, ToolRegistration, schema};
 use crate::{CommandId, ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
+use hull_core::TaskState;
 use hull_core::{ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome};
-use hull_store::TaskState;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 

@@ -21,7 +21,12 @@ pub(super) fn prepare_route_context(
     let prior_history = context_compaction::covered_summary_projection(prior_chat_history);
     let mut conversation = prompt_messages.to_vec();
     conversation.extend(prior_history.iter().cloned());
-    conversation.extend(messages.iter().cloned());
+    conversation.extend(
+        messages
+            .iter()
+            .filter(|message| !prior_history.iter().any(|prior| prior.id() == message.id()))
+            .cloned(),
+    );
 
     let request_message_ids = messages.iter().map(Message::id).collect::<HashSet<_>>();
     let raw_projected_transcript = crate::transcript_artifacts::unique_messages_by_id(

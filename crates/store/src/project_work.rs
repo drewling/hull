@@ -1,90 +1,17 @@
 use super::{
-    Actor, ArtifactRef, CommandId, CommitReceipt, DomainEvent, EventCursor, ProjectId, Scope,
-    SeatId, SourceRevision, Store, StoreError, TaskId, Timestamp, append_event, parse_id,
-    parse_timestamp, project_receipt, timestamp_text, validate_project_exists,
+    Actor, CommandId, CommitReceipt, DomainEvent, EventCursor, ProjectId, Scope, SeatId, Store,
+    StoreError, Timestamp, append_event, parse_id, parse_timestamp, project_receipt,
+    timestamp_text, validate_project_exists,
 };
 use hull_core::{
     PodRecord, ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster,
     ProjectSeatCursor, ProjectSeatPage, SeatRecord,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 mod roster;
 mod seat;
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CreateWorkInput {
-    pub command_id: CommandId,
-    pub task: TaskId,
-    pub scope: Scope,
-    pub title: String,
-    pub outcome: String,
-    pub done_condition: String,
-    pub owner: SeatId,
-    pub source_revision: Option<SourceRevision>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TaskState {
-    Pending,
-    Completed,
-    Cancelled,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WorkEvidenceRecord {
-    pub task: TaskId,
-    pub artifact: ArtifactRef,
-    pub actor: Actor,
-    pub attached_at: Timestamp,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WorkOutcomeRecord {
-    pub revision: u64,
-    pub result: String,
-    pub actor: Actor,
-    pub declared_at: Timestamp,
-    pub source_task: TaskId,
-    pub evidence: Vec<ArtifactRef>,
-    pub current: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WorkCancellationRecord {
-    pub revision: u64,
-    pub reason: String,
-    pub actor: Actor,
-    pub declared_at: Timestamp,
-    pub source_task: TaskId,
-    pub source_run: hull_core::RunId,
-    pub source_attempt: hull_core::AttemptId,
-    pub evidence: Vec<ArtifactRef>,
-    /// Whether this persisted declaration still governs the work. Evidence attachment may advance
-    /// the work revision without superseding cancellation.
-    pub current: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WorkSnapshot {
-    pub task: TaskId,
-    pub scope: Scope,
-    pub title: String,
-    pub accepted_at: Option<Timestamp>,
-    pub outcome: Option<String>,
-    pub done_condition: Option<String>,
-    pub execution_input: Option<hull_core::WorkExecutionInputPin>,
-    pub owner: SeatId,
-    pub state: TaskState,
-    pub blocked_reason: Option<String>,
-    pub evidence: Vec<WorkEvidenceRecord>,
-    pub completion: Option<WorkOutcomeRecord>,
-    pub cancellation: Option<WorkCancellationRecord>,
-    pub cursor: EventCursor,
-}
 
 pub(super) const MAX_PROJECT_ROSTER_LIMIT: usize = 500;
 

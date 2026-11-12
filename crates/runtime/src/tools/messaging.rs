@@ -3,11 +3,12 @@ use crate::{
     CommandId, ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageDelivery,
     SeatMessageExecution, ToolExecutionContext,
 };
+use hull_core::CreateWorkInput;
 use hull_core::{
     Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp, ToolCall,
     ToolOutcome,
 };
-use hull_store::{CreateWorkInput, PendingMessage};
+use hull_store::PendingMessage;
 use serde::Deserialize;
 use tokio::sync::broadcast;
 
@@ -129,9 +130,27 @@ impl Runtime {
             created_at: Timestamp::now(),
         };
         let work = message_work(&message)?;
+        let input = if let Some((project, task)) = message.work {
+            let sender = self.sender_label(Some(project), from_seat).await?;
+            let framed = Message::new(
+                message.id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: framed_text(&sender, &message.text),
+                }],
+            );
+            Some(
+                self.write_task_execution_input_artifact(project, task, vec![framed])
+                    .await?,
+            )
+        } else {
+            None
+        };
         let stored = message.clone();
-        self.store_call(move |store| store.insert_pending_message(&stored, work.as_ref()))
-            .await?;
+        self.store_call(move |store| {
+            store.insert_pending_message(&stored, work.as_ref(), input.as_ref())
+        })
+        .await?;
         self.spawn_delivery(message);
         Ok(true)
     }
@@ -185,19 +204,39 @@ impl Runtime {
     }
 
     async fn deliver_pending_message(&self, message: PendingMessage) -> Result<(), RuntimeError> {
-        let pending_message = message.clone();
-        let PendingMessage {
-            id,
-            seat,
-            work,
-            from_seat,
-            text,
-            ..
-        } = message;
-        let sender = self
-            .sender_label(work.map(|(project, _)| project), from_seat)
-            .await?;
-        let framed = framed_text(&sender, &text);
+        let (id, seat, work, from_seat) =
+            (message.id, message.seat, message.work, message.from_seat);
+        let pinned = if let Some((project, task)) = work {
+            match self.task_execution_input(project, task).await {
+                Ok(pinned) => match pinned.messages.as_slice() {
+                    [message] if message.id() == id && message.role() == Role::User => {
+                        Some(message.clone())
+                    }
+                    _ => return Err(RuntimeError::InvalidWorkExecutionInput),
+                },
+                // Previously saved pending messages may not have a pin; preserve their delivery.
+                Err(RuntimeError::Store(hull_store::StoreError::WorkExecutionInputNotFound)) => {
+                    None
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        let initial_message = if let Some(pinned) = pinned {
+            pinned
+        } else {
+            let sender = self
+                .sender_label(work.map(|(project, _)| project), from_seat)
+                .await?;
+            Message::new(
+                id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: framed_text(&sender, &message.text),
+                }],
+            )
+        };
         let run = RunId::new();
         let execution = match work {
             Some((project, task)) => SeatMessageExecution {
@@ -215,10 +254,10 @@ impl Runtime {
         let input = DeliverSeatMessageInput {
             command_id: CommandId::from_uuid(uuid::Uuid::new_v5(&id.as_uuid(), b"deliver")),
             seat,
-            message: Message::new(id, Role::User, vec![ContentBlock::Text { text: framed }]),
+            message: initial_message,
             execution,
         };
-        self.wait_for_handoff(input, run, pending_message).await
+        self.wait_for_handoff(input, run, message).await
     }
 
     /// Who a message is from, in words the receiving seat can answer.

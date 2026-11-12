@@ -228,7 +228,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         "manual compaction appends one transcript summary"
     );
     let history = runtime
-        .load_completed_chat_history(project, seat, Some(task))
+        .load_completed_chat_history(project, seat)
         .await
         .unwrap();
     for turn in [
@@ -354,7 +354,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .unwrap();
     assert_eq!(
         runtime
-            .load_completed_chat_history(project, seat, Some(task))
+            .load_completed_chat_history(project, seat)
             .await
             .unwrap(),
         Vec::new()
