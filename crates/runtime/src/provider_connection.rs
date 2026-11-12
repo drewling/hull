@@ -553,10 +553,16 @@ mod tests {
         assert_eq!(saved["routes"][0]["model"], "edited-model");
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn concurrent_catalog_and_default_writes_preserve_both_changes() {
-        let directory = tempfile::tempdir().unwrap();
-        let data_dir = directory.path().join("data");
+    async fn concurrent_fixture(
+        directory: &std::path::Path,
+    ) -> (
+        Runtime,
+        std::path::PathBuf,
+        HostProviderRouteSettings,
+        hull_core::ProjectId,
+        hull_core::SeatId,
+    ) {
+        let data_dir = directory.join("data");
         fs::create_dir_all(&data_dir).unwrap();
         let document = serde_json::json!({"default_route":"base","routes":[
             {"id":"base","provider_id":"openai-base","provider":"openai","endpoint":"https://api.openai.com/v1","model":hull_providers::DEFAULT_OPENAI_MODEL},
@@ -569,8 +575,8 @@ mod tests {
         .unwrap();
         fs::write(data_dir.join("provider-auth.json"), r#"{"version":1,"profiles":{"anthropic":{"provider":"anthropic","credential_ref":"opaque-ref"}}}"#).unwrap();
         let runtime = Runtime::new_with_tools(
-            crate::Store::open(directory.path().join("store.sqlite")).unwrap(),
-            directory.path().join("artifacts"),
+            crate::Store::open(directory.join("store.sqlite")).unwrap(),
+            directory.join("artifacts"),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -585,7 +591,7 @@ mod tests {
                 hull_core::CommandId::new(),
                 project,
                 "Concurrent".into(),
-                directory.path().to_path_buf(),
+                directory.to_path_buf(),
             )
             .await
             .unwrap();
@@ -599,6 +605,14 @@ mod tests {
             )
             .await
             .unwrap();
+        (runtime, data_dir, settings, project, seat)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn concurrent_catalog_and_default_writes_preserve_both_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, data_dir, settings, project, seat) =
+            concurrent_fixture(directory.path()).await;
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let holder = runtime.clone();

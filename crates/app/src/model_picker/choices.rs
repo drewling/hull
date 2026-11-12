@@ -44,8 +44,19 @@ pub(super) fn choices(
     }];
 
     choices.extend(provider_choices(settings, selected, include_catalog));
+    annotate_choices(&mut choices, settings, selection, selected, failed);
+    choices
+}
+
+fn annotate_choices(
+    choices: &mut Vec<ModelPickerChoice>,
+    settings: &HostProviderRouteSettings,
+    selection: Option<&SeatModelSelectionView>,
+    selected: Option<&SeatModelTarget>,
+    failed: Option<&SeatModelTarget>,
+) {
     if failed.is_none() && selection.is_some_and(|view| view.selection.pending.is_some()) {
-        for choice in &mut choices {
+        for choice in choices.iter_mut() {
             if choice.selected {
                 choice.label.push_str(" · applies next turn");
             }
@@ -53,7 +64,7 @@ pub(super) fn choices(
     }
 
     if let Some(failed) = failed {
-        for choice in &mut choices {
+        for choice in choices.iter_mut() {
             if choice.target.as_ref() == Some(&ModelChoiceTarget::Configured(failed.clone())) {
                 choice.label.push_str(" · change failed");
                 choice.selected = false;
@@ -77,8 +88,6 @@ pub(super) fn choices(
             disabled_reason: Some("The saved model was removed".to_owned()),
         });
     }
-
-    choices
 }
 
 fn provider_choices(
@@ -351,54 +360,60 @@ mod tests {
         (settings, selection)
     }
 
-    #[gpui::test]
-    fn mounted_menu_distinguishes_pending_from_failed_selection(cx: &mut gpui::TestAppContext) {
-        use crate::composer_pill::{
-            Composer, ComposerConfig, ComposerFocusMode, ComposerStatus, ModelChipState,
-        };
+    fn menu_status(choices: Vec<ModelPickerChoice>) -> crate::composer_pill::ComposerStatus {
+        crate::composer_pill::ComposerStatus {
+            input_label: "Work".into(),
+            model: "Auto".into(),
+            model_chip_state: crate::composer_pill::ModelChipState::Ready,
+            model_choices: choices,
+            model_menu_open: true,
+            ..Default::default()
+        }
+    }
+
+    fn menu_composer(
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<crate::composer_pill::Composer>,
+        pending: Vec<ModelPickerChoice>,
+    ) -> crate::composer_pill::Composer {
+        use crate::composer_pill::{Composer, ComposerConfig, ComposerFocusMode};
         use gpui::AppContext as _;
         use gpui_component::input::TextareaState;
+        let editor = cx.new(|cx| TextareaState::new(window, cx));
+        let mut composer = Composer::new(
+            ComposerConfig {
+                id_prefix: "failed-model-test",
+                title: None,
+                show_examples: false,
+                input_size: crate::theme::COMPOSER_INPUT_SIZE,
+                send_label: "Send",
+                empty_send_label: "Write work",
+                max_width: 720.,
+                show_routine: false,
+                show_schedule: false,
+                retry_button: false,
+                show_model_chip: true,
+                provider_sign_in: true,
+                reserve_model_status_line: false,
+                focus_mode: ComposerFocusMode::Inline,
+            },
+            editor,
+            None,
+            cx,
+        );
+        composer.set_status(menu_status(pending), cx);
+        composer
+    }
+
+    #[gpui::test]
+    fn mounted_menu_distinguishes_pending_from_failed_selection(cx: &mut gpui::TestAppContext) {
         cx.update(crate::theme::init_test_app);
         let (settings, mut selection) = pending_fixture();
         let pending = choices(&settings, Some(&selection), false);
         assert!(pending[1].selected);
         assert!(pending[1].label.contains("applies next turn"));
-        let (composer, window) = cx.add_window_view(|window, cx| {
-            let editor = cx.new(|cx| TextareaState::new(window, cx));
-            let mut composer = Composer::new(
-                ComposerConfig {
-                    id_prefix: "failed-model-test",
-                    title: None,
-                    show_examples: false,
-                    input_size: crate::theme::COMPOSER_INPUT_SIZE,
-                    send_label: "Send",
-                    empty_send_label: "Write work",
-                    max_width: 720.,
-                    show_routine: false,
-                    show_schedule: false,
-                    retry_button: false,
-                    show_model_chip: true,
-                    provider_sign_in: true,
-                    reserve_model_status_line: false,
-                    focus_mode: ComposerFocusMode::Inline,
-                },
-                editor,
-                None,
-                cx,
-            );
-            composer.set_status(
-                ComposerStatus {
-                    input_label: "Work".into(),
-                    model: "Auto".into(),
-                    model_chip_state: ModelChipState::Ready,
-                    model_choices: pending,
-                    model_menu_open: true,
-                    ..ComposerStatus::default()
-                },
-                cx,
-            );
-            composer
-        });
+        let (composer, window) =
+            cx.add_window_view(|window, cx| menu_composer(window, cx, pending));
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
             window.simulate_next_frame(cx);
@@ -423,17 +438,7 @@ mod tests {
         );
         window.update(|window, cx| {
             composer.update(cx, |composer, cx| {
-                composer.set_status(
-                    ComposerStatus {
-                        input_label: "Work".into(),
-                        model: "Auto".into(),
-                        model_chip_state: ModelChipState::Ready,
-                        model_choices: failed,
-                        model_menu_open: true,
-                        ..ComposerStatus::default()
-                    },
-                    cx,
-                )
+                composer.set_status(menu_status(failed), cx)
             });
             window.draw(cx).clear(cx);
             assert!(
