@@ -92,6 +92,7 @@ impl TranscriptView {
                 &mut self.provisional_sequence,
                 snapshot.attempt,
             );
+            self.remeasure_provisional_row();
         }
         self.active_run_waiting =
             snapshot.phase == ToolActivityPhase::Pending && self.provisional_text.is_empty();

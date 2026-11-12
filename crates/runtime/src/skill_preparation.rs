@@ -41,7 +41,6 @@ impl Runtime {
                 .inner
                 .tools
                 .contains_key(&(Some(project), "skill".to_owned()))
-            || self.inner.tools.contains_key(&(None, "skill".to_owned()))
         {
             return Some(registration);
         }

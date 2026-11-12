@@ -1,7 +1,7 @@
 @AGENTS.md
 
 ## Lessons
-- Preserve large-file patch capability when enforcing read-before-edit; paged reads must remain usable.
-- Verify whether multi-file writes roll back before describing them as group-atomic.
-- Reuse Hull's existing shared Cargo targets and configured sccache; never clear the wrapper or create cold per-item targets without a diagnosed incompatibility. Never edit another worker's assigned worktree; coordinate a separate integration worktree first.
-- For rig queue notes containing backticks, use a single-quoted argument or quoted heredoc; double quotes trigger command substitution before `rig` runs.
+
+- Inspect the rejecting validation path or exact lint span before reporting causes or changing code; verify multi-file rollback before calling it group-atomic, preserve large-file patch capability when enforcing read-before-edit (paged reads must stay usable); sensitive-value fixtures must not contain trigger words, hook headers may carry values on following lines, case-insensitive Find must retain original byte ranges through Unicode lowercase expansions, configured provider status does not prove a route can send, GPUI list scroll callbacks report the pre-scroll visible range, and transcript no-run and empty-run screens are distinct render paths.
+- Reuse Cargo targets and sccache; never clear the wrapper or create cold targets without diagnosed incompatibility; coordinate other workers' worktrees, inspect staged files, quote rig notes containing backticks, and use regular temporary files for `git merge-file` inputs, verifying output before staging.
+- Use window-scoped or offscreen captures when possible. Before a whole-screen capture, check for unrelated sensitive content; before sending untargeted keys, verify the intended app is frontmost. Run scratch apps and tests with an isolated HOME as well as --data-dir; composer preferences live under HOME.

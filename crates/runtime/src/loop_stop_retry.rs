@@ -87,6 +87,7 @@ impl Runtime {
             use_seat_model_selection: false,
             seat_model_admission: None,
             persist_user_turn: false,
+            pending_message: None,
         })
     }
 }

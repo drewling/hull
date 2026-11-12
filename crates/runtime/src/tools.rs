@@ -102,13 +102,6 @@ pub(crate) fn tool_error(code: &str, message: impl Into<String>) -> ToolOutcome 
     }
 }
 
-/// Project tools run only for project runs; the Hull lead has no project tools.
-pub(crate) fn project_of(context: &RunContext) -> Result<ProjectId, crate::RuntimeError> {
-    context.project().ok_or(crate::RuntimeError::Store(
-        hull_store::StoreError::ProjectNotFound,
-    ))
-}
-
 pub(crate) fn no_project() -> ToolOutcome {
     tool_error("project_required", "This tool needs a project run.")
 }
@@ -494,7 +487,7 @@ impl ToolRegistration {
         Self::skill_with_roots(Some((project, project_root.to_path_buf())), user_root)
     }
 
-    fn skill_with_roots(
+    pub(crate) fn skill_with_roots(
         project_root: Option<(ProjectId, PathBuf)>,
         user_root: Option<PathBuf>,
     ) -> Self {

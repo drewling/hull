@@ -1,10 +1,11 @@
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, ProjectId, ProjectRelativePath, Role, SeatId,
-    SeatModelRoute, SeatModelTarget, SourceRevision,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
+    RunId, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode, ToolRegistration,
+    DeliverSeatMessageInput, HostProviderRouteSettings, ProviderRegistration, Runtime,
+    SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use hull_store::Store;
@@ -90,6 +91,7 @@ async fn garden(root: &std::path::Path) -> Garden {
             ToolRegistration::project_send_message(project),
             ToolRegistration::project_file_read(project, project_root.clone()),
         ],
+        None,
     )
     .unwrap();
     let source = SourceRevision::new(
@@ -170,7 +172,23 @@ async fn hull_lead_reads_global_instructions_on_each_turn() {
     for text in ["first instructions", "updated instructions"] {
         std::fs::write(root.path().join("AGENTS.md"), text).unwrap();
         runtime
-            .send_to_seat(SeatId::HULL_LEAD, "hello".into())
+            .send_to_seat(DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: SeatId::HULL_LEAD,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "hello".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: RouteId::from("host"),
+                    max_output_tokens: None,
+                },
+            })
             .await
             .unwrap();
     }
@@ -183,6 +201,10 @@ async fn hull_lead_reads_global_instructions_on_each_turn() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keeps the complete cross-seat conversation and shared transcript proof together."
+)]
 async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     let root = tempfile::tempdir().unwrap();
     let Garden {
@@ -194,11 +216,49 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         lead_provider,
     } = garden(root.path()).await;
 
+    assert!(runtime.seat_run_state(None, lead).await.is_err());
+    assert!(
+        runtime
+            .seat_run_state(Some(project), SeatId::HULL_LEAD)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        runtime
+            .seat_run_state(None, SeatId::HULL_LEAD)
+            .await
+            .unwrap(),
+        None
+    );
+
     let mut admitted = runtime.subscribe_run_admitted();
     runtime
-        .send_to_seat(SeatId::HULL_LEAD, "Get the garden planted".into())
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Get the garden planted".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("hull-route"),
+                max_output_tokens: None,
+            },
+        })
         .await
         .unwrap();
+    assert!(
+        runtime
+            .seat_run_state(None, SeatId::HULL_LEAD)
+            .await
+            .unwrap()
+            .is_some()
+    );
     let mut hull_runs = 0;
     while hull_runs < 2 {
         let event = admitted.recv().await.unwrap();
@@ -363,4 +423,95 @@ async fn assert_scope_isolation(
     assert!(project_in_host.is_none());
     assert!(host_in_project.is_none());
     assert!(runtime.latest_run_for_seat(None, lead).await.is_err());
+}
+
+#[tokio::test]
+async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("first"), text_turn("must not run")])
+            .with_gate(started.clone(), release),
+    );
+    let (route, provider_id) = route("host");
+    let runtime = Runtime::new(
+        Store::open(root.path().join("hull.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "Scripted".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    let input = |run| DeliverSeatMessageInput {
+        command_id: CommandId::new(),
+        seat: SeatId::HULL_LEAD,
+        message: Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "hello".into(),
+            }],
+        ),
+        execution: SeatMessageExecution {
+            run,
+            work: None,
+            route: RouteId::from("host"),
+            max_output_tokens: None,
+        },
+    };
+    let first = RunId::new();
+    let first_runtime = runtime.clone();
+    let first_input = input(first);
+    let mut admitted = runtime.subscribe_run_admitted();
+    let mut provisional = runtime.subscribe_provisional();
+    let generation = tokio::spawn(async move { first_runtime.send_to_seat(first_input).await });
+    let event = admitted.recv().await.unwrap();
+    assert_eq!(event.run, first);
+    started.notified().await;
+    let partial = provisional.recv().await.unwrap();
+    assert_eq!(partial.run, first);
+    assert_eq!(partial.text, "first");
+    let second = RunId::new();
+    let hull_runtime::SeatMessageDelivery::Queued {
+        started,
+        completion,
+        ..
+    } = runtime.send_to_seat(input(second)).await.unwrap()
+    else {
+        panic!("second message must queue")
+    };
+    assert!(runtime.cancel_seat_message(second).await.unwrap());
+    assert!(started.await.unwrap().is_err());
+    assert!(completion.await.unwrap().is_err());
+    assert!(!runtime.cancel_seat_message(second).await.unwrap());
+    // Admission is published only after active registration, so cancellation can act immediately.
+    assert!(runtime.cancel_seat_message(first).await.unwrap());
+    let history = runtime
+        .transcript_content_page(None, first, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(history.blocks.iter().any(|block| {
+        block.message.role() == Role::Assistant
+            && block.message.content().iter().any(|content| {
+                matches!(content,
+                ContentBlock::Text { text } if text == "first")
+            })
+    }));
+    assert_eq!(
+        runtime
+            .run_record(None, first)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        hull_core::RunState::Cancelled
+    );
+    assert!(generation.await.unwrap().is_err());
+    assert!(runtime.run_record(None, second).await.unwrap().is_none());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(provider.request_count(), 1);
 }

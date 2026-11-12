@@ -70,23 +70,40 @@ pub(crate) struct HookConfig {
 #[derive(Clone, Debug)]
 pub(crate) struct HookConfigPaths {
     pub(crate) user_data_dir: PathBuf,
-    pub(crate) project_root: PathBuf,
+    pub(crate) user_root: Option<PathBuf>,
+    pub(crate) scope: HookScope,
 }
 
-pub(crate) fn load_hook_config(user_data_dir: &Path, project_root: &Path) -> HookConfig {
-    let mut files = vec![("user hooks.json", user_data_dir.join("hooks.json"))];
-    if let Some(home) = std::env::var_os("HOME") {
+#[derive(Clone, Debug)]
+pub(crate) enum HookScope {
+    Host { cwd: PathBuf },
+    Project { root: PathBuf },
+}
+
+impl HookConfigPaths {
+    pub(crate) fn cwd(&self) -> &Path {
+        match &self.scope {
+            HookScope::Host { cwd } => cwd,
+            HookScope::Project { root } => root,
+        }
+    }
+}
+
+pub(crate) fn load_hook_config(paths: &HookConfigPaths) -> HookConfig {
+    let mut files = vec![("user hooks.json", paths.user_data_dir.join("hooks.json"))];
+    if let Some(home) = &paths.user_root {
         files.push((
             "user .claude/settings.json",
-            PathBuf::from(home).join(".claude/settings.json"),
+            home.join(".claude/settings.json"),
         ));
     }
-    files.push(("project hooks.json", project_root.join("hooks.json")));
-    files.push((
-        "project .claude/settings.json",
-        project_root.join(".claude/settings.json"),
-    ));
-
+    if let HookScope::Project { root } = &paths.scope {
+        files.push(("project hooks.json", root.join("hooks.json")));
+        files.push((
+            "project .claude/settings.json",
+            root.join(".claude/settings.json"),
+        ));
+    }
     load_hook_files(files)
 }
 
@@ -314,7 +331,7 @@ pub(crate) fn pre_tool_use_decision(
         && code == "process_exit_2"
     {
         return Ok(BeforeDispatchDecision::Veto {
-            reason: pre_tool_use_veto_reason("tool use was blocked by a configured hook", outcome),
+            reason: "tool use was blocked by a configured hook".to_owned(),
         });
     }
     let output = parse_event_output(outcome, HookEvent::PreToolUse)?;
@@ -334,7 +351,7 @@ pub(crate) fn pre_tool_use_decision(
                     .filter(|reason| !reason.is_empty() && reason.len() <= 4 * 1024)
                     .unwrap_or("tool use was blocked by a configured hook");
                 return Ok(BeforeDispatchDecision::Veto {
-                    reason: pre_tool_use_veto_reason(reason, outcome),
+                    reason: reason.to_owned(),
                 });
             }
             Some(_) => return Err("PreToolUse used an unsupported permission decision"),
@@ -350,33 +367,6 @@ pub(crate) fn pre_tool_use_decision(
     Ok(BeforeDispatchDecision::Continue {
         additional_context: None,
     })
-}
-
-fn pre_tool_use_veto_reason(reason: &str, outcome: &ToolOutcome) -> String {
-    let text = match outcome {
-        ToolOutcome::Success { content } => content.iter().find_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.as_str()),
-            _ => None,
-        }),
-        ToolOutcome::Error { message, .. } => Some(message.as_str()),
-        ToolOutcome::Denied { .. } | ToolOutcome::Cancelled => None,
-    };
-    let stderr = text
-        .and_then(|text| text.split_once("\nstderr:").map(|(_, stderr)| stderr))
-        .map(|stderr| {
-            stderr
-                .trim_start_matches(['\n', ' '])
-                .lines()
-                .next()
-                .unwrap_or_default()
-        })
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(redact_sensitive_text);
-    match stderr {
-        Some(stderr) => format!("{reason}\nHook stderr: {stderr}"),
-        None => reason.to_owned(),
-    }
 }
 
 pub(crate) fn post_tool_use_feedback(
@@ -511,7 +501,13 @@ fn parse_additional_context(output: Option<Value>) -> Result<Option<String>, &'s
     if context.len() > 32 * 1024 {
         return Err("additionalContext exceeded the size limit");
     }
-    Ok((!context.is_empty()).then(|| context.to_owned()))
+    Ok((!context.is_empty()).then(|| {
+        if redact_sensitive_text(context) == context {
+            context.to_owned()
+        } else {
+            "[redacted sensitive hook context]".to_owned()
+        }
+    }))
 }
 
 pub(crate) fn session_start_context(outcome: &ToolOutcome) -> Result<Option<String>, &'static str> {
@@ -534,39 +530,31 @@ pub(crate) fn redact_hook_outcome(mut outcome: ToolOutcome) -> ToolOutcome {
 }
 
 pub(crate) fn redact_sensitive_text(text: &str) -> String {
-    let has_trailing_newline = text.ends_with('\n');
-    let mut redacted = text
-        .lines()
-        .map(|line| {
-            let lower = line.to_ascii_lowercase();
-            if [
-                "api_key",
-                "api-key",
-                "token",
-                "secret",
-                "password",
-                "authorization",
-            ]
-            .iter()
-            .any(|marker| lower.contains(marker))
-            {
-                "[redacted sensitive hook output]"
-            } else {
-                line
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    if has_trailing_newline {
-        redacted.push('\n');
+    let lower = text.to_ascii_lowercase();
+    if [
+        "api_key",
+        "api-key",
+        "token",
+        "secret",
+        "password",
+        "authorization",
+        "cookie",
+        "credential",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+    {
+        // A credential header can place its value on any following line.
+        "[redacted sensitive hook output]".to_owned()
+    } else {
+        text.to_owned()
     }
-    redacted
 }
 
 pub(crate) const SESSION_START_CONTEXT_LABEL: &str = "Context from SessionStart hooks:\n";
 
 /// Returns the transcript-safe display copy of a `SessionStart` context message.
-/// The original message remains unchanged for provider input and persistence.
+/// Hook context is also redacted before it reaches provider input or persistence.
 #[must_use]
 pub fn session_start_context_display_copy(text: &str) -> Option<String> {
     let context = text.strip_prefix(SESSION_START_CONTEXT_LABEL)?;
@@ -604,7 +592,7 @@ mod tests {
         assert!(session_start_context(&wrong_event).is_err());
         assert_eq!(
             redact_sensitive_text("safe output\nOPENAI_API_KEY=secret-value"),
-            "safe output\n[redacted sensitive hook output]"
+            "[redacted sensitive hook output]"
         );
         let framed_output = "stdout:\n{}\nstderr:\n";
         assert_eq!(redact_sensitive_text(framed_output), framed_output);
@@ -613,9 +601,7 @@ mod tests {
                 "Context from SessionStart hooks:\nHOOK_SECRET_CONTEXT_MARKER\nKeep this line"
             )
             .as_deref(),
-            Some(
-                "Context from SessionStart hooks:\n[redacted sensitive hook output]\nKeep this line"
-            )
+            Some("Context from SessionStart hooks:\n[redacted sensitive hook output]")
         );
     }
 
@@ -685,7 +671,7 @@ mod tests {
         assert_eq!(
             pre_tool_use_decision(&denied).unwrap(),
             BeforeDispatchDecision::Veto {
-                reason: "tool policy\nHook stderr: blocked by policy".into()
+                reason: "tool policy".into()
             }
         );
 

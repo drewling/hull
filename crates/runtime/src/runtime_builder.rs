@@ -17,11 +17,15 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast};
 fn ensure_project_tool_names_do_not_collide(
     tool_map: &HashMap<(Option<super::ProjectId>, String), ToolRegistration>,
 ) -> Result<(), RuntimeError> {
-    if tool_map.keys().any(|(project, name)| {
+    if tool_map.iter().any(|((project, name), host)| {
         project.is_none()
-            && tool_map
-                .keys()
-                .any(|(scope, other)| scope.is_some() && name == other)
+            && tool_map.iter().any(|((scope, other), scoped)| {
+                scope.is_some()
+                    && name == other
+                    && !(name == "skill"
+                        && matches!(host.backend, ToolBackend::Skill { .. })
+                        && matches!(scoped.backend, ToolBackend::Skill { .. }))
+            })
     }) {
         return Err(RuntimeError::InvalidToolRegistration);
     }
@@ -44,13 +48,14 @@ impl Runtime {
         routes: Vec<Route>,
         providers: Vec<ProviderRegistration>,
     ) -> Result<Self, RuntimeError> {
-        Self::new_with_tools(store, artifact_root, routes, providers, Vec::new())
+        Self::new_with_tools(store, artifact_root, routes, providers, Vec::new(), None)
     }
 
     /// Constructs a Runtime with immutable host-registered tools behind its sole dispatch broker.
     ///
     /// Tool implementations receive only a scoped invocation and cancellation token. The Runtime
-    /// commits effect intent and dispatch admission before invoking them.
+    /// commits effect intent and dispatch admission before invoking them. When the captured shell
+    /// environment is absent, child processes cannot start; unrelated tools remain available.
     ///
     /// # Errors
     ///
@@ -62,6 +67,7 @@ impl Runtime {
         routes: Vec<Route>,
         providers: Vec<ProviderRegistration>,
         tools: Vec<ToolRegistration>,
+        shell_environment: Option<crate::ShellEnvironment>,
     ) -> Result<Self, RuntimeError> {
         Self::build_with_sessions(
             store,
@@ -71,11 +77,13 @@ impl Runtime {
             tools,
             Vec::new(),
             None,
+            shell_environment,
         )
     }
 
     /// Connects project-scoped MCP servers and registers their discovered tools behind the
     /// Runtime's existing durable effect broker. Session handles remain private to Runtime.
+    /// Stdio servers require the captured shell environment; HTTP servers do not.
     ///
     /// # Errors
     /// Returns an error if a server cannot connect or discover tools, or if Runtime registrations
@@ -87,6 +95,7 @@ impl Runtime {
         providers: Vec<ProviderRegistration>,
         tools: Vec<ToolRegistration>,
         servers: Vec<McpServerRegistration>,
+        shell_environment: Option<crate::ShellEnvironment>,
     ) -> Result<Self, RuntimeError> {
         Self::new_with_mcp_servers_and_hooks(
             store,
@@ -96,6 +105,7 @@ impl Runtime {
             tools,
             servers,
             None,
+            shell_environment,
         )
         .await
     }
@@ -108,8 +118,9 @@ impl Runtime {
         mut tools: Vec<ToolRegistration>,
         servers: Vec<McpServerRegistration>,
         hook_config_paths: Option<hooks::HookConfigPaths>,
+        shell_environment: Option<crate::ShellEnvironment>,
     ) -> Result<Self, RuntimeError> {
-        let (connected, failures) = connect_mcp_servers(servers).await;
+        let (connected, failures) = connect_mcp_servers(servers, shell_environment.as_ref()).await;
         let mut failures: HashMap<super::ProjectId, Vec<super::McpServerFailure>> = failures
             .into_iter()
             .fold(HashMap::new(), |mut failures, (project, failure)| {
@@ -157,6 +168,7 @@ impl Runtime {
             tools,
             sessions.clone(),
             hook_config_paths,
+            shell_environment,
         ) {
             Ok(runtime) => {
                 *runtime
@@ -185,6 +197,7 @@ impl Runtime {
         tools: Vec<ToolRegistration>,
         mcp_sessions: Vec<Arc<McpSession>>,
         hook_config_paths: Option<hooks::HookConfigPaths>,
+        shell_environment: Option<crate::ShellEnvironment>,
     ) -> Result<Self, RuntimeError> {
         let artifact_root = artifact_root.into();
         let mut tools = tools;
@@ -231,11 +244,11 @@ impl Runtime {
         ensure_project_tool_names_do_not_collide(&tool_map)?;
         let (provisional, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         let (admitted, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
-        let (host_conversation_provisional, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
                 store,
                 artifact_root: artifact_root.clone(),
+                shell_environment,
                 hook_config_paths,
                 host_project: Mutex::new(None),
                 route_registry: RwLock::new(super::RouteRegistry {
@@ -258,7 +271,6 @@ impl Runtime {
                 user_model_rewrites: Mutex::new(HashSet::new()),
                 provisional,
                 admitted,
-                host_conversation_provisional,
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),
                 shutting_down: AtomicBool::new(false),
                 changed: tokio::sync::Notify::new(),

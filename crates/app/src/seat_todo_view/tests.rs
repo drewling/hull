@@ -19,17 +19,18 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         .build()
         .unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let project = hull_core::ProjectId::new();
     let target = SeatViewTarget {
-        project: hull_core::ProjectId::new(),
+        project: Some(project),
         seat: hull_core::SeatId::new(),
     };
     store
-        .create_project(CommandId::new(), target.project, "Todo plan", root.path())
+        .create_project(CommandId::new(), project, "Todo plan", root.path())
         .unwrap();
     store
         .create_seat(
             CommandId::new(),
-            target.project,
+            project,
             target.seat,
             "Builder",
             "implementer",
@@ -39,7 +40,7 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
     store
         .create_task(
             CommandId::new(),
-            target.project,
+            project,
             task,
             "Refresh the visible todo plan",
             target.seat,
@@ -49,10 +50,7 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
     store
         .begin_run(&hull_runtime::NewRun {
             id: run,
-            target: hull_core::RunTarget::Project {
-                project: target.project,
-                task,
-            },
+            target: hull_core::RunTarget::Project { project, task },
             seat: target.seat,
             route_id: "test-route".into(),
             model: "test-model".into(),
@@ -61,7 +59,7 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
     store
         .replace_seat_todo_plan(hull_runtime::ReplaceSeatTodoPlanInput {
             command_id: CommandId::new(),
-            project: target.project,
+            project,
             seat: target.seat,
             run,
             actor: hull_core::Actor::Seat(target.seat),
@@ -96,7 +94,7 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),
-        target.project,
+        project,
         "Todo plan",
     );
     let (view, window) = test_cx.add_window_view(|window, cx| {
@@ -120,7 +118,7 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         .await;
 
     let plan = |revision, title: &str| hull_core::TodoPlan {
-        project: target.project,
+        project,
         seat: target.seat,
         revision,
         items: vec![hull_core::TodoItem {

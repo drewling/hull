@@ -153,6 +153,7 @@ pub(crate) struct ComposerStatus {
     pub model_menu_status: Option<String>,
     pub recovery_notice: Option<ComposerRecoveryNotice>,
     pub error: Option<String>,
+    pub error_action: Option<&'static str>,
     pub notice: Option<String>,
     pub send_disabled_reason: Option<String>,
     pub stop_active: bool,

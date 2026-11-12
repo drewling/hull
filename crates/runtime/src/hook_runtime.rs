@@ -2,7 +2,7 @@ use super::bounded_process::{ProcessRunConfig, run_bounded_process_with_output};
 use super::{
     AttemptId, CancellationToken, ContentBlock, Message, MessageId, PathBuf, PreToolUseSpec,
     ProviderError, Role, RunContext, Runtime, RuntimeError, ToolCall, ToolOutcome,
-    hook_diagnostic_message, hooks, project_shell_environment, tool_outcome_class, tool_schema,
+    hook_diagnostic_message, hooks, tool_outcome_class, tool_schema,
 };
 
 mod events;
@@ -27,40 +27,21 @@ fn hook_failure_detail(
     outcome: &ToolOutcome,
     parse_error: &str,
 ) -> String {
-    let (status, stderr) = match outcome {
-        ToolOutcome::Error { code, message } => {
-            let status = message
-                .lines()
-                .find_map(|line| line.strip_prefix("exit_status: "))
-                .map_or_else(
-                    || code.as_str().to_owned(),
-                    |status| format!("exit {status}"),
-                );
-            let stderr = message
-                .lines()
-                .skip_while(|line| *line != "stderr:")
-                .skip(1)
-                .find(|line| !line.trim().is_empty());
-            (status, stderr)
-        }
-        ToolOutcome::Success { .. } => ("exit 0".to_owned(), None),
-        ToolOutcome::Denied { reason } => ("denied".to_owned(), Some(reason.as_str())),
-        ToolOutcome::Cancelled => ("cancelled".to_owned(), None),
+    let status = match outcome {
+        ToolOutcome::Error { code, message } => message
+            .lines()
+            .find_map(|line| line.strip_prefix("exit_status: "))
+            .map_or_else(
+                || code.as_str().to_owned(),
+                |status| format!("exit {status}"),
+            ),
+        ToolOutcome::Success { .. } => "exit 0".to_owned(),
+        ToolOutcome::Denied { .. } => "denied".to_owned(),
+        ToolOutcome::Cancelled => "cancelled".to_owned(),
     };
-    let command = hooks::redact_sensitive_text(&handler.command)
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .take(160)
-        .collect::<String>();
     if matches!(outcome, ToolOutcome::Error { code, .. } if code == "process_timeout") {
         let detail = format!(
-            "{} hook '{command}' timed out after {}s",
+            "{} hook timed out after {}s",
             handler.event.as_str(),
             handler.timeout.as_secs(),
         );
@@ -70,18 +51,8 @@ fn hook_failure_detail(
             _ => detail,
         };
     }
-    let stderr = stderr
-        .map(hooks::redact_sensitive_text)
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| line.chars().take(240).collect::<String>());
-    let mut detail = format!(
-        "{} hook '{command}' failed ({status})",
-        handler.event.as_str()
-    );
-    if let Some(stderr) = stderr {
-        detail.push_str("; stderr: ");
-        detail.push_str(&stderr);
-    }
+    // Commands and stderr can contain credentials in arbitrary formats, so neither is persisted.
+    let mut detail = format!("{} hook failed ({status})", handler.event.as_str());
     if parse_error != "hook process did not exit successfully" {
         detail.push_str("; ");
         detail.push_str(parse_error);
@@ -95,13 +66,12 @@ impl Runtime {
         paths: &hooks::HookConfigPaths,
         cancellation: CancellationToken,
     ) -> Result<hooks::HookConfig, RuntimeError> {
-        let user_data_dir = paths.user_data_dir.clone();
-        let project_root = paths.project_root.clone();
+        let paths = paths.clone();
         tokio::select! {
             biased;
             () = cancellation.cancelled() => Err(RuntimeError::Provider(ProviderError::Cancelled)),
             config = self.blocking_call(move || {
-                Ok(hooks::load_hook_config(&user_data_dir, &project_root))
+                Ok(hooks::load_hook_config(&paths))
             }) => config,
         }
     }
@@ -232,6 +202,22 @@ impl Runtime {
             attempt,
             event_input,
         } = spec;
+        let authority = match (&paths.scope, context.project()) {
+            (hooks::HookScope::Host { .. }, None) => {
+                super::bounded_process::ProcessAuthority::HostHook
+            }
+            (hooks::HookScope::Project { .. }, Some(project)) => {
+                super::bounded_process::ProcessAuthority::Project(project)
+            }
+            _ => return Err(RuntimeError::InvalidToolArguments),
+        };
+        let environment = self
+            .inner
+            .shell_environment
+            .as_ref()
+            .ok_or(RuntimeError::LoginShellEnvironment("not configured"))?
+            .values
+            .clone();
         let invocation = Self::prepare_hook_invocation(paths, handler, context, event_input)?;
         self.persist_transcript(context.run, attempt, invocation.note.clone())
             .await?;
@@ -240,13 +226,13 @@ impl Runtime {
         let max_input_bytes = invocation.stdin.len();
         let outcome = run_bounded_process_with_output(
             ProcessRunConfig {
-                project: crate::tools::project_of(context)?,
-                root: paths.project_root.clone(),
+                authority,
+                root: paths.cwd().to_path_buf(),
                 executable: PathBuf::from("/bin/sh"),
                 fixed_args: vec!["-c".into(), handler.command.clone()].into(),
                 stdin_data: Some(invocation.stdin),
                 timeout: Some(handler.timeout),
-                environment: project_shell_environment(std::env::vars_os()),
+                environment,
                 max_input_bytes,
                 max_output_bytes: 64 * 1024,
                 capture_error_output: true,
@@ -294,7 +280,7 @@ impl Runtime {
         );
         object.insert(
             "cwd".into(),
-            serde_json::Value::String(paths.project_root.display().to_string()),
+            serde_json::Value::String(paths.cwd().display().to_string()),
         );
         object.insert(
             "hook_event_name".into(),

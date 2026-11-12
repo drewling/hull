@@ -27,6 +27,8 @@ pub struct GenerateAdmissionOptions<'a> {
     pub selection: Option<&'a super::SeatModelAdmission>,
     pub wake: Option<&'a WakeGenerateAdmission>,
     pub initial_user_turn: Option<&'a Message>,
+    /// A saved seat message consumed atomically with its first admitted turn.
+    pub pending_message: Option<&'a crate::PendingMessage>,
 }
 
 impl Store {
@@ -44,6 +46,7 @@ impl Store {
             selection,
             wake,
             initial_user_turn,
+            pending_message,
         } = options;
         let owner = run.seat;
         let project_task = match run.target {
@@ -54,6 +57,9 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(pending) = pending_message {
+                consume_pending_message(&transaction, run, pending, initial_user_turn)?;
+            }
             if let (Some(wake), Some((project, task))) = (wake, project_task) {
                 admit_wake(&transaction, wake, project, task, owner)?;
             }
@@ -114,6 +120,67 @@ impl Store {
             })
         })
     }
+}
+
+/// Consumes only the exact pinned message and rolls back with its admission on any error.
+fn consume_pending_message(
+    transaction: &rusqlite::Transaction<'_>,
+    run: &NewRun,
+    pending: &crate::PendingMessage,
+    initial_user_turn: Option<&Message>,
+) -> Result<(), StoreError> {
+    let project_task = match run.target {
+        RunTarget::Project { project, task } => Some((project, task)),
+        RunTarget::Host => None,
+    };
+    if pending.seat != run.seat
+        || pending.work != project_task
+        || initial_user_turn.is_none_or(|message| {
+            message.id() != pending.id || message.role() != hull_core::Role::User
+        })
+    {
+        return Err(StoreError::InvalidTransition);
+    }
+    let sender = if pending.from_seat == SeatId::HULL_LEAD {
+        "Hull, the Hull lead".to_owned()
+    } else if let Some((project, _)) = pending.work {
+        let name: Option<String> = transaction
+            .query_row(
+                "SELECT name FROM seats WHERE id=?1 AND project_id=?2",
+                params![pending.from_seat.to_string(), project.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        format!(
+            "{} (a teammate on this project)",
+            name.unwrap_or_else(|| pending.from_seat.to_string())
+        )
+    } else {
+        let label: Option<(String, Option<String>)> = transaction.query_row(
+            "SELECT seats.name, projects.name FROM seats LEFT JOIN projects ON projects.id=seats.project_id WHERE seats.id=?1",
+            [pending.from_seat.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?;
+        match label {
+            Some((name, Some(project))) => format!("{name} on {project}"),
+            Some((name, None)) => name,
+            None => pending.from_seat.to_string(),
+        }
+    };
+    let expected = format!("Message from {sender}:\n\n{}", pending.text);
+    if initial_user_turn.is_none_or(|message| {
+        !matches!(message.content(), [hull_core::ContentBlock::Text { text }] if text == &expected)
+    }) {
+        return Err(StoreError::InvalidTransition);
+    }
+    let changed = transaction.execute(
+        "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2 AND task_id IS ?3 AND from_seat=?4 AND text=?5 AND created_at=?6 AND EXISTS(SELECT 1 FROM seats WHERE seats.id=pending_messages.seat_id AND seats.project_id IS ?7)",
+        params![pending.id.to_string(), pending.seat.to_string(), pending.work.map(|(_, task)| task.to_string()), pending.from_seat.to_string(), pending.text, seat_view::timestamp_text(pending.created_at), pending.work.map(|(project, _)| project.to_string())],
+    )?;
+    if changed != 1 {
+        return Err(StoreError::InvalidTransition);
+    }
+    Ok(())
 }
 
 /// Checks that a pending wake is for this task and seat and that its pinned input is unchanged.

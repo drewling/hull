@@ -6,6 +6,7 @@ use super::{
 use crate::theme::ActiveHullTheme as _;
 use gpui::ScrollHandle;
 use gpui::prelude::*;
+use gpui_kit::TestSupportExt;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Eq, PartialEq)]
@@ -100,6 +101,7 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) expanded_tool_calls: &'a HashSet<(TranscriptMessageKey, ToolCallId)>,
     pub(super) tool_pairs: &'a TranscriptToolPairs,
     pub(super) window: &'a Window,
+    pub(super) find: Option<&'a super::super::find::FindResults>,
 }
 
 pub(super) fn render_message_content(
@@ -116,16 +118,31 @@ pub(super) fn render_message_content(
     let mut code_index = 0;
     let mut text_index = 0;
     let key_suffix = key.suffix();
-    for segment in transcript_segments(body) {
+    for (segment_index, segment) in transcript_segments(body).into_iter().enumerate() {
         match segment {
             TranscriptSegment::Text(text) if !text.is_empty() && role == "Assistant" => {
-                message_content =
-                    message_content.child(div().w_full().child(crate::components::markdown_text(
+                let rendered = if let Some(rich) =
+                    context.find.and_then(|find| find.rich(key, segment_index))
+                {
+                    gpui_component::text::TextView::new(rich)
+                        .style(
+                            gpui_component::text::TextViewStyle::default()
+                                .paragraph_gap(gpui::rems(0.5)),
+                        )
+                        .selectable(true)
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .text_color(context.cx.hull_theme().text)
+                        .into_any_element()
+                } else {
+                    crate::components::markdown_text(
                         format!("transcript-markdown-{key_suffix}-{text_index}"),
                         text,
                         false,
                         context.cx,
-                    )));
+                    )
+                    .into_any_element()
+                };
+                message_content = message_content.child(div().w_full().child(rendered));
                 text_index += 1;
             }
             TranscriptSegment::Text(text) if !text.is_empty() => {
@@ -138,7 +155,11 @@ pub(super) fn render_message_content(
                         } else {
                             context.cx.hull_theme().text
                         })
-                        .child(text),
+                        .child(gpui::StyledText::new(text).with_highlights(
+                            context.find.map_or_else(Vec::new, |find| {
+                                find.ranges((key, segment_index), context.cx)
+                            }),
+                        )),
                 );
             }
             TranscriptSegment::Text(_) => {}
@@ -224,6 +245,10 @@ fn render_code_viewport(
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let suffix = key.suffix();
+    let code =
+        gpui::StyledText::new(code).with_highlights(context.find.map_or_else(Vec::new, |find| {
+            find.code_ranges(key, code_index, context.cx)
+        }));
     let viewport = div()
         .id(format!("transcript-code-scroll-{suffix}-{code_index}"))
         .w_full()
@@ -315,20 +340,21 @@ fn code_copy_accessibility_label(role: &str, code_index: usize) -> String {
     format!("Copy code block {} from {role}", code_index + 1)
 }
 
-pub(super) fn render_provisional(text: &str, cx: &gpui::App) -> gpui::Div {
+pub(super) fn render_provisional(text: &str, cx: &gpui::App) -> impl IntoElement {
     let theme = cx.hull_theme();
     div()
+        .id("transcript-provisional")
+        .role(gpui::Role::Status)
+        .aria_label("Assistant responding")
         .w_full()
         .flex()
         .flex_col()
-        .gap_1()
-        .px_4()
-        .py_3()
-        .border_b_1()
-        .border_color(theme.border)
+        .gap(px(crate::theme::spacing::XS))
+        .px(px(crate::theme::spacing::MD))
+        .py(px(crate::theme::spacing::SM))
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(px(crate::theme::META_SIZE))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
                 .child("Assistant · responding"),
@@ -336,10 +362,11 @@ pub(super) fn render_provisional(text: &str, cx: &gpui::App) -> gpui::Div {
         .child(
             div()
                 .w_full()
-                .text_size(px(13.))
+                .text_size(px(crate::theme::BODY_SIZE))
                 .text_color(theme.text)
                 .child(text.to_owned()),
         )
+        .test_support()
 }
 
 pub(super) fn role_label(role: Role) -> &'static str {

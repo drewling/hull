@@ -20,6 +20,7 @@ mod start;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatTranscriptRunSource {
     pub run: RunId,
+    pub state: super::RunState,
     pub task: Option<TaskId>,
     pub input: Option<ArtifactRef>,
 }
@@ -63,7 +64,7 @@ pub(super) fn validate_project_seat(
     Ok(())
 }
 
-fn validate_seat_scope(
+pub(super) fn validate_seat_scope(
     transaction: &Transaction<'_>,
     project: Option<ProjectId>,
     seat: SeatId,

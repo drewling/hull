@@ -22,6 +22,7 @@ pub(super) struct GenerateInnerInput {
     pub(super) use_seat_model_selection: bool,
     pub(super) seat_model_admission: Option<SeatModelAdmission>,
     pub(super) persist_user_turn: bool,
+    pub(super) pending_message: Option<hull_store::PendingMessage>,
 }
 
 impl GenerateInnerInput {

@@ -1,6 +1,5 @@
-use super::{ReadAdmission, RuntimeProjectData};
+use super::{ReadAdmission, RuntimeHostData, RuntimeProjectData};
 use hull_core::ContentBlock;
-use std::path::PathBuf;
 
 pub(super) fn message_blocks(instruction: Option<String>, text: String) -> Vec<ContentBlock> {
     instruction
@@ -51,9 +50,16 @@ pub(super) fn expand_registered_prompt_command(
         })
 }
 
-impl RuntimeProjectData {
-    pub(crate) async fn discover_commands(
+impl RuntimeHostData {
+    pub(crate) async fn discover_host_commands(
         &self,
+    ) -> Result<hull_runtime::commands::CommandRegistry, String> {
+        self.discover_commands_for_project(None).await
+    }
+
+    async fn discover_commands_for_project(
+        &self,
+        project: Option<hull_core::ProjectId>,
     ) -> Result<hull_runtime::commands::CommandRegistry, String> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
@@ -63,20 +69,32 @@ impl RuntimeProjectData {
             }
         };
         let runtime = self.runtime.clone();
-        let project = self.project;
-        let user_root = std::env::var_os("HOME").map(PathBuf::from);
+        let user_root = self.user_root.clone();
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                runtime
-                    .command_registry(project, user_root.as_deref())
-                    .await
-                    .map_err(|_| {
-                        "Commands could not be loaded. Reopen the project and try again.".to_owned()
-                    })
+                match project {
+                    Some(project) => {
+                        runtime
+                            .command_registry(project, user_root.as_deref())
+                            .await
+                    }
+                    None => runtime.host_command_registry(user_root.as_deref()).await,
+                }
+                .map_err(|_| "Commands could not be loaded. Reopen Hull and try again.".to_owned())
             })
             .await
             .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
+    }
+}
+
+impl RuntimeProjectData {
+    pub(crate) async fn discover_commands(
+        &self,
+    ) -> Result<hull_runtime::commands::CommandRegistry, String> {
+        self.host
+            .discover_commands_for_project(Some(self.project))
+            .await
     }
 
     pub(crate) async fn expand_prompt_command(

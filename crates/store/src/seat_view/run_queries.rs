@@ -1,7 +1,7 @@
 use super::validate_seat_scope;
 use crate::{
     RUN_COLUMNS, RunRecord, SeatTranscriptRunSource, Store, StoreError, parse_id, parse_run,
-    raw_run,
+    raw_run, runs::parse_run_state,
 };
 use hull_core::{ProjectId, RunId, SeatId, TaskId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -25,7 +25,7 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_seat_scope(&transaction, project, seat)?;
             let mut statement = transaction.prepare(
-                "SELECT r.id,r.task_id,wi.execution_input_json
+                "SELECT r.id,r.task_id,wi.execution_input_json,r.state
                    FROM runs r
                    LEFT JOIN tasks wi
                      ON wi.id=r.task_id AND wi.project_id=r.project_id
@@ -39,17 +39,19 @@ impl Store {
                         row.get::<_, String>(0)?,
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
                     ))
                 },
             )?;
             let mut sources = Vec::new();
             for row in rows {
-                let (run, task, input) = row?;
+                let (run, task, input, state) = row?;
                 if project.is_some() != task.is_some() {
                     return Err(StoreError::MalformedRecord);
                 }
                 sources.push(SeatTranscriptRunSource {
                     run: parse_id::<RunId>(&run)?,
+                    state: parse_run_state(&state)?,
                     task: task.as_deref().map(parse_id::<TaskId>).transpose()?,
                     input: input
                         .map(|input| serde_json::from_str(&input).map_err(StoreError::from))

@@ -21,7 +21,6 @@ mod generation_setup;
 mod hook_runtime;
 mod hooks;
 pub mod host_config;
-mod host_conversation;
 mod loop_stop;
 mod loop_stop_retry;
 mod provider_dispatch;
@@ -69,6 +68,7 @@ pub mod seat_model;
 mod seat_view;
 mod seat_working_directory_tool;
 mod shell;
+mod shell_environment;
 mod skill_preparation;
 mod skill_tool;
 pub mod skills;
@@ -94,7 +94,6 @@ pub use host_config::{
     host_tool_registrations, initialize_host_provider_routes, load_host_provider_routes,
     open_host_runtime, open_project_free_host_runtime,
 };
-pub use host_conversation::{HostConversationStreamEvent, HostConversationStreamUpdate};
 pub use hull_core::{
     AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, EventCursor,
     LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode, SeatModelRoute,
@@ -140,6 +139,7 @@ pub use seat_view::{
     SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
     transcript_blocks_without_repeated_hook_configuration_diagnostics,
 };
+pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
 pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
 pub use user_model::{
     BehaviorIngestionProgress, ManualAnswerLearningRegistration, ManualAnswerLearningStatus,
@@ -154,8 +154,7 @@ pub use hull_store::{
     CreateMissionInput, CreatePodInput, CreateProjectLeadWorkInput, CreateRoutineInput,
     CreateSliceInput, CreateWorkInput, DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage,
     DeleteRoutineInput, DueWakePage, EditRoutineInput, EventPage, EvidenceEpisodePage,
-    EvidencePageCursor, HostConversationDraft, HostConversationTurn, HostConversationTurnState,
-    MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage,
+    EvidencePageCursor, MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage,
     ModelSourcePageCursor, NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE, PendingWorkObligations,
     PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
     ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
@@ -293,6 +292,7 @@ struct ActiveRun {
 struct QueuedSeatMessage {
     input: DeliverSeatMessageInput,
     use_seat_model_selection: bool,
+    pending_message: Option<hull_store::PendingMessage>,
     started: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
     completion: oneshot::Sender<Result<(), RuntimeError>>,
 }
@@ -363,6 +363,7 @@ type SeatKey = (Option<ProjectId>, SeatId);
 struct RuntimeInner {
     store: Arc<Mutex<Option<Store>>>,
     artifact_root: PathBuf,
+    shell_environment: Option<ShellEnvironment>,
     hook_config_paths: Option<hooks::HookConfigPaths>,
     host_project: Mutex<Option<ProjectId>>,
     route_registry: RwLock<RouteRegistry>,
@@ -383,7 +384,6 @@ struct RuntimeInner {
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
-    host_conversation_provisional: broadcast::Sender<HostConversationStreamEvent>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
@@ -485,6 +485,10 @@ impl Runtime {
         if project_context.is_some() {
             return project_context;
         }
+        let paths = self.inner.hook_config_paths.as_ref()?;
+        if !matches!(paths.scope, hooks::HookScope::Project { .. }) {
+            return None;
+        }
         match self
             .inner
             .host_project
@@ -492,9 +496,23 @@ impl Runtime {
             .ok()
             .and_then(|project| *project)
         {
-            Some(host_project) if host_project == project => self.inner.hook_config_paths.clone(),
-            Some(_) => None,
-            None => self.inner.hook_config_paths.clone(),
+            Some(host_project) if host_project != project => None,
+            _ => Some(paths.clone()),
+        }
+    }
+
+    pub(crate) fn hook_paths_for_run(
+        &self,
+        project: Option<ProjectId>,
+    ) -> Option<hooks::HookConfigPaths> {
+        match project {
+            Some(project) => self.hook_paths_for_project(project),
+            None => self
+                .inner
+                .hook_config_paths
+                .as_ref()
+                .filter(|paths| matches!(paths.scope, hooks::HookScope::Host { .. }))
+                .cloned(),
         }
     }
 
@@ -585,10 +603,31 @@ impl Runtime {
     ) -> Result<commands::CommandRegistry, RuntimeError> {
         let roster = self.project_roster(project, 1).await?;
         let project_root = roster.project.root;
-        let user_root = user_root.map(Path::to_path_buf);
+        Self::discover_command_registry(Some(project_root), user_root.map(Path::to_path_buf)).await
+    }
+
+    /// Discovers user-level commands and skills without granting access to a project root.
+    ///
+    /// # Errors
+    /// Returns an error if the discovery worker fails.
+    pub async fn host_command_registry(
+        &self,
+        user_root: Option<&Path>,
+    ) -> Result<commands::CommandRegistry, RuntimeError> {
+        Self::discover_command_registry(None, user_root.map(Path::to_path_buf)).await
+    }
+
+    async fn discover_command_registry(
+        project_root: Option<PathBuf>,
+        user_root: Option<PathBuf>,
+    ) -> Result<commands::CommandRegistry, RuntimeError> {
         tokio::task::spawn_blocking(move || {
-            let skills = SkillRegistry::discover(Some(&project_root), user_root.as_deref());
-            commands::CommandRegistry::discover(Some(&project_root), user_root.as_deref(), &skills)
+            let skills = SkillRegistry::discover(project_root.as_deref(), user_root.as_deref());
+            commands::CommandRegistry::discover(
+                project_root.as_deref(),
+                user_root.as_deref(),
+                &skills,
+            )
         })
         .await
         .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)

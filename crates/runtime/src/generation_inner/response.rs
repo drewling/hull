@@ -105,8 +105,7 @@ pub(super) async fn run(
     *final_text = turn.text;
     if call_kind == turn_loop::CallKind::ToolEnabled
         && tool_dispatch != ToolDispatchMode::Disabled
-        && let Some(paths) =
-            scope_project.and_then(|project| runtime.hook_paths_for_project(project))
+        && let Some(paths) = runtime.hook_paths_for_run(scope_project)
         && let Some(reason) = runtime
             .run_stop_hooks(
                 &paths,

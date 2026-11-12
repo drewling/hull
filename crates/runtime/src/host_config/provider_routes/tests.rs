@@ -6,6 +6,16 @@ use hull_core::{CommandId, ProjectId};
 use hull_providers::ProviderEffort;
 use std::{fs, time::Duration};
 
+async fn environment(root: &std::path::Path) -> crate::ShellEnvironment {
+    crate::capture_login_shell_environment(
+        std::path::Path::new("/bin/sh"),
+        vec![("HOME".into(), root.as_os_str().to_owned())],
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn project_context_registration_and_startup_preserve_file_errors() {
     let directory = tempfile::tempdir().unwrap();
@@ -51,7 +61,13 @@ async fn project_context_registration_and_startup_preserve_file_errors() {
 
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     assert!(matches!(
-        super::open_host_runtime(&data_dir, project, &project_root).await,
+        super::open_host_runtime(
+            &data_dir,
+            project,
+            &project_root,
+            environment(directory.path()).await
+        )
+        .await,
         Err(OpenHostRuntimeError::McpConfig(
             HostMcpConfigError::InvalidJson(_)
         ))
@@ -117,11 +133,13 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
     )
     .unwrap();
 
-    let runtime = crate::Runtime::new(
+    let runtime = crate::Runtime::new_with_tools(
         hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap(),
         data_dir.join("artifacts"),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
+        Some(environment(directory.path()).await),
     )
     .unwrap();
     runtime
@@ -241,7 +259,13 @@ async fn host_runtime_preserves_invalid_route_config_and_releases_store_lock() {
     fs::write(host_provider_routes_path(&data_dir), b"{").unwrap();
 
     assert!(matches!(
-        crate::open_host_runtime(&data_dir, ProjectId::new(), &project_root).await,
+        crate::open_host_runtime(
+            &data_dir,
+            ProjectId::new(),
+            &project_root,
+            environment(directory.path()).await
+        )
+        .await,
         Err(OpenHostRuntimeError::ProviderConfig(
             HostProviderConfigError::InvalidJson(_)
         ))

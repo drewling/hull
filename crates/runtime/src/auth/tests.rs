@@ -37,6 +37,7 @@ async fn route_retry_selects_saved_profile_without_repeating_sign_in() {
         Vec::new(),
         Vec::new(),
         Vec::new(),
+        None,
     )
     .unwrap();
 

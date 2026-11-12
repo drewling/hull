@@ -1,6 +1,7 @@
 use super::*;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::Sizable;
+use gpui_kit::TestSupportExt;
 
 mod message_content;
 mod research;
@@ -153,6 +154,9 @@ impl TranscriptView {
             return Self::render_initial_loading_content(cx);
         }
         if self.run.is_none() {
+            if self.error.is_none() && self.target.project.is_none() {
+                return self.render_empty_content(cx);
+            }
             if self.error.is_none() {
                 return div()
                     .flex_1()
@@ -180,12 +184,11 @@ impl TranscriptView {
                 .justify_center()
                 .gap_2()
                 .text_color(theme.text_muted)
-                .child(self.error.unwrap_or(if self.history_lookup_allowed {
-                    "No completed run is available for this seat."
-                } else {
-                    "No transcript is available because this seat has no current run."
-                }));
-            if self.error.is_some() && self.history_lookup_allowed {
+                .child(
+                    self.error
+                        .unwrap_or("No completed run is available for this seat."),
+                );
+            if self.error.is_some() {
                 failed = failed.child(
                     Button::new("transcript-history-retry")
                         .label("Retry")
@@ -267,6 +270,11 @@ impl TranscriptView {
 
     fn render_empty_content(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
+        let message = self.error.unwrap_or(if self.target.project.is_none() {
+            "Start a conversation with Hull."
+        } else {
+            "No messages yet."
+        });
         let mut empty = div()
             .flex_1()
             .flex()
@@ -275,7 +283,14 @@ impl TranscriptView {
             .justify_center()
             .gap_2()
             .text_color(theme.text_muted)
-            .child(self.error.unwrap_or("No messages yet."));
+            .child(
+                div()
+                    .id("transcript-empty-status")
+                    .role(gpui::Role::Status)
+                    .aria_label(message)
+                    .child(message)
+                    .test_support(),
+            );
         if self.error.is_some() {
             empty = empty.child(
                 Button::new("transcript-retry")
@@ -291,6 +306,15 @@ impl TranscriptView {
     fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
         let rows = self.rows.clone();
         let provisional_text = self.provisional_text.clone();
+        if rows.is_empty() && !provisional_text.is_empty() {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(chat_column().child(render_provisional(&provisional_text, cx)));
+        }
         let weak = weak.clone();
         let copied_target = self.copied_target;
         let code_scroll_controls = self.code_scroll_controls.clone();
@@ -299,82 +323,127 @@ impl TranscriptView {
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
-        let mut content = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .justify_center()
-            .child(
-                chat_column().h_full().child(
-                    list(self.list.clone(), move |index, window, cx| {
-                        let render_context = TranscriptRenderContext {
-                            cx,
-                            weak: &weak,
-                            copied_target,
-                            code_scroll_controls: &code_scroll_controls,
-                            summary_scroll_controls: &summary_scroll_controls,
-                            transcript_list: &transcript_list_for_rows,
-                            expanded_message_details: &expanded_message_details,
-                            expanded_tool_calls: &expanded_tool_calls,
-                            tool_pairs: &tool_pairs,
-                            window,
-                        };
-                        rows.get(index).map_or_else(
-                            || div().into_any(),
-                            |row| {
-                                let Some(display_message) =
-                                    transcript_message_for_display(row.message())
-                                else {
-                                    return div().w_full().h(px(0.)).min_h_0().into_any();
-                                };
-                                let display_message = display_message.as_ref();
-                                match &row.kind {
-                                    TranscriptRowKind::Prompt { task, index, .. } => {
-                                        render_message_row(
+        let terminal_notices: HashMap<_, _> = self.loaded_runs.iter().filter_map(|loaded| {
+            if Some(loaded.metadata.run) == self.live_failure {
+                return None;
+            }
+            let notice = match loaded.metadata.state {
+                Some(hull_core::RunState::Failed) => "Response failed.",
+                Some(hull_core::RunState::Interrupted) => "Response interrupted. An in-flight action may have completed; check the transcript before sending again.",
+                _ => return None,
+            };
+            Some((loaded.metadata.run, notice))
+        }).collect();
+        let find_results = self.find.as_ref().map(|find| find.results.clone());
+        div().flex_1().min_h_0().w_full().flex().flex_col().child(
+            div()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .justify_center()
+                .child(
+                    chat_column().h_full().child(
+                        list(self.list.clone(), move |index, window, cx| {
+                            let render_context = TranscriptRenderContext {
+                                cx,
+                                weak: &weak,
+                                copied_target,
+                                code_scroll_controls: &code_scroll_controls,
+                                summary_scroll_controls: &summary_scroll_controls,
+                                transcript_list: &transcript_list_for_rows,
+                                expanded_message_details: &expanded_message_details,
+                                expanded_tool_calls: &expanded_tool_calls,
+                                tool_pairs: &tool_pairs,
+                                find: find_results.as_ref(),
+                                window,
+                            };
+                            let rendered = rows.get(index).map_or_else(
+                                || div().into_any(),
+                                |row| {
+                                    let Some(display_message) =
+                                        transcript_message_for_display(row.message())
+                                    else {
+                                        return div().w_full().h(px(0.)).min_h_0().into_any();
+                                    };
+                                    let display_message = display_message.as_ref();
+                                    let rendered = match &row.kind {
+                                        TranscriptRowKind::Prompt { task, index, .. } => {
+                                            render_message_row(
+                                                display_message,
+                                                TranscriptMessageKey::Prompt {
+                                                    run: row.run,
+                                                    task: *task,
+                                                    index: *index,
+                                                },
+                                                (*index + 1) as u64,
+                                                None,
+                                                CompactionDivider::First,
+                                                &render_context,
+                                            )
+                                            .into_any()
+                                        }
+                                        TranscriptRowKind::Block(block) => render_message_row(
                                             display_message,
-                                            TranscriptMessageKey::Prompt {
+                                            TranscriptMessageKey::Block {
                                                 run: row.run,
-                                                task: *task,
-                                                index: *index,
+                                                sequence: block.sequence,
                                             },
-                                            (*index + 1) as u64,
-                                            None,
-                                            CompactionDivider::First,
+                                            block.sequence,
+                                            block.committed_at,
+                                            compaction_divider(&rows, index),
                                             &render_context,
                                         )
-                                        .into_any()
+                                        .into_any(),
+                                    };
+                                    let last_visible = !rows
+                                        .iter()
+                                        .skip(index + 1)
+                                        .take_while(|next| next.run == row.run)
+                                        .any(|next| {
+                                            transcript_message_for_display(next.message()).is_some()
+                                        });
+                                    if let Some(notice) =
+                                        terminal_notices.get(&row.run).filter(|_| last_visible)
+                                    {
+                                        div()
+                                            .child(rendered)
+                                            .child(
+                                                div()
+                                                    .id(format!("run-failure-{}", row.run))
+                                                    .role(gpui::Role::Status)
+                                                    .aria_label(*notice)
+                                                    .px(px(crate::theme::spacing::MD))
+                                                    .text_size(px(crate::theme::META_SIZE))
+                                                    .text_color(
+                                                        render_context.cx.hull_theme().status_error,
+                                                    )
+                                                    .child(*notice)
+                                                    .test_support(),
+                                            )
+                                            .into_any()
+                                    } else {
+                                        rendered
                                     }
-                                    TranscriptRowKind::Block(block) => render_message_row(
-                                        display_message,
-                                        TranscriptMessageKey::Block {
-                                            run: row.run,
-                                            sequence: block.sequence,
-                                        },
-                                        block.sequence,
-                                        block.committed_at,
-                                        compaction_divider(&rows, index),
-                                        &render_context,
-                                    )
-                                    .into_any(),
-                                }
-                            },
-                        )
-                    })
-                    .w_full()
-                    .h_full(),
+                                },
+                            );
+                            if index.checked_add(1) == Some(rows.len())
+                                && !provisional_text.is_empty()
+                            {
+                                div()
+                                    .w_full()
+                                    .child(rendered)
+                                    .child(render_provisional(&provisional_text, render_context.cx))
+                                    .into_any()
+                            } else {
+                                rendered
+                            }
+                        })
+                        .w_full()
+                        .h_full(),
+                    ),
                 ),
-            );
-        if !provisional_text.is_empty() {
-            content = content.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .child(render_provisional(&provisional_text, cx)),
-            );
-        }
-        content
+        )
     }
 
     pub(super) fn prepare_code_scroll_controls(
@@ -430,7 +499,35 @@ impl TranscriptView {
 }
 
 impl Render for TranscriptView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.history_load_state == TranscriptHistoryLoadState::Loaded
+            && self.older_run_load_state == OlderRunLoadState::Idle
+            && self.next_older_run_index < self.run_descriptors.len()
+            && !self
+                .loaded_runs
+                .iter()
+                .any(|run| run.page_load_state.is_loading())
+        {
+            cx.on_next_frame(window, |view, _, cx| {
+                let count = view.list.item_count();
+                let viewport = view.list.viewport_bounds();
+                let underfilled = count == 0
+                    || view
+                        .list
+                        .bounds_for_item(0)
+                        .zip(
+                            count
+                                .checked_sub(1)
+                                .and_then(|last| view.list.bounds_for_item(last)),
+                        )
+                        .is_some_and(|(first, last)| {
+                            first.top() >= viewport.top() && last.bottom() <= viewport.bottom()
+                        });
+                if underfilled {
+                    view.request_older_run(cx);
+                }
+            });
+        }
         let theme = cx.hull_theme();
         let weak = cx.entity().downgrade();
         div()
@@ -441,6 +538,7 @@ impl Render for TranscriptView {
             .flex()
             .flex_col()
             .bg(theme.bg)
+            .child(self.render_find(cx))
             .child(self.render_toolbar(cx))
             .child(self.render_content(cx, &weak))
     }

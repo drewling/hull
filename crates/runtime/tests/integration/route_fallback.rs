@@ -92,7 +92,7 @@ async fn rate_limited_or_unavailable_route_completes_on_next_route_with_transcri
             vec![text_turn("Recovered")],
         );
         let run = RunId::new();
-        runtime.deliver_seat_message(message(run)).await.unwrap();
+        runtime.send_to_seat(message(run)).await.unwrap();
         let record = runtime.run_record(None, run).await.unwrap().unwrap();
         assert_eq!(record.state, RunState::Completed);
         assert_eq!(record.attempt.get(), 2);
@@ -165,7 +165,7 @@ async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
     let mut input = message(run);
     input.seat = seat;
     input.execution.work = Some((Scope::new(project, None, None).unwrap(), task));
-    runtime.deliver_seat_message(input).await.unwrap();
+    runtime.send_to_seat(input).await.unwrap();
     let record = runtime
         .run_record(Some(project), run)
         .await
@@ -206,7 +206,7 @@ async fn fallback_never_replays_an_attempt_after_output_or_tool_activity() {
         let (runtime, primary, fallback) =
             runtime(root.path(), turns, vec![text_turn("Recovered")]);
         let run = RunId::new();
-        let _result = runtime.deliver_seat_message(message(run)).await;
+        let _result = runtime.send_to_seat(message(run)).await;
         assert_eq!(primary.request_count(), expected_calls);
         assert_eq!(fallback.request_count(), 0);
         let record = runtime.run_record(None, run).await.unwrap().unwrap();
@@ -236,7 +236,7 @@ async fn authentication_and_cancellation_do_not_fall_back() {
             vec![text_turn("Recovered")],
         );
         let run = RunId::new();
-        let _result = runtime.deliver_seat_message(message(run)).await;
+        let _result = runtime.send_to_seat(message(run)).await;
         assert_eq!(primary.request_count(), 1);
         assert_eq!(fallback.request_count(), 0);
         assert_ne!(
@@ -294,7 +294,7 @@ async fn cancelling_a_held_provider_never_dispatches_fallback() {
         .unwrap();
     let run = RunId::new();
     let sending = runtime.clone();
-    let task = tokio::spawn(async move { sending.deliver_seat_message(message(run)).await });
+    let task = tokio::spawn(async move { sending.send_to_seat(message(run)).await });
     tokio::time::timeout(std::time::Duration::from_secs(30), started.notified())
         .await
         .unwrap();
@@ -317,7 +317,7 @@ async fn exhausted_routes_fail_without_retrying_any_provider() {
         vec![vec![Err(ProviderError::RateLimited { retry_after: None })]],
     );
     let run = RunId::new();
-    let _result = runtime.deliver_seat_message(message(run)).await;
+    let _result = runtime.send_to_seat(message(run)).await;
     assert_eq!(primary.request_count(), 1);
     assert_eq!(fallback.request_count(), 1);
     let record = runtime.run_record(None, run).await.unwrap().unwrap();
@@ -342,7 +342,7 @@ async fn failed_notice_does_not_advance_or_dispatch_the_fallback() {
         )
         .unwrap();
     let run = RunId::new();
-    assert!(runtime.deliver_seat_message(message(run)).await.is_err());
+    assert!(runtime.send_to_seat(message(run)).await.is_err());
     let record = runtime.run_record(None, run).await.unwrap().unwrap();
     assert_eq!(record.attempt.get(), 1);
     assert_eq!(record.route_id, "primary");

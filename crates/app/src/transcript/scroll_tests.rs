@@ -27,6 +27,7 @@ fn seed_loaded_transcript(
     view.run_descriptors = vec![
         SeatTranscriptRun {
             run: older_run,
+            state: None,
             task: Some(task),
             user_messages: vec![Message::new(
                 MessageId::new(),
@@ -38,6 +39,7 @@ fn seed_loaded_transcript(
         },
         SeatTranscriptRun {
             run: current_run,
+            state: None,
             task: Some(TaskId::new()),
             user_messages: vec![],
         },
@@ -346,14 +348,20 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
         RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Scroll test");
     // Keep the constructor from starting a history request. Enable only synthetic loaded history.
     let target = SeatViewTarget {
-        project: ProjectId::new(),
+        project: Some(ProjectId::new()),
         seat: seat_id,
     };
     let current_run = RunId::new();
     let older_run = RunId::new();
     let task = TaskId::new();
     let (view, window) = test_cx.add_window_view(move |_, cx| {
-        let mut view = TranscriptView::new(data, target, seat, cx);
+        let mut view = TranscriptView::new(
+            data.host_data(),
+            target,
+            seat.display_name.clone(),
+            Some(&seat),
+            cx,
+        );
         seed_loaded_transcript(&mut view, current_run, older_run, task);
         view
     });

@@ -183,6 +183,111 @@ async fn seat_message_wakes_idle_seat_and_its_reply_reaches_the_sender() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Verify the durable message handoff and provider turn through the public Runtime lifecycle."
+)]
+async fn admitted_pending_message_is_consumed_before_provider_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("handled")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = test_runtime_with_tools(root.path(), provider.clone(), Vec::new());
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Pending".into(),
+            root.path().to_path_buf(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Recipient".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let store = runtime
+        .inner
+        .store
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .clone();
+    let message = hull_store::PendingMessage {
+        id: MessageId::new(),
+        seat,
+        work: Some((project, task)),
+        from_seat: SeatId::HULL_LEAD,
+        text: "handle once".into(),
+        created_at: Timestamp::now(),
+    };
+    store
+        .insert_pending_message(
+            &message,
+            Some(&hull_store::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::of_project(project),
+                title: "handle once".into(),
+                outcome: "handle once".into(),
+                done_condition: "Done".into(),
+                owner: seat,
+                source_revision: None,
+            }),
+        )
+        .unwrap();
+    let mut admitted = runtime.subscribe_run_admitted();
+    runtime
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), admitted.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
+    let transcript = store.transcripts_for_run(event.run).unwrap();
+    assert_eq!(
+        transcript
+            .iter()
+            .filter(|record| record.message.role() == Role::User)
+            .count(),
+        1
+    );
+    runtime
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
+    release.notify_one();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(provider.request_count(), 1);
+    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn saved_message_is_delivered_after_restart_without_opening_the_project() {
     let root = tempfile::tempdir().unwrap();
     let (reply_seen, mut replies) = tokio::sync::mpsc::unbounded_channel();

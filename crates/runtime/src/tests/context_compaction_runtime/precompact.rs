@@ -83,7 +83,7 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
             })
     }));
     assert!(audit.contains("PRESERVE_HOOK_GUIDANCE"));
-    assert!(audit.contains("PreCompact hook 'exit 2' failed (exit Some(2))"));
+    assert!(audit.contains("PreCompact hook failed (exit Some(2))"));
     {
         let requests = observed.lock().unwrap();
         let summary_request = serde_json::to_string(&requests[1]).unwrap();
@@ -91,9 +91,9 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
         assert!(summary_request.contains("PRESERVE_HOOK_GUIDANCE"));
         assert!(!continuation_request.contains("PRESERVE_HOOK_GUIDANCE"));
         assert!(!summary_request.contains("hook_note"));
-        assert!(!summary_request.contains("PreCompact hook 'exit 2' failed (exit Some(2))"));
+        assert!(!summary_request.contains("PreCompact hook failed (exit Some(2))"));
         assert!(!continuation_request.contains("hook_note"));
-        assert!(!continuation_request.contains("PreCompact hook 'exit 2' failed (exit Some(2))"));
+        assert!(!continuation_request.contains("PreCompact hook failed (exit Some(2))"));
     }
     let projected = crate::generation_activation::transcript_without_builtin_prompt(&history)
         .into_iter()

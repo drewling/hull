@@ -19,7 +19,7 @@ use gpui_component::{
 
 use crate::{
     keymap::{self, ActionId, KeymapState},
-    runtime_data::RuntimeProjectData,
+    runtime_data::RuntimeHostData,
     voice_controls::{
         DictateKeyPhase, HOLD_TO_TALK_THRESHOLD, MODEL_MISSING_MESSAGE, VoiceControlState,
     },
@@ -81,7 +81,7 @@ pub(crate) struct Dictation {
 impl Dictation {
     pub(crate) fn new(
         editor: Entity<TextareaState>,
-        data: &RuntimeProjectData,
+        data: &RuntimeHostData,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {

@@ -1033,6 +1033,8 @@ mod tests {
                     cx,
                     crate::launch::AppLaunch {
                         data_dir: None,
+                        shell_path: None,
+                        inherited_shell_environment: Vec::new(),
                         fixture: Some(crate::view_model::fixture_snapshot(
                             crate::view_model::CaptureState::NoSeats,
                         )),
@@ -1549,8 +1551,8 @@ mod tests {
                 let (_completion_tx, completion) = tokio::sync::oneshot::channel();
                 composer.complete_start(
                     Ok(StartedRun {
-                        project: ProjectId::new(),
-                        task,
+                        project: Some(ProjectId::new()),
+                        task: Some(task),
                         owner: SeatId::new(),
                         run: RunId::new(),
                         attempt: AttemptId::FIRST,

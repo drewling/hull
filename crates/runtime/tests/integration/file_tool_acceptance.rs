@@ -112,6 +112,7 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
             project,
             project_root.clone(),
         )],
+        None,
     )
     .unwrap();
     assert_eq!(provider.request_count(), 2);
@@ -221,6 +222,7 @@ async fn portable_lead_instruction_update_persists_pinned_source() {
             ToolRegistration::project_file_read(project, &project_root),
             ToolRegistration::project_update_lead_seat_instructions(project, &project_root),
         ],
+        None,
     )
     .unwrap();
     runtime
@@ -317,6 +319,7 @@ async fn setup_file_acceptance() -> FileAcceptance {
             project,
             project_root.clone(),
         )],
+        None,
     )
     .unwrap();
 

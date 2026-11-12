@@ -1,7 +1,9 @@
 use gpui::Context;
 use hull_core::RunId;
 
-use super::{PendingSentDraft, SeatView, SeatViewTarget, unknown_run_blocks_send};
+use super::{
+    MAX_FAILED_DRAFTS, PendingSentDraft, SeatView, SeatViewTarget, unknown_run_blocks_send,
+};
 
 impl SeatView {
     pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
@@ -10,17 +12,26 @@ impl SeatView {
         if message.is_empty() || self.composer_sending || self.dictation_active(cx) {
             return;
         }
-        if unknown_run_blocks_send(&self.seat.current_run) {
+        if unknown_run_blocks_send(&self.current_run) {
             cx.notify();
             return;
         }
-        let model_picker = self.model_picker.read(cx);
-        let model_blocker = model_picker
-            .submission_blocker()
-            .or_else(|| model_picker.first_load_blocker());
-        if let Some(reason) = model_blocker {
-            self.composer_error = Some(reason.to_owned());
-            cx.notify();
+        if let Some(picker) = &self.model_picker {
+            let picker = picker.read(cx);
+            if let Some(reason) = picker
+                .submission_blocker()
+                .or_else(|| picker.first_load_blocker())
+            {
+                self.composer_error = Some(reason.to_owned());
+                cx.notify();
+                return;
+            }
+        }
+        if self
+            .provider_recovery
+            .as_ref()
+            .is_some_and(|recovery| recovery.blocks_send)
+        {
             return;
         }
         let run = RunId::new();
@@ -29,12 +40,14 @@ impl SeatView {
         self.composer_error = None;
         self.composer_notice = None;
         let data = self.data.clone();
-        let seat = self.seat.clone();
+        let project_seat = self.project_seat.clone();
         let target = self.target;
         let submitted_run = run;
         let window_handle = self.window_handle;
         self.message_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.send_seat_message(seat, message, submitted_run).await;
+            let result = data
+                .send_seat_message(target, project_seat, message, submitted_run)
+                .await;
             // The view or window may already be closed.
             window_handle
                 .update(cx, |_, _, cx| {
@@ -59,11 +72,40 @@ impl SeatView {
         text: String,
     ) {
         self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
-        self.pending_sent_draft = Some(PendingSentDraft {
+        self.pending_sent_drafts.push(PendingSentDraft {
             target,
             run,
             text,
             send_generation: self.composer_send_generation,
+        });
+    }
+
+    pub(super) fn record_failed_sent_draft(
+        &mut self,
+        run: RunId,
+        failure: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .pending_sent_drafts
+            .iter()
+            .position(|pending| pending.run == run)
+        else {
+            return;
+        };
+        let draft = self.pending_sent_drafts.remove(index);
+        self.failed_sent_drafts.push((draft, failure));
+        self.failed_sent_drafts
+            .sort_by_key(|(draft, _)| draft.send_generation);
+        if self.failed_sent_drafts.len() > MAX_FAILED_DRAFTS {
+            self.failed_sent_drafts.remove(0);
+            self.composer_notice =
+                Some("Earlier failed messages remain in the transcript.".to_owned());
+        }
+        let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
+        self.transcript.update(cx, |transcript, cx| {
+            transcript.live_failure = shown;
+            cx.notify();
         });
     }
 
@@ -77,22 +119,24 @@ impl SeatView {
         match result {
             Ok(crate::runtime_data::SeatMessageResult::Started(started)) => {
                 if let Some(pending) = self
-                    .pending_sent_draft
-                    .as_mut()
-                    .filter(|pending| pending.run == run)
+                    .pending_sent_drafts
+                    .iter_mut()
+                    .find(|pending| pending.run == run)
                 {
                     pending.run = started.run;
+                    let pending = pending.clone();
+                    self.clear_submitted_draft(&pending, cx);
                 }
                 self.attach_started_run(started, None, cx);
             }
             Ok(crate::runtime_data::SeatMessageResult::Compacted) => {
-                self.discard_pending_sent_draft(run);
+                self.complete_pending_sent_draft(run, cx);
                 self.composer_notice = Some(
                     "Context compacted. Future responses will use the saved summary.".to_owned(),
                 );
             }
             Ok(crate::runtime_data::SeatMessageResult::Cleared) => {
-                self.discard_pending_sent_draft(run);
+                self.complete_pending_sent_draft(run, cx);
                 self.composer_notice =
                     Some("Context cleared. Transcript history and work are unchanged.".to_owned());
             }
@@ -104,14 +148,20 @@ impl SeatView {
         cx.notify();
     }
 
-    fn discard_pending_sent_draft(&mut self, run: RunId) {
-        if self
-            .pending_sent_draft
-            .as_ref()
-            .is_some_and(|pending| pending.run == run)
+    fn complete_pending_sent_draft(&mut self, run: RunId, cx: &mut Context<Self>) {
+        if let Some(index) = self
+            .pending_sent_drafts
+            .iter()
+            .position(|pending| pending.run == run)
         {
-            self.pending_sent_draft = None;
+            let pending = self.pending_sent_drafts.remove(index);
+            self.clear_submitted_draft(&pending, cx);
         }
+    }
+
+    fn discard_pending_sent_draft(&mut self, run: RunId) {
+        self.pending_sent_drafts
+            .retain(|pending| pending.run != run);
     }
 
     pub(super) fn clear_submitted_draft(&self, pending: &PendingSentDraft, cx: &mut Context<Self>) {

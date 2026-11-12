@@ -1,0 +1,412 @@
+use super::*;
+use hull_core::{
+    ContentBlock, Message, MessageId, Role, RunId, RunState, RunTarget, TaskId, Timestamp,
+};
+use hull_store::{CreateWorkInput, GenerateAdmissionOptions, NewRun, PendingMessage};
+use std::sync::{Arc, Barrier};
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep mismatched admission, duplicate racing, and restart guarantees in one transaction journey."
+)]
+fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_restart() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    let sender = SeatId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    store
+        .create_project(CommandId::new(), project, "Pending", directory.path())
+        .unwrap();
+    for (seat, name) in [(sender, "Sender"), (owner, "Recipient")] {
+        store
+            .create_seat(CommandId::new(), project, seat, name, "worker")
+            .unwrap();
+    }
+    let pending = PendingMessage {
+        id: MessageId::new(),
+        seat: owner,
+        work: Some((project, task)),
+        from_seat: sender,
+        text: "do work once".into(),
+        created_at: Timestamp::now(),
+    };
+    let work = CreateWorkInput {
+        command_id: CommandId::new(),
+        task,
+        scope: Scope::of_project(project),
+        title: "One message".into(),
+        outcome: "do work once".into(),
+        done_condition: "Done".into(),
+        owner,
+        source_revision: None,
+    };
+    store.insert_pending_message(&pending, Some(&work)).unwrap();
+    let initial = Message::new(
+        pending.id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Message from Sender (a teammate on this project):\n\ndo work once".into(),
+        }],
+    );
+    let make_run = || NewRun {
+        id: RunId::new(),
+        target: RunTarget::Project { project, task },
+        seat: owner,
+        route_id: "route".into(),
+        model: "model".into(),
+    };
+
+    let missing_turn = make_run();
+    assert!(
+        store
+            .admit_generate(
+                CommandId::new(),
+                &missing_turn,
+                GenerateAdmissionOptions {
+                    pending_message: Some(&pending),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .run_record(Some(project), missing_turn.id)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        store.pending_messages(Some(project)).unwrap(),
+        vec![pending.clone()]
+    );
+
+    for wrong_turn in [
+        Message::new(MessageId::new(), Role::User, vec![]),
+        Message::new(pending.id, Role::Assistant, vec![]),
+        Message::new(
+            pending.id,
+            Role::User,
+            vec![
+                ContentBlock::Text {
+                    text: "Message from Sender (a teammate on this project):\n\ndo work once"
+                        .into(),
+                },
+                ContentBlock::Text {
+                    text: "extra".into(),
+                },
+            ],
+        ),
+    ] {
+        let rejected = make_run();
+        assert!(
+            store
+                .admit_generate(
+                    CommandId::new(),
+                    &rejected,
+                    GenerateAdmissionOptions {
+                        initial_user_turn: Some(&wrong_turn),
+                        pending_message: Some(&pending),
+                        ..Default::default()
+                    }
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .run_record(Some(project), rejected.id)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            store.pending_messages(Some(project)).unwrap(),
+            vec![pending.clone()]
+        );
+    }
+
+    for wrong_text in [
+        "Message from Sender (a teammate on this project):\n\nchanged text",
+        "Message from Impostor (a teammate on this project):\n\ndo work once",
+    ] {
+        let wrong_turn = Message::new(
+            pending.id,
+            Role::User,
+            vec![ContentBlock::Text {
+                text: wrong_text.into(),
+            }],
+        );
+        let rejected = make_run();
+        assert!(
+            store
+                .admit_generate(
+                    CommandId::new(),
+                    &rejected,
+                    GenerateAdmissionOptions {
+                        initial_user_turn: Some(&wrong_turn),
+                        pending_message: Some(&pending),
+                        ..Default::default()
+                    }
+                )
+                .is_err()
+        );
+        assert_eq!(
+            store.pending_messages(Some(project)).unwrap(),
+            vec![pending.clone()]
+        );
+        assert!(
+            store
+                .run_record(Some(project), rejected.id)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    store
+        .rename_seat(hull_store::RenameSeatInput {
+            command_id: CommandId::new(),
+            project,
+            seat: sender,
+            name: "Renamed sender".into(),
+            actor: hull_core::Actor::User,
+        })
+        .unwrap();
+    let stale_label = make_run();
+    assert!(
+        store
+            .admit_generate(
+                CommandId::new(),
+                &stale_label,
+                GenerateAdmissionOptions {
+                    initial_user_turn: Some(&initial),
+                    pending_message: Some(&pending),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .run_record(Some(project), stale_label.id)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        store.pending_messages(Some(project)).unwrap(),
+        vec![pending.clone()]
+    );
+    store
+        .rename_seat(hull_store::RenameSeatInput {
+            command_id: CommandId::new(),
+            project,
+            seat: sender,
+            name: "Sender".into(),
+            actor: hull_core::Actor::User,
+        })
+        .unwrap();
+
+    let mut altered = pending.clone();
+    altered.text = "different message".into();
+    let rejected = make_run();
+    assert!(
+        store
+            .admit_generate(
+                CommandId::new(),
+                &rejected,
+                GenerateAdmissionOptions {
+                    initial_user_turn: Some(&initial),
+                    pending_message: Some(&altered),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert_eq!(
+        store.pending_messages(Some(project)).unwrap(),
+        vec![pending.clone()]
+    );
+    assert!(
+        store
+            .run_record(Some(project), rejected.id)
+            .unwrap()
+            .is_none()
+    );
+
+    // Fail after the transaction has deleted the pending row: the duplicate run id forces
+    // admission to roll back, including that deletion.
+    let occupied = RunId::new();
+    store
+        .begin_run(&NewRun {
+            id: occupied,
+            target: RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    let conflicting_run = NewRun {
+        id: occupied,
+        ..make_run()
+    };
+    assert!(
+        store
+            .admit_generate(
+                CommandId::new(),
+                &conflicting_run,
+                GenerateAdmissionOptions {
+                    initial_user_turn: Some(&initial),
+                    pending_message: Some(&pending),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert_eq!(
+        store.pending_messages(Some(project)).unwrap(),
+        vec![pending.clone()]
+    );
+    assert!(store.run_record(Some(project), occupied).unwrap().is_none());
+
+    let barrier = Arc::new(Barrier::new(3));
+    let attempts = [make_run(), make_run()];
+    let results = std::thread::scope(|scope| {
+        let handles: Vec<_> = attempts
+            .iter()
+            .map(|run| {
+                let barrier = barrier.clone();
+                let store = store.clone();
+                let pending = &pending;
+                let initial = &initial;
+                scope.spawn(move || {
+                    barrier.wait();
+                    store.admit_generate(
+                        CommandId::new(),
+                        run,
+                        GenerateAdmissionOptions {
+                            initial_user_turn: Some(initial),
+                            pending_message: Some(pending),
+                            ..Default::default()
+                        },
+                    )
+                })
+            })
+            .collect();
+        barrier.wait();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
+    let admitted = attempts
+        .iter()
+        .zip(&results)
+        .find_map(|(run, result)| result.is_ok().then_some(run.id))
+        .unwrap();
+    let rejected = attempts
+        .iter()
+        .zip(&results)
+        .find_map(|(run, result)| result.is_err().then_some(run.id))
+        .unwrap();
+    assert!(store.run_record(Some(project), rejected).unwrap().is_none());
+    assert_eq!(
+        store.transcripts_for_run(admitted).unwrap()[0].message,
+        initial
+    );
+    drop(store);
+
+    let reopened = open_store(&directory);
+    assert!(reopened.pending_messages(Some(project)).unwrap().is_empty());
+    assert_eq!(
+        reopened
+            .run_record(Some(project), admitted)
+            .unwrap()
+            .unwrap()
+            .state,
+        RunState::Interrupted
+    );
+    assert_eq!(
+        reopened
+            .transcripts_for_run(admitted)
+            .unwrap()
+            .iter()
+            .filter(|record| record.message == initial)
+            .count(),
+        1
+    );
+    let replay = make_run();
+    assert!(
+        reopened
+            .admit_generate(
+                CommandId::new(),
+                &replay,
+                GenerateAdmissionOptions {
+                    initial_user_turn: Some(&initial),
+                    pending_message: Some(&pending),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert!(
+        reopened
+            .run_record(Some(project), replay.id)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn host_pending_message_is_consumed_only_by_its_host_run() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    let sender = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Source", directory.path())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, sender, "Sender", "worker")
+        .unwrap();
+    let pending = PendingMessage {
+        id: MessageId::new(),
+        seat: SeatId::HULL_LEAD,
+        work: None,
+        from_seat: sender,
+        text: "host reply".into(),
+        created_at: Timestamp::now(),
+    };
+    store.insert_pending_message(&pending, None).unwrap();
+    let initial = Message::new(
+        pending.id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Message from Sender on Source:\n\nhost reply".into(),
+        }],
+    );
+    let run = NewRun {
+        id: RunId::new(),
+        target: RunTarget::Host,
+        seat: SeatId::HULL_LEAD,
+        route_id: "route".into(),
+        model: "model".into(),
+    };
+    store
+        .admit_generate(
+            CommandId::new(),
+            &run,
+            GenerateAdmissionOptions {
+                initial_user_turn: Some(&initial),
+                pending_message: Some(&pending),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(store.pending_messages(None).unwrap().is_empty());
+    assert_eq!(
+        store.transcripts_for_run(run.id).unwrap()[0].message,
+        initial
+    );
+}

@@ -21,6 +21,33 @@ fn typed_hook_notes_are_visible_without_tool_pairing() {
 }
 
 #[test]
+fn lifecycle_hook_bookkeeping_is_hidden_but_failures_remain_visible() {
+    for text in [
+        "SessionStart: started (user #0)",
+        "SessionStart: completed (0 handler(s))",
+        "UserPromptSubmit: accepted",
+        "UserPromptSubmit: completed",
+    ] {
+        let note = Message::new(
+            MessageId::new(),
+            Role::HookNote,
+            vec![ContentBlock::Text {
+                text: text.to_owned(),
+            }],
+        );
+        assert!(transcript_message_for_display(&note).is_none());
+    }
+    let failure = Message::new(
+        MessageId::new(),
+        Role::HookNote,
+        vec![ContentBlock::Text {
+            text: "UserPromptSubmit: hook process did not exit successfully".to_owned(),
+        }],
+    );
+    assert!(transcript_message_for_display(&failure).is_some());
+}
+
+#[test]
 fn paired_pre_tool_use_failure_remains_visible_as_safe_diagnostic() {
     let run = RunId::new();
     let call_id = ToolCallId::new();

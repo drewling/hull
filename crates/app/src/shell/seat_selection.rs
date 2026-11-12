@@ -8,7 +8,9 @@ impl AppShell {
             .selected_index
             .and_then(|index| self.snapshot.seats.get(index))
             .cloned();
-        let (Some(data), Some(seat)) = (self.runtime_data.clone(), seat) else {
+        let (Some(host), Some(data), Some(seat)) =
+            (self.host_runtime_data(), self.runtime_data.clone(), seat)
+        else {
             return;
         };
         let role = self
@@ -17,15 +19,20 @@ impl AppShell {
             .and_then(|home| home.role_for_seat(seat.project, seat.seat))
             .map(str::to_owned);
         let target = SeatViewTarget {
-            project: seat.project,
+            project: Some(seat.project),
             seat: seat.seat,
         };
         let same_target = self.seat_view_target == Some(target);
         self.seat_view_target = Some(target);
         let view = match self.seat_view.clone().filter(|_| same_target) {
             Some(view) => {
-                if view.read(cx).seat() != &seat {
-                    view.update(cx, |view, cx| view.set_target(data, seat, window, cx));
+                if view.read(cx).seat() != Some(&seat)
+                    && let Err(error) = view.update(cx, |view, cx| {
+                        view.set_target(host, target, Some((data, seat)), window, cx)
+                    })
+                {
+                    self.new_work_notice = Some(error.to_owned());
+                    return;
                 }
                 view
             }
@@ -33,8 +40,15 @@ impl AppShell {
                 let refresh_project_home = std::rc::Rc::new(cx.listener(|shell, _, _, cx| {
                     shell.request_project_home_load(cx);
                 }));
-                let view = cx.new(|cx| {
-                    SeatViewEntity::new(data, Some(refresh_project_home), target, seat, window, cx)
+                let view = match SeatViewEntity::new(host, target, Some((data, seat)), window, cx) {
+                    Ok(view) => view,
+                    Err(error) => {
+                        self.new_work_notice = Some(error.to_owned());
+                        return;
+                    }
+                };
+                view.update(cx, |view, _| {
+                    view.set_refresh_project_home(Some(refresh_project_home))
                 });
                 self.seat_view = Some(view.clone());
                 view

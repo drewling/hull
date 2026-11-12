@@ -69,6 +69,7 @@ pub(crate) struct ConnectedMcpServer {
 
 pub(crate) async fn connect_mcp_servers(
     registrations: Vec<McpServerRegistration>,
+    shell_environment: Option<&crate::ShellEnvironment>,
 ) -> (
     Vec<ConnectedMcpServer>,
     Vec<(hull_core::ProjectId, McpServerFailure)>,
@@ -80,7 +81,7 @@ pub(crate) async fn connect_mcp_servers(
         let server = registration.key.server().to_owned();
         let project = registration.key.project();
         let result = if seen.insert(registration.key.clone()) {
-            connect_one(registration).await
+            connect_one(registration, shell_environment).await
         } else {
             Err(McpError::Connection("duplicate MCP server".into()))
         };
@@ -98,13 +99,21 @@ pub(crate) async fn connect_mcp_servers(
     (connected, failures)
 }
 
-async fn connect_one(registration: McpServerRegistration) -> Result<ConnectedMcpServer, McpError> {
+async fn connect_one(
+    registration: McpServerRegistration,
+    shell_environment: Option<&crate::ShellEnvironment>,
+) -> Result<ConnectedMcpServer, McpError> {
     let session = match registration.transport {
         McpTransportConfig::Stdio(server) => {
             McpSession::connect_stdio(
                 registration.key,
                 server,
-                crate::project_shell_environment(std::env::vars_os()),
+                shell_environment
+                    .ok_or_else(|| {
+                        McpError::Connection("login shell environment unavailable".into())
+                    })?
+                    .values
+                    .clone(),
                 CancellationToken::new(),
             )
             .await?

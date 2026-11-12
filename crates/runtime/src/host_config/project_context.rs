@@ -105,7 +105,12 @@ impl Runtime {
             tools,
             hooks: crate::hooks::HookConfigPaths {
                 user_data_dir: data_dir.to_path_buf(),
-                project_root: root,
+                user_root: self
+                    .inner
+                    .shell_environment
+                    .as_ref()
+                    .and_then(|env| env.user_root.clone()),
+                scope: crate::hooks::HookScope::Project { root },
             },
             mcp_sessions: sessions,
         };
@@ -179,7 +184,15 @@ impl Runtime {
         data_dir: &Path,
     ) -> Result<HashMap<String, ToolRegistration>, OpenHostRuntimeError> {
         let mut tools = HashMap::new();
-        for registration in crate::host_tool_registrations(project, root, data_dir) {
+        let user_root = self
+            .inner
+            .shell_environment
+            .as_ref()
+            .and_then(|env| env.user_root.clone());
+        let registrations = crate::tools::host_tool_registrations_with_user_root(
+            project, root, data_dir, user_root,
+        );
+        for registration in registrations {
             if registration
                 .project_scope()
                 .is_some_and(|registered_project| registered_project != project)
@@ -203,10 +216,20 @@ impl Runtime {
                 ));
             }
         }
-        if tools
-            .keys()
-            .any(|name| self.inner.tools.contains_key(&(None, name.clone())))
-        {
+        if tools.iter().any(|(name, project_tool)| {
+            self.inner
+                .tools
+                .get(&(None, name.clone()))
+                .is_some_and(|host_tool| {
+                    !matches!(
+                        (&host_tool.backend, &project_tool.backend),
+                        (
+                            crate::ToolBackend::Skill { .. },
+                            crate::ToolBackend::Skill { .. }
+                        )
+                    )
+                })
+        }) {
             return Err(OpenHostRuntimeError::Runtime(
                 RuntimeError::InvalidToolRegistration,
             ));
@@ -226,7 +249,8 @@ impl Runtime {
             .await
             .map_err(OpenHostRuntimeError::Runtime)?
             .map_err(OpenHostRuntimeError::McpConfig)?;
-        let (connected, connection_failures) = crate::tools::connect_mcp_servers(servers).await;
+        let (connected, connection_failures) =
+            crate::tools::connect_mcp_servers(servers, self.inner.shell_environment.as_ref()).await;
         failures.extend(connection_failures.into_iter().map(|(_, failure)| failure));
         let mut sessions = Vec::new();
         for entry in connected {

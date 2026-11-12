@@ -99,6 +99,10 @@ pub enum RuntimeError {
     StoreWorkerFailedCause(#[source] tokio::task::JoinError),
     #[error("blocking command discovery worker failed")]
     CommandDiscoveryWorkerFailedCause(#[source] tokio::task::JoinError),
+    #[error("login shell environment unavailable: {0}")]
+    LoginShellEnvironment(&'static str),
+    #[error("command could not be expanded: {0}")]
+    CommandExpansion(#[source] crate::commands::CommandError),
     #[error("Generate command payload could not be encoded")]
     CommandPayloadEncoding,
     #[error("decision read context must contain 1 to 100 authorized projects")]

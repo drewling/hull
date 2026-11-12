@@ -389,7 +389,7 @@ impl ProjectHomeLoadOutcome {
 #[cfg(test)]
 mod tests {
     use super::super::tests::block_on_without_tokio;
-    use super::super::{ProjectRootRecoveryOutcome, ProjectSelection, RuntimeHost};
+    use super::super::{ProjectRootRecoveryOutcome, ProjectSelection};
     use hull_core::CommandId;
     use std::fs;
     use uuid::Uuid;
@@ -405,7 +405,8 @@ mod tests {
         let secondary_root = temp.path().join("secondary-root");
         fs::create_dir_all(&data_dir).expect("data directory is created");
         fs::create_dir_all(&secondary_root).expect("secondary root is created");
-        let mut host = RuntimeHost::start_at(data_dir).expect("runtime host starts");
+        let mut host =
+            super::super::test_support::start_test_host(data_dir).expect("runtime host starts");
         let data = super::super::test_support::create_host_project(&host);
         data.project_contexts
             .ensure(data.project())
@@ -516,7 +517,8 @@ mod tests {
         let secondary_root = temp.path().join("secondary-root");
         fs::create_dir_all(&data_dir).expect("data directory is created");
         fs::create_dir_all(&secondary_root).expect("secondary root is created");
-        let mut host = RuntimeHost::start_at(data_dir).expect("runtime host starts");
+        let mut host =
+            super::super::test_support::start_test_host(data_dir).expect("runtime host starts");
         let data = host.data();
         let secondary_project = hull_core::ProjectId::new();
         data.runtime
@@ -547,7 +549,8 @@ mod tests {
     fn project_home_adapter_reads_active_work_with_other_home_sections() {
         let root = std::env::temp_dir().join(format!("hull-project-home-{}", Uuid::now_v7()));
         fs::create_dir_all(&root).unwrap();
-        let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
+        let mut host =
+            super::super::test_support::start_test_host(root.clone()).expect("runtime host starts");
         let data = super::super::test_support::create_host_project(&host);
         let selection = ProjectSelection::new(data.project(), CommandId::new());
         let entry = block_on_without_tokio(data.load_project(selection));

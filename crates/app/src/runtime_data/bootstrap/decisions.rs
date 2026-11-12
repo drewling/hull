@@ -250,8 +250,8 @@ impl RuntimeHostData {
 }
 #[cfg(test)]
 pub(super) mod tests {
+    use super::super::MAX_ACTIVE_READS;
     use super::super::tests::block_on_without_tokio;
-    use super::super::{MAX_ACTIVE_READS, RuntimeHost};
     use super::*;
     use hull_core::{ModelScope, UserModelId};
     use hull_runtime::{AnswerDecisionInput, Store};
@@ -530,7 +530,7 @@ pub(super) mod tests {
     #[test]
     fn real_sqlite_bridge_runs_without_tokio_on_ui_thread() {
         let root = std::env::temp_dir().join(format!("hull-decisions-{}", uuid::Uuid::now_v7()));
-        let mut host = RuntimeHost::start_at(root.clone()).unwrap();
+        let mut host = crate::runtime_data::test_support::start_test_host(root.clone()).unwrap();
         let data = super::super::test_support::create_host_project(&host);
         let projects = vec![data.project()];
         let request = CommandId::new();

@@ -1,8 +1,7 @@
 //! Store/provider startup, separate from opt-in project tools and MCP.
 
 use super::{
-    OpenHostRuntime, OpenHostRuntimeError, host_tool_registrations, load_host_provider_routes,
-    load_project_mcp_servers,
+    OpenHostRuntime, OpenHostRuntimeError, load_host_provider_routes, load_project_mcp_servers,
 };
 use crate::{Runtime, RuntimeError};
 use hull_core::ProjectId;
@@ -11,7 +10,7 @@ use std::{fs, path::Path};
 
 /// Opens the host Store and configured provider routes without selecting a project.
 ///
-/// No project identity, tools, MCP servers, or project hooks are installed. The caller must create
+/// No project identity, project tools, MCP servers, or project hooks are installed. The caller must create
 /// the data directory first. Explicit project entry uses [`Runtime::register_host_project_context`].
 ///
 /// # Errors
@@ -19,7 +18,21 @@ use std::{fs, path::Path};
 /// initialization fails.
 pub async fn open_project_free_host_runtime(
     data_dir: &Path,
+    shell_environment: crate::ShellEnvironment,
 ) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
+    let host_cwd = tokio::fs::canonicalize(data_dir).await.map_err(|_| {
+        OpenHostRuntimeError::Runtime(RuntimeError::LoginShellEnvironment(
+            "data directory unavailable",
+        ))
+    })?;
+    if !tokio::fs::metadata(&host_cwd)
+        .await
+        .is_ok_and(|metadata| metadata.is_dir())
+    {
+        return Err(OpenHostRuntimeError::Runtime(
+            RuntimeError::LoginShellEnvironment("data directory unavailable"),
+        ));
+    }
     let store_path = data_dir.join("hull.sqlite");
     let config_data_dir = data_dir.to_path_buf();
     // Started blocking work cannot be aborted. Cancellation can leave startup finishing in the
@@ -40,9 +53,17 @@ pub async fn open_project_free_host_runtime(
             data_dir.join("artifacts"),
             host_routes.routes,
             host_routes.providers,
+            vec![crate::ToolRegistration::skill_with_roots(
+                None,
+                shell_environment.user_root.clone(),
+            )],
             Vec::new(),
-            Vec::new(),
-            None,
+            Some(crate::hooks::HookConfigPaths {
+                user_data_dir: host_cwd.clone(),
+                user_root: shell_environment.user_root.clone(),
+                scope: crate::hooks::HookScope::Host { cwd: host_cwd },
+            }),
+            Some(shell_environment),
         )
         .await
         .map_err(OpenHostRuntimeError::Runtime)?;
@@ -72,6 +93,7 @@ pub async fn open_host_runtime(
     data_dir: &Path,
     project: ProjectId,
     fallback_project_root: &Path,
+    shell_environment: crate::ShellEnvironment,
 ) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
     let store_path = data_dir.join("hull.sqlite");
     let fallback_project_root = fallback_project_root.to_path_buf();
@@ -112,7 +134,12 @@ pub async fn open_host_runtime(
         .await
         .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
         let route_settings = host_routes.settings();
-        let tools = host_tool_registrations(project, &project_root, &runtime_data_dir);
+        let tools = crate::tools::host_tool_registrations_with_user_root(
+            project,
+            &project_root,
+            &runtime_data_dir,
+            shell_environment.user_root.clone(),
+        );
         let mcp_project_root = project_root.clone();
         let (servers, config_failures) = tokio::task::spawn_blocking(move || {
             load_project_mcp_servers(project, &mcp_project_root)
@@ -129,8 +156,10 @@ pub async fn open_host_runtime(
             servers,
             Some(crate::hooks::HookConfigPaths {
                 user_data_dir: runtime_data_dir,
-                project_root,
+                user_root: shell_environment.user_root.clone(),
+                scope: crate::hooks::HookScope::Project { root: project_root },
             }),
+            Some(shell_environment),
         )
         .await
         .map_err(OpenHostRuntimeError::Runtime)?;
@@ -173,6 +202,16 @@ mod tests {
     use super::*;
     use crate::{CommandId, ShutdownMode};
 
+    async fn environment(root: &Path) -> crate::ShellEnvironment {
+        crate::capture_login_shell_environment(
+            Path::new("/bin/sh"),
+            vec![("HOME".into(), root.as_os_str().to_owned())],
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+    }
+
     #[tokio::test]
     async fn invalid_routes_leave_the_previous_database_in_place() {
         let directory = tempfile::tempdir().unwrap();
@@ -184,7 +223,8 @@ mod tests {
         fs::write(directory.path().join("provider-routes.json"), "{").unwrap();
 
         assert!(matches!(
-            open_project_free_host_runtime(directory.path()).await,
+            open_project_free_host_runtime(directory.path(), environment(directory.path()).await)
+                .await,
             Err(OpenHostRuntimeError::ProviderConfig(_))
         ));
         assert!(!directory.path().join("hull.sqlite.v77.bak").exists());
@@ -207,6 +247,7 @@ mod tests {
             directory.path(),
             ProjectId::new(),
             &directory.path().join("missing"),
+            environment(directory.path()).await,
         )
         .await;
         let Err(error) = result else {
@@ -243,6 +284,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             None,
+            None,
         )
         .await;
         let Err(error) = result else {
@@ -255,11 +297,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn project_free_host_reopens_draft_without_creating_a_project() {
+    async fn project_free_host_reopens_without_creating_a_project() {
         let directory = tempfile::tempdir().unwrap();
-        let opened = open_project_free_host_runtime(directory.path())
-            .await
-            .unwrap();
+        let opened =
+            open_project_free_host_runtime(directory.path(), environment(directory.path()).await)
+                .await
+                .unwrap();
         assert_eq!(
             opened
                 .runtime
@@ -271,26 +314,37 @@ mod tests {
             0
         );
         assert!(!directory.path().join("project-id").exists());
-        assert!(opened.runtime.inner.hook_config_paths.is_none());
-        opened
-            .runtime
-            .save_host_conversation_draft(1, "Unsent host draft".into())
-            .await
-            .unwrap();
+        assert!(matches!(
+            opened
+                .runtime
+                .inner
+                .hook_config_paths
+                .as_ref()
+                .map(|paths| &paths.scope),
+            Some(crate::hooks::HookScope::Host { .. })
+        ));
+        assert!(
+            opened
+                .runtime
+                .seat_transcript_runs(None, hull_core::SeatId::HULL_LEAD)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(opened);
 
-        let reopened = open_project_free_host_runtime(directory.path())
-            .await
-            .unwrap();
-        assert_eq!(
+        let reopened =
+            open_project_free_host_runtime(directory.path(), environment(directory.path()).await)
+                .await
+                .unwrap();
+        assert!(
             reopened
                 .runtime
-                .host_conversation_draft()
+                .seat_transcript_runs(None, hull_core::SeatId::HULL_LEAD)
                 .await
                 .unwrap()
-                .text,
-            "Unsent host draft"
+                .is_empty()
         );
         assert_eq!(
             reopened
@@ -318,7 +372,9 @@ mod tests {
         fs::create_dir_all(&project_root).unwrap();
         fs::write(project_root.join(".mcp.json"), "{").unwrap();
         let project = ProjectId::new();
-        let opened = open_project_free_host_runtime(&data_dir).await.unwrap();
+        let opened = open_project_free_host_runtime(&data_dir, environment(directory.path()).await)
+            .await
+            .unwrap();
         opened
             .runtime
             .create_project(
@@ -332,7 +388,10 @@ mod tests {
         opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(opened);
 
-        let reopened = open_project_free_host_runtime(&data_dir).await.unwrap();
+        let reopened =
+            open_project_free_host_runtime(&data_dir, environment(directory.path()).await)
+                .await
+                .unwrap();
         assert!(matches!(
             reopened
                 .runtime
@@ -340,19 +399,13 @@ mod tests {
                 .await,
             Err(OpenHostRuntimeError::McpConfig(_))
         ));
-        reopened
-            .runtime
-            .save_host_conversation_draft(1, "Host remains available".into())
-            .await
-            .unwrap();
-        assert_eq!(
+        assert!(
             reopened
                 .runtime
-                .host_conversation_draft()
+                .seat_transcript_runs(None, hull_core::SeatId::HULL_LEAD)
                 .await
                 .unwrap()
-                .text,
-            "Host remains available"
+                .is_empty()
         );
         reopened
             .runtime
@@ -361,7 +414,13 @@ mod tests {
             .unwrap();
         drop(reopened);
         assert!(matches!(
-            open_host_runtime(&data_dir, project, &project_root).await,
+            open_host_runtime(
+                &data_dir,
+                project,
+                &project_root,
+                environment(directory.path()).await
+            )
+            .await,
             Err(OpenHostRuntimeError::McpConfig(_))
         ));
     }

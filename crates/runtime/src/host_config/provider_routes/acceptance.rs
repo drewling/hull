@@ -208,6 +208,7 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
             },
             calls: calls.clone(),
         }))],
+        None,
     )
     .unwrap();
     let project = ProjectId::new();

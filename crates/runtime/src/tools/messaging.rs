@@ -179,12 +179,13 @@ impl Runtime {
         let runtime = self.clone();
         tokio::spawn(async move {
             if let Err(error) = runtime.deliver_pending_message(message).await {
-                tracing::warn!(%error, "message stays saved and is delivered at the next startup");
+                tracing::warn!(%error, "message delivery did not complete");
             }
         });
     }
 
     async fn deliver_pending_message(&self, message: PendingMessage) -> Result<(), RuntimeError> {
+        let pending_message = message.clone();
         let PendingMessage {
             id,
             seat,
@@ -214,16 +215,10 @@ impl Runtime {
         let input = DeliverSeatMessageInput {
             command_id: CommandId::from_uuid(uuid::Uuid::new_v5(&id.as_uuid(), b"deliver")),
             seat,
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text { text: framed }],
-            ),
+            message: Message::new(id, Role::User, vec![ContentBlock::Text { text: framed }]),
             execution,
         };
-        self.wait_for_handoff(input, run).await?;
-        self.store_call(move |store| store.delete_pending_message(id))
-            .await
+        self.wait_for_handoff(input, run, pending_message).await
     }
 
     /// Who a message is from, in words the receiving seat can answer.
@@ -261,16 +256,24 @@ impl Runtime {
         &self,
         input: DeliverSeatMessageInput,
         run: RunId,
+        pending_message: PendingMessage,
     ) -> Result<(), RuntimeError> {
         let mut admitted = self.subscribe_run_admitted();
         let runtime = self.clone();
         let mut delivery = tokio::spawn(async move {
-            if input.project().is_some() {
-                runtime
-                    .deliver_seat_message_with_seat_model_selection(input)
-                    .await
-            } else {
-                runtime.deliver_seat_message(input).await
+            match runtime
+                .send_to_seat_with_pending(input, Some(pending_message))
+                .await?
+            {
+                SeatMessageDelivery::Queued {
+                    started,
+                    completion,
+                    ..
+                } => {
+                    started.await.map_err(|_| RuntimeError::RunNotActive)??;
+                    completion.await.map_err(|_| RuntimeError::RunNotActive)?
+                }
+                SeatMessageDelivery::Submitted { .. } => Ok(()),
             }
         });
         loop {
@@ -281,12 +284,7 @@ impl Runtime {
                     Err(broadcast::error::RecvError::Closed) => return Err(RuntimeError::RunNotActive),
                 },
                 result = &mut delivery => {
-                    match result.map_err(|_| RuntimeError::StoreWorkerFailed)?? {
-                        SeatMessageDelivery::Queued { started, .. } => {
-                            started.await.map_err(|_| RuntimeError::RunNotActive)??;
-                        }
-                        SeatMessageDelivery::Submitted { .. } => {}
-                    }
+                    result.map_err(|_| RuntimeError::StoreWorkerFailed)??;
                     break;
                 }
             }
@@ -321,34 +319,6 @@ fn message_work(message: &PendingMessage) -> Result<Option<CreateWorkInput>, Run
 }
 
 impl Runtime {
-    /// A message from the user to the Hull lead. It runs through the same seat loop as every
-    /// seat, as a Host run with no project and no task, and waits its turn when the Hull lead is
-    /// busy.
-    ///
-    /// # Errors
-    /// Returns an error if `seat` is not the Hull lead, `text` is empty, no default route is
-    /// configured, or admission fails.
-    pub async fn send_to_seat(
-        &self,
-        seat: SeatId,
-        text: String,
-    ) -> Result<SeatMessageDelivery, RuntimeError> {
-        if seat != SeatId::HULL_LEAD {
-            return Err(RuntimeError::InvalidSeatMessage);
-        }
-        let input = DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat,
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text { text }],
-            ),
-            execution: self.hull_lead_execution(RunId::new())?,
-        };
-        self.deliver_seat_message(input).await
-    }
-
     /// The Hull lead has no saved model selection, so it runs on the host's default route.
     fn hull_lead_execution(&self, run: RunId) -> Result<SeatMessageExecution, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
