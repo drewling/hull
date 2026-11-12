@@ -38,7 +38,7 @@ impl Runtime {
         seat: SeatId,
     ) -> Result<ProjectUndoResult, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let _admission = self.project_write_lock(project).await;
+        let mut admission = self.project_write_lock(project).await;
         let roster = self.project_roster(project, 1).await?;
         let root = roster.project.root;
         let rounds = self
@@ -50,12 +50,19 @@ impl Runtime {
             let snapshots = self
                 .store_call(move |store| store.project_mutation_snapshots_for_undo(&lookup))
                 .await?;
-            let report = crate::project_apply_patch::restore_project_mutation_snapshots(
-                root.clone(),
-                snapshots,
-            )
-            .await
-            .map_err(RuntimeError::ProjectUndoFailed)?;
+            let restore_root = root.clone();
+            // Keep the gate with the tracked worker if the caller drops while restoration runs.
+            let (report, held_admission) = self
+                .blocking_call(move || {
+                    crate::project_apply_patch::restore_project_mutation_snapshots(
+                        restore_root,
+                        snapshots,
+                    )
+                    .map(|report| (report, admission))
+                    .map_err(RuntimeError::ProjectUndoFailed)
+                })
+                .await?;
+            admission = held_admission;
             if report.restored_paths.is_empty()
                 && report.conflicts.is_empty()
                 && !report.already_restored_paths.is_empty()
