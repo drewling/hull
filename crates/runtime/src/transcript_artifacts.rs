@@ -18,10 +18,9 @@ impl Runtime {
         &self,
         project: ProjectId,
         seat: hull_core::SeatId,
-        current_task: Option<hull_core::TaskId>,
     ) -> Result<Vec<Message>, RuntimeError> {
         let entries = self
-            .store_call(move |store| store.completed_chat_history(project, seat, current_task))
+            .store_call(move |store| store.completed_chat_history(project, seat))
             .await?;
         self.chat_history_messages(Some(project), entries).await
     }
