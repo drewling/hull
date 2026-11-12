@@ -2,6 +2,8 @@
 
 mod active_work;
 mod root_recovery;
+mod status;
+pub(crate) use status::ProjectSeatStatus;
 
 use active_work::{
     active_work_seat_freshness, active_work_seat_snapshot_is_current, carry_active_work_seat_facts,
@@ -12,10 +14,7 @@ use crate::runtime_data::{
     ProjectHomeLoadOutcome, ProjectLoadError, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
     ProjectSelection,
 };
-use hull_core::{
-    DecisionId, DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot,
-    UsageTotals, ViewError,
-};
+use hull_core::{PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot, UsageTotals, ViewError};
 use hull_core::{PodRecord, ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRecord};
 use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot};
 use std::{
@@ -59,36 +58,19 @@ pub(crate) struct ProjectHomeSeat {
 struct SeatRosterContext {
     roles: HashMap<SeatId, String>,
     pods: HashMap<SeatId, Option<PodId>>,
-    requester_names: HashMap<SeatId, String>,
 }
-
-#[derive(Clone, Debug)]
-pub(crate) struct NeedsYouRow {
-    pub decision: DecisionSnapshot,
-    pub requester_name: Option<String>,
-    pub waiting_seconds: i64,
-}
-
-pub(crate) const NEEDS_YOU_PREVIEW_COUNT: usize = 5;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProjectHomeRow {
-    NeedsYou(hull_core::DecisionId),
+    Inbox,
 }
 
 impl ProjectHomeRow {
     pub(crate) fn focus_key(self) -> String {
         match self {
-            Self::NeedsYou(decision) => format!("project-home-decision-{}", decision.as_uuid()),
+            Self::Inbox => "project-home-inbox".to_owned(),
         }
     }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct NeedsYouSection {
-    pub rows: Vec<NeedsYouRow>,
-    /// Present when the bounded first page has more rows. Counts must not infer an exact total.
-    pub next: Option<DecisionId>,
 }
 
 #[derive(Default)]
@@ -182,8 +164,7 @@ pub(crate) struct ProjectHomeModel {
     pub lead_designation: ProjectHomeSection<ProjectLeadDesignation>,
     pub lead_restore: ProjectLeadRestoreState,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
-    pub needs_you: ProjectHomeSection<NeedsYouSection>,
-    pub needs_you_expanded: bool,
+    pub needs_you: ProjectHomeSection<usize>,
     pub active_work_expanded: bool,
     pub selected_row: Option<ProjectHomeRow>,
     pub cost: Option<ProjectCostSummary>,
@@ -271,7 +252,6 @@ impl ProjectHomeModel {
             lead_restore: ProjectLeadRestoreState::Idle,
             seats: ProjectHomeSection::Loading,
             needs_you: ProjectHomeSection::Loading,
-            needs_you_expanded: false,
             active_work_expanded: false,
             selected_row: None,
             cost: None,
@@ -314,35 +294,22 @@ impl ProjectHomeModel {
         true
     }
 
-    pub(crate) fn visible_needs_you_rows(&self) -> Option<Vec<&NeedsYouRow>> {
-        match &self.needs_you {
-            ProjectHomeSection::Ready(needs_you) => Some(needs_you.rows.iter().collect()),
+    pub(crate) fn exact_visible_needs_you_count(&self) -> Option<usize> {
+        match self.needs_you {
+            ProjectHomeSection::Ready(count) => Some(count),
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         }
     }
 
-    pub(crate) fn exact_visible_needs_you_count(&self) -> Option<usize> {
-        match &self.needs_you {
-            ProjectHomeSection::Ready(needs_you) if needs_you.next.is_none() => {
-                self.visible_needs_you_rows().map(|rows| rows.len())
-            }
-            ProjectHomeSection::Loading
-            | ProjectHomeSection::Failed(_)
-            | ProjectHomeSection::Ready(_) => None,
-        }
-    }
-
     pub(crate) fn selectable_rows(&self) -> Vec<ProjectHomeRow> {
-        self.visible_needs_you_rows()
-            .unwrap_or_default()
-            .into_iter()
-            .take(if self.needs_you_expanded {
-                usize::MAX
-            } else {
-                NEEDS_YOU_PREVIEW_COUNT
-            })
-            .map(|row| ProjectHomeRow::NeedsYou(row.decision.request.id))
-            .collect()
+        if self
+            .exact_visible_needs_you_count()
+            .is_some_and(|count| count > 0)
+        {
+            vec![ProjectHomeRow::Inbox]
+        } else {
+            Vec::new()
+        }
     }
 
     pub(crate) fn move_selected_row(&mut self, delta: i8) -> Option<ProjectHomeRow> {
@@ -354,18 +321,6 @@ impl ProjectHomeModel {
         let selected = rows[index];
         self.selected_row = Some(selected);
         Some(selected)
-    }
-
-    pub(crate) fn toggle_needs_you_expanded(&mut self) {
-        self.needs_you_expanded = !self.needs_you_expanded;
-        if !self.needs_you_expanded
-            && let Some(ProjectHomeRow::NeedsYou(selected)) = self.selected_row
-            && !self
-                .selectable_rows()
-                .contains(&ProjectHomeRow::NeedsYou(selected))
-        {
-            self.selected_row = None;
-        }
     }
 
     pub(crate) fn role_for_seat(&self, project: ProjectId, seat: SeatId) -> Option<&str> {
@@ -509,7 +464,6 @@ impl ProjectHomeModel {
             folder_health_confirmed: _,
             recovery_issue,
             mcp_failures,
-            observed_at,
             ..
         } = outcome;
         if let Some(failures) = mcp_failures {
@@ -578,12 +532,7 @@ impl ProjectHomeModel {
             }
         }
 
-        self.apply_needs_you(
-            needs_you,
-            observed_at,
-            &roster_context.requester_names,
-            snapshot_cursor,
-        );
+        self.apply_needs_you(needs_you, snapshot_cursor);
         true
     }
 
@@ -648,14 +597,12 @@ impl ProjectHomeModel {
         let mut context = SeatRosterContext {
             roles: HashMap::new(),
             pods: HashMap::new(),
-            requester_names: HashMap::new(),
         };
         if apply_metadata {
             if let Ok(roster) = &roster {
                 for seat in &roster.seats {
                     context.roles.insert(seat.id, seat.role.clone());
                     context.pods.insert(seat.id, seat.pod);
-                    context.requester_names.insert(seat.id, seat.name.clone());
                 }
             }
             self.metadata = match roster {
@@ -675,10 +622,6 @@ impl ProjectHomeModel {
                     context.roles.insert(seat.view.seat, role.clone());
                 }
                 context.pods.insert(seat.view.seat, seat.pod);
-                context
-                    .requester_names
-                    .entry(seat.view.seat)
-                    .or_insert_with(|| seat.view.display_name.clone());
             }
         }
         context
@@ -692,12 +635,6 @@ impl ProjectHomeModel {
         self.seats = match seat_view {
             Ok(snapshot) if snapshot.availability == Ok(()) => {
                 self.cost = ProjectCostSummary::from_snapshot(&snapshot);
-                for seat in &snapshot.seats {
-                    roster_context
-                        .requester_names
-                        .entry(seat.seat)
-                        .or_insert_with(|| seat.display_name.clone());
-                }
                 ProjectHomeSection::Ready(
                     snapshot
                         .seats
@@ -725,9 +662,7 @@ impl ProjectHomeModel {
 
     fn apply_needs_you(
         &mut self,
-        needs_you: Result<hull_runtime::DecisionInboxPage, ProjectLoadError>,
-        observed_at: hull_core::Timestamp,
-        requester_names: &HashMap<SeatId, String>,
+        needs_you: Result<usize, ProjectLoadError>,
         snapshot_cursor: Option<hull_core::EventCursor>,
     ) {
         let cursor = snapshot_cursor;
@@ -735,29 +670,15 @@ impl ProjectHomeModel {
             return;
         }
         self.needs_you = match needs_you {
-            Ok(page) => ProjectHomeSection::Ready(NeedsYouSection {
-                rows: page
-                    .decisions
-                    .into_iter()
-                    .filter(|decision| decision.request.scope.project() == self.project)
-                    .map(|decision| {
-                        let requester = decision.request.origin.requester;
-                        let waiting_seconds = observed_at
-                            .as_utc()
-                            .duration_since(decision.request.created_at.as_utc())
-                            .as_secs()
-                            .max(0);
-                        NeedsYouRow {
-                            decision,
-                            requester_name: requester_names.get(&requester).cloned(),
-                            waiting_seconds,
-                        }
-                    })
-                    .collect(),
-                next: page.next_after_id,
-            }),
+            Ok(count) => ProjectHomeSection::Ready(count),
             Err(error) => ProjectHomeSection::Failed(error),
         };
+        if !self
+            .exact_visible_needs_you_count()
+            .is_some_and(|count| count > 0)
+        {
+            self.selected_row = None;
+        }
         self.needs_you_cursor = cursor;
     }
 

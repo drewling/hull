@@ -168,7 +168,6 @@ fn home_outcome(
         folder_health_confirmed: false,
         recovery_issue: None,
         mcp_failures: None,
-        observed_at: hull_core::Timestamp::now(),
     }
 }
 
@@ -233,6 +232,47 @@ fn active_work_with_seats(
         work_cursor,
         seat_snapshot,
     }
+}
+
+#[test]
+fn queued_work_is_waiting_not_idle_and_unknown_pages_do_not_claim_idle() {
+    let project = ProjectId::new();
+    let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+    let seat = snapshot(project, hull_core::EventCursor::ZERO, vec![usage(0, 0, 0)])
+        .seats
+        .remove(0);
+    let seat = ProjectHomeSeat {
+        view: seat,
+        role: None,
+        pod: None,
+    };
+    let mut work = active_work_with_seats(
+        project,
+        hull_core::EventCursor::ZERO,
+        Ok(hull_runtime::ActiveWorkSeatFreshness {
+            cursor: hull_core::EventCursor::ZERO,
+            observed_at: hull_core::Timestamp::now(),
+        }),
+        hull_core::TaskId::new(),
+        "Queued",
+        Vec::new(),
+    );
+    work.items[0].pending_obligations = Ok(hull_core::PendingWorkObligations {
+        count: 1,
+        owner_seat_ids: vec![seat.view.seat],
+    });
+    let mut home = ProjectHomeModel::new(selection, "Project");
+    home.active_work = ProjectHomeSection::Ready(work);
+    assert_eq!(home.seat_status(&seat), ProjectSeatStatus::Queued);
+    if let ProjectHomeSection::Ready(work) = &mut home.active_work {
+        work.items.clear();
+        work.has_more = true;
+    }
+    assert_eq!(home.seat_status(&seat), ProjectSeatStatus::Unknown);
+    if let ProjectHomeSection::Ready(work) = &mut home.active_work {
+        work.has_more = false;
+    }
+    assert_eq!(home.seat_status(&seat), ProjectSeatStatus::Idle);
 }
 
 #[test]

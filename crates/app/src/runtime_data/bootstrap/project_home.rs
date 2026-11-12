@@ -6,10 +6,10 @@ use super::{
     RuntimeProjectData,
 };
 use hull_core::WorkSnapshot;
-use hull_core::{ProjectId, SeatViewSnapshot, Timestamp};
+use hull_core::{ProjectId, SeatViewSnapshot};
 use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRoster};
 use hull_runtime::ProjectActiveWorkSnapshot;
-use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
+use hull_runtime::{DecisionInboxFilter, DecisionReadContext, Runtime};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -21,13 +21,12 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub active_work: Result<ProjectActiveWorkSnapshot, ProjectLoadError>,
     pub completed_work: Result<Vec<WorkSnapshot>, ProjectLoadError>,
     pub lead_designation: Result<ProjectLeadDesignation, ProjectLoadError>,
-    pub needs_you: Result<DecisionInboxPage, ProjectLoadError>,
+    pub needs_you: Result<usize, ProjectLoadError>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
     /// False when the Store root or filesystem health could not be conclusively observed.
     pub folder_health_confirmed: bool,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub mcp_failures: Option<Vec<hull_runtime::McpServerFailure>>,
-    pub observed_at: Timestamp,
 }
 
 impl RuntimeProjectData {
@@ -269,9 +268,18 @@ async fn load_project_home_sources(
     let mission_tree = runtime.project_mission_snapshot(project);
     let needs_you = async {
         let context = DecisionReadContext::for_local_user(vec![project])?;
-        runtime
-            .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 100)
-            .await
+        let mut after = None;
+        let mut count = 0usize;
+        loop {
+            let page = runtime
+                .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, after, 100)
+                .await?;
+            count = count.saturating_add(page.decisions.len());
+            after = page.next_after_id;
+            if after.is_none() {
+                break Ok::<usize, hull_runtime::RuntimeError>(count);
+            }
+        }
     };
     let active_work = async {
         match &seat_view {
@@ -325,7 +333,6 @@ async fn load_project_home_sources(
             .project_mcp_failures(project)
             .inspect_err(|error| tracing::warn!(%error, "project MCP status unavailable"))
             .ok(),
-        observed_at: Timestamp::now(),
     }
 }
 
@@ -344,7 +351,6 @@ impl ProjectHomeLoadOutcome {
             folder_health_confirmed: false,
             recovery_issue: None,
             mcp_failures: None,
-            observed_at: Timestamp::now(),
         }
     }
 
@@ -362,7 +368,6 @@ impl ProjectHomeLoadOutcome {
             folder_health_confirmed: false,
             recovery_issue: None,
             mcp_failures: None,
-            observed_at: Timestamp::now(),
         }
     }
 
@@ -380,7 +385,6 @@ impl ProjectHomeLoadOutcome {
             folder_health_confirmed: false,
             recovery_issue: None,
             mcp_failures: None,
-            observed_at: Timestamp::now(),
         }
     }
 }
@@ -392,6 +396,79 @@ mod tests {
     use hull_core::CommandId;
     use std::fs;
     use uuid::Uuid;
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Exercises the real multi-page project Inbox count through Runtime."
+    )]
+    fn project_home_inbox_count_includes_more_than_one_page() {
+        use hull_core::{
+            Actor, DecisionHopState, DecisionRevision, DecisionRouteHop, Scope, SeatId, Timestamp,
+        };
+        use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput};
+        let (_root, store, runtime, executor, data) =
+            super::super::test_support::decision_runtime_fixture();
+        let project = data.project();
+        let seat = SeatId::new();
+        executor
+            .block_on(runtime.create_seat(
+                CommandId::new(),
+                project,
+                seat,
+                "Requester".into(),
+                "worker".into(),
+            ))
+            .unwrap();
+        for _ in 0..101 {
+            let (mut snapshot, _) = crate::decisions::test_support::fixture();
+            snapshot.request.scope = Scope::of_project(project);
+            snapshot.request.origin.requester = seat;
+            let now = Timestamp::now();
+            snapshot.request.route = vec![
+                DecisionRouteHop {
+                    holder: Actor::Seat(seat),
+                    entered_at: now,
+                    state: DecisionHopState::Current,
+                },
+                DecisionRouteHop {
+                    holder: Actor::User,
+                    entered_at: now,
+                    state: DecisionHopState::Waiting,
+                },
+            ];
+            let decision = snapshot.request.id;
+            store
+                .create_decision(CreateDecisionInput {
+                    command_id: CommandId::new(),
+                    actor: Actor::Seat(seat),
+                    owner: seat,
+                    request: snapshot.request,
+                })
+                .unwrap();
+            store
+                .advance_decision_route(AdvanceDecisionRouteInput {
+                    command_id: CommandId::new(),
+                    decision,
+                    expected_revision: DecisionRevision::FIRST,
+                    actor: Actor::Seat(seat),
+                    owner: Some(seat),
+                    user_override_reason: None,
+                })
+                .unwrap();
+        }
+        let selection = ProjectSelection::new(project, CommandId::new());
+        assert_eq!(
+            block_on_without_tokio(data.load_project_home(selection))
+                .needs_you
+                .unwrap(),
+            101
+        );
+        drop(data);
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+    }
 
     #[tokio::test]
     #[expect(
@@ -576,10 +653,7 @@ mod tests {
         assert_eq!(seats[0].display_name, "Lead");
         let original_lead = seats[0].seat;
         assert_eq!(outcome.lead_designation.unwrap().seat, Some(original_lead));
-        assert_eq!(
-            outcome.needs_you.unwrap().decisions,
-            Vec::<hull_core::DecisionSnapshot>::new()
-        );
+        assert_eq!(outcome.needs_you.unwrap(), 0);
 
         block_on_without_tokio(data.revoke_default_project_lead_for_test(original_lead))
             .expect("lead revocation succeeds");
