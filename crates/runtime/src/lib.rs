@@ -428,50 +428,6 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    pub(crate) fn hook_paths_for_project(
-        &self,
-        project: ProjectId,
-    ) -> Option<hooks::HookConfigPaths> {
-        let project_context = self
-            .inner
-            .project_host_contexts
-            .read()
-            .ok()
-            .and_then(|contexts| contexts.get(&project).map(|context| context.hooks.clone()));
-        if project_context.is_some() {
-            return project_context;
-        }
-        let paths = self.inner.hook_config_paths.as_ref()?;
-        if !matches!(paths.scope, hooks::HookScope::Project { .. }) {
-            return None;
-        }
-        match self
-            .inner
-            .host_project
-            .lock()
-            .ok()
-            .and_then(|project| *project)
-        {
-            Some(host_project) if host_project != project => None,
-            _ => Some(paths.clone()),
-        }
-    }
-
-    pub(crate) fn hook_paths_for_run(
-        &self,
-        project: Option<ProjectId>,
-    ) -> Option<hooks::HookConfigPaths> {
-        match project {
-            Some(project) => self.hook_paths_for_project(project),
-            None => self
-                .inner
-                .hook_config_paths
-                .as_ref()
-                .filter(|paths| matches!(paths.scope, hooks::HookScope::Host { .. }))
-                .cloned(),
-        }
-    }
-
     /// Receives bounded provisional text and response-scoped context usage. Context-only events
     /// have empty text. Durable lifecycle and usage are read through `snapshot` and `events_after`;
     /// lagged provisional events may be omitted by design.
