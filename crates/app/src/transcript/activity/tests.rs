@@ -55,12 +55,13 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
         project: Some(project),
         seat: seat_id,
     };
-    let (view, window) = cx.add_window_view(move |_, cx| {
+    let (view, window) = cx.add_window_view(move |window, cx| {
         TranscriptView::new(
             data.host_data(),
             target,
             seat.display_name.clone(),
             Some(&seat),
+            window,
             cx,
         )
     });

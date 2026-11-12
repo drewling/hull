@@ -27,6 +27,7 @@ impl ResearchTranscript {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::transcript) struct InboxQuestionTranscript {
+    pub(in crate::transcript) decision: Option<hull_core::DecisionId>,
     pub(in crate::transcript) summary: &'static str,
     pub(in crate::transcript) details: String,
 }
@@ -55,7 +56,7 @@ pub(in crate::transcript) fn inbox_question_result_for_message(
     inbox_question_result_for_tool_result(result)
 }
 
-pub(super) fn inbox_question_result_for_tool_result(
+pub(in crate::transcript) fn inbox_question_result_for_tool_result(
     result: &ToolResult,
 ) -> Option<InboxQuestionTranscript> {
     let hull_core::ToolOutcome::Success { content } = result.outcome() else {
@@ -76,6 +77,9 @@ pub(super) fn inbox_question_result_for_tool_result(
     }
 
     Some(InboxQuestionTranscript {
+        decision: uuid::Uuid::parse_str(decision_id)
+            .ok()
+            .map(hull_core::DecisionId::from_uuid),
         summary: "Inbox question recorded",
         details: "Ready for review in Inbox.".to_owned(),
     })

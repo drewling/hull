@@ -72,6 +72,16 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.inline
+            && matches!(
+                action,
+                InboxKeyAction::CloseDetail
+                    | InboxKeyAction::MoveSelection(_)
+                    | InboxKeyAction::Snooze
+            )
+        {
+            return false;
+        }
         match action {
             InboxKeyAction::Dictate => {
                 if !self.inbox_voice_can_toggle(window) {
