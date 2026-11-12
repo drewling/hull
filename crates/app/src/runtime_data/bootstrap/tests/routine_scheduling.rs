@@ -1,0 +1,313 @@
+use super::super::{RuntimeHostData, RuntimeProjectData, SeatMessageResult};
+use hull_core::{
+    CommandId, ContentHash, ProjectId, ProjectRelativePath, Recurrence, RoutineLastRunState, RunId,
+    SeatId, SourceRevision, Timestamp,
+};
+use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
+use hull_runtime::{
+    ConfiguredRouteSummary, CredentialRef, HostProviderRouteSettings, ProviderId,
+    ProviderRegistration, Route, RouteId, RunAdmitted, Runtime, ShutdownMode, Store,
+    ToolRegistration, WakeDispatchInput, WakeDispatchOutcome, WakeIntent,
+};
+use std::{path::Path, sync::Arc, time::Duration};
+
+struct RoutineProofFixture {
+    _directory: tempfile::TempDir,
+    executor: tokio::runtime::Runtime,
+    runtime: Runtime,
+    data: RuntimeProjectData,
+    project: ProjectId,
+    target: SeatId,
+    lead: SeatId,
+    route: RouteId,
+    scheduled_at: Timestamp,
+    provider: Arc<ScriptedProvider>,
+}
+
+impl RoutineProofFixture {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().expect("isolated routine proof directory");
+        let root = directory.path().to_path_buf();
+        let project = ProjectId::new();
+        let target = SeatId::new();
+        let route = RouteId::from("routine-proof-route");
+        let scheduled_at = Timestamp::now();
+        let provider = scripted_provider(target, scheduled_at);
+        let runtime = runtime_with_routine_tool(&root, project, route.clone(), provider.clone());
+        let settings = route_settings(route.clone());
+        runtime
+            .set_initial_host_provider_route_settings(settings.clone())
+            .expect("initial host route settings");
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("Tokio executor");
+        executor.block_on(async {
+            runtime
+                .create_project(
+                    CommandId::new(),
+                    project,
+                    "Routine proof".into(),
+                    root.clone(),
+                )
+                .await
+                .expect("scratch project");
+            runtime
+                .create_seat(
+                    CommandId::new(),
+                    project,
+                    target,
+                    "Support triage".into(),
+                    "worker".into(),
+                )
+                .await
+                .expect("requested routine seat");
+        });
+        let lead = executor
+            .block_on(runtime.ensure_default_project_lead(project))
+            .expect("designated project lead")
+            .designation
+            .seat
+            .expect("lead seat");
+        let data = RuntimeProjectData {
+            host: RuntimeHostData::for_test(
+                runtime.clone(),
+                executor.handle().clone(),
+                project,
+                settings,
+            ),
+            project,
+            project_name: "Routine proof".into(),
+            root_recovery_test_gate: Arc::new(std::sync::Mutex::new(None)),
+        };
+        Self {
+            _directory: directory,
+            executor,
+            runtime,
+            data,
+            project,
+            target,
+            lead,
+            route,
+            scheduled_at,
+            provider,
+        }
+    }
+}
+
+fn scripted_provider(target: SeatId, scheduled_at: Timestamp) -> Arc<ScriptedProvider> {
+    let rendered_at = scheduled_at.as_utc().to_string();
+    let rendered_at = rendered_at
+        .strip_suffix('Z')
+        .map_or(rendered_at.clone(), |utc| format!("{utc}+00:00"));
+    let call_id = uuid::Uuid::new_v4().to_string();
+    let arguments = serde_json::json!({
+        "title": "Review support tickets",
+        "instruction": "Review the queued support tickets and summarize urgent cases.",
+        "target": target.to_string(),
+        "schedule_kind": "one_off",
+        "at": rendered_at,
+    });
+    Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(&call_id, "project.create_routine", arguments),
+            text_turn("Routine saved."),
+            text_turn("Scheduled work completed."),
+        ])
+        .with_input_tokens(1),
+    )
+}
+
+fn runtime_with_routine_tool(
+    root: &Path,
+    project: ProjectId,
+    route: RouteId,
+    provider: Arc<ScriptedProvider>,
+) -> Runtime {
+    let store = Store::open(root.join("hull.sqlite")).expect("scratch store");
+    Runtime::new_with_tools(
+        store,
+        root.join("artifacts"),
+        vec![Route::new(
+            route,
+            ProviderId::from("routine-proof-provider"),
+            "https://example.invalid",
+            "fixture-model",
+            Some(CredentialRef::from("fixture-credential")),
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("routine-proof-provider"),
+            name: "Routine proof provider".into(),
+            adapter: provider,
+        }],
+        vec![ToolRegistration::project_create_routine(project)],
+        None,
+    )
+    .expect("runtime with project routine tool")
+}
+
+fn route_settings(route: RouteId) -> HostProviderRouteSettings {
+    HostProviderRouteSettings {
+        default_route: Some(route.clone()),
+        route_source: Some(SourceRevision::new(
+            ProjectRelativePath::new("routes/routine-proof.toml").expect("route path"),
+            ContentHash::sha256(b"routine proof route"),
+        )),
+        request_defaults: Vec::new(),
+        configured_routes: vec![route.clone()],
+        route_summaries: vec![ConfiguredRouteSummary {
+            id: route,
+            provider_id: "routine-proof-provider".into(),
+            credential_route: None,
+            model: "fixture-model".into(),
+            provider_name: "OpenAI",
+            oauth_provider: None,
+            has_credential_metadata: true,
+        }],
+        provider_config_unavailable: false,
+    }
+}
+
+async fn due_wake(runtime: &Runtime, project: ProjectId, target: SeatId) -> WakeIntent {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let wakes = runtime
+                .pending_wakes_due(project, Timestamp::now(), 25)
+                .await
+                .expect("pending routine wakes");
+            if let Some(wake) = wakes.into_iter().find(|wake| wake.target == target) {
+                return wake;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("one-off routine wake becomes due")
+}
+
+async fn scheduled_admission(
+    admitted: &mut tokio::sync::broadcast::Receiver<RunAdmitted>,
+    project: ProjectId,
+    wake: &WakeIntent,
+    target: SeatId,
+) -> RunAdmitted {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match admitted.recv().await {
+                Ok(event)
+                    if event.project == Some(project)
+                        && event.task == Some(wake.task)
+                        && event.owner == target =>
+                {
+                    return event;
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    panic!("run-admission subscription closed")
+                }
+            }
+        }
+    })
+    .await
+    .expect("scheduled task is admitted for its target seat")
+}
+
+async fn fire_one_off(fixture: &RoutineProofFixture, submitted_run: RunId) {
+    let mut admitted = fixture.runtime.subscribe_run_admitted();
+    fixture
+        .runtime
+        .start_routine_scheduler()
+        .expect("start routine scheduler");
+    let wake = due_wake(&fixture.runtime, fixture.project, fixture.target).await;
+    assert_eq!(wake.project, fixture.project);
+    assert_eq!(wake.target, fixture.target);
+    let outcome = fixture
+        .runtime
+        .dispatch_wake(WakeDispatchInput {
+            project: fixture.project,
+            wake: wake.clone(),
+            generate_command_id: CommandId::new(),
+            route: Some(fixture.route.clone()),
+            effort: None,
+            max_output_tokens: None,
+        })
+        .await
+        .expect("dispatch scheduled occurrence");
+    assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { wake: id } if id == wake.id));
+    let run = scheduled_admission(&mut admitted, fixture.project, &wake, fixture.target).await;
+    assert_ne!(run.run, submitted_run);
+    assert_fired_once(fixture).await;
+}
+
+async fn assert_fired_once(fixture: &RoutineProofFixture) {
+    let page = fixture
+        .runtime
+        .list_routines(fixture.project, 0, 25)
+        .await
+        .expect("read routine after scheduled run");
+    let routine = page.routines.first().expect("one persisted routine");
+    assert!(routine.definition.next_due.is_none());
+    assert!(matches!(routine.last_run, Some(last) if last.state == RoutineLastRunState::Ok));
+    let pending = fixture
+        .runtime
+        .pending_wakes_due(fixture.project, Timestamp::now(), 25)
+        .await
+        .expect("read remaining due wakes");
+    assert!(!pending.iter().any(|wake| wake.target == fixture.target));
+}
+
+#[test]
+fn lead_tool_persists_and_dispatches_one_off_routine_to_requested_project_seat() {
+    let fixture = RoutineProofFixture::new();
+    fixture.executor.block_on(async {
+        let submitted_run = RunId::new();
+        let (sent_to, result) = fixture
+            .data
+            .send_routine_intent_to_lead(
+                "Review support tickets once now".into(),
+                Some(fixture.target),
+                Some(fixture.lead),
+                submitted_run,
+            )
+            .await
+            .expect("routine intent reaches current project lead");
+        assert_eq!(sent_to, fixture.lead);
+        let SeatMessageResult::Started(started) = result else {
+            panic!("routine intent starts project-lead work");
+        };
+        assert_eq!(started.owner, fixture.lead);
+        assert_eq!(started.run, submitted_run);
+        tokio::time::timeout(Duration::from_secs(10), started.completion)
+            .await
+            .expect("project-lead tool result completes")
+            .expect("project-lead completion channel")
+            .expect("project-lead run completes");
+        assert_persisted_one_off(&fixture).await;
+        fire_one_off(&fixture, submitted_run).await;
+        assert!(fixture.provider.request_count() >= 3);
+        fixture
+            .runtime
+            .shutdown(ShutdownMode::Drain)
+            .await
+            .expect("drain routine proof runtime");
+    });
+}
+
+async fn assert_persisted_one_off(fixture: &RoutineProofFixture) {
+    let page = fixture
+        .runtime
+        .list_routines(fixture.project, 0, 25)
+        .await
+        .expect("persisted project routines");
+    assert_eq!(page.routines.len(), 1);
+    let routine = page.routines.first().expect("persisted one-off routine");
+    assert_eq!(routine.definition.scope.project(), fixture.project);
+    assert_eq!(routine.definition.target, fixture.target);
+    assert_eq!(routine.definition.work.outcome, "Review support tickets");
+    assert!(matches!(
+        &routine.definition.recurrence,
+        Recurrence::OneOff { at } if *at == fixture.scheduled_at
+    ));
+    assert!(routine.deleted_at.is_none());
+}
