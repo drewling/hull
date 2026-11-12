@@ -2,6 +2,70 @@ use super::AppShell;
 use gpui::Modifiers;
 use std::{os::unix::fs::PermissionsExt, path::Path};
 
+#[gpui::test]
+fn new_work_close_restores_focus_only_once(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = hull_runtime::Runtime::new(
+        hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let project = hull_core::ProjectId::new();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Focus test",
+        root.path().to_path_buf(),
+    );
+    let (shell, window) = test_cx.add_window_view(|window, cx| {
+        AppShell::new(
+            window,
+            cx,
+            crate::launch::AppLaunch {
+                data_dir: None,
+                shell_path: None,
+                inherited_shell_environment: Vec::new(),
+                fixture: Some(crate::view_model::fixture_snapshot(
+                    crate::view_model::CaptureState::NoSeats,
+                )),
+            },
+        )
+    });
+    let composer = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
+            shell.initialize_new_work(window, cx);
+            shell.focus_handle.focus(window, cx);
+            shell.remember_new_work_focus(window, cx);
+            let composer = shell.new_work.clone().unwrap();
+            composer.update(cx, |composer, cx| {
+                composer.open_for_project(project, "Focus test", window, cx);
+            });
+            composer
+        })
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        assert!(!composer.read(cx).is_open());
+        assert!(shell.read(cx).focus_handle.is_focused(window));
+        let focus = shell.read(cx).main_content_focus.clone();
+        focus.focus(window, cx);
+        composer.update(cx, |composer, cx| composer.close(cx));
+    });
+    window.update(|window, cx| {
+        assert!(shell.read(cx).main_content_focus.is_focused(window));
+    });
+}
+
 fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
     let shell = root.join("login-shell");
     std::fs::write(

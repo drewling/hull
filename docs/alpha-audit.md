@@ -282,12 +282,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: keep views and user copy outside `runtime_data`, return typed states, and remove the host module's GPUI dependency.
 - Depends on: P2-14.
 
-**P2-49 Child views emit events instead of calling AppShell**, low, fix, S
-- Merges: APP-15.
-- Evidence: Only NewWorkComposer still holds `WeakEntity<AppShell>`.
-- How: add an EventEmitter and `cx.subscribe` in the shell, then delete the field. Waits for the NewWorkComposer rewrite (P2-47).
-- Depends on: P2-47.
-
 **P2-50 Screen geometry out of the token file**, low, simplify, S
 - Merges: APP-25.
 - Evidence: 28 of the 73 constants in `theme.rs` are screen-specific. `shell.rs:34-42` imports 25 of them. There are 131 raw `px` literals.
