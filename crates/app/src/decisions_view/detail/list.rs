@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::ElementExt as _;
 
 impl DecisionsView {
     pub(in crate::decisions_view) fn list_load_message(&self) -> Option<&'static str> {
@@ -19,7 +20,12 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let theme = cx.hull_theme();
-        let snapshot = self.state.rows.iter().find(|row| row.request.id == id)?;
+        let snapshot = self
+            .state
+            .rows
+            .iter()
+            .chain(&self.state.handling_rows)
+            .find(|row| row.request.id == id)?;
         let request = &snapshot.request;
         let requester = seat_name(
             request.scope.project(),
@@ -27,7 +33,14 @@ impl DecisionsView {
             &self.state.seat_names,
         );
         let summary = request.blocked.summary.trim();
-        let subtitle = if summary.is_empty() {
+        let handling = self
+            .state
+            .handling_rows
+            .iter()
+            .any(|row| row.request.id == id);
+        let subtitle = if handling {
+            "Hull is handling this".to_owned()
+        } else if summary.is_empty() {
             requester.to_owned()
         } else {
             format!("{requester} · {summary}")
@@ -35,7 +48,12 @@ impl DecisionsView {
         let answered = self.state.filter == DecisionInboxFilter::Answered;
         let age = crate::format::relative_age_since(request.created_at);
         let selected = self.state.selected == Some(id);
-        let mut row = HullRow::new(("decision", index))
+        let row_kind = if handling {
+            "handling-decision"
+        } else {
+            "decision"
+        };
+        let mut row = HullRow::new((row_kind, index))
             .selected(selected)
             .accessibility_label(request.question.clone())
             .tooltip(format!(
@@ -91,9 +109,43 @@ impl DecisionsView {
             row = row.track_focus(&self.row_focus_handle).focusable();
         }
         row = row.on_click(cx.listener(move |this, _, window, cx| {
-            this.select(id, window, cx);
+            this.select(id, true, window, cx);
         }));
-        Some(row.into_any_element())
+        let reveal = self.reveal_selected_row.clone();
+        let scroll = self.list_scroll.clone();
+        Some(
+            div()
+                .id(format!("inbox-row-reveal-{id}"))
+                .debug_selector(move || {
+                    if handling {
+                        "inbox-handling-row"
+                    } else {
+                        "inbox-waiting-row"
+                    }
+                    .to_owned()
+                })
+                .on_prepaint(move |bounds, window, _| {
+                    if !selected || !reveal.replace(false) {
+                        return;
+                    }
+                    let viewport = scroll.bounds();
+                    let offset = scroll.offset();
+                    let target = if bounds.top() < viewport.top() {
+                        offset.y + viewport.top() - bounds.top()
+                    } else if bounds.bottom() > viewport.bottom() {
+                        offset.y + viewport.bottom() - bounds.bottom()
+                    } else {
+                        return;
+                    };
+                    scroll.set_offset(gpui::point(
+                        offset.x,
+                        target.clamp(-scroll.max_offset().y, px(0.)),
+                    ));
+                    window.request_animation_frame();
+                })
+                .child(row)
+                .into_any_element(),
+        )
     }
 
     pub(in crate::decisions_view) fn render_list(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -120,9 +172,7 @@ impl DecisionsView {
             }
         } else if self.state.status == InboxStatus::Loading {
             list = list.child(loading_state("Loading questions…", cx));
-        } else if self.state.visible_rows().next().is_none()
-            && self.state.status == InboxStatus::Ready
-        {
+        } else if self.state.rows.is_empty() && self.state.status == InboxStatus::Ready {
             let guidance = match self.state.filter {
                 DecisionInboxFilter::WaitingOnYou => "Questions for you will appear here.",
                 DecisionInboxFilter::InProgressElsewhere => {
@@ -130,12 +180,21 @@ impl DecisionsView {
                 }
                 DecisionInboxFilter::Answered => "Completed decisions will appear here.",
             };
-            list = list.child(div().p_6().child(empty_state(
-                IconName::Inbox,
-                self.state.empty_message(),
-                guidance,
-                cx,
-            )));
+            let scroll_list = div()
+                .id("inbox-list")
+                .flex_1()
+                .overflow_y_scroll()
+                .track_scroll(&self.list_scroll)
+                .child(div().p_6().child(empty_state(
+                    IconName::Inbox,
+                    self.state.empty_message(),
+                    guidance,
+                    cx,
+                )))
+                .when_some(self.render_handling_group(cx), |list, group| {
+                    list.child(group)
+                });
+            list = list.child(scroll_list);
         } else {
             let mut entries = Vec::new();
             for (name, ids) in self.grouped_visible_ids() {
@@ -168,7 +227,11 @@ impl DecisionsView {
                 .id("inbox-list")
                 .flex_1()
                 .overflow_y_scroll()
-                .children(rows);
+                .track_scroll(&self.list_scroll)
+                .children(rows)
+                .when_some(self.render_handling_group(cx), |list, group| {
+                    list.child(group)
+                });
             list = list.child(scroll_list);
         }
         if self.state.next.is_some() {
@@ -181,6 +244,99 @@ impl DecisionsView {
             );
         }
         list
+    }
+
+    fn render_handling_group(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.state.filter != DecisionInboxFilter::WaitingOnYou {
+            return None;
+        }
+        if self.state.handling_error && self.state.handling_count.is_none_or(|count| count == 0) {
+            return Some(
+                error_state(
+                    "retry-handling-inbox",
+                    "Could not load team questions.",
+                    false,
+                    cx.listener(|this, _, _, cx| this.reload(false, cx)),
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        let count = self.state.handling_count?;
+        if count == 0 {
+            return None;
+        }
+        let expanded = self.state.handling_expanded;
+        let mut group = div().w_full().flex().flex_col().pt_2().child(
+            div().w_full().flex().justify_start().child(
+                Button::new("handling-inbox-toggle")
+                    .label(format!("Hull is handling {count}"))
+                    .icon(if expanded {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .accessibility_label(format!(
+                        "Hull is handling {count}, {}",
+                        if expanded { "expanded" } else { "collapsed" }
+                    ))
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_handling(window, cx))),
+            ),
+        );
+        if self.state.handling_error {
+            group = group.child(error_state(
+                "retry-handling-refresh",
+                "Could not refresh team questions.",
+                false,
+                cx.listener(|this, _, _, cx| this.reload(false, cx)),
+                cx,
+            ));
+        }
+        if expanded {
+            group = group.children(self.render_handling_rows(cx));
+        }
+        Some(group.into_any_element())
+    }
+
+    fn toggle_handling(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.handling_expanded = !self.state.handling_expanded;
+        if !self.state.handling_expanded
+            && self
+                .state
+                .handling_rows
+                .iter()
+                .any(|row| Some(row.request.id) == self.state.selected)
+        {
+            self.state.select(None);
+            self.close_detail(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn render_handling_rows(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let mut rows: Vec<_> = self
+            .state
+            .handling_rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| {
+                self.render_decision_row(row.request.id, self.state.rows.len() + index, cx)
+            })
+            .collect();
+        if self.state.handling_next.is_some() && !self.state.handling_error {
+            rows.push(
+                Button::new("more-handling-inbox")
+                    .label("Load more")
+                    .small()
+                    .ghost()
+                    .disabled(self.state.handling_loading)
+                    .on_click(cx.listener(|this, _, _, cx| this.load_more_handling(cx)))
+                    .into_any_element(),
+            );
+        }
+        rows
     }
 
     fn render_list_status(&self, mut list: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {

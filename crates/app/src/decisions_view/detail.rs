@@ -295,6 +295,37 @@ impl DecisionsView {
         let mut content = content;
         if self.state.can_answer() {
             content = self.render_answer_entry(content, snapshot, window, cx);
+        } else if self
+            .state
+            .handling_rows
+            .iter()
+            .any(|row| row.request.id == snapshot.request.id)
+        {
+            let theme = cx.hull_theme();
+            content = content.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Hull is handling this question"),
+            );
+            let choices = answer_choices(&snapshot.request, "");
+            if !choices.is_empty() {
+                content = content.child(
+                    div()
+                        .mt(px(spacing::SM))
+                        .text_size(px(META_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text_muted)
+                        .child("Options"),
+                );
+                for (_, _, label) in choices {
+                    content = content.child(
+                        div()
+                            .text_color(theme.text_muted)
+                            .child(format!("• {label}")),
+                    );
+                }
+            }
         }
         if let Some(input) = self.confirmation.clone() {
             content = self.render_confirmation(content, input, window, cx);

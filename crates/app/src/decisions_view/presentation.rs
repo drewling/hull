@@ -74,12 +74,7 @@ impl DecisionsView {
                 waiting_label.as_str(),
                 DecisionInboxFilter::WaitingOnYou,
             ),
-            (
-                1,
-                INBOX_FILTER_ORDER[1],
-                DecisionInboxFilter::InProgressElsewhere,
-            ),
-            (2, INBOX_FILTER_ORDER[2], DecisionInboxFilter::Answered),
+            (1, INBOX_FILTER_ORDER[1], DecisionInboxFilter::Answered),
         ] {
             let selected = self.state.filter == filter;
             tabs = tabs.child(
@@ -130,7 +125,7 @@ impl DecisionsView {
 
     pub(super) fn grouped_visible_ids(&self) -> Vec<(String, Vec<DecisionId>)> {
         let mut groups: Vec<(ProjectId, String, Vec<DecisionId>)> = Vec::new();
-        for row in self.state.visible_rows() {
+        for row in &self.state.rows {
             let project = row.request.scope.project();
             let name = self
                 .state
@@ -196,6 +191,7 @@ impl Render for DecisionsView {
                             .ghost()
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_detail(window, cx);
+                                this.focus_visible_row(window, cx);
                                 cx.notify();
                             })),
                     ),

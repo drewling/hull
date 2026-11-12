@@ -253,6 +253,10 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises compact row navigation, opening, and focus restoration together."
+)]
 fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
@@ -288,13 +292,23 @@ fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::TestAppC
         view.update(cx, |view, cx| {
             view.load_task = None;
             let (snapshot, _) = crate::decisions::test_support::fixture();
+            let (mut second, _) = crate::decisions::test_support::fixture();
+            second.request.scope = snapshot.request.scope;
             let decision = snapshot.request.id;
-            view.state.rows = vec![snapshot];
+            view.state.rows = vec![snapshot, second];
             view.state.status = crate::decisions::InboxStatus::Ready;
             assert!(view.state.select(Some(decision)));
             view.row_focus_handle.focus(window, cx);
         });
         window.draw(cx).clear(cx);
+    });
+    let first = window.update(|_, cx| view.read(cx).state.selected);
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        let view = view.read(cx);
+        assert!(!view.detail_open);
+        assert_ne!(view.state.selected, first);
+        assert!(view.row_focus_handle.is_focused(window));
     });
     window.simulate_keystrokes("enter");
     window.update(|window, cx| {
@@ -308,6 +322,12 @@ fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::TestAppC
                 .iter()
                 .any(|snapshot| snapshot.label() == Some("‹ Questions"))
         );
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        let view = view.read(cx);
+        assert!(!view.detail_open);
+        assert!(view.row_focus_handle.is_focused(window));
     });
 }
 
