@@ -181,6 +181,7 @@ pub struct AppShell {
     project_event_progress: project_events::ProjectEventProgress,
     capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
+    _window_bounds_subscription: Subscription,
     _contrast_task: Task<()>,
     ui: ShellUiState,
     pub(crate) focus_handle: FocusHandle,
@@ -343,6 +344,9 @@ impl AppShell {
         let destination = initial_destination(&launch);
         let appearance_subscription =
             cx.observe_window_appearance(window, |shell, _window, cx| shell.apply_theme(cx));
+        let window_bounds_subscription = cx.observe_window_bounds(window, |shell, window, cx| {
+            shell.close_sidebar_overlay_after_resize(window, cx);
+        });
         if !capture_mode {
             let shell = cx.entity().downgrade();
             let window_handle = window.window_handle();
@@ -469,6 +473,7 @@ impl AppShell {
             project_event_progress: project_events::ProjectEventProgress::default(),
             capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
+            _window_bounds_subscription: window_bounds_subscription,
             _contrast_task: contrast_task,
             ui: ShellUiState {
                 increase_contrast,
@@ -630,32 +635,26 @@ impl AppShell {
         } else {
             self.ui.roster.wide_sidebar_visibility == WideSidebarVisibility::Visible
         };
-        let focused = if narrow {
+        let sidebar_has_focus = if narrow {
             self.overlay_focus_handle.contains_focused(window, cx)
         } else {
             self.sidebar_region_focus.contains_focused(window, cx)
-                || self.sidebar_switcher_focus.contains_focused(window, cx)
         };
-        let focus_missing = window.focused(cx).is_none()
-            || self.focus_handle.is_focused(window)
-            || !self.focus_handle.contains_focused(window, cx);
-        if hiding && (focused || focus_missing) {
-            let chat = match self.destination {
-                AppDestination::Seats => self.seat_view.clone(),
-                AppDestination::HullConversation => self.hull_conversation.clone(),
-                _ => None,
-            };
-            if let Some(chat) = chat {
-                chat.update(cx, |chat, cx| chat.focus_composer(window, cx));
-            } else {
-                self.main_content_focus.focus(window, cx);
-            }
+        let switcher_has_focus =
+            !narrow && self.sidebar_switcher_focus.contains_focused(window, cx);
+        if hiding && sidebar_has_focus {
+            self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
+            set_keyboard_navigation_active(&mut self.ui.roster, true);
+            self.overlay_focus_handle.focus(window, cx);
         }
         if hiding {
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.set_switcher_open(false, cx));
         }
         toggle_sidebar_state(&mut self.ui.roster, narrow);
+        if switcher_has_focus {
+            self.sidebar_switcher_focus.focus(window, cx);
+        }
         cx.notify();
     }
 

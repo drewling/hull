@@ -55,6 +55,7 @@ pub(super) struct DetailLayout {
 pub(super) struct ShellLayout {
     pub(super) narrow: bool,
     pub(super) sidebar_visible: bool,
+    pub(super) sidebar_collapsed: bool,
     pub(super) fullscreen: bool,
 }
 
@@ -70,16 +71,8 @@ pub(super) fn toggle_sidebar_state(roster: &mut RosterUiState, narrow: bool) {
     }
 }
 
-pub(super) fn sidebar_is_visible(
-    narrow: bool,
-    sidebar_overlay: bool,
-    wide_sidebar_visibility: WideSidebarVisibility,
-) -> bool {
-    if narrow {
-        !sidebar_overlay
-    } else {
-        wide_sidebar_visibility == WideSidebarVisibility::Visible
-    }
+pub(super) fn sidebar_is_visible(narrow: bool, sidebar_overlay: bool) -> bool {
+    !narrow || !sidebar_overlay
 }
 
 pub(super) fn focus_roster_seat(
@@ -161,12 +154,9 @@ pub(super) fn step_wide_focus_target(
 
 pub(super) fn roster_handles_vertical_navigation(
     wide_mode: bool,
-    sidebar_visibility: WideSidebarVisibility,
     focus_target: Option<WideFocusTarget>,
 ) -> bool {
-    !wide_mode
-        || (sidebar_visibility == WideSidebarVisibility::Visible
-            && focus_target != Some(WideFocusTarget::Detail))
+    !wide_mode || focus_target != Some(WideFocusTarget::Detail)
 }
 
 pub(super) fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> {
