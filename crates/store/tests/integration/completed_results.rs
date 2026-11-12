@@ -1,5 +1,6 @@
+use hull_core::CreateWorkInput;
 use hull_core::{Actor, AttemptId, CommandId, ProjectId, RunId, Scope, SeatId, TaskId};
-use hull_store::{CreateWorkInput, PROJECT_COMPLETED_WORK_PAGE_SIZE, Store};
+use hull_store::{PROJECT_COMPLETED_WORK_PAGE_SIZE, Store};
 
 #[test]
 fn completed_results_prioritize_unaccepted_work_and_page_to_every_result() {

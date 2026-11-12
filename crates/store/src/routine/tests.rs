@@ -616,7 +616,7 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
     assert_eq!(admitted.title, fixture.input.title);
     assert_eq!(
         admitted.pending_obligations,
-        Ok(crate::PendingWorkObligations {
+        Ok(hull_core::PendingWorkObligations {
             count: 1,
             owner_seat_ids: vec![definition.definition.target],
         })

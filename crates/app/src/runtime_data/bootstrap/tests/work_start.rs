@@ -124,7 +124,7 @@ fn completed_new_work_closes_only_its_project_obligation() {
             .work_snapshot(fixture.project, task, 10)
             .await
             .unwrap();
-        assert_eq!(completed.state, hull_runtime::TaskState::Completed);
+        assert_eq!(completed.state, hull_core::TaskState::Completed);
         assert_active_work_task(&fixture.runtime, fixture.project, task, None).await;
 
         let unchanged = fixture
@@ -132,7 +132,7 @@ fn completed_new_work_closes_only_its_project_obligation() {
             .work_snapshot(other_project, other_task, 10)
             .await
             .unwrap();
-        assert_eq!(unchanged.state, hull_runtime::TaskState::Pending);
+        assert_eq!(unchanged.state, hull_core::TaskState::Pending);
         assert_active_work_task(&fixture.runtime, other_project, other_task, Some(1)).await;
 
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();

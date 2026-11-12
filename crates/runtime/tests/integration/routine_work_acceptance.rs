@@ -1,10 +1,11 @@
+use hull_core::PendingWorkObligations;
 use hull_core::{
     CommandId, MissedRunPolicy, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
     OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
     RoutineRevision, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_core::{CreateRoutineInput, RunRoutineNowInput};
-use hull_runtime::{PendingWorkObligations, Runtime, ShutdownMode};
+use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
 
@@ -139,7 +140,7 @@ async fn assert_reopened_task(
         snapshot.done_condition.as_deref(),
         Some("The plan has been checked")
     );
-    assert_eq!(snapshot.state, hull_store::TaskState::Pending);
+    assert_eq!(snapshot.state, hull_core::TaskState::Pending);
     assert!(snapshot.execution_input.is_some());
     let active = runtime.project_active_work_snapshot(project).await?;
     let active_task = active

@@ -17,6 +17,7 @@ pub mod todo;
 pub mod usage;
 pub mod user_model;
 pub mod voice;
+pub mod work;
 pub mod workflows;
 
 pub use away::{
@@ -77,6 +78,11 @@ pub use user_model::{
     UserModelEvent, UserModelRevision, UserModelRevisionInput, UserModelValueError,
 };
 pub use voice::{InvalidTranscriptText, TranscriptText};
+pub use work::{
+    CreateProjectLeadWorkInput, CreateWorkInput, PendingWorkObligations,
+    ProjectActiveWorkCandidate, ProjectActiveWorkPage, TaskState, WorkCancellationRecord,
+    WorkEvidenceRecord, WorkOutcomeRecord, WorkSnapshot,
+};
 pub use workflows::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
     DecisionError, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
