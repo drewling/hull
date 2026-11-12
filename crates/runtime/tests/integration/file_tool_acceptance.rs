@@ -175,6 +175,105 @@ async fn installed_file_reports_incomplete_undo_when_bookkeeping_fails() {
         .unwrap();
 }
 
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The public test covers import, read, update, and the committed tool result together."
+)]
+async fn portable_lead_instruction_update_persists_pinned_source() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(project_root.join(".hull")).unwrap();
+    fs::write(project_root.join("lead.md"), "before instruction").unwrap();
+    let project = ProjectId::new();
+    let lead = SeatId::new();
+    let manifest = format!(
+        r#"{{"version":1,"project":{{"id":"{project}","name":"Portable"}},"project_lead_seat_id":"{lead}","seats":[{{"id":"{lead}","name":"Lead","role":"lead","instructions":"lead.md"}}]}}"#
+    );
+    fs::write(project_root.join(".hull/project.json"), manifest).unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let observer = store.clone();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "read",
+            "project.read_file",
+            serde_json::json!({"path":"lead.md"}),
+        ),
+        tool_turn(
+            "update",
+            "project.update_lead_seat_instructions",
+            serde_json::json!({"instructions":"after instruction"}),
+        ),
+        text_turn("updated"),
+    ]));
+    let route_id = RouteId::from("qa-portable-route");
+    let provider_id = ProviderId::from("qa-scripted-provider");
+    let runtime = Runtime::new_with_tools(
+        store,
+        root.path().join("artifacts"),
+        vec![file_route(&route_id, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "QA scripted provider".into(),
+            adapter: provider.clone(),
+        }],
+        vec![
+            ToolRegistration::project_file_read(project, &project_root),
+            ToolRegistration::project_update_lead_seat_instructions(project, &project_root),
+        ],
+    )
+    .unwrap();
+    runtime
+        .import_project_folder(project_root.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let task = TaskId::new();
+    runtime
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "update instructions".into(),
+            lead,
+        )
+        .await
+        .unwrap();
+    let run = RunId::new();
+    runtime
+        .generate(
+            CommandId::new(),
+            lead,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: route_id,
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "update your instructions".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(project_root.join("lead.md")).unwrap(),
+        "after instruction"
+    );
+    let transcript = observer.transcripts_for_run(run).unwrap();
+    assert!(transcript.iter().any(|record| record.message.content().iter().any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
+            if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("updated lead seat instructions"))))
+    ))));
+    assert_eq!(provider.request_count(), 3);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 struct FileAcceptance {
     root: tempfile::TempDir,
     project_root: std::path::PathBuf,
