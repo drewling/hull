@@ -182,24 +182,26 @@ impl Runtime {
 
         let project_scope =
             Scope::new(project, None, None).map_err(|_| RuntimeError::InvalidUserModelInput)?;
-        self.generate_operation(
-            input.command_id,
-            input.run,
-            Some((project_scope, input.task)),
-            input.owner,
-            input.route.clone(),
+        self.generate_operation(crate::generation_payload::GenerateInnerInput {
+            command_id: input.command_id,
+            run: input.run,
+            work: Some((project_scope, input.task)),
+            owner: input.owner,
+            route_id: input.route.clone(),
             messages,
-            Some(MAX_REWRITE_OUTPUT_TOKENS),
-            Some(ProviderEffort::Low),
-            None,
-            crate::ToolDispatchMode::Disabled,
-            Some(pin),
-            None,
-            false,
-            None,
-            false,
-            None,
-        )
+            max_output_tokens: Some(MAX_REWRITE_OUTPUT_TOKENS),
+            effort: Some(ProviderEffort::Low),
+            decision_retry: None,
+            retry_interrupted: false,
+            wake_admission: None,
+            tool_dispatch: crate::ToolDispatchMode::Disabled,
+            rewrite_pin: Some(pin),
+            route_registry: None,
+            use_seat_model_selection: false,
+            seat_model_admission: None,
+            persist_user_turn: false,
+            pending_message: None,
+        })
         .await?;
 
         let text = self.read_generated_text(project, input.run).await?;
