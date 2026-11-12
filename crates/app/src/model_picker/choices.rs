@@ -1,4 +1,4 @@
-use hull_core::{SeatModelRoute, SeatModelTarget};
+use hull_core::{SeatModelRoute, SeatModelSelectionOutcome, SeatModelTarget};
 use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelSelectionView};
 
 use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice};
@@ -8,12 +8,20 @@ pub(super) fn choices(
     selection: Option<&SeatModelSelectionView>,
     include_catalog: bool,
 ) -> Vec<ModelPickerChoice> {
-    let selected = selection.map(|selection| {
-        selection
-            .selection
-            .pending
-            .as_ref()
-            .unwrap_or(&selection.selection.current)
+    let failed = selection.and_then(|view| {
+        (view.selection.outcome == Some(SeatModelSelectionOutcome::Failed))
+            .then_some(view.selection.pending.as_ref())
+            .flatten()
+    });
+    let selected = selection.map(|view| {
+        if failed.is_some() {
+            &view.selection.current
+        } else {
+            view.selection
+                .pending
+                .as_ref()
+                .unwrap_or(&view.selection.current)
+        }
     });
     let default = settings.default_route.as_ref().and_then(|route| {
         settings
@@ -36,7 +44,7 @@ pub(super) fn choices(
     }];
 
     choices.extend(provider_choices(settings, selected, include_catalog));
-    if selection.is_some_and(|view| view.selection.pending.is_some()) {
+    if failed.is_none() && selection.is_some_and(|view| view.selection.pending.is_some()) {
         for choice in &mut choices {
             if choice.selected {
                 choice.label.push_str(" · applies next turn");
@@ -44,9 +52,18 @@ pub(super) fn choices(
         }
     }
 
-    if selection.is_some_and(|selection| {
+    if let Some(failed) = failed {
+        for choice in &mut choices {
+            if choice.target.as_ref() == Some(&ModelChoiceTarget::Configured(failed.clone())) {
+                choice.label.push_str(" · change failed");
+                choice.selected = false;
+            }
+        }
+    }
+
+    if selected.is_some_and(|selected| {
         matches!(
-            selection.selection.pending.as_ref().unwrap_or(&selection.selection.current),
+            selected,
             SeatModelTarget::Explicit(route)
                 if !settings.route_summaries.iter().any(|summary| summary.id.as_str() == route.route_id)
         )
@@ -284,8 +301,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn picker_marks_pending_selection_after_route_settings_change() {
+    fn pending_fixture() -> (HostProviderRouteSettings, SeatModelSelectionView) {
         let source = SourceRevision::new(
             ProjectRelativePath::new("routes/test.toml").expect("valid path"),
             ContentHash::sha256(b"config-v1"),
@@ -332,6 +348,108 @@ mod tests {
             }),
         };
 
+        (settings, selection)
+    }
+
+    #[gpui::test]
+    fn mounted_menu_distinguishes_pending_from_failed_selection(cx: &mut gpui::TestAppContext) {
+        use crate::composer_pill::{
+            Composer, ComposerConfig, ComposerFocusMode, ComposerStatus, ModelChipState,
+        };
+        use gpui::AppContext as _;
+        use gpui_component::input::TextareaState;
+        cx.update(crate::theme::init_test_app);
+        let (settings, mut selection) = pending_fixture();
+        let pending = choices(&settings, Some(&selection), false);
+        assert!(pending[1].selected);
+        assert!(pending[1].label.contains("applies next turn"));
+        let (composer, window) = cx.add_window_view(|window, cx| {
+            let editor = cx.new(|cx| TextareaState::new(window, cx));
+            let mut composer = Composer::new(
+                ComposerConfig {
+                    id_prefix: "failed-model-test",
+                    title: None,
+                    show_examples: false,
+                    input_size: crate::theme::COMPOSER_INPUT_SIZE,
+                    send_label: "Send",
+                    empty_send_label: "Write work",
+                    max_width: 720.,
+                    show_routine: false,
+                    show_schedule: false,
+                    retry_button: false,
+                    show_model_chip: true,
+                    provider_sign_in: true,
+                    reserve_model_status_line: false,
+                    focus_mode: ComposerFocusMode::Inline,
+                },
+                editor,
+                None,
+                cx,
+            );
+            composer.set_status(
+                ComposerStatus {
+                    input_label: "Work".into(),
+                    model: "Auto".into(),
+                    model_chip_state: ModelChipState::Ready,
+                    model_choices: pending,
+                    model_menu_open: true,
+                    ..ComposerStatus::default()
+                },
+                cx,
+            );
+            composer
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            assert!(
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|snapshot| snapshot
+                        .label()
+                        .is_some_and(|label| label.contains("applies next turn")))
+            );
+        });
+        selection.selection.outcome = Some(SeatModelSelectionOutcome::Failed);
+        let failed = choices(&settings, Some(&selection), false);
+        assert!(failed[0].selected);
+        assert!(!failed[1].selected);
+        assert!(failed[1].label.contains("change failed"));
+        assert!(
+            failed
+                .iter()
+                .all(|choice| !choice.label.contains("applies next turn"))
+        );
+        window.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_status(
+                    ComposerStatus {
+                        input_label: "Work".into(),
+                        model: "Auto".into(),
+                        model_chip_state: ModelChipState::Ready,
+                        model_choices: failed,
+                        model_menu_open: true,
+                        ..ComposerStatus::default()
+                    },
+                    cx,
+                )
+            });
+            window.draw(cx).clear(cx);
+            assert!(
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|snapshot| snapshot
+                        .label()
+                        .is_some_and(|label| label.contains("change failed")))
+            );
+        });
+    }
+
+    #[test]
+    fn picker_marks_pending_selection_after_route_settings_change() {
+        let (settings, selection) = pending_fixture();
+        let pending = selection.selection.pending.clone().unwrap();
         let choices = choices(&settings, Some(&selection), false);
 
         assert!(!choices[0].selected);

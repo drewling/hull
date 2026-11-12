@@ -256,6 +256,7 @@ impl Runtime {
                     providers: provider_map,
                     host_settings: None,
                 }),
+                provider_config_writes: Mutex::new(()),
                 provider_rate_limits: Mutex::new(HashMap::new()),
                 tools: tool_map,
                 project_host_contexts: RwLock::new(HashMap::new()),

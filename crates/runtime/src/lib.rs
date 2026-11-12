@@ -328,6 +328,7 @@ struct RuntimeInner {
     hook_config_paths: Option<hooks::HookConfigPaths>,
     host_project: Mutex<Option<ProjectId>>,
     route_registry: RwLock<RouteRegistry>,
+    provider_config_writes: Mutex<()>,
     provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,

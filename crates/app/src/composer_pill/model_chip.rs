@@ -304,6 +304,10 @@ impl Composer {
         let editor = self.editor.clone();
         let content_menu = self.status.model_menu.clone();
         let open_menu = content_menu.clone();
+        let close_focus = return_focus.clone();
+        let close_provider_focus = provider_focus.clone();
+        let close_focus_state = focus_state.clone();
+        let close_editor = editor.clone();
         let popover = Popover::new(format!("{id}.popover"))
             .appearance(false)
             .trigger(trigger)
@@ -312,7 +316,22 @@ impl Composer {
             .open(open)
             .on_open_change(move |open, window, cx| {
                 if !open {
+                    let restore = open_menu
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|menu| menu.focus_handle(cx).contains_focused(window, cx));
                     *open_menu.borrow_mut() = None;
+                    if restore {
+                        restore_model_chip_focus(
+                            &close_focus_state,
+                            focus_actions,
+                            &close_focus,
+                            &close_provider_focus,
+                            &close_editor,
+                            window,
+                            cx,
+                        );
+                    }
                 }
                 open_handler(open, window, cx);
             })

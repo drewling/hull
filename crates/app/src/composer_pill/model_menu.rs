@@ -136,7 +136,7 @@ impl ModelMenu {
             .disabled(!enabled(choice))
             .selected(self.selected == index)
             .secondary_selected(self.selected == index)
-            .confirmed(choice.selected)
+            .confirmed(choice.selected && enabled(choice))
             .check_icon(IconName::Check)
             .text_size(px(META_SIZE))
             .child(
@@ -209,10 +209,7 @@ impl Render for ModelMenu {
                     "up" => this.step(false, cx),
                     "down" => this.step(true, cx),
                     "enter" | "space" => this.activate(this.selected, window, cx),
-                    "escape" => {
-                        this.return_focus.focus(window, cx);
-                        cx.emit(DismissEvent);
-                    }
+                    "escape" => cx.emit(DismissEvent),
                     "tab" => {
                         cx.emit(DismissEvent);
                         return;
@@ -224,6 +221,11 @@ impl Render for ModelMenu {
             }))
             .when_some(self.status.clone(), |menu, status| {
                 let unknown = status.contains("Unknown");
+                let displayed = if status.starts_with("Local session: Unknown") {
+                    "Sign-in not checked".to_owned()
+                } else {
+                    status.clone()
+                };
                 let loading = status == crate::model_picker::LOADING_MODEL_STATUS;
                 menu.child(
                     div()
@@ -238,7 +240,7 @@ impl Render for ModelMenu {
                                 cx,
                             ))
                         })
-                        .aria_label(status.clone())
+                        .aria_label(displayed.clone())
                         .min_w_0()
                         .whitespace_normal()
                         .px(px(spacing::SM))
@@ -249,7 +251,7 @@ impl Render for ModelMenu {
                         } else {
                             cx.hull_theme().text_muted
                         })
-                        .child(status.clone())
+                        .child(div().min_w_0().whitespace_normal().child(displayed))
                         .tooltip(move |window, cx| Tooltip::new(status.clone()).build(window, cx)),
                 )
             })
@@ -257,6 +259,7 @@ impl Render for ModelMenu {
                 div()
                     .flex()
                     .flex_col()
+                    .flex_shrink_0()
                     .when_some(choice.heading.clone(), |row, heading| {
                         row.child(
                             div()
