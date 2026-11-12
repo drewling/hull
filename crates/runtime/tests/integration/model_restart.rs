@@ -55,6 +55,123 @@ fn open_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runt
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "Exercise an admitted run, shutdown, and the rejected public generation together."
+)]
+async fn shutdown_rejects_new_seat_selected_generation_while_draining() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![vec![Ok(ProviderEvent::Completed)]])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = open_runtime(root.path(), provider.clone());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Shutdown".into(),
+            root.path().to_path_buf(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .await
+        .unwrap();
+    let worker = runtime.clone();
+    let active_run = RunId::new();
+    let active = tokio::spawn(async move {
+        worker
+            .generate_with_seat_model_selection(
+                active_run,
+                task,
+                Scope::of_project(project),
+                seat,
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "first".into(),
+                    }],
+                )],
+                Some(32),
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    let rejected_run = RunId::new();
+    let rejected = runtime
+        .generate_with_seat_model_selection(
+            rejected_run,
+            task,
+            Scope::of_project(project),
+            seat,
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "late".into(),
+                }],
+            )],
+            Some(32),
+            None,
+        )
+        .await;
+    assert!(matches!(
+        rejected,
+        Err(hull_runtime::RuntimeError::ShuttingDown)
+    ));
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), active)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), shutdown)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(provider.request_count(), 1);
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    assert_eq!(
+        store
+            .run_record(Some(project), active_run)
+            .unwrap()
+            .unwrap()
+            .state,
+        hull_core::RunState::Completed
+    );
+    assert!(
+        store
+            .run_record(Some(project), rejected_run)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "One test follows the active turn, persisted selection and next admission."
 )]
 async fn model_changed_during_turn_survives_restart_before_next_turn() {

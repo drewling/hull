@@ -68,7 +68,10 @@ pub(super) async fn source_work_to_complete(
     attempt: AttemptId,
     owner: SeatId,
 ) -> Result<Option<hull_core::TaskId>, RuntimeError> {
-    let snapshot = match runtime.work_snapshot(project, task, 500).await {
+    let snapshot = match runtime
+        .store_call(move |store| store.work_snapshot(project, task, 500))
+        .await
+    {
         Ok(snapshot) => snapshot,
         Err(RuntimeError::Store(hull_store::StoreError::WorkNotFound)) => return Ok(None),
         Err(error) => return Err(error),
@@ -100,7 +103,10 @@ pub(super) async fn complete_source_work(
     owner: SeatId,
     evidence: ArtifactRef,
 ) -> Result<(), RuntimeError> {
-    let snapshot = match runtime.work_snapshot(project, task, 500).await {
+    let snapshot = match runtime
+        .store_call(move |store| store.work_snapshot(project, task, 500))
+        .await
+    {
         Ok(snapshot) => snapshot,
         Err(RuntimeError::Store(hull_store::StoreError::WorkNotFound)) => return Ok(()),
         Err(error) => return Err(error),
