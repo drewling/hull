@@ -324,7 +324,7 @@ mod tests {
         use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
         use crate::decisions::InboxCountState;
         use crate::sidebar::{Active, SeatList, SidebarProps, WideFocus};
-        test_cx.update(crate::theme::init_test_app);
+        crate::theme::prepare_test_app_context(test_cx);
         let (_sidebar, window) = test_cx.add_window_view(|_, cx| {
             let mut sidebar = Sidebar::new(Vec::new());
             sidebar.set_props(SidebarProps {
