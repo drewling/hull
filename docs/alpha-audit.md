@@ -316,8 +316,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-08 Inbox trim**, medium, simplify, M
 - Merges: UX-08, UX-26.
-- Evidence: the Elsewhere tab is a store filter for questions owned by others. Snooze lasts only for the session. The Inbox contains a stopped-run retry (`loop_stop_retry`), even though the user can continue by messaging the seat.
-- How: replace Elsewhere with a collapsed "Hull is handling N" in Waiting. Delete snooze and the Inbox stopped-run retry; keep answer retry and no-replay safety. Keep `review_links`' safety and trim only its presentation.
+- Evidence: the Elsewhere tab is a store filter for questions owned by others. In the compact list, Down opens a detail and Esc or Back can leave the selected row unfocused.
+- How: replace Elsewhere with a collapsed "Hull is handling N" in Waiting. Keep compact list navigation in the list and restore row focus after closing detail. Keep `review_links`' safety and trim only its presentation.
 - Depends on: owner (Q9).
 
 **P3-09 "What Hull has learned" becomes a Settings section**, high, simplify, M

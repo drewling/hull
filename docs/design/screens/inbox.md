@@ -11,7 +11,7 @@ o Question title  3h  | meta line, context, source
   project · Waiting.. | Review links (optional)
   ...  (rows 68 min)  | Choose an answer: radio rows
   [Load more]         | Or answer yourself: editor
-                      |               [Snooze] [Answer]
+                      |                        [Answer]
 ```
 Below the compact breakpoint the detail replaces the list with a back control; content is a centred column (720 max) holding question, choices, editor and footer, with the footer directly under the editor unless content is taller than the pane. Changing tab always leaves detail and moves focus to the tab. Navigation, choice and Retry shortcuts appear in tooltips on their rows and controls, not in the footer.
 
@@ -30,8 +30,7 @@ Below the compact breakpoint the detail replaces the list with a back control; c
 | Answer source | One source is submitted. Picking a choice keeps an unsent custom draft untouched; typing in the editor clears the choice; empty editor and no choice disables Answer. Draft survives errors and switching questions. Focus alone never changes the source. An answer with an unknown outcome offers Retry with the draft kept and never claims failure. |
 | Long content | Question wraps in detail; choice labels wrap and the row grows; the radio stays top aligned. |
 | Review links | Optional rows after the context: label plus destination. Nothing fetched or opened on render. URL asks "Open example.com/x in your browser?" (Open, Cancel). Files and artifacts reveal in Finder, checked against the project root or artifact store at open time, never run, symlinks rejected, no hashes or ids shown. Links stay with the question across restart. Problems show a muted line "File not found." or "Outside this project."; refusals say "Could not open this link." Rows that cannot act are plain text. |
-| Stopped-run lookup | "Checking for a stopped run..." while pending; found: retry guidance and "Retry run"; failed: "Couldn't check for a stopped run." with "Check again". A saved retry request keeps "Retry run" regardless and resubmits that exact saved request. Never changes the answer or draft. |
 
 ## Keys
-J and K move, Enter opens or accepts, Cmd-Return answers, X rejects, R retries, H snoozes (with Undo), Esc goes detail to list, Left and Right switch tabs. Choices are one radio group: Up and Down move, Enter, Space or click selects, digits 1 and 2 select only when focus is not in the editor. Esc in the editor returns to the choices and keeps the draft.
+J and K move, Enter opens or accepts, Cmd-Return answers, X rejects, R retries a failed answer, Esc goes detail to list, Left and Right switch tabs. Choices are one radio group: Up and Down move, Enter, Space or click selects, digits 1 and 2 select only when focus is not in the editor. Esc in the editor returns to the choices and keeps the draft.
 Reference: [ClickUp agent asks](../references/mobbin/05-clickup-agent-asks.webp)

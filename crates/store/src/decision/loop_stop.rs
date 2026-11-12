@@ -1,5 +1,5 @@
 use super::{DecisionRecord, load_decision_record};
-use crate::{Store, StoreError, load_run};
+use crate::{StoreError, load_run};
 use hull_core::{
     AttemptId, DecisionId, DomainEvent, EventCursor, EventEnvelope, JournalScope, ProjectId, RunId,
     RunState, RunStopReason,
@@ -14,29 +14,6 @@ pub struct InterruptedRunDecisionLink {
     pub attempt: AttemptId,
     pub reason: RunStopReason,
     pub decision_created_cursor: EventCursor,
-}
-
-impl Store {
-    /// Finds the interrupted run linked to a decision created by `stop_run_with_decision`.
-    ///
-    /// The decision creation cursor, exact four-event window, and current run/latest-attempt state
-    /// are read from one SQLite snapshot. An absent, ambiguous, or stale relationship returns
-    /// `None`. Malformed stored data never yields a link.
-    ///
-    /// # Errors
-    /// Returns an error if the database or persisted decision cannot be read.
-    pub fn interrupted_run_for_decision(
-        &self,
-        project: ProjectId,
-        decision: DecisionId,
-    ) -> Result<Option<InterruptedRunDecisionLink>, StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.unchecked_transaction()?;
-            let link = load_current_link(&transaction, project, decision)?;
-            transaction.commit()?;
-            Ok(link)
-        })
-    }
 }
 
 pub(crate) fn load_current_link(

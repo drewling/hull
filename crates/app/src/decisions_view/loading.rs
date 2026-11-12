@@ -53,7 +53,6 @@ impl DecisionsView {
         let data = self.data.clone();
         let window_handle = self.window_handle;
         let existing_projects = self.state.authorized_projects.clone();
-        let snoozed = self.state.snoozed.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let mut completion = completion;
             let projects = if append {
@@ -92,7 +91,7 @@ impl DecisionsView {
             let count = if append {
                 None
             } else {
-                Some(data.load_inbox_count_excluding(query_ids, snoozed).await)
+                Some(data.load_inbox_count(query_ids).await)
             };
             let load_succeeded = result.result.is_ok() && count.as_ref().is_none_or(Result::is_ok);
             let applied = cx.update_window(window_handle, |_, window, app| {
@@ -325,7 +324,6 @@ impl DecisionsView {
         projects: Vec<ProjectId>,
         cx: &mut Context<Self>,
     ) {
-        self.refresh_loop_stop_retry(cx);
         self.history.clear();
         let Some(selected) = self.state.selected() else {
             return;

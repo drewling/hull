@@ -6,7 +6,6 @@ pub(crate) struct ActionToast {
     remaining: Duration,
     last_tick: Instant,
     hovered: bool,
-    focused: bool,
 }
 impl ActionToast {
     fn new(text: String, now: Instant) -> Self {
@@ -15,11 +14,10 @@ impl ActionToast {
             remaining: Duration::from_secs(4),
             last_tick: now,
             hovered: false,
-            focused: false,
         }
     }
     fn tick(&mut self, now: Instant) {
-        if !self.hovered && !self.focused {
+        if !self.hovered {
             self.remaining = self
                 .remaining
                 .saturating_sub(now.saturating_duration_since(self.last_tick));
@@ -29,10 +27,6 @@ impl ActionToast {
     pub fn set_hovered(&mut self, hovered: bool, now: Instant) {
         self.tick(now);
         self.hovered = hovered;
-    }
-    pub fn set_focused(&mut self, focused: bool, now: Instant) {
-        self.tick(now);
-        self.focused = focused;
     }
 }
 #[derive(Default)]
@@ -62,7 +56,7 @@ impl Notices {
 mod tests {
     use super::*;
     #[test]
-    fn toast_pauses_on_hover_or_focus_and_expires_after_four_active_seconds() {
+    fn toast_pauses_on_hover_and_expires_after_four_active_seconds() {
         let now = Instant::now();
         let mut n = Notices::default();
         n.confirm_action("Saved", now);
@@ -76,20 +70,10 @@ mod tests {
         n.toast
             .as_mut()
             .unwrap()
-            .set_focused(true, now + Duration::from_secs(10));
-        n.toast
-            .as_mut()
-            .unwrap()
             .set_hovered(false, now + Duration::from_secs(10));
-        n.tick(now + Duration::from_secs(20));
+        n.tick(now + Duration::from_secs(12));
         assert!(n.toast.is_some());
-        n.toast
-            .as_mut()
-            .unwrap()
-            .set_focused(false, now + Duration::from_secs(20));
-        n.tick(now + Duration::from_secs(22));
-        assert!(n.toast.is_some());
-        n.tick(now + Duration::from_secs(23));
+        n.tick(now + Duration::from_secs(13));
         assert!(n.toast.is_none());
     }
     #[test]

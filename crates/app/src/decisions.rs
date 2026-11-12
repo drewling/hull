@@ -54,7 +54,6 @@ pub(crate) struct InboxState {
     pub project_names: HashMap<ProjectId, String>,
     pub seat_names: HashMap<(ProjectId, SeatId), String>,
     pub authorized_projects: Vec<ProjectId>,
-    pub snoozed: HashSet<DecisionId>,
     reconciling: Option<(DecisionId, CommandId)>,
     preserve_selected_load: Option<(DecisionId, CommandId)>,
     reconciliation_unknown: HashSet<DecisionId>,
@@ -86,7 +85,6 @@ impl Default for InboxState {
             project_names: HashMap::new(),
             seat_names: HashMap::new(),
             authorized_projects: Vec::new(),
-            snoozed: HashSet::new(),
             reconciling: None,
             preserve_selected_load: None,
             reconciliation_unknown: HashSet::new(),
@@ -297,32 +295,6 @@ impl InboxState {
         self.select(Some(id));
         Some(id)
     }
-    pub fn snooze_selected(&mut self) -> Option<DecisionId> {
-        if !self.can_answer() {
-            return None;
-        }
-        let id = self.selected?;
-        let position = self
-            .ordered_visible_ids()
-            .iter()
-            .position(|candidate| *candidate == id)
-            .unwrap_or_default();
-        self.snoozed.insert(id);
-        let visible = self.ordered_visible_ids();
-        let next = visible
-            .get(position)
-            .or_else(|| {
-                position
-                    .checked_sub(1)
-                    .and_then(|previous| visible.get(previous))
-            })
-            .copied();
-        self.select(next);
-        Some(id)
-    }
-    pub fn undo_snooze(&mut self, id: DecisionId) -> bool {
-        self.snoozed.remove(&id)
-    }
     pub fn apply_load_metadata(
         &mut self,
         request: CommandId,
@@ -360,7 +332,6 @@ impl InboxState {
         let mut groups = self
             .rows
             .iter()
-            .filter(|row| !self.snoozed.contains(&row.request.id))
             .fold(
                 HashMap::<ProjectId, (String, Vec<DecisionId>)>::new(),
                 |mut groups, row| {
