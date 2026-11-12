@@ -647,6 +647,13 @@ impl Runtime {
             };
         };
         let bytes = file_contents.into_bytes();
+        crate::project_edit::invalidate_read(
+            self,
+            project,
+            context.run.owner,
+            context.run.run,
+            path.as_str(),
+        );
         match self
             .write_project_file_for_turn(
                 project,
@@ -682,10 +689,20 @@ impl Runtime {
                 code: "invalid_path".into(),
                 message: "project-relative path or root is invalid".into(),
             },
-            Err(project_mutation::ProjectMutationWriteError::Io) => ToolOutcome::Error {
-                code: "write_failed".into(),
-                message: "project file could not be atomically replaced".into(),
-            },
+            Err(project_mutation::ProjectMutationWriteError::OutcomeUnknown) => {
+                ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: "the write may have been installed; inspect the file before retrying"
+                        .into(),
+                }
+            }
+            Err(project_mutation::ProjectMutationWriteError::InstalledButUnrecorded(error)) => {
+                tracing::warn!(%error, "project write was installed but undo bookkeeping failed");
+                ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: "the write was installed but its undo record could not be completed; inspect the file before retrying".into(),
+                }
+            }
             Err(project_mutation::ProjectMutationWriteError::Runtime(_)) => ToolOutcome::Error {
                 code: "write_failed".into(),
                 message: "project file could not be written".into(),
