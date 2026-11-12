@@ -444,17 +444,19 @@ impl TranscriptView {
         };
         view.list.set_follow_mode(FollowMode::Tail);
         let weak = cx.entity().downgrade();
-        view.list.set_scroll_handler(move |event, _, cx| {
-            // Runs are newest first, so older runs come after the visible history.
-            if event.visible_range.end >= event.count {
-                // ListState invokes this while its RefCell is mutably borrowed. Loading an older
-                // run can splice the same state, so defer the update until the callback returns.
-                let weak = weak.clone();
-                cx.defer(move |cx| {
-                    // The view or window may already be closed.
-                    weak.update(cx, TranscriptView::request_older_run).ok();
-                });
-            }
+        view.list.set_scroll_handler(move |_, _, cx| {
+            // The callback holds the list borrow and reports the pre-scroll visible range.
+            // Read the updated top after it returns before loading older history.
+            let weak = weak.clone();
+            cx.defer(move |cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |view, cx| {
+                    if view.list.logical_scroll_top().item_ix == 0 {
+                        view.request_older_run(cx);
+                    }
+                })
+                .ok();
+            });
         });
         view.load_history(cx);
         view

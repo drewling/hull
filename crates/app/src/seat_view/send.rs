@@ -75,7 +75,7 @@ impl SeatView {
         text: String,
     ) {
         self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
-        self.pending_sent_draft = Some(PendingSentDraft {
+        self.pending_sent_drafts.push(PendingSentDraft {
             target,
             run,
             text,
@@ -93,13 +93,12 @@ impl SeatView {
         match result {
             Ok(crate::runtime_data::SeatMessageResult::Started(started)) => {
                 if let Some(pending) = self
-                    .pending_sent_draft
-                    .as_mut()
-                    .filter(|pending| pending.run == run)
+                    .pending_sent_drafts
+                    .iter_mut()
+                    .find(|pending| pending.run == run)
                 {
                     pending.run = started.run;
-                }
-                if let Some(pending) = self.pending_sent_draft.clone() {
+                    let pending = pending.clone();
                     self.clear_submitted_draft(&pending, cx);
                 }
                 self.attach_started_run(started, None, cx);
@@ -124,23 +123,19 @@ impl SeatView {
     }
 
     fn complete_pending_sent_draft(&mut self, run: RunId, cx: &mut Context<Self>) {
-        if let Some(pending) = self.pending_sent_draft.take() {
-            if pending.run == run {
-                self.clear_submitted_draft(&pending, cx);
-            } else {
-                self.pending_sent_draft = Some(pending);
-            }
+        if let Some(index) = self
+            .pending_sent_drafts
+            .iter()
+            .position(|pending| pending.run == run)
+        {
+            let pending = self.pending_sent_drafts.remove(index);
+            self.clear_submitted_draft(&pending, cx);
         }
     }
 
     fn discard_pending_sent_draft(&mut self, run: RunId) {
-        if self
-            .pending_sent_draft
-            .as_ref()
-            .is_some_and(|pending| pending.run == run)
-        {
-            self.pending_sent_draft = None;
-        }
+        self.pending_sent_drafts
+            .retain(|pending| pending.run != run);
     }
 
     pub(super) fn clear_submitted_draft(&self, pending: &PendingSentDraft, cx: &mut Context<Self>) {
