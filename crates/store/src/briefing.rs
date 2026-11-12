@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, ArtifactRef, AwayBriefing, AwayBriefingInput, BriefingItem, BriefingKind, DecisionId,
-    EventCursor, EventEnvelope, RunId, TaskId,
+    Actor, ArtifactRef, AwayBriefing, AwayBriefingInput, AwayIntervalId, BriefingItem,
+    BriefingKind, DecisionId, EventCursor, EventEnvelope, ProjectId, RunId, TaskId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -9,10 +9,12 @@ mod projection;
 use projection::BriefingProjection;
 
 use crate::away::load_presence;
-use crate::{Store, StoreError, current_cursor};
+use crate::{
+    MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError, WorkEvidenceRecord, current_cursor,
+    parse_id, work_snapshot::MAX_WORK_EVIDENCE_BYTES,
+};
 
-const MAX_BRIEFING_EVIDENCE: usize = 32;
-const MAX_BRIEFING_EVIDENCE_BYTES: usize = 1024 * 1024;
+const MAX_BRIEFING_EVIDENCE: usize = MAX_WORK_OUTCOME_EVIDENCE_REFS;
 
 #[derive(Clone)]
 struct Candidate {
@@ -25,6 +27,15 @@ struct Candidate {
     detail: Option<String>,
     reason: Option<String>,
     evidence: Vec<ArtifactRef>,
+}
+
+#[derive(serde::Deserialize)]
+struct BlockerSnapshot {
+    project_id: ProjectId,
+    task_id: TaskId,
+    title: String,
+    blocked_reason: String,
+    evidence: serde_json::Value,
 }
 
 const MAX_BRIEFING_TEXT_CHARS: usize = 512;
@@ -73,27 +84,30 @@ impl Store {
             let start = interval.start_cursor;
             let high_water = interval.ended.as_ref().map_or(committed, |end| end.end_cursor);
             let mut projection = BriefingProjection::new(start);
+            let mut carry_in_items = Vec::new();
             for project in &projects {
+                carry_in_items.extend(load_blocked_task_carry_in(
+                    &transaction,
+                    *project,
+                    input.interval,
+                    start,
+                )?);
                 let mut carry_in = transaction.prepare(
                     "SELECT e.cursor,e.payload
                      FROM events e JOIN (
-                         SELECT b.event_cursor AS cursor
-                         FROM away_interval_blockers b
-                         WHERE b.interval_id=?1 AND b.project_id=?2 AND b.event_cursor<=?3
-                         UNION
                          SELECT d.cursor
                          FROM decision_snapshots d
-                         WHERE d.project_id=?2 AND d.cursor<=?3 AND d.state='open'
+                         WHERE d.project_id=?1 AND d.cursor<=?2 AND d.state='open'
                            AND d.cursor=(
                                SELECT MAX(latest.cursor) FROM decision_snapshots latest
                                WHERE latest.project_id=d.project_id
-                                 AND latest.decision_id=d.decision_id AND latest.cursor<=?3
+                                 AND latest.decision_id=d.decision_id AND latest.cursor<=?2
                            )
                      ) state ON state.cursor=e.cursor
-                     WHERE e.project_id=?2 ORDER BY e.cursor ASC",
+                     WHERE e.project_id=?1 ORDER BY e.cursor ASC",
                 )?;
                 let carry_rows = carry_in.query_map(
-                    params![input.interval.to_string(), project.to_string(), to_i64(start)?],
+                    params![project.to_string(), to_i64(start)?],
                     |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
                 )?;
                 for row in carry_rows {
@@ -124,11 +138,11 @@ impl Store {
                     projection.push(&transaction, envelope)?;
                 }
             }
-            let candidates = projection.finish();
-            let items = candidates.into_iter().map(|candidate| {
+            let (candidates, changed_tasks) = projection.finish();
+            let mut items = candidates.into_iter().map(|candidate| {
                 let project = candidate.envelope.scope.project().ok_or(StoreError::MalformedRecord)?;
                 Ok(BriefingItem {
-                    event: candidate.envelope.id,
+                    event: Some(candidate.envelope.id),
                     cursor: candidate.envelope.cursor,
                     project,
                     kind: candidate.kind,
@@ -141,6 +155,9 @@ impl Store {
                     evidence: candidate.evidence,
                 })
             }).collect::<Result<Vec<_>, StoreError>>()?;
+            carry_in_items.retain(|item| item.task.is_none_or(|task| !changed_tasks.contains(&task)));
+            items.extend(carry_in_items);
+            items.sort_by_key(|item| std::cmp::Reverse(item.cursor));
             transaction.commit()?;
             Ok(AwayBriefing {
                 interval: input.interval,
@@ -151,44 +168,92 @@ impl Store {
     }
 }
 
+fn load_blocked_task_carry_in(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    interval: AwayIntervalId,
+    start: EventCursor,
+) -> Result<Vec<BriefingItem>, StoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT value FROM away_intervals, json_each(blockers_json)
+         WHERE away_intervals.id=?1",
+    )?;
+    let rows = statement.query_map([interval.to_string()], |row| row.get::<_, String>(0))?;
+    let mut tasks = Vec::new();
+    for row in rows {
+        tasks.push(serde_json::from_str::<BlockerSnapshot>(&row?)?);
+    }
+    tasks
+        .into_iter()
+        .filter(|task| task.project_id == project)
+        .map(|task| {
+            let evidence_json = serde_json::to_string(&task.evidence)?;
+            Ok(BriefingItem {
+                event: None,
+                cursor: start,
+                project,
+                kind: BriefingKind::Waiting,
+                task: Some(task.task_id),
+                decision: None,
+                run: None,
+                summary: Some(briefing_text(&task.title)),
+                detail: None,
+                reason: Some(briefing_text(&task.blocked_reason)),
+                evidence: parse_work_evidence(task.task_id, &evidence_json)?,
+            })
+        })
+        .collect()
+}
+
 fn load_work_evidence(
     transaction: &rusqlite::Transaction<'_>,
     project: hull_core::ProjectId,
     task: TaskId,
-    item: hull_core::QueueItemId,
-    completion_cursor: EventCursor,
 ) -> Result<Vec<ArtifactRef>, StoreError> {
-    let mut statement = transaction.prepare(
-        "SELECT CASE WHEN length(CAST(e.artifact_json AS BLOB))<=?6 THEN e.artifact_json END FROM work_evidence e JOIN tasks t ON t.id=e.task_id JOIN queue_items q ON q.id=e.item_id AND q.task_id=e.task_id WHERE e.task_id=?1 AND e.item_id=?2 AND t.project_id=?3 AND e.event_cursor IS NOT NULL AND e.event_cursor<=?4 ORDER BY e.artifact_json LIMIT ?5",
-    )?;
-    let rows = statement.query_map(
+    let evidence_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let (stored_project, evidence_json): (String, Option<String>) = transaction.query_row(
+        "SELECT project_id,
+         CASE WHEN length(CAST(evidence_json AS BLOB))<=?2 THEN
+                    CASE WHEN json_array_length(evidence_json)<=?3 THEN evidence_json END
+                END
+         FROM tasks WHERE id=?1",
         params![
             task.to_string(),
-            item.to_string(),
-            project.to_string(),
-            to_i64(completion_cursor)?,
-            i64::try_from(MAX_BRIEFING_EVIDENCE + 1)
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-            i64::try_from(MAX_BRIEFING_EVIDENCE_BYTES)
+            evidence_byte_limit,
+            i64::try_from(MAX_BRIEFING_EVIDENCE)
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
         ],
-        |row| row.get::<_, Option<String>>(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let mut evidence = Vec::new();
-    for row in rows {
-        if evidence.len() == MAX_BRIEFING_EVIDENCE {
-            return Err(StoreError::LimitExceeded);
-        }
-        let encoded = row?.ok_or(StoreError::LimitExceeded)?;
-        if encoded.len() > MAX_BRIEFING_EVIDENCE_BYTES {
-            return Err(StoreError::LimitExceeded);
-        }
-        evidence.push(
-            serde_json::from_str(&encoded)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        );
+    if parse_id::<ProjectId>(&stored_project)? != project {
+        return Err(StoreError::ProjectNotFound);
     }
-    Ok(evidence)
+    let evidence_json = evidence_json.ok_or(StoreError::LimitExceeded)?;
+    parse_work_evidence(task, &evidence_json)
+}
+
+fn parse_work_evidence(task: TaskId, evidence_json: &str) -> Result<Vec<ArtifactRef>, StoreError> {
+    if evidence_json.len() > MAX_WORK_EVIDENCE_BYTES {
+        return Err(StoreError::LimitExceeded);
+    }
+    let records: Vec<WorkEvidenceRecord> = serde_json::from_str(evidence_json)?;
+    if records.len() > MAX_BRIEFING_EVIDENCE {
+        return Err(StoreError::LimitExceeded);
+    }
+    let mut evidence = Vec::new();
+    for record in records {
+        if record.task != task {
+            continue;
+        }
+        let encoded = serde_json::to_string(&record.artifact)?;
+        if encoded.len() > MAX_WORK_EVIDENCE_BYTES || evidence.len() == MAX_BRIEFING_EVIDENCE {
+            return Err(StoreError::LimitExceeded);
+        }
+        evidence.push((encoded, record.artifact));
+    }
+    evidence.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(evidence.into_iter().map(|(_, artifact)| artifact).collect())
 }
 
 fn decision_evidence(
@@ -208,7 +273,7 @@ fn decision_evidence(
                 project.to_string(),
                 decision.to_string(),
                 i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                i64::try_from(MAX_BRIEFING_EVIDENCE_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                i64::try_from(MAX_WORK_EVIDENCE_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
             ],
             |row| row.get::<_, Option<String>>(0),
         )
@@ -234,7 +299,6 @@ fn candidate(
     kind: BriefingKind,
     task: Option<TaskId>,
     decision: Option<DecisionId>,
-    run: Option<RunId>,
     evidence: Vec<ArtifactRef>,
 ) -> Candidate {
     Candidate {
@@ -242,7 +306,7 @@ fn candidate(
         kind,
         task,
         decision,
-        run,
+        run: None,
         summary: None,
         detail: None,
         reason: None,

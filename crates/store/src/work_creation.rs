@@ -1,18 +1,17 @@
 use super::{
     Actor, ArtifactRef, CommandId, CommitReceipt, CreateMissionInput, CreateSliceInput,
-    CreateWorkInput, DomainEvent, ProjectId, QueueItemId, RunId, Scope, SeatId, Store, StoreError,
-    TaskId, append_event, parse_id, validate_project_exists, validate_scope_parents,
+    CreateWorkInput, DomainEvent, ProjectId, RunId, Scope, SeatId, Store, StoreError, TaskId,
+    append_event, parse_id, validate_project_exists, validate_scope_parents,
     validate_seat_membership,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-/// Input for atomically creating a task, an optional first obligation, and its pinned user message.
+/// Input for atomically creating a task and its pinned user message.
 pub struct CreateTaskWithInput {
     pub command_id: CommandId,
     pub project: ProjectId,
     pub task: TaskId,
     pub title: String,
-    pub queue_item: Option<QueueItemId>,
     pub owner: SeatId,
     pub input: ArtifactRef,
 }
@@ -24,26 +23,14 @@ pub(super) fn persist_create_work(
     validate_scope_parents(transaction, &input.scope)?;
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title) VALUES(?1,?2,?3)",
+        "INSERT INTO tasks(id,project_id,title,accepted_at,owner,mission_id,slice_id,outcome,done_condition,source_revision_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![
             input.task.to_string(),
             input.scope.project().to_string(),
-            input.title
-        ],
-    )?;
-    transaction.execute(
-        "INSERT INTO queue_items(id,task_id,owner,state) VALUES(?1,?2,?3,'pending')",
-        params![
-            input.first_obligation.to_string(),
-            input.task.to_string(),
-            input.owner.to_string()
-        ],
-    )?;
-    transaction.execute(
-        "INSERT INTO work_intents(task_id,project_id,mission_id,slice_id,outcome,done_condition,source_revision_json,revision) VALUES(?1,?2,?3,?4,?5,?6,?7,1)",
-        params![
-            input.task.to_string(),
-            input.scope.project().to_string(),
+            input.title,
+            None::<String>,
+            input.owner.to_string(),
             input.scope.mission().map(|id| id.to_string()),
             input.scope.slice().map(|id| id.to_string()),
             input.outcome,
@@ -51,34 +38,13 @@ pub(super) fn persist_create_work(
             serde_json::to_string(&input.source_revision)?
         ],
     )?;
-    append_event(
+    let last = append_event(
         transaction,
         &input.scope,
         Actor::User,
         DomainEvent::TaskCreated {
             task: input.task,
             title: input.title.clone(),
-        },
-    )?;
-    append_event(
-        transaction,
-        &input.scope,
-        Actor::User,
-        DomainEvent::QueueItemCreated {
-            task: input.task,
-            item: input.first_obligation,
-            owner: input.owner,
-        },
-    )?;
-    let last = append_event(
-        transaction,
-        &input.scope,
-        Actor::User,
-        DomainEvent::WorkIntentRecorded {
-            task: input.task,
-            outcome: input.outcome.clone(),
-            done_condition: input.done_condition.clone(),
-            source_revision: input.source_revision.clone(),
         },
     )?;
     let receipt = CommitReceipt {
@@ -243,7 +209,7 @@ impl Store {
         })
     }
 
-    /// Creates a task with immutable W2a intent and its first queue obligation atomically.
+    /// Creates and accepts user-submitted work with immutable intent atomically.
     ///
     /// # Errors
     ///
@@ -263,7 +229,7 @@ impl Store {
         })
     }
 
-    /// Creates a project-scoped task and its initial queue obligation atomically.
+    /// Creates a project-scoped task atomically.
     ///
     /// # Errors
     ///
@@ -275,7 +241,6 @@ impl Store {
         project: ProjectId,
         task: TaskId,
         title: &str,
-        queue_item: QueueItemId,
         owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
         self.with_connection(|connection| {
@@ -290,16 +255,18 @@ impl Store {
                 return Err(StoreError::ProjectNotFound);
             }
             transaction.execute(
-                "INSERT INTO tasks(id, project_id, title) VALUES (?1, ?2, ?3)",
-                params![task.to_string(), project.to_string(), title],
-            )?;
-            transaction.execute(
-                "INSERT INTO queue_items(id, task_id, owner, state) VALUES (?1, ?2, ?3, 'pending')",
-                params![queue_item.to_string(), task.to_string(), owner.to_string()],
+                "INSERT INTO tasks(id,project_id,title,accepted_at,owner) VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    task.to_string(),
+                    project.to_string(),
+                    title,
+                    None::<String>,
+                    owner.to_string()
+                ],
             )?;
             let scope = Scope::new(project, None, None)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            append_event(
+            let created = append_event(
                 &transaction,
                 &scope,
                 Actor::User,
@@ -308,25 +275,15 @@ impl Store {
                     title: title.to_owned(),
                 },
             )?;
-            let last = append_event(
-                &transaction,
-                &scope,
-                Actor::User,
-                DomainEvent::QueueItemCreated {
-                    task,
-                    item: queue_item,
-                    owner,
-                },
-            )?;
             let receipt = CommitReceipt {
-                last_cursor: Some(last),
+                last_cursor: Some(created),
             };
             transaction.commit()?;
             Ok(receipt)
         })
     }
 
-    /// Creates a project-scoped task, its first queue obligation, and its exact input pin in one
+    /// Creates a project-scoped task and its exact input pin in one
     /// transaction. The artifact itself must already be durable and is verified by Runtime before
     /// this method is called.
     ///
@@ -343,7 +300,6 @@ impl Store {
             project,
             task,
             title,
-            queue_item,
             owner,
             input,
         } = input;
@@ -357,25 +313,12 @@ impl Store {
             validate_scope_parents(&transaction, &scope)?;
             validate_seat_membership(&transaction, project, owner)?;
             transaction.execute(
-                "INSERT INTO tasks(id, project_id, title) VALUES (?1, ?2, ?3)",
-                params![task.to_string(), project.to_string(), title],
+                "INSERT INTO tasks(id,project_id,title,accepted_at,owner,execution_input_revision,execution_input_json)
+                 VALUES(?1,?2,?3,?4,?5,1,?6)",
+                params![task.to_string(), project.to_string(), title, None::<String>,
+                    owner.to_string(), serde_json::to_string(&input)?],
             )?;
-            if let Some(queue_item) = queue_item {
-                transaction.execute(
-                    "INSERT INTO queue_items(id, task_id, owner, state) VALUES (?1, ?2, ?3, 'pending')",
-                    params![queue_item.to_string(), task.to_string(), owner.to_string()],
-                )?;
-            }
-            transaction.execute(
-                "INSERT INTO work_execution_inputs(task_id,project_id,revision,artifact_json)
-                 VALUES(?1,?2,1,?3)",
-                params![
-                    task.to_string(),
-                    project.to_string(),
-                    serde_json::to_string(&input)?
-                ],
-            )?;
-            append_event(
+            let created = append_event(
                 &transaction,
                 &scope,
                 Actor::User,
@@ -384,30 +327,8 @@ impl Store {
                     title: title.clone(),
                 },
             )?;
-            if let Some(queue_item) = queue_item {
-                append_event(
-                    &transaction,
-                    &scope,
-                    Actor::User,
-                    DomainEvent::QueueItemCreated {
-                        task,
-                        item: queue_item,
-                        owner,
-                    },
-                )?;
-            }
-            let pinned = append_event(
-                &transaction,
-                &scope,
-                Actor::User,
-                DomainEvent::WorkExecutionInputPinned {
-                    task,
-                    revision: 1,
-                    artifact: input,
-                },
-            )?;
             let receipt = CommitReceipt {
-                last_cursor: Some(pinned),
+                last_cursor: Some(created),
             };
             transaction.commit()?;
             Ok(receipt)
@@ -439,18 +360,19 @@ impl Store {
             }
             let artifact: Option<String> = connection
                 .query_row(
-                    "SELECT artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+                    "SELECT execution_input_json FROM tasks WHERE id=?1 AND project_id=?2",
                     params![task.to_string(), project.to_string()],
-                    |row| row.get(0),
+                    |row| row.get::<_, Option<String>>(0),
                 )
-                .optional()?;
+                .optional()?
+                .flatten();
             artifact
                 .map(|artifact| serde_json::from_str(&artifact).map_err(StoreError::from))
                 .transpose()
         })
     }
 
-    /// Returns the revisioned input pin for a persisted task, including queue-less execution tasks.
+    /// Returns the revisioned input pin for a persisted task.
     ///
     /// # Errors
     /// Returns [`StoreError::TaskNotFound`] or [`StoreError::ProjectNotFound`] when the task is
@@ -474,7 +396,7 @@ impl Store {
             }
             let input: Option<(i64, String)> = connection
                 .query_row(
-                    "SELECT revision,artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+                    "SELECT execution_input_revision,execution_input_json FROM tasks WHERE id=?1 AND project_id=?2 AND execution_input_json IS NOT NULL",
                     params![task.to_string(), project.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )

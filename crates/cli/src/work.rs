@@ -1,9 +1,11 @@
 use super::{CliError, ROSTER_LIMIT, parse_id};
 use hull_core::{
-    Actor, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId, RunState, Scope,
-    SeatId, SeatViewSnapshot, TaskId,
+    Actor, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId,
+    SeatViewSnapshot, TaskId,
 };
-use hull_runtime::{CreateWorkInput, ProviderEffort, QueueItemState, Runtime};
+use hull_runtime::ProviderEffort;
+use hull_runtime::Runtime;
+use hull_runtime::{CreateWorkInput, TaskState};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
@@ -46,7 +48,6 @@ pub(super) async fn work_create(
     };
     let title = task_title(prompt);
     let task = TaskId::new();
-    let obligation = QueueItemId::new();
     runtime
         .create_work(CreateWorkInput {
             command_id: hull_core::CommandId::new(),
@@ -55,7 +56,6 @@ pub(super) async fn work_create(
             title: title.clone(),
             outcome: prompt.to_owned(),
             done_condition: "The requested work is complete and verified.".into(),
-            first_obligation: obligation,
             owner: seat,
             source_revision: None,
         })
@@ -67,7 +67,6 @@ pub(super) async fn work_create(
                 CreatedWorkContext {
                     project,
                     task,
-                    obligation,
                     seat,
                     scope,
                 },
@@ -82,7 +81,6 @@ pub(super) async fn work_create(
     Ok(json!({
         "project": project,
         "task": task,
-        "queue_item": obligation,
         "seat": seat,
         "title": title,
         "status": start_result.as_ref().map_or("queued", |(_, _, status)| *status),
@@ -102,7 +100,7 @@ pub(super) async fn work_list(
     let work_tasks = snapshot
         .tasks
         .into_iter()
-        .filter(|task| !task.queue_items.is_empty())
+        .filter(|task| task.state != TaskState::Completed && task.state != TaskState::Cancelled)
         .collect::<Vec<_>>();
     let task_ids: Vec<_> = work_tasks.iter().map(|task| task.id).collect();
     let mut runs_by_task = HashMap::new();
@@ -120,7 +118,7 @@ pub(super) async fn work_list(
     let works = work_tasks
         .into_iter()
         .map(|task| {
-            let status = task_status(task.queue_items.iter().map(|item| item.state.as_str()));
+            let status = task_state_name(task.state);
             let run = runs_by_task.get(&task.id);
             json!({
                 "task": task.id,
@@ -128,7 +126,7 @@ pub(super) async fn work_list(
                 "status": status,
                 "run": run.map(|(run, _)| run),
                 "run_status": run.map(|(_, state)| run_state_name(*state)),
-                "queue_items": task.queue_items
+                "owner": task.owner
             })
         })
         .collect::<Vec<_>>();
@@ -150,26 +148,11 @@ pub(super) async fn work_status(
         }
         Err(error) => return Err(error.into()),
     };
-    if work.obligations.is_empty() {
-        return Err(CliError("work was not found in this project".into()));
-    }
     let latest_run = runtime.latest_run_for_task(project, task).await?;
-    let status = if let Some(pending) = work
-        .obligations
-        .iter()
-        .find(|item| item.state == hull_runtime::QueueItemState::Pending)
-    {
-        if pending.blocked_reason.is_some() {
-            "blocked"
-        } else {
-            "queued"
-        }
+    let status = if work.blocked_reason.is_some() {
+        "blocked"
     } else {
-        task_status(work.obligations.iter().map(|item| match item.state {
-            hull_runtime::QueueItemState::Completed => "completed",
-            hull_runtime::QueueItemState::Cancelled => "cancelled",
-            hull_runtime::QueueItemState::Pending => "pending",
-        }))
+        task_state_name(work.state)
     };
     Ok(json!({
         "project": project,
@@ -178,14 +161,27 @@ pub(super) async fn work_status(
         "title": work.title,
         "outcome": work.outcome,
         "done_condition": work.done_condition,
-        "revision": work.revision,
         "status": status,
         "run": latest_run.as_ref().map(|record| record.context.run),
         "run_status": latest_run.as_ref().map(|record| run_state_name(record.state)),
-        "obligations": work.obligations,
+        "owner": work.owner,
+        "blocked_reason": work.blocked_reason,
         "evidence": work.evidence,
-        "acceptance": work.acceptance
+        "accepted_at": work.accepted_at,
     }))
+}
+
+pub(super) async fn work_accept(
+    runtime: &Runtime,
+    default_project: ProjectId,
+    project: Option<&str>,
+    task: &str,
+) -> Result<Value, CliError> {
+    let project = selected_project(runtime, default_project, project).await?;
+    let task_id = parse_id::<TaskId>(task, "task")?;
+    runtime.work_snapshot(project, task_id, 32).await?;
+    runtime.accept_task(task_id, Actor::User).await?;
+    work_status(runtime, project, None, task).await
 }
 
 async fn selected_project(
@@ -228,7 +224,6 @@ fn queue_work_owner(
 struct CreatedWorkContext {
     project: ProjectId,
     task: TaskId,
-    obligation: QueueItemId,
     seat: SeatId,
     scope: Scope,
 }
@@ -242,7 +237,6 @@ async fn start_created_work(
     let CreatedWorkContext {
         project,
         task,
-        obligation,
         seat,
         scope,
     } = work;
@@ -297,7 +291,7 @@ async fn start_created_work(
     }
     let state = run_state_name(run_record.state);
     let status = if run_record.state == RunState::Completed {
-        complete_created_work(runtime, project, task, obligation, seat, run).await?
+        complete_created_work(runtime, project, task, seat, run).await?
     } else {
         "queued"
     };
@@ -308,7 +302,6 @@ async fn complete_created_work(
     runtime: &Runtime,
     project: ProjectId,
     task: TaskId,
-    obligation: QueueItemId,
     seat: SeatId,
     run: RunId,
 ) -> Result<&'static str, CliError> {
@@ -318,24 +311,18 @@ async fn complete_created_work(
             "run {run} completed, but work {task} could not be verified; check `hull work status {task}`"
         )));
     }
-    let Some(item) = snapshot
-        .obligations
-        .iter()
-        .find(|item| item.id == obligation)
-    else {
-        return Err(CliError(format!(
-            "run {run} completed, but its work assignment was not found; check `hull work status {task}`"
-        )));
-    };
-    if item.state == QueueItemState::Completed {
+    if snapshot.state == TaskState::Completed {
         return Ok("completed");
     }
-    if snapshot.obligations.len() != 1
-        || item.state != QueueItemState::Pending
-        || item.owner != seat
-        || item.blocked_reason.is_some()
+    if snapshot.state != TaskState::Pending
+        || snapshot.owner != seat
+        || snapshot.blocked_reason.is_some()
     {
-        return Ok(work_obligations_status(&snapshot.obligations));
+        return Ok(if snapshot.blocked_reason.is_some() {
+            "blocked"
+        } else {
+            task_state_name(snapshot.state)
+        });
     }
 
     let (_, _, message) =
@@ -348,8 +335,6 @@ async fn complete_created_work(
             hull_core::CommandId::new(),
             project,
             task,
-            obligation,
-            snapshot.revision,
             seat,
             vec![evidence],
         )
@@ -361,21 +346,15 @@ async fn complete_created_work(
         })?;
 
     let completed = runtime.work_snapshot(project, task, 500).await?;
-    Ok(work_obligations_status(&completed.obligations))
+    Ok(task_state_name(completed.state))
 }
 
-fn work_obligations_status(obligations: &[hull_runtime::WorkObligationRecord]) -> &'static str {
-    if obligations
-        .iter()
-        .any(|item| item.state == QueueItemState::Pending && item.blocked_reason.is_some())
-    {
-        return "blocked";
+fn task_state_name(state: TaskState) -> &'static str {
+    match state {
+        TaskState::Completed => "completed",
+        TaskState::Cancelled => "cancelled",
+        TaskState::Pending => "queued",
     }
-    task_status(obligations.iter().map(|item| match item.state {
-        QueueItemState::Completed => "completed",
-        QueueItemState::Cancelled => "cancelled",
-        QueueItemState::Pending => "pending",
-    }))
 }
 
 struct CliWorkRoute {
@@ -429,17 +408,4 @@ fn task_title(prompt: &str) -> String {
         title.push('…');
     }
     title
-}
-
-fn task_status<'a>(states: impl Iterator<Item = &'a str>) -> &'static str {
-    let states = states.collect::<Vec<_>>();
-    if states.is_empty() {
-        "unknown"
-    } else if states.contains(&"pending") {
-        "queued"
-    } else if states.contains(&"cancelled") {
-        "cancelled"
-    } else {
-        "completed"
-    }
 }

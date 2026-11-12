@@ -2,7 +2,7 @@ use super::{
     Actor, AnswerDecisionInput, ArtifactRef, CommandId, ManualAnswerLearningStatus, ModelScope,
     ProjectId, Runtime, RuntimeError, StoreError, TaskId, workflows,
 };
-use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue, QueueItemId, SeatId};
+use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue, SeatId};
 use std::{fs, path::PathBuf};
 
 const MANUAL_ANSWER_LEARNING_PAGE_SIZE: usize = 100;
@@ -253,14 +253,11 @@ impl Runtime {
         project: ProjectId,
         task: TaskId,
         title: String,
-        queue_item: QueueItemId,
         owner: SeatId,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| {
-            store.create_task(command_id, project, task, &title, queue_item, owner)
-        })
-        .await?;
+        self.store_call(move |store| store.create_task(command_id, project, task, &title, owner))
+            .await?;
         self.inner.routine_scheduler_changed.notify_one();
         Ok(())
     }
@@ -269,17 +266,12 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error if the input or task cannot be saved.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The atomic operation requires these fields"
-    )]
     pub async fn create_task_with_input(
         &self,
         command_id: CommandId,
         project: ProjectId,
         task: TaskId,
         title: String,
-        queue_item: Option<QueueItemId>,
         owner: SeatId,
         input: ArtifactRef,
     ) -> Result<(), RuntimeError> {
@@ -296,7 +288,6 @@ impl Runtime {
                 project,
                 task,
                 title,
-                queue_item,
                 owner,
                 input,
             })
@@ -321,9 +312,7 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         if actor != Actor::User {
-            return Err(RuntimeError::Store(
-                StoreError::WorkExecutionInputNotAuthorized,
-            ));
+            return Err(RuntimeError::Store(StoreError::WorkNotAuthorized));
         }
         let artifact_root = self.inner.artifact_root.clone();
         let artifact = input.clone();

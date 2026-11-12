@@ -18,7 +18,7 @@ pub struct GenerateAdmission {
 pub struct WakeGenerateAdmission {
     pub wake: WakeId,
     pub input: ArtifactRef,
-    pub expected_source_queue_item: Option<hull_core::QueueItemId>,
+    pub expected_source_task: Option<hull_core::TaskId>,
 }
 
 /// Optional inputs persisted as part of the Generate admission transaction.
@@ -125,7 +125,7 @@ fn admit_wake(
     owner: SeatId,
 ) -> Result<(), StoreError> {
     seat_view::ensure_project_active(transaction, project)?;
-    let source_queue_item = super::runs::execution_source_queue_item_id(transaction, task, owner)?;
+    let source_task = super::runs::execution_source_task_id(transaction, task, owner)?;
     let wake_row: Option<(String, String, String)> = transaction
         .query_row(
             "SELECT task_id,target_seat,state FROM wake_intents
@@ -145,17 +145,18 @@ fn admit_wake(
     if state != "pending"
         || parse_id::<TaskId>(&wake_task)? != task
         || parse_id::<SeatId>(&target)? != owner
-        || source_queue_item != wake.expected_source_queue_item
+        || source_task != wake.expected_source_task
     {
         return Err(StoreError::WakeNotEligible);
     }
     let pin: Option<String> = transaction
         .query_row(
-            "SELECT artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+            "SELECT execution_input_json FROM tasks WHERE id=?1 AND project_id=?2",
             params![task.to_string(), project.to_string()],
-            |row| row.get(0),
+            |row| row.get::<_, Option<String>>(0),
         )
-        .optional()?;
+        .optional()?
+        .flatten();
     let artifact: ArtifactRef =
         serde_json::from_str(&pin.ok_or(StoreError::WorkExecutionInputNotFound)?)?;
     if artifact != wake.input {

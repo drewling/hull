@@ -203,6 +203,8 @@ impl AppShell {
             home.root_recovery_feedback = previous.root_recovery_feedback;
         }
         home.snoozed = snoozed;
+        drop(self.completed_work_task.take());
+        self.completed_work_refresh_pending = false;
         self.project_home = Some(home);
         self.refresh_selected_mission_usage(cx);
         let project_name = data.project_name().to_owned();
@@ -213,6 +215,8 @@ impl AppShell {
                 tracing::warn!("Could not open project context before loading its home");
             }
             let outcome = data.load_project_home(selection).await;
+            #[cfg(test)]
+            tests::wait_for_request(selection.project(), tests::RequestKind::Home).await;
             cx.update_window(window_handle, |_, window, app| {
                 this.update(app, |shell, cx| {
                     let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
@@ -231,6 +235,21 @@ impl AppShell {
                         snapshot_cursor,
                         shell.project_event_progress.applied_cursor(),
                     );
+                    let apply_completed_work = shell.completed_work_task.is_none()
+                        && shell.project_home.as_ref().is_some_and(|home| {
+                            matches!(home.completed_work, ProjectHomeSection::Loading)
+                        });
+                    if selection_is_current
+                        && apply_completed_work
+                        && let Some(model) = shell.project_home.as_mut()
+                        && model.completed_work_offset == 0
+                        && model.accepting_work.is_none()
+                    {
+                        model.completed_work = match &outcome.completed_work {
+                            Ok(work) => ProjectHomeSection::Ready(work.clone()),
+                            Err(error) => ProjectHomeSection::Failed(error.clone()),
+                        };
+                    }
                     if selection_is_current
                         && let Some(model) = shell.project_home.as_mut()
                         && model.apply_sections(outcome, apply_home_projection)
@@ -500,6 +519,7 @@ impl AppShell {
         if let Some(home) = self.project_home.as_mut() {
             home.apply_event_sections(projection.home, projection_is_current);
         }
+        self.refresh_completed_work(cx);
         if projection_is_current {
             self.apply_project_event_seat_snapshot(snapshot);
         }
@@ -632,4 +652,4 @@ impl AppShell {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -1,5 +1,5 @@
 use super::{OccurrenceId, RoutineId, RoutineRevision};
-use crate::{CommandId, QueueItemId, RunId, TaskId, Timestamp, WakeId};
+use crate::{CommandId, RunId, TaskId, Timestamp, WakeId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -34,7 +34,6 @@ pub struct Occurrence {
     pub timing: OccurrenceTiming,
     pub disposition: OccurrenceDisposition,
     pub task: Option<TaskId>,
-    pub obligation: Option<QueueItemId>,
     pub wake: Option<WakeId>,
     pub run: Option<RunId>,
     pub created_at: Timestamp,
@@ -324,10 +323,7 @@ impl Occurrence {
     }
 
     fn has_work_links(&self) -> bool {
-        self.task.is_some()
-            || self.obligation.is_some()
-            || self.wake.is_some()
-            || self.run.is_some()
+        self.task.is_some() || self.wake.is_some() || self.run.is_some()
     }
 
     fn routine_revision_for_key(&self) -> (RoutineId, RoutineRevision) {
@@ -500,7 +496,6 @@ mod tests {
             timing: OccurrenceTiming::Scheduled { resolution },
             disposition,
             task: None,
-            obligation: None,
             wake: None,
             run: None,
             created_at: Timestamp::now(),
@@ -562,7 +557,6 @@ mod tests {
                 reason: OccurrenceFailureReason::CredentialUnavailable,
             },
             task: None,
-            obligation: None,
             wake: None,
             run: None,
             created_at,

@@ -12,8 +12,8 @@ use hull_core::{
     DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
     DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId, MissionId, PodId,
-    PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, RunState, Scope,
-    SeatId, SetPresenceInput, SliceId, SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId,
+    PresenceMode, ProjectId, ProjectRelativePath, Role, RunId, RunState, Scope, SeatId,
+    SetPresenceInput, SliceId, SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId,
     TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_runtime::{
@@ -299,7 +299,6 @@ async fn seed(
             title: "Resolve the failed review check".to_owned(),
             outcome: "Confirm the review checklist is complete".to_owned(),
             done_condition: "The checklist has a passing review result".to_owned(),
-            first_obligation: QueueItemId::new(),
             owner: designer,
             source_revision: Some(source_revision.clone()),
         })?;
@@ -410,14 +409,7 @@ async fn create_capture_seats(
             .await?;
         if let Some(title) = task_title {
             let task = TaskId::new();
-            store.create_task(
-                CommandId::new(),
-                project,
-                task,
-                title,
-                QueueItemId::new(),
-                seat,
-            )?;
+            store.create_task(CommandId::new(), project, task, title, seat)?;
             transcript_seat.get_or_insert((seat, task));
         }
     }
@@ -677,7 +669,6 @@ fn seed_question(
         created_at,
         origin: DecisionOrigin {
             task: None,
-            obligation: None,
             requester: seat,
         },
         route: vec![

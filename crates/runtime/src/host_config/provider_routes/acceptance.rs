@@ -1,7 +1,7 @@
 use crate::{Runtime, ShutdownMode, ToolExecutionContext, ToolFuture, ToolRegistration};
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
-    Scope, SeatId, TaskId, ToolSchema,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope,
+    SeatId, TaskId, ToolSchema,
 };
 use hull_core::{ToolCall, ToolOutcome};
 use hull_providers::CredentialRef;
@@ -239,7 +239,6 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
             project,
             task,
             "Use the inert add tool".into(),
-            QueueItemId::new(),
             seat,
         )
         .await

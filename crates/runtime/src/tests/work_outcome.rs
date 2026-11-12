@@ -75,8 +75,10 @@ struct CompletionFixture {
 fn landing_script(
     propose_tool_on_landing: bool,
     propose_second_tool_on_completion: bool,
+    evidence: &ArtifactRef,
 ) -> Arc<ScriptedProvider> {
-    let arguments = serde_json::json!({"result": "Recorded explicit completion", "evidence": []});
+    let arguments =
+        serde_json::json!({"result": "Recorded explicit completion", "evidence": [evidence]});
     let first_turn = if propose_second_tool_on_completion {
         tool_calls_turn(&[
             ("completion-call", "project.complete_work", arguments),
@@ -115,7 +117,19 @@ async fn completion_fixture(
     let task = TaskId::new();
     let run = RunId::new();
     let count_calls = Arc::new(AtomicUsize::new(0));
-    let scripted = landing_script(propose_tool_on_landing, propose_second_tool_on_completion);
+    let evidence = ArtifactRef {
+        path: ProjectRelativePath::new(format!("{project}/completion.txt")).unwrap(),
+        content_hash: ContentHash::sha256(b"completed output"),
+        media_type: Some("text/plain".into()),
+    };
+    let evidence_path = root.path().join("artifacts").join(evidence.path.as_str());
+    std::fs::create_dir_all(evidence_path.parent().unwrap()).unwrap();
+    std::fs::write(evidence_path, b"completed output").unwrap();
+    let scripted = landing_script(
+        propose_tool_on_landing,
+        propose_second_tool_on_completion,
+        &evidence,
+    );
     let provider = Arc::new(LandingTokenCounter {
         inner: scripted.clone(),
         count_calls: count_calls.clone(),
@@ -162,7 +176,6 @@ async fn completion_fixture(
             title: "Explicit task completion".into(),
             outcome: "An attributed recorded result".into(),
             done_condition: "Declare the result".into(),
-            first_obligation: QueueItemId::new(),
             owner: seat,
             source_revision: None,
         })
@@ -189,9 +202,17 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
+    let evidence = ArtifactRef {
+        path: ProjectRelativePath::new(format!("{project}/cancellation.txt")).unwrap(),
+        content_hash: ContentHash::sha256(b"source unavailable"),
+        media_type: Some("text/plain".into()),
+    };
+    let evidence_path = root.path().join("artifacts").join(evidence.path.as_str());
+    std::fs::create_dir_all(evidence_path.parent().unwrap()).unwrap();
+    std::fs::write(evidence_path, b"source unavailable").unwrap();
     let arguments = serde_json::json!({
         "reason": "The source material is no longer available",
-        "evidence": []
+        "evidence": [evidence]
     });
     let provider = tool_then_done("project.cancel_work", arguments);
     let runtime = test_runtime_with_tools(
@@ -217,7 +238,6 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
             title: "Canceled task".into(),
             outcome: "A durable cancellation reason".into(),
             done_condition: "Declare the cancellation".into(),
-            first_obligation: QueueItemId::new(),
             owner: seat,
             source_revision: None,
         })
@@ -244,12 +264,10 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
         cancellation.reason,
         "The source material is no longer available"
     );
+    assert_eq!(cancellation.evidence, vec![evidence.clone()]);
+    assert_eq!(snapshot.evidence[0].artifact, evidence);
     assert!(snapshot.completion.is_none());
-    assert_eq!(snapshot.obligations.len(), 1);
-    assert_eq!(
-        snapshot.obligations[0].state,
-        hull_store::QueueItemState::Pending
-    );
+    assert_eq!(snapshot.state, hull_store::TaskState::Pending);
     assert_eq!(
         runtime
             .run_record(Some(project), run)
@@ -265,10 +283,7 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let reopened = store.work_snapshot(project, task, 16).unwrap();
     assert_eq!(reopened.cancellation, Some(cancellation));
-    assert_eq!(
-        reopened.obligations[0].state,
-        hull_store::QueueItemState::Pending
-    );
+    assert_eq!(reopened.state, hull_store::TaskState::Pending);
 }
 
 #[tokio::test]
@@ -285,6 +300,18 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         command_id: generation_command_id,
         message_id: user_message_id,
     } = completion_fixture(false, false, false).await;
+    assert_eq!(
+        runtime
+            .work_snapshot(project, task, 16)
+            .await
+            .unwrap()
+            .accepted_at,
+        None
+    );
+    assert!(matches!(
+        runtime.accept_task(task, Actor::User).await,
+        Err(RuntimeError::Store(StoreError::WorkIncomplete))
+    ));
     let generation_result = generate_command(
         &runtime,
         generation_command_id,
@@ -306,16 +333,123 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     let completion = snapshot.completion.unwrap();
     assert_eq!(completion.result, "Recorded explicit completion");
     assert_eq!(completion.actor, hull_core::Actor::Seat(seat));
-    assert!(!completion.accepted);
-    assert_eq!(completion.evidence, [] as [hull_core::ArtifactRef; 0]);
+    assert_eq!(completion.evidence.len(), 1);
+    assert_eq!(completion.evidence[0], snapshot.evidence[0].artifact);
     assert_landing_requests(&provider);
     assert_eq!(count_calls.load(Ordering::SeqCst), 1);
     assert_landing_wrote_final_turn(&runtime, project, run).await;
+    assert_eq!(snapshot.accepted_at, None);
+    let accepted_at = accept_completed_task(&runtime, project, task, seat).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let reopened = store.work_snapshot(project, task, 16).unwrap();
     assert_eq!(reopened.completion, Some(completion));
+    assert_eq!(reopened.accepted_at, Some(accepted_at));
+}
+
+#[tokio::test]
+async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let project = ProjectId::new();
+    store
+        .create_project(CommandId::new(), project, "Task acceptance", root.path())
+        .unwrap();
+    let lead = store
+        .ensure_project_lead(CommandId::new(), project, SeatId::new())
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    let worker = SeatId::new();
+    store
+        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+        .unwrap();
+    let source_task = TaskId::new();
+    store
+        .create_task(CommandId::new(), project, source_task, "Lead turn", lead)
+        .unwrap();
+    let run = RunId::new();
+    store
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project {
+                project,
+                task: source_task,
+            },
+            seat: lead,
+            route_id: "scripted-route".into(),
+            model: "scripted-model".into(),
+        })
+        .unwrap();
+    let task = TaskId::new();
+    let work = hull_store::CreateWorkInput {
+        command_id: CommandId::new(),
+        task,
+        scope: Scope::new(project, None, None).unwrap(),
+        title: "Lead delegation".into(),
+        outcome: "Complete the delegated task".into(),
+        done_condition: "Record its result".into(),
+        owner: worker,
+        source_revision: None,
+    };
+    store
+        .create_project_lead_work(&hull_store::CreateProjectLeadWorkInput {
+            work,
+            execution_input: ArtifactRef {
+                path: ProjectRelativePath::new(format!(
+                    "{project}/work-execution-inputs/{task}/input.json"
+                ))
+                .unwrap(),
+                content_hash: ContentHash::sha256(b"lead-authored input"),
+                media_type: Some("application/json".into()),
+            },
+            run,
+            owner: lead,
+            wake: hull_core::WakeId::new(),
+        })
+        .unwrap();
+    store
+        .finish_run(CommandId::new(), run, RunState::Completed, lead, None)
+        .unwrap();
+    assert_eq!(
+        store.work_snapshot(project, task, 16).unwrap().accepted_at,
+        None
+    );
+
+    let (route, provider) =
+        test_route_and_provider(Arc::new(ScriptedProvider::new(vec![durable_answer()])));
+    let runtime = Runtime::new(
+        store,
+        root.path().join("artifacts"),
+        vec![route],
+        vec![provider],
+    )
+    .unwrap();
+    assert!(matches!(
+        runtime.accept_task(task, Actor::User).await,
+        Err(RuntimeError::Store(StoreError::WorkIncomplete))
+    ));
+    let evidence = runtime
+        .write_work_evidence_artifact(
+            project,
+            run,
+            &Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::Text {
+                    text: "completed".into(),
+                }],
+            ),
+        )
+        .await
+        .unwrap();
+    runtime
+        .complete_work_with_evidence(CommandId::new(), project, task, worker, vec![evidence])
+        .await
+        .unwrap();
+    accept_completed_task(&runtime, project, task, lead).await;
 }
 
 #[tokio::test]
@@ -397,4 +531,77 @@ async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
         "post-tool hooks must not run for a synthesized run_completed result"
     );
     assert_landing_wrote_final_turn(&fixture.runtime, fixture.project, fixture.run).await;
+}
+
+async fn accept_completed_task(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    seat: SeatId,
+) -> hull_core::Timestamp {
+    let completed = runtime.work_snapshot(project, task, 16).await.unwrap();
+    assert_eq!(completed.accepted_at, None);
+    assert_eq!(completed.state, hull_store::TaskState::Completed);
+    let home_results = runtime
+        .project_completed_work(project, hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE, 0)
+        .await
+        .unwrap();
+    let projected = home_results
+        .iter()
+        .find(|item| item.task == task)
+        .expect("completed task with a result appears on Project Home");
+    assert_eq!(projected.completion, completed.completion);
+    assert_eq!(projected.evidence, completed.evidence);
+    assert!(matches!(
+        runtime.accept_task(task, Actor::Seat(seat)).await,
+        Err(RuntimeError::Store(StoreError::WorkNotAuthorized))
+    ));
+    assert_eq!(
+        runtime
+            .work_snapshot(project, task, 16)
+            .await
+            .unwrap()
+            .accepted_at,
+        None
+    );
+    let before_acceptance = runtime
+        .events_after(project, hull_core::EventCursor::ZERO)
+        .await
+        .unwrap()
+        .next_cursor;
+    runtime.accept_task(task, Actor::User).await.unwrap();
+    let accepted = runtime.work_snapshot(project, task, 16).await.unwrap();
+    let accepted_at = accepted.accepted_at.unwrap();
+    let home_results = runtime
+        .project_completed_work(project, hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE, 0)
+        .await
+        .unwrap();
+    assert_eq!(
+        home_results
+            .iter()
+            .find(|item| item.task == task)
+            .and_then(|item| item.accepted_at),
+        Some(accepted_at)
+    );
+    runtime.accept_task(task, Actor::User).await.unwrap();
+    assert_single_acceptance_event(runtime, project, task, before_acceptance).await;
+    assert_eq!(
+        runtime
+            .work_snapshot(project, task, 16)
+            .await
+            .unwrap()
+            .accepted_at,
+        Some(accepted_at)
+    );
+    accepted_at
+}
+
+async fn assert_single_acceptance_event(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    cursor: hull_core::EventCursor,
+) {
+    let events = runtime.events_after(project, cursor).await.unwrap();
+    assert_eq!(events.events.iter().filter(|envelope| matches!(envelope.event, hull_core::DomainEvent::TaskAccepted { task: accepted_task } if accepted_task == task)).count(), 1);
 }

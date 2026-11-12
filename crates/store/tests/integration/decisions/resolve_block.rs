@@ -1,0 +1,147 @@
+use super::*;
+
+#[test]
+fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    store
+        .set_task_blocked(
+            CommandId::new(),
+            task,
+            owner,
+            Some("Needs a decision".to_owned()),
+        )
+        .unwrap();
+
+    let mut request = request(project, requester, task, item);
+    request.question_kind = DecisionQuestionKind::ResolveBlock;
+    request.blocked = BlockedWorkContext {
+        items: vec![BlockedWorkItem {
+            task: Some(task),
+            scope: request.scope,
+            summary: "Resolve the blocked obligation".to_owned(),
+        }],
+        summary: "One blocked obligation".to_owned(),
+    };
+    request.response_options[0].response = DecisionResponseKind::ResolveBlock;
+    let decision = request.id;
+    let option = request.response_options[0].id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner,
+            request,
+        })
+        .unwrap();
+    let record = store
+        .get_decision(Actor::Seat(requester), &[project], project, decision)
+        .unwrap();
+    let pin = record.snapshot.blocker_pin.unwrap();
+    assert_eq!(pin.task, task);
+    assert_eq!(pin.owner, requester);
+
+    let wake = WakeId::new();
+    let answer = AnswerDecisionInput {
+        answer: DecisionAnswer {
+            decision,
+            expected_revision: DecisionRevision::FIRST,
+            command: CommandId::new(),
+            actor: Actor::Seat(requester),
+            origin: hull_core::AnswerOrigin::Manual,
+            selected_option: option,
+            payload: DecisionResponsePayload::ResolveBlock {
+                answer: "Proceed with the reviewed remediation".to_owned(),
+            },
+            proposal: None,
+            note: None,
+        },
+        owner: Some(owner),
+        continuation_wake: Some(wake),
+    };
+    store.answer_decision(answer).unwrap();
+    let wakes = store.pending_wakes(project).unwrap();
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0].id, wake);
+    assert_eq!(wakes[0].task, task);
+    assert_eq!(wakes[0].target, requester);
+    let answer_context = wakes[0].continuation_context.as_deref().unwrap();
+    assert!(answer_context.contains("Which option should we use?"));
+    assert!(answer_context.contains("Proceed with the reviewed remediation"));
+    let work = store.work_snapshot(project, task, 10).unwrap();
+    assert_eq!(work.blocked_reason, None);
+}
+
+#[test]
+fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    store
+        .set_task_blocked(
+            CommandId::new(),
+            task,
+            owner,
+            Some("Needs a decision".to_owned()),
+        )
+        .unwrap();
+    let mut request = request(project, requester, task, item);
+    request.question_kind = DecisionQuestionKind::ResolveBlock;
+    request.blocked = BlockedWorkContext {
+        items: vec![BlockedWorkItem {
+            task: Some(task),
+            scope: request.scope,
+            summary: "Resolve the blocked obligation".to_owned(),
+        }],
+        summary: "One blocked obligation".to_owned(),
+    };
+    request.response_options[0].response = DecisionResponseKind::ResolveBlock;
+    let decision = request.id;
+    let option = request.response_options[0].id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner,
+            request,
+        })
+        .unwrap();
+    store
+        .set_task_blocked(CommandId::new(), task, owner, None)
+        .unwrap();
+    let before = store
+        .events_after(project, hull_core::EventCursor::ZERO, 100)
+        .unwrap();
+    let answer = AnswerDecisionInput {
+        answer: DecisionAnswer {
+            decision,
+            expected_revision: DecisionRevision::FIRST,
+            command: CommandId::new(),
+            actor: Actor::Seat(requester),
+            origin: hull_core::AnswerOrigin::Manual,
+            selected_option: option,
+            payload: DecisionResponsePayload::ResolveBlock {
+                answer: "Proceed with the reviewed remediation".to_owned(),
+            },
+            proposal: None,
+            note: None,
+        },
+        owner: Some(owner),
+        continuation_wake: Some(WakeId::new()),
+    };
+    assert!(matches!(
+        store.answer_decision(answer),
+        Err(StoreError::DecisionBlockerChanged)
+    ));
+    let after = store
+        .events_after(project, hull_core::EventCursor::ZERO, 100)
+        .unwrap();
+    assert_eq!(after.events.len(), before.events.len());
+    assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
+    assert_eq!(
+        store
+            .get_decision(Actor::Seat(requester), &[project], project, decision)
+            .unwrap()
+            .snapshot
+            .request
+            .state,
+        DecisionState::Open
+    );
+}

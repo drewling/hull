@@ -3,7 +3,7 @@ use crate::{
 };
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, EventCursor, Message, MessageId, ProjectRelativePath,
-    QueueItemId, Role, Scope, SeatId, TaskId, WakeId,
+    Role, Scope, SeatId, TaskId, WakeId,
 };
 use hull_store::{
     CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput,
@@ -37,10 +37,6 @@ impl Runtime {
             &command_id.as_uuid(),
             b"host-delegated-project-work",
         ));
-        let first_obligation = QueueItemId::from_uuid(uuid::Uuid::new_v5(
-            &command_id.as_uuid(),
-            b"host-delegated-project-work-obligation",
-        ));
         let wake = WakeId::from_uuid(uuid::Uuid::new_v5(
             &command_id.as_uuid(),
             b"host-delegated-project-work-wake",
@@ -64,7 +60,6 @@ impl Runtime {
             title,
             outcome: source_user_text.clone(),
             done_condition: "Complete the request and record the result in project work.".into(),
-            first_obligation,
             owner,
             source_revision: None,
         };
@@ -119,7 +114,7 @@ impl Runtime {
     /// Creates a lead-owned delegation with its authored execution input pinned before admission.
     ///
     /// Store rechecks run ownership and project designation in the same transaction that
-    /// creates the task, initial obligation, and input pin.
+    /// creates the task and input pin.
     ///
     /// # Errors
     /// Returns an error for an invalid project/task/message payload, a non-lead or stale run, an

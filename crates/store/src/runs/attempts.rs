@@ -1,7 +1,7 @@
 use super::{
     AttemptId, CommandId, DomainEvent, InterruptedRunDecisionLink, RunId, RunRecord, RunState,
     RunTarget, Store, StoreError, Transaction, TransactionBehavior, append_run_event,
-    execution_source_queue_item_id, load_run, run_conflict, start_occurrence,
+    execution_source_task_id, load_run, run_conflict, start_occurrence,
 };
 use hull_core::Message;
 use rusqlite::params;
@@ -64,9 +64,7 @@ fn advance_attempt(
     let context = &record.context;
     let run = context.run;
     if let RunTarget::Project { project, task } = context.target {
-        if execution_source_queue_item_id(transaction, task, context.owner)?
-            != record.source_queue_item_id
-        {
+        if execution_source_task_id(transaction, task, context.owner)? != record.source_task_id {
             return Err(StoreError::WrongOwner);
         }
         if let Some(link) = decision_link

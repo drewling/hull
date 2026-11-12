@@ -23,7 +23,6 @@ pub(super) fn max_turns(
         created_at: now,
         origin: DecisionOrigin {
             task: None,
-            obligation: None,
             requester: owner,
         },
         route: vec![DecisionRouteHop {

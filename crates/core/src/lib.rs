@@ -24,13 +24,13 @@ pub use away::{
 pub use context::{RunContext, RunTarget};
 pub use events::{
     Actor, DecisionBlockerPin, DecisionSnapshot, DomainEvent, EventEnvelope, JournalScope,
-    QueueItemCloseReason, RunState, RunStopReason,
+    RunState, RunStopReason,
 };
 pub use ids::{
     AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EventCursor, EventId,
     EvidenceEpisodeId, InvalidProviderCallId, InvalidRevision, MessageId, MissionId, ModelSourceId,
-    OccurrenceId, PodId, ProjectId, ProviderCallId, QueueItemId, RoutineId, RunId, SeatId, SliceId,
-    TaskId, Timestamp, TodoItemId, ToolCallId, UserModelId, UserModelRevisionId, WakeId,
+    OccurrenceId, PodId, ProjectId, ProviderCallId, RoutineId, RunId, SeatId, SliceId, TaskId,
+    Timestamp, TodoItemId, ToolCallId, UserModelId, UserModelRevisionId, WakeId,
 };
 pub use mcp::McpCall;
 pub use messages::{

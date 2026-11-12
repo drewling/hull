@@ -8,6 +8,7 @@ pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) model: Option<&'a ProjectHomeModel>,
     pub(super) fallback_project_name: Option<&'a str>,
     pub(super) project_id: Option<ProjectId>,
+    pub(super) completed_work_focus: &'a gpui::FocusHandle,
 }
 
 pub(super) fn project_home_view(
@@ -22,6 +23,7 @@ pub(super) fn project_home_view(
         model,
         fallback_project_name,
         project_id,
+        completed_work_focus,
     } = *input;
     let project_name = model
         .map(ProjectHomeModel::project_name)
@@ -60,7 +62,13 @@ pub(super) fn project_home_view(
                     }),
                 ))
             })
-            .child(project_home_sections(model, shell, window, cx));
+            .child(project_home_sections(
+                model,
+                shell,
+                completed_work_focus,
+                window,
+                cx,
+            ));
     } else {
         content = content
             .child(super::widgets::loading_section_placeholder(
@@ -549,6 +557,7 @@ fn needs_you_toggle_label(
 fn project_home_sections(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
+    completed_work_focus: &gpui::FocusHandle,
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
@@ -562,7 +571,16 @@ fn project_home_sections(
         sections = sections.child(recovery);
     }
     sections = sections
-        .child(super::project_active_work_rendering::project_home_active_work(model, shell, cx));
+        .child(super::project_active_work_rendering::project_home_active_work(model, shell, cx))
+        .child(
+            super::project_completed_work_rendering::project_home_completed_work(
+                model,
+                shell,
+                completed_work_focus,
+                window,
+                cx,
+            ),
+        );
     let needs_you = match &model.needs_you {
         ProjectHomeSection::Ready(needs_you) => Some(needs_you),
         _ => None,

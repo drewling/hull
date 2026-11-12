@@ -1,9 +1,8 @@
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, AwayBriefingInput, AwayIntervalId, AwayPolicy,
-    AwayPolicyRevision, BriefingKind, CommandId, ContentHash, PresenceMode, ProjectId,
-    ProjectRelativePath, QueueItemId, RunId, RunState, Scope, SeatId, SetPresenceInput, TaskId,
+    Actor, AwayBriefingInput, AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingKind,
+    CommandId, PresenceMode, ProjectId, SeatId, SetPresenceInput, TaskId,
 };
-use hull_store::{CreateWorkInput, Store, StoreError};
+use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
 fn create_project(store: &Store, name: &str) -> ProjectId {
@@ -17,58 +16,6 @@ fn create_project(store: &Store, name: &str) -> ProjectId {
         )
         .expect("public Store project creation succeeds");
     project
-}
-
-fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, QueueItemId) {
-    let task = TaskId::new();
-    let item = QueueItemId::new();
-    store
-        .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Work during owner absence".to_owned(),
-            outcome: "Durable event appears in briefing".to_owned(),
-            done_condition: "Completion and evidence are committed".to_owned(),
-            first_obligation: item,
-            owner,
-            source_revision: None,
-        })
-        .unwrap();
-    (task, item)
-}
-
-fn create_seat(store: &Store, project: ProjectId, seat: SeatId) {
-    store
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Away-period worker",
-            "worker",
-        )
-        .expect("public Store seat creation succeeds");
-}
-
-fn start_run(
-    store: &Store,
-    project: ProjectId,
-    owner: SeatId,
-) -> (TaskId, QueueItemId, RunId, AttemptId, SeatId) {
-    create_seat(store, project, owner);
-    let (task, source_item) = create_work(store, project, owner);
-    let run = RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: owner,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
-    let attempt = AttemptId::FIRST;
-    (task, source_item, run, attempt, owner)
 }
 
 #[test]
@@ -186,33 +133,44 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
     let store = Store::open(&path).unwrap();
     let project = create_project(&store, "Blocked project");
     let owner = SeatId::new();
-    create_seat(&store, project, owner);
-    let (task, item) = create_work(&store, project, owner);
+    store
+        .create_seat(CommandId::new(), project, owner, "Owner", "worker")
+        .unwrap();
+    let task = TaskId::new();
+    store
+        .create_task(CommandId::new(), project, task, "Work", owner)
+        .unwrap();
     let other_project = create_project(&store, "Other project");
     let other_owner = SeatId::new();
-    create_seat(&store, other_project, other_owner);
-    let (other_task, other_item) = create_work(&store, other_project, other_owner);
     store
-        .set_obligation_blocked(
+        .create_seat(
+            CommandId::new(),
+            other_project,
+            other_owner,
+            "Owner",
+            "worker",
+        )
+        .unwrap();
+    let other_task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            other_project,
+            other_task,
+            "Other work",
+            other_owner,
+        )
+        .unwrap();
+    store
+        .set_task_blocked(
             CommandId::new(),
             other_task,
-            other_item,
-            1,
             other_owner,
             Some("private waiting".into()),
         )
         .unwrap();
-    let blocked = store
-        .set_obligation_blocked(
-            CommandId::new(),
-            task,
-            item,
-            1,
-            owner,
-            Some("waiting".into()),
-        )
-        .unwrap()
-        .last_cursor
+    store
+        .set_task_blocked(CommandId::new(), task, owner, Some("waiting".into()))
         .unwrap();
     let interval = AwayIntervalId::new();
     for (expected_revision, mode) in [(1, PresenceMode::Away), (2, PresenceMode::Present)] {
@@ -227,8 +185,13 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
             .unwrap();
     }
     store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
+        .set_task_blocked(CommandId::new(), task, owner, None)
         .unwrap();
+    let start = store
+        .latest_returned_away_interval()
+        .unwrap()
+        .unwrap()
+        .start_cursor;
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
@@ -245,7 +208,8 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
             .iter()
             .any(|entry| entry.kind == BriefingKind::Waiting
                 && entry.task == Some(task)
-                && entry.cursor == blocked)
+                && entry.cursor == start
+                && entry.reason.as_deref() == Some("waiting"))
     );
     assert!(briefing.items.iter().all(|entry| entry.project == project));
     assert!(
@@ -257,69 +221,48 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
 }
 
 #[test]
-fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen() {
+fn away_mode_and_briefing_include_more_than_500_blocked_tasks() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("work-outcome.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = create_project(&store, "Outcome project");
+    let store = Store::open(directory.path().join("away.sqlite3")).unwrap();
+    let project = create_project(&store, "Many blockers");
     let owner = SeatId::new();
-    let (task, item, run, attempt, owner) = start_run(&store, project, owner);
-    let artifact = ArtifactRef {
-        path: ProjectRelativePath::new("evidence/result.txt").unwrap(),
-        content_hash: ContentHash::sha256(b"recorded result"),
-        media_type: Some("text/plain".to_owned()),
-    };
     store
-        .attach_work_evidence(CommandId::new(), task, item, 1, owner, artifact.clone())
+        .create_seat(CommandId::new(), project, owner, "Owner", "worker")
         .unwrap();
-
-    let declaration = CommandId::new();
+    for _ in 0..501 {
+        let task = TaskId::new();
+        store
+            .create_task(CommandId::new(), project, task, "Work", owner)
+            .unwrap();
+        store
+            .set_task_blocked(CommandId::new(), task, owner, Some("Waiting".into()))
+            .unwrap();
+    }
+    let interval = AwayIntervalId::new();
     store
-        .declare_work_completed(
-            declaration,
-            task,
-            item,
-            run,
-            attempt,
-            2,
-            owner,
-            "Implemented and verified the result".to_owned(),
-            vec![artifact.clone()],
-        )
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::FIRST,
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        })
         .unwrap();
-
-    let declared = store.work_snapshot(project, task, 10).unwrap();
-    let outcome = declared.completion.as_ref().unwrap();
-    assert_eq!(outcome.revision, 3);
-    assert_eq!(outcome.result, "Implemented and verified the result");
-    assert_eq!(outcome.actor, Actor::Seat(owner));
-    assert_eq!(outcome.source_item, item);
-    assert_eq!(outcome.evidence, vec![artifact.clone()]);
-    assert!(outcome.current);
-    assert!(!outcome.accepted);
+    let briefing = store
+        .away_briefing(AwayBriefingInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+        })
+        .unwrap();
     assert_eq!(
-        declared.obligations[0].state,
-        hull_store::QueueItemState::Completed
+        briefing
+            .items
+            .iter()
+            .filter(|item| item.kind == BriefingKind::Waiting)
+            .count(),
+        501
     );
-
-    store
-        .finish_run(CommandId::new(), run, RunState::Completed, owner, None)
-        .unwrap();
-
-    store
-        .accept_work(CommandId::new(), task, Actor::User, 3, vec![artifact])
-        .unwrap();
-    drop(store);
-
-    let reopened = Store::open(&database).unwrap();
-    let accepted = reopened.work_snapshot(project, task, 10).unwrap();
-    let outcome = accepted.completion.as_ref().unwrap();
-    assert_eq!(
-        accepted.acceptance.as_ref().unwrap().outcome_revision,
-        Some(3)
-    );
-    assert!(outcome.current);
-    assert!(outcome.accepted);
 }
 
 mod work_outcome_cancellation;

@@ -1,6 +1,6 @@
 use hull_core::{
-    CommandId, ContentHash, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId,
-    RunState, RunTarget, SeatId, TaskId,
+    CommandId, ContentHash, ProjectId, ProjectRelativePath, RunContext, RunId, RunState, RunTarget,
+    SeatId, TaskId,
 };
 use hull_store::{
     ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationSnapshotState, Store,
@@ -57,14 +57,7 @@ fn create_project_and_run(store: &Store, owner: SeatId, project: ProjectId) -> R
         .unwrap();
     let task = TaskId::new();
     store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Capture edits",
-            QueueItemId::new(),
-            owner,
-        )
+        .create_task(CommandId::new(), project, task, "Capture edits", owner)
         .unwrap();
     let target = RunTarget::Project { project, task };
     let run = RunId::new();

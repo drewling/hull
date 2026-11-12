@@ -159,15 +159,15 @@ pub use hull_store::{
     EventPage, EvidenceEpisodePage, EvidencePageCursor, HostConversationDraft,
     HostConversationTurn, HostConversationTurnState, MAX_DUE_WAKE_PAGE_SIZE,
     MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor, NewRun,
-    PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
-    ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListChangePage,
-    ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord,
-    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, QueueItemState, RemoveModelSourceInput,
-    RenamePodInput, RenameSeatInput, ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState,
-    RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
-    RunRoutineNowOutcome, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store,
-    StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord,
-    WorkObligationRecord, WorkSnapshot,
+    PROJECT_COMPLETED_WORK_PAGE_SIZE, PendingWorkObligations, PodRecord,
+    ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
+    ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
+    ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
+    ProjectSeatCursor, ProjectSeatPage, RemoveModelSourceInput, RenamePodInput, RenameSeatInput,
+    ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState, RoutineListItem,
+    RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatRecord,
+    SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, TaskState,
+    UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
 };
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
@@ -178,8 +178,6 @@ pub use tools::{
 pub use wake_backoff::WakeRetryDecision;
 pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
 
-#[cfg(test)]
-use hull_core::QueueItemId;
 #[cfg(test)]
 use hull_core::Scope;
 use hull_core::{

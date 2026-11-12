@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ProjectId, QueueItemId, Scope, SeatId, TaskId};
+use hull_core::{CommandId, ProjectId, Scope, SeatId, TaskId};
 use hull_store::{CreateWorkInput, Store};
 use tempfile::TempDir;
 
@@ -38,7 +38,6 @@ fn active_work_lists_all_work_for_the_project() {
                 title: format!("Active task {index}"),
                 outcome: "Complete the requested work".to_owned(),
                 done_condition: "The result is verified".to_owned(),
-                first_obligation: QueueItemId::new(),
                 owner: seat,
                 source_revision: None,
             })

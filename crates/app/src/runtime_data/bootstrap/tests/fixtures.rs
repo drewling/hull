@@ -1,6 +1,6 @@
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
-    QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
+    RunId, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_runtime::testing::{ScriptedProvider, text_turn};
 use hull_runtime::{
@@ -160,7 +160,6 @@ impl ComposerStartFixture {
                 title: "Say only: Started reply".into(),
                 outcome: "A different outcome field that is not the prompt".into(),
                 done_condition: "The requested output is returned".into(),
-                first_obligation: QueueItemId::new(),
                 owner: self.owner,
                 source_revision: None,
             },
