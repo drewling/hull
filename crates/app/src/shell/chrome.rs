@@ -1,0 +1,143 @@
+use super::*;
+use crate::theme::ActiveHullTheme as _;
+
+#[derive(Clone)]
+pub(super) struct SidebarResize;
+
+impl Render for SidebarResize {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+pub(super) fn clamped_sidebar_width(width: f32, window_width: f32) -> f32 {
+    width.clamp(
+        crate::theme::SIDEBAR_MIN_WIDTH,
+        crate::theme::SIDEBAR_MAX_WIDTH.min(
+            (window_width - crate::theme::MAIN_MIN_WIDTH).max(crate::theme::SIDEBAR_MIN_WIDTH),
+        ),
+    )
+}
+
+fn sidebar_toggle(
+    shell: &AppShell,
+    layout: ShellLayout,
+    window: &Window,
+    cx: &mut Context<AppShell>,
+) -> gpui::AnyElement {
+    let expanded = if layout.narrow {
+        shell.ui.roster.sidebar_overlay
+    } else {
+        layout.sidebar_visible
+    };
+    let label = if expanded {
+        "Hide sidebar"
+    } else {
+        "Show sidebar"
+    };
+    let tooltip = sidebar_toggle_tooltip(label, cx.try_global::<KeymapState>());
+    let toggle = Button::new("sidebar-toggle")
+        .debug_selector(|| "sidebar-toggle".to_owned())
+        .icon(Icon::new(gpui_kit::assets::IconName::PanelLeft))
+        .ghost()
+        .small()
+        .accessibility_label(label)
+        .on_click(
+            cx.listener(|shell, _, window, cx| shell.toggle_sidebar_from_control(window, cx)),
+        );
+    div()
+        .id("sidebar-toggle-tooltip")
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .on_key_down(
+            cx.listener(|shell, event: &gpui::KeyDownEvent, window, cx| {
+                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    shell.toggle_sidebar_from_control(window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }),
+        )
+        .child(crate::theme::focus_ring(
+            toggle,
+            &shell.sidebar_toggle_focus,
+            window,
+            cx,
+        ))
+        .into_any_element()
+}
+
+pub(super) fn sidebar_toggle_tooltip(label: &str, keymap: Option<&KeymapState>) -> String {
+    keymap
+        .and_then(|keymap| keymap::display_state_chord(ActionId::ToggleSidebar, keymap))
+        .map_or_else(|| label.to_owned(), |chord| format!("{label} ({chord})"))
+}
+
+pub(super) fn render_titlebar(
+    shell: &AppShell,
+    layout: ShellLayout,
+    window: &Window,
+    cx: &mut Context<AppShell>,
+) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
+    let toggle = sidebar_toggle(shell, layout, window, cx);
+    let switcher = (!layout.narrow && layout.sidebar_visible).then(|| {
+        shell.sidebar.update(cx, |sidebar, cx| {
+            sidebar.titlebar_switcher(crate::theme::TITLEBAR_SWITCHER_WIDTH, cx)
+        })
+    });
+    div()
+        .h(px(TITLEBAR_HEIGHT))
+        .w_full()
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .pl(px(if layout.fullscreen {
+            TITLEBAR_FULLSCREEN_LEADING_INSET
+        } else {
+            TITLEBAR_WINDOWED_LEADING_INSET
+        }))
+        .bg(theme.surface)
+        .border_b_1()
+        .border_color(theme.border)
+        .child(toggle)
+        .when_some(switcher, |row, switcher| {
+            row.child(
+                div()
+                    .track_focus(&shell.sidebar_switcher_focus)
+                    .tab_stop(false)
+                    .child(switcher),
+            )
+        })
+        .into_any_element()
+}
+
+impl AppShell {
+    pub(super) fn resize_sidebar(
+        &mut self,
+        event: &gpui::DragMoveEvent<SidebarResize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_width = clamped_sidebar_width(
+            f32::from(event.event.position.x),
+            f32::from(window.bounds().size.width),
+        );
+        cx.notify();
+    }
+}
+
+pub(super) fn sidebar_resize_handle(cx: &mut Context<AppShell>) -> impl IntoElement {
+    gpui_component::resizable::resize_handle::<SidebarResize, SidebarResize>(
+        "sidebar-resize",
+        gpui::Axis::Horizontal,
+    )
+    .debug_selector(|| "sidebar-resize".to_owned())
+    .inside(gpui_component::resizable::HandleEdge::Trailing)
+    .on_drag(SidebarResize, |drag, _, _, cx| cx.new(|_| drag.clone()))
+    .on_click(cx.listener(|shell, event: &gpui::ClickEvent, _, cx| {
+        if event.click_count() == 2 {
+            shell.sidebar_width = SIDEBAR_WIDTH;
+            cx.notify();
+        }
+    }))
+}

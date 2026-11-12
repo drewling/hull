@@ -18,6 +18,7 @@ mod keymap;
 mod launch;
 mod list_nav;
 mod model_picker;
+mod new_work;
 mod notices;
 #[cfg(test)]
 mod notification_test_support;

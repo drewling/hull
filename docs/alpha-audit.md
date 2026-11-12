@@ -278,8 +278,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-47 View code out of the data layer**, high, split, M
 - Merges: APP-05, UX-20.
-- Evidence: NewWorkComposer has `impl Render` in `runtime_data/new_work.rs:821` (1,835 lines). `model_picker.rs` (617) and 7 runtime_data files import gpui. User copy lives in `runtime_data/new_work.rs:64-75` and `802-928`.
-- How: move the views into `new_work_view/` and put model_picker next to the composer. `runtime_data` returns typed states, views own their strings, and the host module contains no gpui.
+- Evidence: `runtime_data/bootstrap/runtime_host.rs` imports `gpui::Global`; the runtime host is still coupled to the app framework.
+- How: keep views and user copy outside `runtime_data`, return typed states, and remove the host module's GPUI dependency.
 - Depends on: P2-14.
 
 **P2-49 Child views emit events instead of calling AppShell**, low, fix, S
@@ -353,10 +353,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: GOAL 11 asks for configurable idle shutdown. Seats have no per-seat process after turn end; the active run is released immediately. `SeatView.last_activity` derives from UUIDv7 run start as a best-effort display value and is not lifecycle authority.
 - How: keep this open until there is a real per-seat resource to release, such as a per-seat provider or MCP session, or the owner rules that turn-end release meets GOAL 11. Do not add a setting that cannot shut anything down.
 - Depends on: owner ruling or a real per-seat resource.
-
-**P3-15 Window chrome and sidebar: nothing bisects the traffic lights, visible collapse and resize**, high, fix, S
-- Evidence: at the 760 minimum the 48px rail divider crosses the yellow traffic light and header controls sit on a second row under a 27px strip (`main.rs` `traffic_light_position`, `theme.rs` `SIDEBAR_RAIL_WIDTH`). The sidebar collapses only through the palette (Cmd-backslash) or by narrowing, with no visible control and no drag resize.
-- How: one title-bar row holds the lights, sidebar toggle, project switcher and actions, dividers start below it, and a drag handle with min and max width is remembered across restarts (`title_bar` and `sidebar` from gpui-component if they fit, P2-46). Accept: at 760 and 1280 no divider crosses a light, collapse, expand and resize work by mouse and Cmd-backslash, checked natively in light and dark.
 
 **P3-16 Model picker lists what the connected provider offers**, high, fix, M
 - Evidence: the seat picker is Auto plus one entry per route in `provider-routes.json` (`model_picker/choices.rs`), and the default file seeds one model per provider, so a signed-in user sees two.

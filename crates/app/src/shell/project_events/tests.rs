@@ -11,10 +11,10 @@ use hull_core::{
 use hull_runtime::{Runtime, ShutdownMode, Store};
 use std::{
     collections::HashMap,
-    sync::mpsc,
     sync::{Mutex, OnceLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use tokio::sync::mpsc;
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub(crate) enum RequestKind {
@@ -22,10 +22,14 @@ pub(crate) enum RequestKind {
     Page,
 }
 
-type RequestGate = (mpsc::Sender<()>, tokio::sync::oneshot::Receiver<()>);
+type RequestGate = (
+    mpsc::UnboundedSender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
 static REQUEST_GATES: OnceLock<Mutex<HashMap<(ProjectId, RequestKind), RequestGate>>> =
     OnceLock::new();
-static PAGE_OBSERVERS: OnceLock<Mutex<HashMap<ProjectId, mpsc::Sender<()>>>> = OnceLock::new();
+static PAGE_OBSERVERS: OnceLock<Mutex<HashMap<ProjectId, mpsc::UnboundedSender<()>>>> =
+    OnceLock::new();
 
 pub(crate) fn observe_page_request(project: ProjectId) {
     if let Some(observer) = PAGE_OBSERVERS
@@ -41,8 +45,11 @@ pub(crate) fn observe_page_request(project: ProjectId) {
 fn hold_request(
     project: ProjectId,
     kind: RequestKind,
-) -> (mpsc::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
-    let (started, observed) = mpsc::channel();
+) -> (
+    mpsc::UnboundedReceiver<()>,
+    tokio::sync::oneshot::Sender<()>,
+) {
+    let (started, observed) = mpsc::unbounded_channel();
     let (release, waiting) = tokio::sync::oneshot::channel();
     REQUEST_GATES
         .get_or_init(Default::default)
@@ -283,95 +290,63 @@ fn shell_harness_view(
     }
 }
 
-fn receive_with_window<T>(receiver: &mpsc::Receiver<T>, mut pump: impl FnMut()) -> T {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        pump();
-        match receiver.recv_timeout(
-            Duration::from_millis(10).min(deadline.saturating_duration_since(Instant::now())),
-        ) {
-            Ok(value) => return value,
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                panic!("AppShell event consumer channel closed before reporting")
-            }
+async fn receive_with_window<T>(
+    receiver: &mut mpsc::UnboundedReceiver<T>,
+    window: &gpui::VisualTestContext,
+) -> T {
+    let timeout = window.executor().timer(Duration::from_secs(5));
+    match futures_util::future::select(Box::pin(receiver.recv()), Box::pin(timeout)).await {
+        futures_util::future::Either::Left((Some(value), _)) => value,
+        futures_util::future::Either::Left((None, _)) => {
+            panic!("AppShell event consumer channel closed before reporting")
         }
-        assert!(
-            Instant::now() < deadline,
-            "AppShell event consumer did not report in time"
-        );
+        futures_util::future::Either::Right(_) => {
+            panic!("AppShell event consumer did not report in time")
+        }
     }
 }
 
-fn wait_for_inbox_decision(
-    executor: &tokio::runtime::Runtime,
-    mut contains_decision: impl FnMut() -> bool,
-) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if contains_decision() {
-            return;
-        }
-        executor.block_on(async {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        });
-        assert!(
-            Instant::now() < deadline,
-            "mounted Inbox did not load the decision refreshed by AppShell within 5 seconds"
-        );
-    }
-}
-
-fn pump_runtime_window(executor: &tokio::runtime::Runtime, window: &mut gpui::VisualTestContext) {
-    executor.block_on(async {
-        for _ in 0..16 {
-            tokio::task::yield_now().await;
-        }
-    });
-    window.run_until_parked();
-}
-
-fn wait_for_inbox_count(
-    executor: &tokio::runtime::Runtime,
-    window: &mut gpui::VisualTestContext,
-    harness: &gpui::Entity<EventConsumerHarness>,
-    expected: crate::decisions::InboxCountState,
-    failure: &str,
-) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        pump_runtime_window(executor, window);
-        let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
-        if count_state == expected {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{failure}, last state after 5 seconds: {count_state:?}"
-        );
-        executor.block_on(async {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        });
-    }
-}
-
-fn mounted_inbox_contains(
+async fn wait_for_inbox_decision(
     window: &mut gpui::VisualTestContext,
     harness: &gpui::Entity<EventConsumerHarness>,
     decision: DecisionId,
-) -> bool {
-    window.update(|_, cx| {
-        let shell_entity = harness.read(cx).shell.clone();
-        let shell = shell_entity.read(cx);
-        shell
+) {
+    let inbox = window.update(|_, cx| {
+        harness
+            .read(cx)
+            .shell
+            .read(cx)
             .inbox
-            .as_ref()
-            .is_some_and(|inbox| inbox.read(cx).contains_decision_for_test(decision))
-    })
+            .clone()
+            .expect("Inbox is mounted")
+    });
+    crate::notification_test_support::wait_for_view(
+        window,
+        &inbox,
+        Duration::from_secs(5),
+        |inbox, _| inbox.contains_decision_for_test(decision),
+    )
+    .await;
+}
+
+async fn wait_for_inbox_count(
+    window: &mut gpui::VisualTestContext,
+    harness: &gpui::Entity<EventConsumerHarness>,
+    expected: crate::decisions::InboxCountState,
+) {
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    crate::notification_test_support::wait_for_view(
+        window,
+        &shell,
+        Duration::from_secs(5),
+        |shell, _| shell.inbox_count == expected,
+    )
+    .await;
 }
 
 fn runtime_and_executor(root: &std::path::Path) -> (tokio::runtime::Runtime, Runtime, Store) {
-    let executor = tokio::runtime::Builder::new_current_thread()
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .expect("Runtime executor starts");
@@ -465,9 +440,10 @@ fn decision_event_resolves_only_its_project_and_decision_ids() {
 }
 
 #[gpui::test]
-fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_confirmation(
+async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_confirmation(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    test_cx.executor().allow_parking();
     let root = tempfile::tempdir().expect("test data directory");
     let (executor, runtime, store) = runtime_and_executor(root.path());
     let (project, _) = open_test_project(&executor, &runtime, root.path(), "Inbox events");
@@ -475,7 +451,7 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
         create_routed_decision(&executor, &runtime, &store, project, "First question");
     let last_ack = latest_event_cursor(&executor, &runtime, project);
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox events");
-    let (applied_tx, applied_rx) = mpsc::channel();
+    let (applied_tx, mut applied_rx) = mpsc::unbounded_channel();
     data.observe_event_apply_for_test(applied_tx);
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
@@ -496,10 +472,7 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
         });
     });
 
-    wait_for_inbox_decision(&executor, || {
-        pump_runtime_window(&executor, window);
-        mounted_inbox_contains(window, &harness, first_decision)
-    });
+    wait_for_inbox_decision(window, &harness, first_decision).await;
     window.update(|window, cx| {
         let shell_entity = harness.read(cx).shell.clone();
         shell_entity.update(cx, |shell, cx| {
@@ -516,13 +489,8 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
         .block_on(runtime.events_after(project, last_ack))
         .expect("new decision event page loads")
         .next_cursor;
-    assert!(receive_with_window(&applied_rx, || pump_runtime_window(
-        &executor, window
-    )));
-    wait_for_inbox_decision(&executor, || {
-        pump_runtime_window(&executor, window);
-        mounted_inbox_contains(window, &harness, second_decision)
-    });
+    assert!(receive_with_window(&mut applied_rx, window).await);
+    wait_for_inbox_decision(window, &harness, second_decision).await;
 
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -559,11 +527,13 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
 }
 
 #[gpui::test]
-fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
+async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    test_cx.executor().allow_parking();
     let root = tempfile::tempdir().expect("test data directory");
-    let executor = tokio::runtime::Builder::new_current_thread()
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .expect("Runtime executor starts");
@@ -597,12 +567,11 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     });
 
     wait_for_inbox_count(
-        &executor,
         window,
         &harness,
         crate::decisions::InboxCountState::Ready(1),
-        "initial full-membership count did not load",
-    );
+    )
+    .await;
 
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -627,12 +596,11 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     }
 
     wait_for_inbox_count(
-        &executor,
         window,
         &harness,
         crate::decisions::InboxCountState::Ready(105),
-        "event refresh did not load all projects",
-    );
+    )
+    .await;
 
     window.update(|window, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -644,12 +612,11 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         "re-entering Inbox starts a fresh full-membership count"
     );
     wait_for_inbox_count(
-        &executor,
         window,
         &harness,
         crate::decisions::InboxCountState::Ready(105),
-        "navigation refresh did not restore the full count",
-    );
+    )
+    .await;
 
     window.update(|_, cx| {
         let shell = harness.read(cx).shell.read(cx);
@@ -678,13 +645,16 @@ fn stale_event_projection_is_skipped_without_blocking_page_ack() {
 }
 
 #[gpui::test]
-fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui::TestAppContext) {
+async fn app_shell_consumer_retries_page_read_from_last_ack_cursor(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
     let root = tempfile::tempdir().expect("test data directory");
     let (executor, runtime, _store) = runtime_and_executor(root.path());
     let (project, last_ack) = open_test_project(&executor, &runtime, root.path(), "Replay");
     let data = runtime_data(runtime.clone(), &executor, project, "Replay");
-    let (subscribed_tx, subscribed_rx) = mpsc::channel();
-    let (applied_tx, applied_rx) = mpsc::channel();
+    let (subscribed_tx, mut subscribed_rx) = mpsc::unbounded_channel();
+    let (applied_tx, mut applied_rx) = mpsc::unbounded_channel();
     data.observe_event_subscriptions_for_test(subscribed_tx);
     data.observe_event_apply_for_test(applied_tx);
     data.fail_next_event_page_for_test();
@@ -704,17 +674,11 @@ fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui:
         });
     });
     assert_eq!(
-        receive_with_window(&subscribed_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        }),
+        receive_with_window(&mut subscribed_rx, window).await,
         last_ack
     );
     assert_eq!(
-        receive_with_window(&subscribed_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        }),
+        receive_with_window(&mut subscribed_rx, window).await,
         last_ack,
         "page-read failure retries from the last acknowledged cursor"
     );
@@ -730,15 +694,9 @@ fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui:
         .expect("changed journal page loads")
         .next_cursor;
 
-    assert!(receive_with_window(&applied_rx, || {
-        executor.block_on(tokio::task::yield_now());
-        window.run_until_parked();
-    }));
+    assert!(receive_with_window(&mut applied_rx, window).await);
     assert_eq!(
-        receive_with_window(&subscribed_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        }),
+        receive_with_window(&mut subscribed_rx, window).await,
         expected_page_cursor
     );
     window.update(|_, cx| {
@@ -786,10 +744,10 @@ async fn retry_failed_completed_page(
         window.draw(cx).clear(cx);
     });
     let project = window.update(|_, cx| shell.read(cx).project_home.as_ref().unwrap().project);
-    let (started, release) = hold_request(project, RequestKind::Page);
+    let (mut started, release) = hold_request(project, RequestKind::Page);
     let retry = window.debug_bounds("retry-completed-results").unwrap();
     window.simulate_click(retry.center(), gpui::Modifiers::default());
-    receive_with_window(&started, || window.run_until_parked());
+    receive_with_window(&mut started, window).await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(
@@ -1480,7 +1438,7 @@ async fn completed_work_requests_reject_stale_home_and_cancelled_pages(
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
     let shell = window.update(|_, cx| harness.read(cx).shell.clone());
-    let (home_started, home_release) = hold_request(project, RequestKind::Home);
+    let (mut home_started, home_release) = hold_request(project, RequestKind::Home);
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
             shell.runtime_data = Some(data.clone());
@@ -1488,10 +1446,10 @@ async fn completed_work_requests_reject_stale_home_and_cancelled_pages(
             shell.request_project_home_load(cx);
         })
     });
-    receive_with_window(&home_started, || window.run_until_parked());
-    let (page_started, page_release) = hold_request(project, RequestKind::Page);
+    receive_with_window(&mut home_started, window).await;
+    let (mut page_started, page_release) = hold_request(project, RequestKind::Page);
     window.update(|_, cx| shell.update(cx, |shell, cx| shell.load_completed_work_page(0, cx)));
-    receive_with_window(&page_started, || window.run_until_parked());
+    receive_with_window(&mut page_started, window).await;
     executor.block_on(data.accept_completed_work(task)).unwrap();
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
@@ -1531,9 +1489,9 @@ async fn assert_cancelled_page_requests(
     project: ProjectId,
     task: hull_core::TaskId,
 ) {
-    let (old_started, old_release) = hold_request(project, RequestKind::Page);
+    let (mut old_started, old_release) = hold_request(project, RequestKind::Page);
     window.update(|_, cx| shell.update(cx, |shell, cx| shell.load_completed_work_page(0, cx)));
-    receive_with_window(&old_started, || window.run_until_parked());
+    receive_with_window(&mut old_started, window).await;
     window.update(|_, cx| shell.update(cx, |shell, cx| shell.load_completed_work_page(5, cx)));
     window.run_until_parked();
     assert!(
@@ -1544,9 +1502,9 @@ async fn assert_cancelled_page_requests(
         home.completed_work_offset == 5 && matches!(&home.completed_work, crate::project_home::ProjectHomeSection::Ready(items) if items.is_empty())
     })).await;
 
-    let (old_started, old_release) = hold_request(project, RequestKind::Page);
+    let (mut old_started, old_release) = hold_request(project, RequestKind::Page);
     window.update(|_, cx| shell.update(cx, |shell, cx| shell.load_completed_work_page(0, cx)));
-    receive_with_window(&old_started, || window.run_until_parked());
+    receive_with_window(&mut old_started, window).await;
     let old_selection =
         window.update(|_, cx| shell.read(cx).project_home.as_ref().unwrap().selection);
     window.update(|_, cx| shell.update(cx, |shell, cx| shell.request_project_home_load(cx)));
@@ -1581,10 +1539,10 @@ async fn project_events_coalesce_result_reads_and_cancel_them_on_project_switch(
     let (project_a, cursor) = open_test_project(&executor, &runtime, root.path(), "Project A");
     let (project_b, _) = open_test_project(&executor, &runtime, root.path(), "Project B");
     let data = runtime_data(runtime.clone(), &executor, project_a, "Project A");
-    let (applied, applied_events) = mpsc::channel();
+    let (applied, mut applied_events) = mpsc::unbounded_channel();
     data.observe_event_apply_for_test(applied);
-    let (reads_a, observed_a) = mpsc::channel();
-    let (reads_b, observed_b) = mpsc::channel();
+    let (reads_a, mut observed_a) = mpsc::unbounded_channel();
+    let (reads_b, mut observed_b) = mpsc::unbounded_channel();
     {
         let mut observers = PAGE_OBSERVERS.get_or_init(Default::default).lock().unwrap();
         observers.insert(project_a, reads_a);
@@ -1607,16 +1565,16 @@ async fn project_events_coalesce_result_reads_and_cancel_them_on_project_switch(
             shell.start_project_event_consumer(data.clone(), cursor, 0, cx);
         })
     });
-    let race = EventReadRace {
+    let mut race = EventReadRace {
         executor: &executor,
         runtime: &runtime,
         projects: (project_a, project_b),
-        applied_events: &applied_events,
-        observed_a: &observed_a,
-        observed_b: &observed_b,
+        applied_events: &mut applied_events,
+        observed_a: &mut observed_a,
+        observed_b: &mut observed_b,
     };
-    assert_coalesced_reads(window, &shell, &race, page_started, page_release).await;
-    assert_project_switch_cancels_read(window, &shell, &race).await;
+    assert_coalesced_reads(window, &shell, &mut race, page_started, page_release).await;
+    assert_project_switch_cancels_read(window, &shell, &mut race).await;
     window.update(|_, cx| shell.update(cx, |shell, _| shell.reset_project_event_consumer()));
     let mut observers = PAGE_OBSERVERS.get_or_init(Default::default).lock().unwrap();
     observers.remove(&project_a);
@@ -1631,42 +1589,35 @@ struct EventReadRace<'a> {
     executor: &'a tokio::runtime::Runtime,
     runtime: &'a Runtime,
     projects: (ProjectId, ProjectId),
-    applied_events: &'a mpsc::Receiver<bool>,
-    observed_a: &'a mpsc::Receiver<()>,
-    observed_b: &'a mpsc::Receiver<()>,
+    applied_events: &'a mut mpsc::UnboundedReceiver<bool>,
+    observed_a: &'a mut mpsc::UnboundedReceiver<()>,
+    observed_b: &'a mut mpsc::UnboundedReceiver<()>,
 }
 
 async fn assert_coalesced_reads(
     window: &mut gpui::VisualTestContext,
     shell: &gpui::Entity<super::super::AppShell>,
-    race: &EventReadRace<'_>,
-    page_started: mpsc::Receiver<()>,
+    race: &mut EventReadRace<'_>,
+    mut page_started: mpsc::UnboundedReceiver<()>,
     page_release: tokio::sync::oneshot::Sender<()>,
 ) {
-    let EventReadRace {
-        executor,
-        runtime,
-        projects: (project_a, _),
-        applied_events,
-        observed_a,
-        ..
-    } = race;
+    let project_a = race.projects.0;
     for index in 0..4 {
-        executor
-            .block_on(runtime.rename_project(
+        race.executor
+            .block_on(race.runtime.rename_project(
                 CommandId::new(),
-                *project_a,
+                project_a,
                 format!("Project A {index}"),
             ))
             .unwrap();
-        assert!(receive_with_window(applied_events, || window.run_until_parked()));
+        assert!(receive_with_window(race.applied_events, window).await);
         if index == 0 {
-            receive_with_window(&page_started, || window.run_until_parked());
-            receive_with_window(observed_a, || window.run_until_parked());
+            receive_with_window(&mut page_started, window).await;
+            receive_with_window(race.observed_a, window).await;
         }
     }
     assert!(
-        observed_a.try_recv().is_err(),
+        race.observed_a.try_recv().is_err(),
         "the burst must not restart the held read"
     );
     assert!(window.update(|_, cx| {
@@ -1678,12 +1629,12 @@ async fn assert_coalesced_reads(
             )
     }));
     page_release.send(()).unwrap();
-    receive_with_window(observed_a, || window.run_until_parked());
+    receive_with_window(race.observed_a, window).await;
     window
         .condition(shell, |shell, _| shell.completed_work_task.is_none())
         .await;
     assert!(
-        observed_a.try_recv().is_err(),
+        race.observed_a.try_recv().is_err(),
         "the burst requires only one trailing read"
     );
 }
@@ -1691,30 +1642,28 @@ async fn assert_coalesced_reads(
 async fn assert_project_switch_cancels_read(
     window: &mut gpui::VisualTestContext,
     shell: &gpui::Entity<super::super::AppShell>,
-    race: &EventReadRace<'_>,
+    race: &mut EventReadRace<'_>,
 ) {
-    let EventReadRace {
-        executor,
-        runtime,
-        projects: (project_a, project_b),
-        applied_events,
-        observed_a,
-        observed_b,
-    } = race;
-    let (old_started, old_release) = hold_request(*project_a, RequestKind::Page);
-    executor
-        .block_on(runtime.rename_project(CommandId::new(), *project_a, "Project A again".into()))
+    let project_a = race.projects.0;
+    let project_b = race.projects.1;
+    let (mut old_started, old_release) = hold_request(project_a, RequestKind::Page);
+    race.executor
+        .block_on(race.runtime.rename_project(
+            CommandId::new(),
+            project_a,
+            "Project A again".into(),
+        ))
         .unwrap();
-    assert!(receive_with_window(applied_events, || window.run_until_parked()));
-    receive_with_window(&old_started, || window.run_until_parked());
-    receive_with_window(observed_a, || window.run_until_parked());
-    let (home_started, home_release) = hold_request(*project_b, RequestKind::Home);
+    assert!(receive_with_window(race.applied_events, window).await);
+    receive_with_window(&mut old_started, window).await;
+    receive_with_window(race.observed_a, window).await;
+    let (mut home_started, home_release) = hold_request(project_b, RequestKind::Home);
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
-            shell.switch_project(*project_b, "Project B".into(), false, cx)
+            shell.switch_project(project_b, "Project B".into(), false, cx)
         })
     });
-    receive_with_window(&home_started, || window.run_until_parked());
+    receive_with_window(&mut home_started, window).await;
     assert!(
         old_release.send(()).is_err(),
         "switching projects cancels A's held response"
@@ -1723,7 +1672,7 @@ async fn assert_project_switch_cancels_read(
     window
         .condition(shell, |shell, _| {
             shell.project_home.as_ref().is_some_and(|home| {
-                home.project == *project_b
+                home.project == project_b
                     && matches!(
                         home.completed_work,
                         crate::project_home::ProjectHomeSection::Ready(_)
@@ -1732,9 +1681,9 @@ async fn assert_project_switch_cancels_read(
         })
         .await;
     window.run_until_parked();
-    assert!(observed_a.try_recv().is_err());
+    assert!(race.observed_a.try_recv().is_err());
     assert!(
-        observed_b.try_recv().is_err(),
+        race.observed_b.try_recv().is_err(),
         "A's response must not refresh B"
     );
 }

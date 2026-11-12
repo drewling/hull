@@ -3,7 +3,6 @@ mod compact;
 mod decisions;
 mod loop_stop_retry;
 mod model_routes;
-pub(crate) mod new_work;
 mod portable_project;
 mod project_contexts;
 mod project_home;
@@ -99,13 +98,13 @@ pub struct RuntimeHostData {
     #[cfg(test)]
     event_page_wait_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     #[cfg(test)]
-    event_subscribed_cursor: Arc<Mutex<Option<mpsc::Sender<EventCursor>>>>,
+    event_subscribed_cursor: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<EventCursor>>>>,
     #[cfg(test)]
     fail_next_event_page: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
     event_projection_barrier: EventProjectionBarrier,
     #[cfg(test)]
-    event_apply_result: Arc<Mutex<Option<mpsc::Sender<bool>>>>,
+    event_apply_result: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<bool>>>>,
     route_settings: HostProviderRouteSettings,
 }
 
@@ -554,7 +553,7 @@ impl RuntimeProjectData {
         self.start_work_with_progress(plan, None).await
     }
 
-    pub(in crate::runtime_data::bootstrap) async fn start_work_with_progress(
+    pub(crate) async fn start_work_with_progress(
         &self,
         plan: WorkStartPlan,
         seat_ready: Option<oneshot::Sender<()>>,
