@@ -26,8 +26,6 @@ pub enum PaletteCommandId {
     OpenRoutines,
     OpenUserModel,
     NewWork,
-    ScheduleWork,
-    StartWork,
 }
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -82,8 +80,7 @@ pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &Key
             PaletteCommandId::OpenSettings | PaletteCommandId::OpenShortcuts => {
                 Some(ActionId::OpenSettings)
             }
-            PaletteCommandId::ScheduleWork => Some(ActionId::ScheduleWork),
-            PaletteCommandId::StartWork => Some(ActionId::StartWork),
+            PaletteCommandId::NewWork => Some(ActionId::NewWork),
             _ => None,
         };
         if let Some(action) = action {
@@ -121,7 +118,6 @@ impl PaletteResult {
 pub fn app_palette_results(
     snapshot: &SeatRoster,
     selected_seat_id: Option<hull_core::SeatId>,
-    start_work_reason: Option<&str>,
 ) -> Vec<PaletteResult> {
     let selected_seat_exists =
         selected_seat_id.is_some_and(|id| snapshot.seats.iter().any(|seat| seat.seat == id));
@@ -140,7 +136,6 @@ pub fn app_palette_results(
         selected_seat_exists,
         selected_seat,
     ));
-    results.extend(work_actions(start_work_reason, no_project));
     let pod_labels = crate::view_model::pod_labels(&snapshot.seats);
     results.extend(
         snapshot
@@ -278,72 +273,23 @@ pub(crate) fn append_prompt_command_diagnostics(
     results.push(result);
 }
 
-fn work_actions(start_work_reason: Option<&str>, no_project: bool) -> Vec<PaletteResult> {
+fn action_results(runtime_unavailable: &Availability, no_project: bool) -> Vec<PaletteResult> {
     let project_unavailable = || Availability::Unavailable(NO_PROJECT_REASON.to_owned());
-    let gated_availability = || {
-        if no_project {
-            project_unavailable()
-        } else {
-            start_work_reason.map_or(Availability::Available, |reason| {
-                Availability::Unavailable(reason.to_owned())
-            })
-        }
-    };
     vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::NewWork),
             "Actions",
-            "New work".to_owned(),
+            "Open lead chat".to_owned(),
             if no_project {
-                NO_PROJECT_REASON.to_owned()
+                "Message Hull"
             } else {
-                "Open the New work sheet for this project".to_owned()
-            },
-            &["new", "work", "task", "composer"],
-            None,
-            if no_project {
-                project_unavailable()
-            } else {
-                Availability::Available
-            },
+                "Message the project lead"
+            }
+            .to_owned(),
+            &["new", "work", "task", "composer", "lead"],
+            keymap::chord(ActionId::NewWork).map(str::to_owned),
+            Availability::Available,
         ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::ScheduleWork),
-            "Actions",
-            "Schedule work as a routine".to_owned(),
-            if no_project {
-                NO_PROJECT_REASON.to_owned()
-            } else {
-                start_work_reason.map_or_else(
-                    || "Create a routine from this ask".to_owned(),
-                    str::to_owned,
-                )
-            },
-            &["schedule", "routine", "automation", "recurring"],
-            keymap::chord(ActionId::ScheduleWork).map(str::to_owned),
-            gated_availability(),
-        ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::StartWork),
-            "Actions",
-            "Start".to_owned(),
-            if no_project {
-                NO_PROJECT_REASON.to_owned()
-            } else {
-                start_work_reason
-                    .unwrap_or("Start the current ask")
-                    .to_owned()
-            },
-            &["start", "run", "submit", "send"],
-            keymap::chord(ActionId::StartWork).map(str::to_owned),
-            gated_availability(),
-        ),
-    ]
-}
-
-fn action_results(runtime_unavailable: &Availability, no_project: bool) -> Vec<PaletteResult> {
-    let project_unavailable = || Availability::Unavailable(NO_PROJECT_REASON.to_owned());
-    vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher),
             "Projects",
@@ -828,7 +774,7 @@ pub(super) fn visible_results(
 
 fn is_no_project(items: &[PaletteResult]) -> bool {
     items.iter().any(|item| {
-        item.id == PaletteResultId::Command(PaletteCommandId::NewWork)
+        item.id == PaletteResultId::Command(PaletteCommandId::StopWork)
             && matches!(
                 &item.availability,
                 Availability::Unavailable(reason) if reason == NO_PROJECT_REASON
@@ -991,7 +937,7 @@ mod tests {
     #[test]
     fn fixture_registry_uses_stable_seat_ids_and_current_command_shortcuts() {
         let snapshot = fixture_snapshot(CaptureState::Populated);
-        let results = app_palette_results(&snapshot, None, Some("Open New work first"));
+        let results = app_palette_results(&snapshot, None);
         let seat = results
             .iter()
             .find(|item| item.label == "impl")
@@ -1012,8 +958,6 @@ mod tests {
                         PaletteCommandId::ToggleSidebar
                             | PaletteCommandId::OpenProjectSwitcher
                             | PaletteCommandId::NewWork
-                            | PaletteCommandId::ScheduleWork
-                            | PaletteCommandId::StartWork
                             | PaletteCommandId::OpenInbox
                             | PaletteCommandId::OpenSettings
                             | PaletteCommandId::OpenShortcuts
@@ -1026,7 +970,7 @@ mod tests {
     fn fresh_store_keeps_open_folder_first_and_explains_project_bound_commands() {
         const REASON: &str = "Open a project folder first.";
 
-        let results = app_palette_results(&fixture_snapshot(CaptureState::NoProject), None, None);
+        let results = app_palette_results(&fixture_snapshot(CaptureState::NoProject), None);
         let open_folder = results
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
@@ -1035,9 +979,6 @@ mod tests {
         assert_eq!(open_folder.availability, Availability::Available);
 
         for command in [
-            PaletteCommandId::NewWork,
-            PaletteCommandId::ScheduleWork,
-            PaletteCommandId::StartWork,
             PaletteCommandId::OpenRoutines,
             PaletteCommandId::NextSeatNeedingYou,
             PaletteCommandId::FocusSeatList,
@@ -1066,71 +1007,24 @@ mod tests {
 
         for query in ["folder", "open", "project", "new"] {
             let visible = visible_results(&results, query, &[]);
-            let folder_index = visible
-                .iter()
-                .position(|item| item.id == open_folder.id)
-                .unwrap_or_else(|| panic!("Open folder matches {query:?}"));
-            if query == "new" {
-                let first_unavailable = visible
-                    .iter()
-                    .position(|item| !item.availability.is_available())
-                    .expect("New work stays listed as unavailable");
-                assert!(folder_index < first_unavailable);
-            }
+            assert!(
+                visible.iter().any(|item| item.id == open_folder.id),
+                "Open folder matches {query:?}"
+            );
         }
     }
 
     #[test]
-    fn new_work_is_searchable_and_start_explains_when_the_composer_is_closed() {
-        let results = app_palette_results(
-            &fixture_snapshot(CaptureState::Populated),
-            None,
-            Some("Open New work first"),
-        );
-        let new_work = results
+    fn lead_chat_action_is_available_without_a_project() {
+        let results = app_palette_results(&fixture_snapshot(CaptureState::NoProject), None);
+        let lead = results
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::NewWork))
-            .expect("New work command is registered");
-        assert_eq!(new_work.availability, Availability::Available);
-        assert_eq!(new_work.detail, "Open the New work sheet for this project");
-        assert_eq!(new_work.shortcut, None);
-        let mut with_keymap = results.clone();
-        apply_keymap_shortcuts(&mut with_keymap, &KeymapState::default());
-        let modal = with_keymap
-            .iter()
-            .find(|item| item.id == new_work.id)
-            .unwrap();
-        assert_eq!(
-            modal.shortcut, None,
-            "the modal does not own the lead-chat shortcut"
-        );
-        assert_eq!(rank_results(&results, "composer")[0].id, new_work.id);
-
-        let start = results
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::StartWork))
-            .expect("Start command is registered");
-        assert_eq!(start.label, "Start");
-        assert_eq!(
-            start.availability,
-            Availability::Unavailable("Open New work first".to_owned())
-        );
-        assert_eq!(rank_results(&results, "start")[0].id, start.id);
-        let mut status_matches = results.clone();
-        for seat in status_matches
-            .iter_mut()
-            .filter(|item| matches!(&item.id, PaletteResultId::Seat(_)))
-        {
-            seat.detail = "Idle · Not started".to_owned();
-        }
-        assert_eq!(rank_results(&status_matches, "start")[0].id, start.id);
-
-        let valid = app_palette_results(&fixture_snapshot(CaptureState::Populated), None, None);
-        let valid_start = valid
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::StartWork))
-            .expect("Start command remains registered");
-        assert_eq!(valid_start.availability, Availability::Available);
+            .expect("lead chat action");
+        assert_eq!(lead.label, "Open lead chat");
+        assert_eq!(lead.detail, "Message Hull");
+        assert_eq!(lead.availability, Availability::Available);
+        assert_eq!(lead.shortcut.as_deref(), keymap::chord(ActionId::NewWork));
     }
 
     #[test]
@@ -1143,7 +1037,7 @@ mod tests {
 
     #[test]
     fn open_folder_palette_action_is_executable() {
-        let items = app_palette_results(&fixture_snapshot(CaptureState::Populated), None, None);
+        let items = app_palette_results(&fixture_snapshot(CaptureState::Populated), None);
 
         let visible = visible_results(&items, "folder", &[]);
         let open_project = visible
@@ -1159,13 +1053,13 @@ mod tests {
         let snapshot = fixture_snapshot(CaptureState::Populated);
         let selected_id = snapshot.seats[0].seat;
 
-        let items = app_palette_results(&snapshot, None, None);
+        let items = app_palette_results(&snapshot, None);
         let visible = visible_results(&items, "", std::slice::from_ref(&selected_id));
         assert!(visible.iter().any(|item| {
             item.id == PaletteResultId::Seat(selected_id) && item.group == "Seats"
         }));
 
-        let selected = app_palette_results(&snapshot, Some(selected_id), None);
+        let selected = app_palette_results(&snapshot, Some(selected_id));
         let open = selected
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat))

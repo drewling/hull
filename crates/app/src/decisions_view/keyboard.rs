@@ -103,7 +103,7 @@ impl DecisionsView {
         if may_dictate
             && self
                 .dictation
-                .update(cx, |dictation, cx| dictation.key_down(event, false, cx))
+                .update(cx, |dictation, cx| dictation.key_down(event, cx))
         {
             window.prevent_default();
             cx.stop_propagation();

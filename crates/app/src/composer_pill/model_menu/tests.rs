@@ -1,5 +1,5 @@
 use super::super::*;
-use super::super::{Composer, ComposerConfig, ComposerEvent, ComposerFocusMode};
+use super::super::{Composer, ComposerConfig, ComposerEvent};
 use gpui::{Context, Entity, EntityId, Render, TestAppContext, VisualTestContext, div};
 
 fn explicit_target() -> ModelChoiceTarget {
@@ -36,8 +36,6 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
         Composer::new(
             ComposerConfig {
                 id_prefix: "model-menu-test",
-                title: None,
-                show_examples: false,
                 input_size: crate::theme::COMPOSER_INPUT_SIZE,
                 send_label: "Send",
                 empty_send_label: "Write work",
@@ -48,7 +46,6 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 show_model_chip: true,
                 provider_sign_in: true,
                 reserve_model_status_line: false,
-                focus_mode: ComposerFocusMode::Inline,
             },
             editor,
             None,
@@ -78,7 +75,6 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
         _subscription: subscription,
         props: ComposerStatus {
             input_label: "Work".to_owned(),
-            project: Some("Project".to_owned()),
             model: "Auto".to_owned(),
             model_chip_state: ModelChipState::Ready,
             model_choices: vec![
@@ -210,7 +206,7 @@ fn model_chip_loading_and_unavailable_states_preserve_sign_in_accessibility(
             .read(cx)
             .composer
             .read(cx)
-            .focus_handles()
+            .focus
             .provider_settings
             .clone();
         focus.focus(window, cx);
@@ -350,7 +346,7 @@ fn activate_enabled_route_and_restore_focus(
             view.read(cx)
                 .composer
                 .read(cx)
-                .focus_handles()
+                .focus
                 .model
                 .is_focused(window)
         );
@@ -371,7 +367,7 @@ fn activate_enabled_route_and_restore_focus(
             view.read(cx)
                 .composer
                 .read(cx)
-                .focus_handles()
+                .focus
                 .model
                 .is_focused(window)
         );

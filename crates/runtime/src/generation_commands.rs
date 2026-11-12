@@ -2,7 +2,22 @@ use super::{Runtime, RuntimeError, ToolDispatchMode};
 use crate::generation_payload;
 use hull_core::{CommandId, Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
-use hull_store::CommitReceipt;
+
+struct FinalizationNotification {
+    sender: tokio::sync::broadcast::Sender<crate::RunChange>,
+    change: crate::RunChange,
+    finalized: bool,
+}
+
+impl Drop for FinalizationNotification {
+    fn drop(&mut self) {
+        if !self.finalized {
+            self.change.state = None;
+        }
+        // A dropped or panicking caller still invalidates observers without claiming a barrier.
+        drop(self.sender.send(self.change));
+    }
+}
 
 impl Runtime {
     /// Generates a fresh turn using the seat's saved route selection, applying any pending target
@@ -44,7 +59,6 @@ impl Runtime {
             pending_message: None,
         })
         .await
-        .map(|_| ())
     }
 
     /// Generates a work turn using an explicitly selected route.
@@ -88,10 +102,24 @@ impl Runtime {
     pub(super) async fn generate_operation(
         &self,
         input: generation_payload::GenerateInnerInput,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let run = input.run;
-        let result = Box::pin(self.generate_inner(input)).await;
+        let mut notification = FinalizationNotification {
+            sender: self.inner.run_changes.clone(),
+            change: crate::RunChange {
+                project: input.project(),
+                owner: input.owner,
+                run,
+                state: None,
+            },
+            finalized: false,
+        };
+        let result = Box::pin(self.generate_inner(input, &mut notification.change.state)).await;
         self.inner.shell_tasks.finish_run(run).await;
+        if notification.change.state.is_some() {
+            self.wait_until_run_inactive(run).await?;
+        }
+        notification.finalized = true;
         result
     }
 
@@ -120,6 +148,5 @@ impl Runtime {
             pending_message,
         })
         .await
-        .map(|_| ())
     }
 }

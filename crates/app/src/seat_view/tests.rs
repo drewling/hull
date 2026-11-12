@@ -1,6 +1,6 @@
 use super::*;
 use gpui::{Modifiers, Render, div};
-use hull_core::{RunId, RunState, Scope, ViewError};
+use hull_core::{CommandId, RunId, RunState, Scope, ViewError};
 use hull_runtime::Store;
 use hull_runtime::testing::{ScriptedProvider, text_turn};
 use hull_runtime::{ProviderId, Route, RouteId};

@@ -1,5 +1,5 @@
 use hull_core::{
-    Actor, AttemptId, CommandId, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
+    Actor, AttemptId, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
     DecisionRouteHop, DecisionState, DecisionUrgency, RunId, Scope, SeatId, Timestamp,
 };
@@ -12,7 +12,6 @@ pub(super) fn max_turns(
     owner: SeatId,
 ) -> StopRunWithDecisionInput {
     let stop_id = uuid::Uuid::new_v5(&run.as_uuid(), &attempt.get().to_be_bytes());
-    let command_id = CommandId::from_uuid(stop_id);
     let decision_id = DecisionId::from_uuid(stop_id);
     let now = Timestamp::now();
     let decision = DecisionRequest {
@@ -50,7 +49,6 @@ pub(super) fn max_turns(
     };
 
     StopRunWithDecisionInput {
-        command_id,
         run,
         attempt,
         owner,

@@ -36,29 +36,15 @@ pub(super) fn model_focus_target(
     }
 }
 
-fn move_composer_focus(
-    order: &[FocusHandle],
-    traps_focus: bool,
-    backwards: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
+fn move_composer_focus(order: &[FocusHandle], backwards: bool, window: &mut Window, cx: &mut App) {
     if let Some(current) = order.iter().position(|focus| focus.is_focused(window)) {
-        if traps_focus {
-            let next = if backwards {
-                if current == 0 {
-                    order.len() - 1
-                } else {
-                    current - 1
-                }
-            } else {
-                (current + 1) % order.len()
-            };
-            order[next].focus(window, cx);
-        } else if backwards && current > 0 {
-            order[current - 1].focus(window, cx);
-        } else if !backwards && current + 1 < order.len() {
-            order[current + 1].focus(window, cx);
+        let next = if backwards {
+            current.checked_sub(1)
+        } else {
+            current.checked_add(1)
+        };
+        if let Some(focus) = next.and_then(|index| order.get(index)) {
+            focus.focus(window, cx);
         } else if backwards {
             window.focus_prev(cx);
         } else {
@@ -99,15 +85,10 @@ impl Composer {
     pub(super) fn focus_order(
         &self,
         presentation: &ComposerPillPresentation,
-        examples_visible: bool,
-        examples_interactive: bool,
         cx: &App,
     ) -> Vec<FocusHandle> {
         let (config, status, handles) = (&self.config, &self.status, &self.focus);
         let mut order = Vec::new();
-        if config.title.is_some() {
-            order.push(handles.close.clone());
-        }
         if status
             .recovery_notice
             .as_ref()
@@ -119,9 +100,6 @@ impl Composer {
             order.push(handles.open_folder.clone());
         }
         order.push(self.editor.read(cx).focus_handle(cx));
-        if status.project.is_some() {
-            order.push(handles.project.clone());
-        }
         if config.reserve_model_status_line
             && status.model_chip_state == ModelChipState::Unavailable
         {
@@ -172,15 +150,6 @@ impl Composer {
         if !presentation.send_disabled {
             order.push(handles.send.clone());
         }
-        if examples_visible && examples_interactive {
-            order.extend(
-                handles
-                    .examples
-                    .iter()
-                    .take(NEW_WORK_EXAMPLES.len())
-                    .cloned(),
-            );
-        }
         order
     }
 
@@ -190,24 +159,22 @@ impl Composer {
         focus_order: Vec<FocusHandle>,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let traps_focus = self.config.focus_mode == ComposerFocusMode::Modal;
         let focus_order = Rc::new(focus_order);
         let forward_order = focus_order.clone();
         let reverse_order = focus_order.clone();
         let (keys, release) = (self.dictation.clone(), self.dictation.clone());
-        let stop_on_escape = self.is_new_work();
         let folder_focus = self.focus.open_folder.clone();
         let recovery_focus = self.focus.recovery_actions.first().cloned();
         let weak = cx.weak_entity();
         composer
             .capture_action(move |_: &IndentInline, window, cx| {
                 window.prevent_default();
-                move_composer_focus(&forward_order, traps_focus, false, window, cx);
+                move_composer_focus(&forward_order, false, window, cx);
                 cx.stop_propagation();
             })
             .capture_action(move |_: &OutdentInline, window, cx| {
                 window.prevent_default();
-                move_composer_focus(&reverse_order, traps_focus, true, window, cx);
+                move_composer_focus(&reverse_order, true, window, cx);
                 cx.stop_propagation();
             })
             .capture_key_down(move |event, window, cx| {
@@ -237,9 +204,7 @@ impl Composer {
                     }
                 }
                 if let Some(dictation) = &keys
-                    && dictation.update(cx, |dictation, cx| {
-                        dictation.key_down(event, stop_on_escape, cx)
-                    })
+                    && dictation.update(cx, |dictation, cx| dictation.key_down(event, cx))
                 {
                     window.prevent_default();
                     cx.stop_propagation();
@@ -247,13 +212,7 @@ impl Composer {
                 }
                 if event.keystroke.key.eq_ignore_ascii_case("tab") {
                     window.prevent_default();
-                    move_composer_focus(
-                        &focus_order,
-                        traps_focus,
-                        event.keystroke.modifiers.shift,
-                        window,
-                        cx,
-                    );
+                    move_composer_focus(&focus_order, event.keystroke.modifiers.shift, window, cx);
                     cx.stop_propagation();
                 }
             })

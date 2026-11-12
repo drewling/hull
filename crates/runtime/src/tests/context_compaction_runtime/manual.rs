@@ -107,13 +107,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .unwrap();
     runtime
         .store_call(move |store| {
-            store.finish_run(
-                CommandId::new(),
-                earlier_run,
-                RunState::Completed,
-                seat,
-                None,
-            )?;
+            store.finish_run(earlier_run, RunState::Completed, seat, None)?;
             Ok(())
         })
         .await
@@ -176,7 +170,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     }
     runtime
         .store_call(move |store| {
-            store.finish_run(CommandId::new(), run, RunState::Completed, seat, None)?;
+            store.finish_run(run, RunState::Completed, seat, None)?;
             Ok(())
         })
         .await
@@ -475,9 +469,7 @@ async fn compaction_rejects_provider_output_over_byte_limit_without_cancelling_c
             .unwrap();
     }
     runtime
-        .store_call(move |store| {
-            store.finish_run(CommandId::new(), run, RunState::Completed, seat, None)
-        })
+        .store_call(move |store| store.finish_run(run, RunState::Completed, seat, None))
         .await
         .unwrap();
     let cancellation = CancellationToken::new();

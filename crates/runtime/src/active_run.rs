@@ -1,6 +1,6 @@
-use super::{CommitReceipt, ProjectId, RunId, RuntimeInner, SeatId};
+use super::{ProjectId, RunId, RuntimeInner, SeatId};
 use std::sync::{
-    Arc, Mutex,
+    Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use tokio::sync::{Mutex as AsyncMutex, Notify};
@@ -12,7 +12,6 @@ pub(super) struct ActiveRun {
     pub(super) owner: SeatId,
     pub(super) project: Option<ProjectId>,
     pub(super) cancellation_committed: Arc<AtomicBool>,
-    pub(super) cancellation_receipt: Arc<Mutex<Option<CommitReceipt>>>,
     pub(super) terminal_persisted: Arc<AtomicBool>,
     pub(super) provider_stopped: Arc<AtomicBool>,
     pub(super) provider_stopped_notify: Arc<Notify>,
@@ -66,6 +65,6 @@ impl Drop for ActiveRunGuard {
         if let Some(key) = removed_key {
             self.inner.notify_queued_seat_messages(key);
         }
-        self.inner.changed.notify_one();
+        self.inner.changed.notify_waiters();
     }
 }

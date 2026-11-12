@@ -68,12 +68,5 @@ impl AppShell {
             view.set_role(role, cx);
             view.set_project_lead(is_project_lead, cx);
         });
-        if let Some(started) = self.pending_run_stream.take_if(|pending| {
-            pending.run.project == target.project && pending.run.owner == target.seat
-        }) {
-            view.update(cx, |view, cx| {
-                view.attach_started_run(started.run, started.authored_message, cx);
-            });
-        }
     }
 }
