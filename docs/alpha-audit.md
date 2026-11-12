@@ -176,12 +176,14 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-15, STORE-21, APP-12, ARCH-10, ARCH-M4.
 - Evidence: there are broadcasts for provisional, admitted and host_conversation (`runtime_builder.rs:226-228`), plus `tool_activity` and `call_events.rs:64`. ProjectEventSubscription and ProjectListEventSubscription poll every 250ms under the store mutex. App `project_list_events.rs` (587, `load_consistent_project_window`), `project_events.rs` (671) and its tests (737) depend on this, as do 58 EventCursor uses and "Cursor" in 553 places. Lagged is handled four different ways. `bootstrap.rs:855` ignores Lagged, so a run shows as started only when it completes.
 - How: send_to_seat and start_work return a RunHandle with an mpsc of that run's deltas. Add one `broadcast<RuntimeEvent{ProjectChanged, SeatChanged, RunStateChanged, InboxChanged}>`. On Lagged, the only rule is to re-read the snapshot. Delete ToolActivityRegistry, the admitted and host channels, `project_events` and `project_list_events` in both crates, and every cursor type except `before_id` paging for transcripts and decision history. About -3.5K LOC.
+- Boundary: defer the per-send handle until the P2-14 pop-to-active admission boundary is publicly observable.
 - Depends on: P2-14.
 
 **P2-14 Intent-level Runtime API; the app stops orchestrating**, high, rewrite, L
 - Merges: APP-02, ARCH-09, APP-M02, APP-M05.
 - Evidence: `runtime_data` is 14,154 LOC. `bootstrap.rs:813-875` picks run and attempt IDs, spawns generate, and races `subscribe_run_admitted` with a 5-field filter. `ProjectRuntimeContexts` (`project_contexts.rs:71-120`) is a `RwLock<HashMap<ProjectId,Runtime>>` with recovery state. `read_admission.rs` (210) is a 4-slot gate that doubles as drain-on-shutdown. Dropping a gpui Task does not cancel the tokio read (`transcript.rs:11-19`). Prompt-command expansion exists only in the app (`bootstrap/prompt_commands.rs`).
 - How: each surface keeps one tokio host (the app's `runtime_host.rs`, like `zed/gpui_tokio`). `Runtime::start(handle, data_dir)` provides intent methods (`send_to_seat`, `start_work`, `answer_decision`, `set_away`, ...), and the runtime picks IDs and owns the multi-project host. Wrap `executor.spawn` in an AbortOnDrop JoinHandle (about 15 LOC). Replace `read_admission` with a TaskTracker. Move slash-command expansion into the runtime send path. App ProjectModel, SeatModel and InboxModel are gpui Entities. Target `runtime_data` about 3-4K LOC.
+- Boundary: a per-send handle needs a public pop-to-active barrier; revisit it with P2-43 shell and Runtime facade reshaping.
 - Depends on: P2-17.
 
 **P2-15 The Runtime facade stops leaking Store**, medium, fix, M
@@ -210,7 +212,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
-- Evidence: store `project_definition.rs` (766) plus tests is 980 LOC, with source_hash and manifest_hash CAS and its own three errors. Runtime `project_definition.rs` (842) has four size caps and change-during-read detection (`:19-22`, `:109`).
+- Evidence: Runtime `project_definition.rs` uses one shared file cap and Store keeps per-entity source pins without a manifest-hash mirror. Runtime still has about 551 production lines and Store about 682, including duplicate graph validation and transactional comparison of the existing graph, root and source pins.
 - How: parse the manifest, read the referenced files with the single file cap, and insert in one transaction. Use one optional `definition_files(project_id, path, hash)` if change detection is needed. About 350 runtime and 200 store LOC.
 - Depends on: none.
 
@@ -226,6 +228,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-04, RT-10, RT-M01.
 - Evidence: ToolBackend (`tools.rs:213`) has 34 variants, and `dispatch_tool` (`tool_dispatch.rs:110-870`) is a 760-line else-if chain with two allows, so adding one tool touches 7 files. Authorization (MCP project scope `:302-316`, lead-only team tools `:422-444`) lives in that chain. Read receipts are one-shot and only valid for the next round (`project_edit.rs:21-60`, page-scoped `:29,188-206`). The edit tool streams page-scoped replacements through its own line-ending engine (`:382-705`, 864 LOC).
 - How: `RuntimeTool { name, schema, scope: Host|Project|ProjectLead, execute(ctx, args) }`, with one file per tool family under `tools/`. Dispatch checks scope once, runs pre-hooks, executes, runs post-hooks and appends the result, in at most 150 LOC. MCP is an impl that carries its project. Read-before-edit becomes `HashMap<(SeatId, PathBuf), ContentHash>` set on read (a paged read records the whole-file hash) and on write. An edit fails with "file changed since you read it" when the hash differs. Edit reads the whole file under the cap, does an exact unique match with one normalized fallback, applies the dominant line ending, and writes atomically (about 250 LOC). All tools together come to about 5K LOC. Add an AGENTS rule: "a tool is one file plus one registration line".
+- Boundary: the dispatcher remains about 712 lines with live authorization, hook and effect checks; paged reads authorize only seen pages, so revisit the rewrite with P2-14.
 - Depends on: none.
 
 **P2-24 One agent loop; lib.rs back to a facade**, high, rewrite, L
