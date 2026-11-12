@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "offscreen-capture")]
+use gpui::BorrowAppContext as _;
 use gpui::{AsyncApp, WeakEntity};
 use hull_core::{Actor, AwayBriefing, CommandId, SetPresenceInput};
 
@@ -101,11 +103,6 @@ impl AwayView {
     }
 
     pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
-        #[cfg(feature = "offscreen-capture")]
-        if self.retry_capture() {
-            cx.notify();
-            return;
-        }
         self.focus_done_pending = true;
         self.briefing_failed = self.data.is_none();
         if self.data.is_some() {
@@ -135,7 +132,7 @@ impl AwayView {
                         .await
                         .inspect_err(|error| tracing::warn!(%error, "could not load Away status"))
                         .ok();
-                    Self::apply(&this, &data, cx, |view, _| view.apply_policy(policy))
+                    Self::apply(&this, &data, cx, |view, cx| view.apply_policy(policy, cx))
                 }
                 Stage::Interval => {
                     let latest = data
@@ -198,7 +195,11 @@ impl AwayView {
             .ok()
     }
 
-    fn apply_policy(&mut self, policy: Option<AwayPolicy>) -> Option<Stage> {
+    fn apply_policy(
+        &mut self,
+        policy: Option<AwayPolicy>,
+        _cx: &mut Context<Self>,
+    ) -> Option<Stage> {
         self.work = Work::Idle;
         let Some(policy) = policy else {
             self.cancel_return();
@@ -210,6 +211,10 @@ impl AwayView {
         let present = policy.mode == PresenceMode::Present;
         self.policy = Some(policy);
         self.clear_loaded();
+        #[cfg(feature = "offscreen-capture")]
+        if crate::offscreen_capture::away::initialize(self, _cx) {
+            return None;
+        }
         if present {
             self.returned = Returned::Loading;
             self.briefing_failed = false;
@@ -258,6 +263,18 @@ impl AwayView {
         }
         self.items = briefing.items;
         self.briefing_failed = false;
+        #[cfg(feature = "offscreen-capture")]
+        if cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .is_some_and(|scenario| {
+                scenario.away == Some(crate::offscreen_capture::away::Scenario::Partial)
+            })
+        {
+            cx.update_global::<crate::offscreen_capture::CaptureScenario, _>(|scenario, _| {
+                scenario.away = None
+            });
+            self.briefing_failed = true;
+        }
         self.returning = false;
         if self.open_on_return.take().is_some() && !self.items.is_empty() {
             cx.emit(AwayEvent::ShowBriefing);

@@ -162,10 +162,6 @@ fn home_projection_covers_page(
         && outcome.active_work.as_ref().is_ok_and(|snapshot| {
             snapshot.project == project && snapshot.work_cursor >= page_cursor
         })
-        && outcome
-            .needs_you
-            .as_ref()
-            .is_ok_and(|page| page.high_water >= page_cursor)
 }
 
 impl AppShell {
@@ -191,24 +187,20 @@ impl AppShell {
             .filter(|scope| scope.project() == data.project());
         let selection = ProjectSelection::new_with_scope(data.project(), scope, CommandId::new());
         let snoozed = self.session_snoozed_decisions.clone();
-        let previous_root_recovery = self
+        let mut home = ProjectHomeModel::new(selection, data.project_name().to_owned());
+        if let Some(previous) = self
             .project_home
             .as_ref()
             .filter(|home| home.project == selection.project())
-            .map(|home| {
-                (
-                    home.root_recovery_issue,
-                    home.root_recovery_path.clone(),
-                    home.root_recovery_feedback,
-                )
-            });
-        let mut home = ProjectHomeModel::new(selection, data.project_name().to_owned());
-        if let Some((issue, path, feedback)) = previous_root_recovery {
-            home.root_recovery_issue = issue;
-            home.root_recovery_path = path;
-            home.root_recovery_feedback = feedback;
+        {
+            home.root_recovery_issue = previous.root_recovery_issue;
+            home.root_recovery_path
+                .clone_from(&previous.root_recovery_path);
+            home.root_recovery_feedback = previous.root_recovery_feedback;
         }
         home.snoozed = snoozed;
+        drop(self.completed_work_task.take());
+        self.completed_work_refresh_pending = false;
         self.project_home = Some(home);
         self.refresh_selected_mission_usage(cx);
         let project_name = data.project_name().to_owned();
@@ -219,6 +211,8 @@ impl AppShell {
                 tracing::warn!("Could not open project context before loading its home");
             }
             let outcome = data.load_project_home(selection).await;
+            #[cfg(test)]
+            tests::wait_for_request(selection.project(), tests::RequestKind::Home).await;
             cx.update_window(window_handle, |_, window, app| {
                 this.update(app, |shell, cx| {
                     let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
@@ -237,6 +231,21 @@ impl AppShell {
                         snapshot_cursor,
                         shell.project_event_progress.applied_cursor(),
                     );
+                    let apply_completed_work = shell.completed_work_task.is_none()
+                        && shell.project_home.as_ref().is_some_and(|home| {
+                            matches!(home.completed_work, ProjectHomeSection::Loading)
+                        });
+                    if selection_is_current
+                        && apply_completed_work
+                        && let Some(model) = shell.project_home.as_mut()
+                        && model.completed_work_offset == 0
+                        && model.accepting_work.is_none()
+                    {
+                        model.completed_work = match &outcome.completed_work {
+                            Ok(work) => ProjectHomeSection::Ready(work.clone()),
+                            Err(error) => ProjectHomeSection::Failed(error.clone()),
+                        };
+                    }
                     if selection_is_current
                         && let Some(model) = shell.project_home.as_mut()
                         && model.apply_sections(outcome, apply_home_projection)
@@ -262,6 +271,11 @@ impl AppShell {
                                 .unwrap_or(0)
                                 .min(shell.snapshot.seats.len().saturating_sub(1));
                         }
+                        #[cfg(feature = "offscreen-capture")]
+                        crate::offscreen_capture::CaptureScenario::initialize_project_home(
+                            shell.project_home.as_mut(),
+                            cx,
+                        );
                         drop(shell.project_home_task.take());
                         cx.notify();
                     }
@@ -501,6 +515,7 @@ impl AppShell {
         if let Some(home) = self.project_home.as_mut() {
             home.apply_event_sections(projection.home, projection_is_current);
         }
+        self.refresh_completed_work(cx);
         if projection_is_current {
             self.apply_project_event_seat_snapshot(snapshot);
         }
@@ -633,4 +648,4 @@ impl AppShell {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

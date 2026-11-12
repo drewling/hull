@@ -4,8 +4,8 @@ use crate::{
     SeatMessageExecution, ToolExecutionContext,
 };
 use hull_core::{
-    Message, MessageId, ProjectId, QueueItemId, Role, RunId, Scope, SeatId, TaskId, Timestamp,
-    ToolCall, ToolOutcome,
+    Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp, ToolCall,
+    ToolOutcome,
 };
 use hull_store::{CreateWorkInput, PendingMessage};
 use serde::Deserialize;
@@ -314,7 +314,6 @@ fn message_work(message: &PendingMessage) -> Result<Option<CreateWorkInput>, Run
             .collect(),
         outcome: message.text.clone(),
         done_condition: "The message is handled and any reply it needs has been sent.".into(),
-        first_obligation: QueueItemId::new(),
         owner: message.seat,
         source_revision: None,
     }))

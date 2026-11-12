@@ -1,7 +1,5 @@
 use super::{DecisionId, DecisionOptionId, DecisionRevision};
-use crate::{
-    Actor, ArtifactRef, CommandId, QueueItemId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
-};
+use crate::{Actor, ArtifactRef, CommandId, Scope, SeatId, SourceRevision, TaskId, Timestamp};
 use serde::{Deserialize, Serialize};
 
 mod review_link;
@@ -31,7 +29,6 @@ pub struct DecisionRequest {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DecisionOrigin {
     pub task: Option<TaskId>,
-    pub obligation: Option<QueueItemId>,
     pub requester: SeatId,
 }
 
@@ -83,7 +80,6 @@ pub struct BlockedWorkContext {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BlockedWorkItem {
     pub task: Option<TaskId>,
-    pub obligation: Option<QueueItemId>,
     pub scope: Scope,
     pub summary: String,
 }
@@ -414,7 +410,6 @@ mod tests {
             created_at: Timestamp::now(),
             origin: DecisionOrigin {
                 task: None,
-                obligation: None,
                 requester: crate::SeatId::new(),
             },
             route: vec![DecisionRouteHop {

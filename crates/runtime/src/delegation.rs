@@ -8,7 +8,7 @@ impl Runtime {
     /// Creates a lead-owned delegation with its authored execution input pinned before admission.
     ///
     /// Store rechecks run ownership and project designation in the same transaction that
-    /// creates the task, initial obligation, and input pin.
+    /// creates the task and input pin.
     ///
     /// # Errors
     /// Returns an error for an invalid project/task/message payload, a non-lead or stale run, an

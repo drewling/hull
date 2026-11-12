@@ -120,11 +120,6 @@ Do these first. Most are small, and several stop real damage now.
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
-**P1-02 Delete unused Store work APIs**, medium, delete, S
-- Evidence: `accept_work`, `attach_work_evidence`, and `set_obligation_blocked` have no runtime producer. The blocker API still supports admission coverage.
-- How: remove unused APIs only when their behavior and tests can be replaced safely.
-- Depends on: none.
-
 **P1-07 Test-only files, seams and ticket names out of production**, medium, fix, M
 - Merges: RT-22, RT-23, TC-16, TC-18, TC-24, APP-20, PRV-11.
 - Evidence: `src/host_config/provider_routes/acceptance.rs` and `src/fallback_shutdown_regression.rs` are test-only files that supply most of the runtime's "53 prod unwraps". `lib.rs:447-448` has a duplicated `#[cfg(test)]` and test hook fields in RuntimeInner. `app_tool_flow.rs` (877 lines), `bootstrap/fixtures.rs` and `cli/pipe_foreground_tests.rs` (566 lines) are test-only but look like production. There are 144 `#[cfg(test)]` in app production files, 18 `*_for_test` fns, and 6 fault hooks in `project_event_subscription.rs:30-73`. RuntimeHostData has 5 cfg(test) fields. `PROJECT_PAGE_SIZE = if cfg!(test){2}` sits at `shell.rs:55`. Env names include `HULL_F5C_*`, `slice05-*`, F5b and Slice04. `tests/user_model_learning.rs` is an `#[ignore]` private-data eval. `openai_siwc.rs:33-35` reads `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN` in production, and `shared.rs:24,205` has a cfg(test) task_local.
@@ -153,12 +148,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `HullConversationView` wraps `TranscriptView::new(SeatId::HULL_LEAD, TranscriptChrome::None)` with the composer and `send_to_seat`; read the Hull lead's runs through the same seat transcript queries as any seat (a Host run has no project, so those reads need a host form). Replace the draft table with `drafts(seat_id PK, text, revision)`. Move `find.rs` into `transcript/` so both chats get Cmd-F. Delete `host_conversation*` (runtime and store), its 2 tables, `HostConversationStreamEvent`, the host broadcast, `hull_conversation/{render,turns,send_tests}.rs`, `runtime_data/hull_conversation.rs` and `render_turn`. About -3.5K LOC, with hull_conversation at about 900.
 - Depends on: none.
 
-**P2-08 Work: one tasks table**, high, rewrite, L
-- Merges: STORE-07, ARCH-04.
-- Evidence: work is spread over `tasks`, `queue_items` (with DEFERRABLE FKs), `work_intents`, `work_execution_inputs`, `work_evidence`, `work_outcomes`, `work_acceptances`, `work_cancellations` and `away_interval_blockers`, with about 11 events and about 20 errors, including "task does not have a W2a work intent". Delegation and handoff are already plain `send_message` (`project.handoff_work` and `project.delegate_work` are gone), so no queue successor, handoff context or handed-off state remains.
-- How: one tasks table (section 2): a task is what a seat tracks for itself, with no delegation or handoff transaction. Edit GOAL.md item 19 ("task rows" instead of queues) in the same PR if it names the mechanism. Target about 1.5-2K LOC.
-- Depends on: none.
-
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
 - Merges: STORE-08, ARCH-19.
 - Evidence: `decision_snapshots` is keyed by `(decision_id, cursor)` with an FK to events (`current_schema.sql:9-19`). The inbox query uses an as-of `MAX(cursor)` correlated subquery (`decision/queries.rs:43-52`). DecisionBlockerPin and expected_revision appear on every command. The store family is about 2.1K LOC.
@@ -175,7 +164,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-25, STORE-12, STORE-13, ARCH-07, ARCH-18.
 - Evidence: runtime has `routines.rs` (771), `routine_scheduler.rs` (407), `routine_scheduler_task.rs` (292), `tools/routine.rs` (791) and `wake_runtime.rs` (656), about 2.9K. Store routines are about 3K, with 11 occurrence dispositions and 3 `json_extract` indexes. `wake_intents` has attempts, backoff and `attempts_exhausted`, with continuation_context carrying answer context. There are three loops: app `wake_consumer.rs` (5s poll, plus 792 test LOC), `cli/pipe.rs:332-356` (its own 30s retry), and the SchedulerClock task. `lib.rs:191` publicly exports the backoff policy.
 - How: use `routines(id, project_id, seat_id, prompt, schedule, tz, paused, next_due_at, last_run_id, deleted_at)` plus `runs.routine_id`. One runtime scheduler started by `Runtime::start` on the handle it is given, driven by Notify plus `sleep_until`. On each tick, in one transaction: create a task for each due routine (missed occurrences collapse into one run), advance `next_due_at`, dispatch tasks whose `wake_at` has passed, and compute "due" seats with one query. Wake context becomes `pending_messages`. Keep the DST rules. Delete `wake_intents`, `occurrence_*`, `wake_consumer.rs`, the CLI loop, the public backoff API and SchedulerClock. About 900 LOC runtime and about 500 store.
-- Depends on: P2-08, P2-13.
+- Depends on: P2-13.
 
 **P2-12 User model: a short rewritten profile plus evidence**, high, rewrite, L
 - Merges: RT-12, STORE-09, ARCH-06, CORE-03.
@@ -284,7 +273,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-46 Adopt the gpui-component 0.8.0 widgets Hull hand-builds**, high, rewrite, L
 - Merges: APP-13, UX-16, UX-M1.
 - Evidence: the pinned 0.8.0 ships sidebar, command, list, setting, title_bar, spinner, empty, skeleton, notification, tab, dialog, virtual_list, diff, questionnaire, message_scroller and speech. Hull uses only input, button, tooltip, menu, scroll, switch, kbd and text. It hand-builds the sidebar (about 2K LOC), `hull_spinner`, empty and loading states (duplicated at `shell/widgets.rs:597`), tabs (4 renderers), the title bar, focus_trap and list_nav. `components/` is only 362 LOC. There are 138 raw `px(<digit>)`.
-- How: adopt one module at a time, verified with capture and score, in order of least risk: Spinner, Empty/Skeleton, TitleBar, setting::Settings, tab, dialog and notification, message_scroller, then try SidebarMenu. Add `page_header` and `row` to components. Each kept hand-roll gets a `ponytail:` comment naming the gap. Add a check that bans `px(<digit>` outside `theme.rs` and components. Record a keep or adopt verdict per module in architecture.md. Roughly -3K LOC.
+- How: keep Hull's branded spinner per DECISIONS, with static reduced-motion and increased-contrast states. Adopt the other modules one at a time, verified with capture and score: Empty/Skeleton, TitleBar, setting::Settings, tab, dialog and notification, message_scroller, then try SidebarMenu. Add `page_header` and `row` to components. Each other kept hand-roll gets a `ponytail:` comment naming the gap. Add a check that bans `px(<digit>` outside `theme.rs` and components. Record a keep or adopt verdict per module in architecture.md. Roughly -3K LOC.
 - Depends on: none.
 
 **P2-47 View code out of the data layer**, high, split, M
@@ -441,7 +430,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **Build, signing, notarisation**
 - [ ] Signed with Developer ID, `--options runtime`, a secure timestamp and minimal entitlements (audio input only).
 - [ ] `notarytool submit --wait` succeeds and the ticket is stapled. `spctl -a -vv Hull.app` reports "accepted" on a machine that has never seen Hull.
-- [ ] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths (P1-08).
+- [x] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths.
 
 **Install and first run**
 - [ ] A downloaded zip opens without a Gatekeeper override.

@@ -238,7 +238,7 @@ impl RoutinesView {
                 let completion = snapshot
                     .completion
                     .as_ref()
-                    .map(|completion| (completion.result.as_str(), completion.source_item));
+                    .map(|completion| (completion.result.as_str(), completion.source_task));
                 match declared_result_value(
                     self.selection.project(),
                     routine,

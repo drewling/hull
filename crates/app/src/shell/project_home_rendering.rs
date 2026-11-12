@@ -8,6 +8,7 @@ pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) model: Option<&'a ProjectHomeModel>,
     pub(super) fallback_project_name: Option<&'a str>,
     pub(super) project_id: Option<ProjectId>,
+    pub(super) completed_work_focus: &'a gpui::FocusHandle,
 }
 
 pub(super) fn project_home_view(
@@ -22,6 +23,7 @@ pub(super) fn project_home_view(
         model,
         fallback_project_name,
         project_id,
+        completed_work_focus,
     } = *input;
     let project_name = model
         .map(ProjectHomeModel::project_name)
@@ -60,7 +62,13 @@ pub(super) fn project_home_view(
                     }),
                 ))
             })
-            .child(project_home_sections(model, shell, window, cx));
+            .child(project_home_sections(
+                model,
+                shell,
+                completed_work_focus,
+                window,
+                cx,
+            ));
     } else {
         content = content
             .child(super::widgets::loading_section_placeholder(
@@ -549,30 +557,11 @@ fn needs_you_toggle_label(
 fn project_home_sections(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
+    completed_work_focus: &gpui::FocusHandle,
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
     let theme = cx.hull_theme();
-    #[cfg(feature = "offscreen-capture")]
-    if let Some(state) = project_home_capture_state() {
-        let mut sections = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(PROJECT_HOME_SECTION_GAP));
-        match state {
-            ProjectHomeCaptureState::Loading => {
-                sections = sections
-                    .child(project_home_loading_section("Active work", 3, cx))
-                    .child(project_home_needs_you_loading_section(cx));
-            }
-            ProjectHomeCaptureState::Error => {
-                sections = sections.child(project_home_error_section("Active work", shell, cx));
-            }
-        }
-        return sections;
-    }
-
     let mut sections = div()
         .flex()
         .flex_col()
@@ -582,7 +571,16 @@ fn project_home_sections(
         sections = sections.child(recovery);
     }
     sections = sections
-        .child(super::project_active_work_rendering::project_home_active_work(model, shell, cx));
+        .child(super::project_active_work_rendering::project_home_active_work(model, shell, cx))
+        .child(
+            super::project_completed_work_rendering::project_home_completed_work(
+                model,
+                shell,
+                completed_work_focus,
+                window,
+                cx,
+            ),
+        );
     let needs_you = match &model.needs_you {
         ProjectHomeSection::Ready(needs_you) => Some(needs_you),
         _ => None,
@@ -829,28 +827,6 @@ fn project_home_sections(
     sections
 }
 
-#[cfg(feature = "offscreen-capture")]
-#[derive(Clone, Copy)]
-enum ProjectHomeCaptureState {
-    Loading,
-    Error,
-}
-
-#[cfg(feature = "offscreen-capture")]
-fn project_home_capture_state() -> Option<ProjectHomeCaptureState> {
-    // Keep state injection limited to an offscreen scenario. The seeded project and header still
-    // come from Runtime; only the section state is simulated for visual capture.
-    std::env::var_os("HULL_OFFSCREEN_SCENARIO")?;
-    match std::env::var("HULL_CAPTURE_PROJECT_HOME_STATE")
-        .ok()?
-        .as_str()
-    {
-        "loading" => Some(ProjectHomeCaptureState::Loading),
-        "error" => Some(ProjectHomeCaptureState::Error),
-        _ => None,
-    }
-}
-
 pub(super) fn project_home_section(
     title: impl Into<gpui::SharedString> + 'static,
     content: impl IntoElement,
@@ -921,6 +897,7 @@ pub(super) fn project_home_error_section(
                 )
                 .child(
                     Button::new(format!("retry-project-home-{title}"))
+                        .debug_selector(move || format!("retry-project-home-{title}"))
                         .label("Retry")
                         .small()
                         .ghost()

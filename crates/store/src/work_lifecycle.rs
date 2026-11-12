@@ -1,55 +1,93 @@
 use super::{
-    Actor, ArtifactRef, CommandId, CommitReceipt, DomainEvent, MAX_PROJECT_ROSTER_LIMIT, ProjectId,
-    QueueItemCloseReason, QueueItemId, Scope, SeatId, Store, StoreError, TaskId, Timestamp,
-    WorkSnapshot, append_event, increment_work_revision, insert_work_evidence, load_work_artifacts,
-    parse_id, timestamp_text, validate_evidence_obligation, validate_work_not_cancelled,
-    validate_work_revision, work_scope, work_snapshot,
+    Actor, ArtifactRef, CommandId, CommitReceipt, DomainEvent, MAX_PROJECT_ROSTER_LIMIT,
+    MAX_WORK_OUTCOME_EVIDENCE_REFS, ProjectId, Scope, SeatId, Store, StoreError, TaskId, Timestamp,
+    WorkSnapshot, append_event, increment_work_revision, parse_id, timestamp_text,
+    validate_evidence_obligation, validate_work_not_cancelled, work_scope, work_snapshot,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
-    /// Changes the blocker on one active work obligation with queue-version compare-and-swap.
+    /// Records the user's explicit acceptance of one completed task.
+    ///
+    /// # Errors
+    /// Returns an error when a non-user actor attempts acceptance or the task is incomplete.
+    pub fn accept_task(&self, task: TaskId, actor: Actor) -> Result<(), StoreError> {
+        if actor != Actor::User {
+            return Err(StoreError::WorkNotAuthorized);
+        }
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let state: Option<(String, Option<String>)> = transaction
+                .query_row(
+                    "SELECT state,accepted_at FROM tasks WHERE id=?1",
+                    [task.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((state, accepted_at)) = state else {
+                return Err(StoreError::TaskNotFound);
+            };
+            if state != "completed" {
+                return Err(StoreError::WorkIncomplete);
+            }
+            if accepted_at.is_none() {
+                transaction.execute(
+                    "UPDATE tasks SET accepted_at=?2 WHERE id=?1 AND accepted_at IS NULL AND state='completed'",
+                    params![task.to_string(), timestamp_text(Timestamp::now())],
+                )?;
+                let scope = work_scope(&transaction, task)?;
+                append_event(&transaction, &scope, actor, DomainEvent::TaskAccepted { task })?;
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Changes the blocker on one active task.
     ///
     /// # Errors
     ///
-    /// Returns an error for an invalid owner, obligation, or queue version.
+    /// Returns an error for an invalid owner or task.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "Blocker updates are submitted as one owned Store command."
     )]
-    pub fn set_obligation_blocked(
+    pub fn set_task_blocked(
         &self,
         _command_id: CommandId,
         task: TaskId,
-        item: QueueItemId,
-        expected_queue_version: u64,
         owner: SeatId,
         reason: Option<String>,
     ) -> Result<CommitReceipt, StoreError> {
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let row: Option<(String, String, String, String, i64, Option<String>)> = transaction
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let row: Option<(String, String, String, String, Option<String>)> = transaction
                 .query_row(
-                    "SELECT t.project_id,q.task_id,q.owner,q.state,q.version,q.blocked_reason FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1",
-                    [item.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+                    "SELECT project_id,id,owner,state,blocked_reason FROM tasks WHERE id=?1",
+                    [task.to_string()],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
                 )
                 .optional()?;
-            let Some((project_text, task_text, owner_text, state, version, old_reason)) = row else {
-                return Err(StoreError::WorkObligationNotFound);
+            let Some((project_text, task_text, owner_text, state, old_reason)) = row else {
+                return Err(StoreError::TaskNotFound);
             };
             if parse_id::<TaskId>(&task_text)? != task {
-                return Err(StoreError::WorkObligationNotFound);
+                return Err(StoreError::TaskNotFound);
             }
             if parse_id::<SeatId>(&owner_text)? != owner {
                 return Err(StoreError::WrongOwner);
             }
             if state != "pending" {
-                return Err(StoreError::QueueItemNotActive);
-            }
-            let current_version = u64::try_from(version).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            if current_version != expected_queue_version {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::TaskNotFound);
             }
             let project = parse_id::<ProjectId>(&project_text)?;
             let scope = work_scope(&transaction, task)?;
@@ -59,241 +97,69 @@ impl Store {
             let mut last_cursor = None;
             if old_reason != reason {
                 transaction.execute(
-                    "UPDATE queue_items SET blocked_reason=?2,blocked_event_cursor=CASE WHEN ?2 IS NULL THEN NULL ELSE blocked_event_cursor END,version=version+1 WHERE id=?1 AND version=?3",
-                    params![item.to_string(), reason, version],
+                    "UPDATE tasks SET blocked_reason=?2 WHERE id=?1 AND state='pending'",
+                    params![task.to_string(), reason],
                 )?;
-
                 let event = match reason {
-                    Some(ref reason) => DomainEvent::ObligationBlocked {
+                    Some(ref reason) => DomainEvent::TaskBlocked {
                         task,
-                        item,
                         reason: reason.clone(),
                     },
-                    None => DomainEvent::ObligationUnblocked { task, item },
+                    None => DomainEvent::TaskUnblocked { task },
                 };
-                let cursor = append_event(
-                    &transaction,
-                    &scope,
-                    Actor::Seat(owner),
-                    event,
-                )?;
-                if reason.is_some() {
-                    transaction.execute(
-                        "UPDATE queue_items SET blocked_event_cursor=?2 WHERE id=?1",
-                        params![
-                            item.to_string(),
-                            i64::try_from(cursor.get())
-                                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                        ],
-                    )?;
-                }
+                let cursor = append_event(&transaction, &scope, Actor::Seat(owner), event)?;
                 last_cursor = Some(cursor);
             }
-            let receipt = CommitReceipt {
-                last_cursor,
-            };
+            let receipt = CommitReceipt { last_cursor };
             transaction.commit()?;
             Ok(receipt)
         })
     }
 
-    /// Attaches a verified immutable artifact reference before its obligation is closed.
+    /// Attaches bounded final evidence and completes the task in one transaction.
     ///
     /// # Errors
     ///
-    /// Returns an error if work or obligation ownership, revision, or state is invalid.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "Evidence attachment is submitted as one owned Store command."
-    )]
-    pub fn attach_work_evidence(
-        &self,
-        command_id: CommandId,
-        task: TaskId,
-        item: QueueItemId,
-        expected_work_revision: u64,
-        owner: SeatId,
-        artifact: ArtifactRef,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_work_revision(&transaction, task, expected_work_revision)?;
-            validate_evidence_obligation(&transaction, task, item, owner)?;
-            let scope = work_scope(&transaction, task)?;
-            let cursor = insert_work_evidence(
-                &transaction,
-                &scope,
-                command_id,
-                task,
-                item,
-                &artifact,
-                Actor::Seat(owner),
-            )?;
-            increment_work_revision(&transaction, task, expected_work_revision)?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(cursor),
-            };
-            transaction.commit()?;
-            Ok(receipt)
-        })
-    }
-
-    /// Attaches final evidence and completes its active obligation in one transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the work revision, owner, obligation, or evidence is invalid.
+    /// Returns an error if the owner, task state, or evidence is invalid.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "Completion evidence is submitted as one owned Store command and committed atomically."
     )]
     pub fn complete_work_with_evidence(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         task: TaskId,
-        item: QueueItemId,
-        expected_work_revision: u64,
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, StoreError> {
+        if evidence.is_empty() {
+            return Err(StoreError::WorkEvidenceMismatch);
+        }
+        if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS {
+            return Err(StoreError::LimitExceeded);
+        }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if evidence.is_empty() {
-                return Err(StoreError::WorkEvidenceMismatch);
-            }
-            validate_work_revision(&transaction, task, expected_work_revision)?;
             validate_work_not_cancelled(&transaction, task)?;
-            validate_evidence_obligation(&transaction, task, item, owner)?;
+            validate_evidence_obligation(&transaction, task, owner)?;
             let scope = work_scope(&transaction, task)?;
-            for artifact in &evidence {
-                insert_work_evidence(
-                    &transaction,
-                    &scope,
-                    command_id,
-                    task,
-                    item,
-                    artifact,
-                    Actor::Seat(owner),
-                )?;
-            }
-            increment_work_revision(&transaction, task, expected_work_revision)?;
+            super::work_validation::persist_work_evidence(&transaction, task, owner, &evidence)?;
+            increment_work_revision(&transaction, task)?;
             let changed = transaction.execute(
-                "UPDATE queue_items SET state='completed',version=version+1 WHERE id=?1 AND task_id=?2 AND owner=?3 AND state='pending' AND blocked_reason IS NULL",
-                params![item.to_string(), task.to_string(), owner.to_string()],
+                "UPDATE tasks SET state='completed' WHERE id=?1 AND owner=?2 AND state='pending' AND blocked_reason IS NULL",
+                params![task.to_string(), owner.to_string()],
             )?;
             if changed != 1 {
-                return Err(StoreError::QueueItemNotActive);
+                return Err(StoreError::TaskNotActive);
             }
-
             let close_cursor = append_event(
                 &transaction,
                 &scope,
                 Actor::Seat(owner),
-                DomainEvent::QueueItemClosed {
-                    task,
-                    item,
-                    reason: QueueItemCloseReason::Completed,
-                },
+                DomainEvent::TaskCompleted { task },
             )?;
             let receipt = CommitReceipt {
                 last_cursor: Some(close_cursor),
-            };
-            transaction.commit()?;
-            Ok(receipt)
-        })
-    }
-
-    /// Records the initiating User's acceptance of completed work at the expected revision.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the actor is not User, evidence differs, work is incomplete, or the
-    /// revision is stale.
-    pub fn accept_work(
-        &self,
-        _command_id: CommandId,
-        task: TaskId,
-        actor: Actor,
-        expected_work_revision: u64,
-        evidence: Vec<ArtifactRef>,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if actor != Actor::User {
-                return Err(StoreError::WrongOwner);
-            }
-            if evidence.is_empty() {
-                return Err(StoreError::WorkEvidenceMismatch);
-            }
-            validate_work_revision(&transaction, task, expected_work_revision)?;
-            validate_work_not_cancelled(&transaction, task)?;
-            let scope = work_scope(&transaction, task)?;
-            let last_state: String = transaction
-                .query_row(
-                    "SELECT state FROM queue_items WHERE task_id=?1 ORDER BY rowid DESC LIMIT 1",
-                    [task.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .ok_or(StoreError::WorkObligationNotFound)?;
-            let has_pending_obligation: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1 AND state='pending')",
-                [task.to_string()],
-                |row| row.get(0),
-            )?;
-            if last_state != "completed" || has_pending_obligation {
-                return Err(StoreError::WorkIncomplete);
-            }
-            let attached = load_work_artifacts(&transaction, task)?;
-            if attached != evidence {
-                return Err(StoreError::WorkEvidenceMismatch);
-            }
-            let revision = expected_work_revision
-                .checked_add(1)
-                .ok_or(StoreError::MalformedRecord)?;
-            let declared_outcome_revision: Option<i64> = transaction
-                .query_row(
-                    "SELECT revision FROM work_outcomes WHERE task_id=?1",
-                    [task.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let outcome_revision = declared_outcome_revision
-                .filter(|value| u64::try_from(*value).ok() == Some(expected_work_revision));
-            let accepted_at = Timestamp::now();
-            transaction.execute(
-                "INSERT INTO work_acceptances(task_id,revision,actor_json,accepted_at,evidence_json,outcome_revision) VALUES(?1,?2,?3,?4,?5,?6)",
-                params![
-                    task.to_string(),
-                    i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                    serde_json::to_string(&actor)?,
-                    timestamp_text(accepted_at),
-                    serde_json::to_string(&evidence)?,
-                    outcome_revision
-                ],
-            )?;
-            transaction.execute(
-                "UPDATE work_intents SET revision=?2 WHERE task_id=?1 AND revision=?3",
-                params![
-                    task.to_string(),
-                    i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                    i64::try_from(expected_work_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
-                ],
-            )?;
-
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                actor,
-                DomainEvent::WorkAccepted {
-                    task,
-                    revision,
-                    evidence,
-                },
-            )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(cursor),
             };
             transaction.commit()?;
             Ok(receipt)
@@ -341,13 +207,13 @@ impl Store {
         artifact: ArtifactRef,
     ) -> Result<CommitReceipt, StoreError> {
         if actor != Actor::User {
-            return Err(StoreError::WorkExecutionInputNotAuthorized);
+            return Err(StoreError::WorkNotAuthorized);
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let task_project: Option<(String, bool)> = transaction
                 .query_row(
-                    "SELECT t.project_id,EXISTS(SELECT 1 FROM work_intents w WHERE w.task_id=t.id) FROM tasks t WHERE t.id=?1",
+                    "SELECT project_id,outcome IS NOT NULL FROM tasks WHERE id=?1",
                     [task.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
@@ -363,7 +229,7 @@ impl Store {
             }
             let current: Option<i64> = transaction
                 .query_row(
-                    "SELECT revision FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+                    "SELECT execution_input_revision FROM tasks WHERE id=?1 AND project_id=?2 AND execution_input_json IS NOT NULL",
                     params![task.to_string(), project.to_string()],
                     |row| row.get(0),
                 )
@@ -378,10 +244,7 @@ impl Store {
             let revision = current_revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
             let artifact_json = serde_json::to_string(&artifact)?;
             transaction.execute(
-                "INSERT INTO work_execution_inputs(task_id,project_id,revision,artifact_json)
-                 VALUES(?1,?2,?3,?4)
-                 ON CONFLICT(task_id) DO UPDATE SET project_id=excluded.project_id,
-                    revision=excluded.revision,artifact_json=excluded.artifact_json",
+                "UPDATE tasks SET execution_input_revision=?3,execution_input_json=?4 WHERE id=?1 AND project_id=?2",
                 params![
                     task.to_string(),
                     project.to_string(),

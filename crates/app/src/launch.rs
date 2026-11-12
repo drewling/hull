@@ -1,6 +1,6 @@
-#[cfg(any(test, feature = "offscreen-capture"))]
+#[cfg(test)]
 use crate::view_model::SeatRoster;
-#[cfg(any(test, feature = "offscreen-capture"))]
+#[cfg(test)]
 use crate::view_model::{CaptureState, fixture_snapshot};
 use std::{
     env,
@@ -14,14 +14,14 @@ pub struct AppLaunch {
     pub data_dir: Option<PathBuf>,
     pub shell_path: Option<PathBuf>,
     pub inherited_shell_environment: Vec<(OsString, OsString)>,
-    #[cfg(any(test, feature = "offscreen-capture"))]
+    #[cfg(test)]
     pub fixture: Option<SeatRoster>,
 }
 
 impl AppLaunch {
     pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
         let mut args = args.into_iter();
-        #[cfg(any(test, feature = "offscreen-capture"))]
+        #[cfg(test)]
         let mut fixture = None;
         let mut data_dir = None;
 
@@ -30,7 +30,7 @@ impl AppLaunch {
                 .into_string()
                 .map_err(|_| "Command-line options must be valid UTF-8".to_owned())?;
             match argument.as_str() {
-                #[cfg(any(test, feature = "offscreen-capture"))]
+                #[cfg(test)]
                 "--capture-fixture" => {
                     let state = next_value(&mut args, "--capture-fixture")?;
                     fixture = Some(parse_screen(&state)?);
@@ -51,9 +51,9 @@ impl AppLaunch {
             }
         }
 
-        #[cfg(any(test, feature = "offscreen-capture"))]
+        #[cfg(test)]
         let fixture_mode = fixture.is_some();
-        #[cfg(not(any(test, feature = "offscreen-capture")))]
+        #[cfg(not(test))]
         let fixture_mode = false;
         if let Some(data_dir) = &data_dir {
             validate_scratch_dir(data_dir, fixture_mode)?;
@@ -61,13 +61,13 @@ impl AppLaunch {
         if fixture_mode && data_dir.is_none() {
             return Err("--capture-fixture requires --data-dir".to_owned());
         }
-        #[cfg(any(test, feature = "offscreen-capture"))]
+        #[cfg(test)]
         let fixture = fixture.map(fixture_snapshot);
         Ok(Self {
             data_dir,
             shell_path: None,
             inherited_shell_environment: Vec::new(),
-            #[cfg(any(test, feature = "offscreen-capture"))]
+            #[cfg(test)]
             fixture,
         })
     }
@@ -80,7 +80,7 @@ fn next_value(args: &mut impl Iterator<Item = OsString>, option: &str) -> Result
         .map_err(|_| format!("{option} value must be valid UTF-8"))
 }
 
-#[cfg(any(test, feature = "offscreen-capture"))]
+#[cfg(test)]
 fn parse_screen(value: &str) -> Result<CaptureState, String> {
     match value {
         "populated" => Ok(CaptureState::Populated),
@@ -153,11 +153,11 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn usage() -> &'static str {
-    #[cfg(any(test, feature = "offscreen-capture"))]
+    #[cfg(test)]
     {
         "Usage: hull [--data-dir PATH] [--capture-fixture populated|no-project|no-seats|loading|error]"
     }
-    #[cfg(not(any(test, feature = "offscreen-capture")))]
+    #[cfg(not(test))]
     {
         "Usage: hull [--data-dir PATH]"
     }

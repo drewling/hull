@@ -13,7 +13,8 @@ use crate::runtime_data::{
     ProjectSelection,
 };
 use hull_core::{
-    DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot, UsageTotals, ViewError,
+    DecisionId, DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot,
+    UsageTotals, ViewError,
 };
 use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot, ProjectLeadDesignation};
 use hull_runtime::{PodRecord, ProjectMissionSnapshot, ProjectRecord};
@@ -87,7 +88,7 @@ impl ProjectHomeRow {
 pub(crate) struct NeedsYouSection {
     pub rows: Vec<NeedsYouRow>,
     /// Present when the bounded first page has more rows. Counts must not infer an exact total.
-    pub next: Option<hull_runtime::DecisionInboxCursor>,
+    pub next: Option<DecisionId>,
 }
 
 #[derive(Default)]
@@ -167,6 +168,11 @@ pub(crate) struct ProjectHomeModel {
     pub pods: ProjectHomeSection<Vec<PodRecord>>,
     pub mission_tree: ProjectHomeSection<ProjectMissionSnapshot>,
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
+    pub completed_work: ProjectHomeSection<Vec<hull_runtime::WorkSnapshot>>,
+    pub completed_work_offset: usize,
+    pub accepting_work: Option<hull_core::TaskId>,
+    pub acceptance_error: Option<String>,
+    pub acceptance_notice: Option<String>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub mcp_failures: Vec<hull_runtime::McpServerFailure>,
@@ -251,6 +257,11 @@ impl ProjectHomeModel {
             pods: ProjectHomeSection::Loading,
             mission_tree: ProjectHomeSection::Loading,
             active_work: ProjectHomeSection::Loading,
+            completed_work: ProjectHomeSection::Loading,
+            completed_work_offset: 0,
+            accepting_work: None,
+            acceptance_error: None,
+            acceptance_notice: None,
             folder_issue: None,
             recovery_issue: None,
             mcp_failures: Vec::new(),
@@ -486,6 +497,7 @@ impl ProjectHomeModel {
             seat_view,
             mission_tree,
             active_work,
+            completed_work: _,
             lead_designation,
             needs_you,
             folder_issue: _,
@@ -713,10 +725,7 @@ impl ProjectHomeModel {
         requester_names: &HashMap<SeatId, String>,
         snapshot_cursor: Option<hull_core::EventCursor>,
     ) {
-        let cursor = needs_you
-            .as_ref()
-            .ok()
-            .map_or(snapshot_cursor, |page| Some(page.high_water));
+        let cursor = snapshot_cursor;
         if !home_seat_snapshot_is_current(cursor, self.needs_you_cursor) {
             return;
         }
@@ -740,7 +749,7 @@ impl ProjectHomeModel {
                         }
                     })
                     .collect(),
-                next: page.next,
+                next: page.next_after_id,
             }),
             Err(error) => ProjectHomeSection::Failed(error),
         };

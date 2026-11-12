@@ -1,0 +1,126 @@
+"""Exercise capture script boundaries without launchd, credentials or a microphone."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+repository = Path(__file__).resolve().parents[2]
+scripts = repository / "scripts/ui-capture"
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    home = root / "home"
+    owner = home / "Library/Application Support/Hull"
+    owner.mkdir(parents=True)
+    tools = root / "bin"
+    tools.mkdir()
+    target = root / "target"
+    (target / "release").mkdir(parents=True)
+    binary = target / "release/hull-app"
+    binary.write_text('''#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+Path(os.environ["CAPTURE_OBSERVATION"]).write_text(json.dumps(dict(os.environ)))
+Path(os.environ["HULL_OFFSCREEN_OUT"], "state.png").touch()
+if "--data-dir" in sys.argv:
+    data = Path(sys.argv[sys.argv.index("--data-dir") + 1])
+    assert (data / "seeded").is_file()
+
+''')
+    binary.chmod(0o700)
+    seed = target / "debug/examples/capture_seed"
+    seed.parent.mkdir(parents=True)
+    seed.write_text('''#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+Path(sys.argv[-1], "seeded").touch()
+Path(os.environ["CAPTURE_SEED_OBSERVATION"]).write_text(json.dumps(sys.argv[1:]))
+''')
+    seed.chmod(0o700)
+    codesign = tools / "codesign"
+    codesign.write_text('''#!/bin/sh
+if [ "$1" = -dv ]; then
+  echo 'Identifier=com.hull.desktop.app'
+  echo 'Authority=Apple Development: Script fixture'
+fi
+''')
+    codesign.chmod(0o700)
+    launchctl = tools / "launchctl"
+    launchctl.write_text('''#!/usr/bin/env python3
+import os, subprocess, sys
+from pathlib import Path
+state = Path(os.environ["CAPTURE_JOB"])
+if sys.argv[1] == "submit":
+    state.write_text(sys.argv[sys.argv.index("-l") + 1])
+    subprocess.run(sys.argv[sys.argv.index("--") + 1:], check=True)
+elif sys.argv[1] == "list":
+    print("- 0 " + state.read_text())
+''')
+    launchctl.chmod(0o700)
+    environment = {
+        **os.environ, "HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}",
+        "HULL_DEV_TARGET": str(target), "HULL_APP_BIN": str(binary),
+        "CAPTURE_SEED_OBSERVATION": str(root / "seed-observed"),
+        "CAPTURE_JOB": str(root / "job"), "CAPTURE_OBSERVATION": str(root / "observed"),
+    }
+    scenario = root / "scenario.scn"
+    scenario.write_text("shot test\n")
+
+    def run(script, arguments, overrides):
+        return subprocess.run(
+            ["bash", str(scripts / script), *map(str, arguments)],
+            env={**environment, **overrides}, capture_output=True, text=True,
+        )
+
+    result = run("dev.sh", ["recording", root / "out", scenario], {"TMPDIR": str(owner)})
+    assert result.returncode != 0 and "must not overlap" in result.stderr, result.stderr
+    assert list(owner.iterdir()) == [], "scratch was created before owner-overlap rejection"
+    for arguments in [["--data-dir", owner], ["--data-dir", root, "--data-dir", owner],
+                      ["--capture-fixture", "populated"]]:
+        result = run("dev.sh", ["recording", root / "out", scenario, "light", "1280x800",
+                                "--", *arguments], {})
+        assert result.returncode == 2 and "arguments are unsupported" in result.stderr
+    for options in [[], ["dark"], ["1280x800"], ["dark", "1280x800"]]:
+        result = run("dev.sh", ["recording", root / "out", scenario, *options,
+                                "--", "unexpected"], {})
+        assert result.returncode == 2 and "arguments are unsupported" in result.stderr
+    result = run("dev.sh", ["recording", root / "out", scenario, "unexpected"], {})
+    assert result.returncode == 2 and "expected optional" in result.stderr
+    scratch = root / "scratch"
+    scratch.mkdir()
+    for arguments in [["--data-dir", owner], [f"--data-dir={owner}"]]:
+        result = run("dev.sh", ["shot", root / "unsafe-out", scenario, "--", *arguments],
+                     {"TMPDIR": str(scratch)})
+        assert result.returncode == 2 and "private scratch" in result.stderr, result.stderr
+    for away, flag in [("", None), ("rows", "--away-fixture"), ("long", "--away-long-fixture")]:
+        result = run("dev.sh", ["shot", root / "seeded-out", scenario],
+                     {"TMPDIR": str(scratch), "HULL_AWAY_CAPTURE": away,
+                      "HULL_DATA_DIR": str(owner)})
+        assert result.returncode == 0, result.stdout + result.stderr
+        seeded = json.loads((root / "seed-observed").read_text())
+        assert (seeded[0] if flag else None) == flag
+        assert (Path(seeded[-1]) / "seeded").is_file()
+    inherited = {"HULL_VOICE_CAPTURE": "recording", "HULL_AWAY_CAPTURE": "error",
+                 "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR": "1", "HULL_DATA_DIR": str(owner)}
+    capture_data = scratch / "hull-shot.direct-capture"
+    capture_data.mkdir()
+    (capture_data / "seeded").touch()
+    (capture_data / ".hull-capture-scratch").touch()
+    result = run("capture.sh", [root / "unsafe-direct", "light", "1280x800", scenario,
+                                 "--", "--data-dir", owner],
+                 {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})
+    assert result.returncode != 0 and "capture.sh:" in result.stderr, result.stderr
+    result = run("capture.sh", [root / "out", "light", "1280x800", scenario,
+                                 "--", "--data-dir", capture_data],
+                 {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    observed = json.loads((root / "observed").read_text())
+    assert not inherited.keys() & observed.keys(), "inherited scenarios leaked into capture"
+    result = run("capture.sh", [root / "out2", "dark", "1280x800", scenario,
+                                "HULL_VOICE_CAPTURE=ready", "--", "--data-dir", capture_data],
+                 {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    observed = json.loads((root / "observed").read_text())
+    assert observed["HULL_VOICE_CAPTURE"] == "ready"
+    assert "HULL_AWAY_CAPTURE" not in observed
+print("PASS capture scripts: scratch boundaries, explicit arguments, isolated scenarios")

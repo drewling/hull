@@ -5,8 +5,7 @@ use super::{
 use crate::{Store, StoreError};
 use hull_core::{
     Actor, AttemptId, CommandId, DecisionBlockerPin, DecisionHopState, DecisionQuestionKind,
-    DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, ProjectId, QueueItemId, RunId,
-    TaskId,
+    DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, ProjectId, RunId, TaskId,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 
@@ -61,22 +60,10 @@ fn validate_run_decision_authority(
     let run_task = crate::load_run_context(transaction, run)?
         .task()
         .ok_or(StoreError::InvalidDecisionState)?;
-    let source_item_text: Option<String> = transaction.query_row(
-        "SELECT source_queue_item_id FROM runs WHERE id=?1",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    let source_item: Option<QueueItemId> = source_item_text
-        .as_deref()
-        .map(crate::parse_id)
-        .transpose()?;
-    let queue_less_task = crate::is_queue_less_execution_task(transaction, run_task)?;
     if run_project != project
         || input.actor != Actor::Seat(input.owner)
         || input.request.origin.requester != input.owner
         || input.request.origin.task != Some(run_task)
-        || (source_item.is_none() && !queue_less_task)
-        || input.request.origin.obligation != source_item
         || input.request.scope != hull_core::Scope::of_project(project)
     {
         return Err(StoreError::InvalidDecisionState);
@@ -98,7 +85,7 @@ fn persist_decision_create(
 ) -> Result<(), StoreError> {
     let request = &input.request;
     let decision_exists: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM decision_snapshots WHERE decision_id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM decisions WHERE decision_id=?1)",
         [request.id.to_string()],
         |row| row.get(0),
     )?;
@@ -132,35 +119,24 @@ fn persist_decision_create(
         }
     }
     crate::validate_seat_membership(&transaction, request.scope.project(), input.owner)?;
-    let pin = match (source_run, request.origin.task, request.origin.obligation) {
-        (Some(_), Some(task), Some(item)) => Some(block_source_obligation(
-            &transaction,
-            request,
-            task,
-            item,
-            input.command_id,
-        )?),
-        // Plain seat sends have a durable task and execution-input pin but intentionally no
-        // queue obligation. Their Inbox question must not manufacture or block queued work.
-        (Some(_), Some(_), None) => None,
-        (Some(_), None, _) => return Err(StoreError::InvalidDecision),
-        (_, _, _) => match (
-            request.question_kind,
-            request.origin.task,
-            request.origin.obligation,
-        ) {
-            (DecisionQuestionKind::ResolveBlock, Some(task), Some(item)) => {
-                Some(load_blocker_pin(&transaction, request, task, item)?)
+    let pin = match (source_run, request.origin.task) {
+        (Some(run), Some(task)) if run_has_source_task(&transaction, run)? => Some(
+            block_source_task(&transaction, request, task, input.command_id)?,
+        ),
+        (Some(_), Some(_)) => None,
+        (Some(_), None) => return Err(StoreError::InvalidDecision),
+        (None, _) => match (request.question_kind, request.origin.task) {
+            (DecisionQuestionKind::ResolveBlock, Some(task)) => {
+                Some(load_blocker_pin(&transaction, request, task)?)
             }
-            (DecisionQuestionKind::ResolveBlock, _, _) => {
+            (DecisionQuestionKind::ResolveBlock, None) => {
                 return Err(StoreError::InvalidDecision);
             }
-            (_, Some(task), Some(item)) => {
-                validate_linked_work(&transaction, request, task, item)?;
+            (_, Some(task)) => {
+                validate_linked_work(&transaction, request, task)?;
                 None
             }
-            (_, None, None) => None,
-            _ => return Err(StoreError::InvalidDecision),
+            (_, None) => None,
         },
     };
     let snapshot = DecisionSnapshot {
@@ -181,23 +157,32 @@ fn persist_decision_create(
     Ok(())
 }
 
-fn block_source_obligation(
+fn run_has_source_task(transaction: &Transaction<'_>, run: RunId) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT source_task_id IS NOT NULL FROM runs WHERE id=?1",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
+}
+
+fn block_source_task(
     transaction: &Transaction<'_>,
     request: &hull_core::DecisionRequest,
     task: TaskId,
-    item: QueueItemId,
     _command_id: CommandId,
 ) -> Result<DecisionBlockerPin, StoreError> {
-    validate_linked_work(transaction, request, task, item)?;
-    let row: Option<(String, String, i64, Option<String>)> = transaction
+    validate_linked_work(transaction, request, task)?;
+    let row: Option<(String, String, Option<String>)> = transaction
         .query_row(
-            "SELECT owner,state,version,blocked_reason FROM queue_items WHERE id=?1 AND task_id=?2",
-            rusqlite::params![item.to_string(), task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            "SELECT owner,state,blocked_reason FROM tasks WHERE id=?1",
+            [task.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((owner, state, version, existing_reason)) = row else {
-        return Err(StoreError::WorkObligationNotFound);
+    let Some((owner, state, existing_reason)) = row else {
+        return Err(StoreError::TaskNotFound);
     };
     if crate::parse_id::<hull_core::SeatId>(&owner)? != request.origin.requester {
         return Err(StoreError::WrongOwner);
@@ -207,26 +192,18 @@ fn block_source_obligation(
     }
     let reason = format!("Waiting for an answer to decision {}", request.id);
     let changed = transaction.execute(
-        "UPDATE queue_items SET blocked_reason=?2,blocked_event_cursor=NULL,version=version+1 WHERE id=?1 AND task_id=?3 AND state='pending' AND blocked_reason IS NULL AND version=?4",
-        rusqlite::params![item.to_string(), reason, task.to_string(), version],
+        "UPDATE tasks SET blocked_reason=?2 WHERE id=?1 AND state='pending' AND blocked_reason IS NULL",
+        rusqlite::params![task.to_string(), reason],
     )?;
     if changed != 1 {
         return Err(StoreError::RevisionConflict);
     }
 
-    let cursor = crate::append_event(
+    let _cursor = crate::append_event(
         transaction,
         &request.scope,
         Actor::Seat(request.origin.requester),
-        DomainEvent::ObligationBlocked { task, item, reason },
+        DomainEvent::TaskBlocked { task, reason },
     )?;
-    transaction.execute(
-        "UPDATE queue_items SET blocked_event_cursor=?2 WHERE id=?1",
-        rusqlite::params![
-            item.to_string(),
-            i64::try_from(cursor.get())
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-        ],
-    )?;
-    load_blocker_pin(transaction, request, task, item)
+    load_blocker_pin(transaction, request, task)
 }

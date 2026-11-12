@@ -1,6 +1,6 @@
 use super::*;
 use gpui::Modifiers;
-use hull_core::{CommandId, QueueItemId, RunId, RunState};
+use hull_core::{CommandId, RunId, RunState};
 use hull_runtime::{Runtime, ShutdownMode, Store};
 
 #[gpui::test]
@@ -43,7 +43,6 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
             project,
             task,
             "Refresh the visible todo plan",
-            QueueItemId::new(),
             target.seat,
         )
         .unwrap();

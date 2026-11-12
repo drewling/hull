@@ -25,10 +25,10 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_seat_scope(&transaction, project, seat)?;
             let mut statement = transaction.prepare(
-                "SELECT r.id,r.task_id,wi.artifact_json,r.state
+                "SELECT r.id,r.task_id,wi.execution_input_json,r.state
                    FROM runs r
-                   LEFT JOIN work_execution_inputs wi
-                     ON wi.task_id=r.task_id AND wi.project_id=r.project_id
+                   LEFT JOIN tasks wi
+                     ON wi.id=r.task_id AND wi.project_id=r.project_id
                   WHERE r.project_id IS ?1 AND r.seat_id=?2
                   ORDER BY r.rowid",
             )?;

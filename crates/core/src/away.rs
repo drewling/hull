@@ -92,7 +92,7 @@ pub enum BriefingKind {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BriefingItem {
-    pub event: EventId,
+    pub event: Option<EventId>,
     pub cursor: EventCursor,
     pub project: ProjectId,
     pub kind: BriefingKind,

@@ -21,8 +21,8 @@ pub(crate) mod user_model;
 mod wake_consumer;
 pub(crate) use decisions::AnswerSubmissionError;
 use hull_core::{
-    Actor, AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, QueueItemId, Role,
-    RunId, RunState, Scope, SeatId, SeatView as RuntimeSeatView, TaskId,
+    Actor, AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, Role, RunId, RunState,
+    Scope, SeatId, SeatView as RuntimeSeatView, TaskId,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 use hull_runtime::{
@@ -437,7 +437,6 @@ impl RuntimeProjectData {
                         .collect(),
                     outcome: text,
                     done_condition: "The requested work is complete and verified.".to_owned(),
-                    first_obligation: QueueItemId::new(),
                     owner: seat.seat,
                     source_revision: None,
                 },

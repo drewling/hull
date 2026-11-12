@@ -2,8 +2,8 @@
 
 use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectData};
 use hull_core::{
-    CommandId, LearningControls, ModelScope, ModelSourceId, QueueItemId, RunId, SeatId,
-    SourceStatus, TaskId, Timestamp, UserModelId, UserModelRevisionId,
+    CommandId, LearningControls, ModelScope, ModelSourceId, RunId, SeatId, SourceStatus, TaskId,
+    Timestamp, UserModelId, UserModelRevisionId,
 };
 use hull_runtime::{
     CorrectUserModelEvidenceInput, EvidencePageCursor, ModelSourcePage, RemoveModelSourceInput,
@@ -279,7 +279,6 @@ async fn execute_user_model_update(
             request.project,
             task,
             "Rebuild the user model".to_owned(),
-            QueueItemId::new(),
             seat,
         )
         .await

@@ -66,7 +66,6 @@ pub(super) fn work_input(
         title: task_title(ask),
         outcome: ask.to_owned(),
         done_condition: "The requested work is complete and verified.".to_owned(),
-        first_obligation: hull_core::QueueItemId::new(),
         owner,
         source_revision: None,
     })
@@ -523,7 +522,6 @@ mod tests {
                 title: "Write the requested file".to_owned(),
                 outcome: "Write the requested file".to_owned(),
                 done_condition: "Complete the request".to_owned(),
-                first_obligation: hull_core::QueueItemId::new(),
                 owner: SeatId::new(),
                 source_revision: None,
             },

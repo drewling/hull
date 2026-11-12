@@ -136,10 +136,6 @@ impl Render for AppShell {
         if let Some(composer) = &self.new_work {
             root = root.child(composer.clone());
         }
-        #[cfg(feature = "offscreen-capture")]
-        if let Some(composer) = &self.capture_new_work_recording {
-            root = root.child(composer.clone());
-        }
         if let Some(palette) = self
             .palette
             .as_ref()
@@ -147,11 +143,7 @@ impl Render for AppShell {
         {
             root = root.child(palette.clone());
         }
-        #[cfg(feature = "offscreen-capture")]
-        let show_new_work_notice = self.capture_new_work_recording.is_none();
-        #[cfg(not(feature = "offscreen-capture"))]
-        let show_new_work_notice = true;
-        if show_new_work_notice && let Some(notice) = &self.new_work_notice {
+        if let Some(notice) = &self.new_work_notice {
             root = root.child(new_work_started_notice(notice, cx));
         }
         if self.rename_project.is_some() {
@@ -346,6 +338,7 @@ impl AppShell {
             &ProjectHomeViewInput {
                 model: self.project_home.as_ref(),
                 fallback_project_name: self.snapshot.project_name.as_deref(),
+                completed_work_focus: &self.project_completed_work_focus,
                 project_id: self
                     .runtime_data
                     .as_ref()

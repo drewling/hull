@@ -2,7 +2,7 @@ use super::*;
 use hull_core::{
     ArtifactRef, CommandId, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
     Occurrence, OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath,
-    QueueItemId, Recurrence, RoutineDefinition, RoutineRevision, Scope, SeatId, TaskId, WakeId,
+    Recurrence, RoutineDefinition, RoutineRevision, Scope, SeatId, TaskId, WakeId,
 };
 use std::path::PathBuf;
 
@@ -75,7 +75,6 @@ fn fixture() -> Fixture {
     let command_id = CommandId::new();
     let requested_at = Timestamp::now();
     let task = TaskId::new();
-    let obligation = QueueItemId::new();
     let wake = WakeId::new();
     let occurrence = Occurrence {
         id: OccurrenceId::new(),
@@ -87,7 +86,6 @@ fn fixture() -> Fixture {
         timing: OccurrenceTiming::RunNow { requested_at },
         disposition: OccurrenceDisposition::Pending,
         task: Some(task),
-        obligation: Some(obligation),
         wake: Some(wake),
         run: None,
         created_at: requested_at,
@@ -296,7 +294,6 @@ fn scheduled_input(
             },
             disposition: OccurrenceDisposition::Pending,
             task: Some(TaskId::new()),
-            obligation: Some(QueueItemId::new()),
             wake: Some(WakeId::new()),
             run: None,
             created_at: scheduled_at,
@@ -433,39 +430,15 @@ fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
     let seat = item.definition.target;
     let routine = item.definition.id;
     let expected_revision = item.definition.revision;
-    let command_id = CommandId::new();
-
-    assert!(matches!(
-        fixture.store.delete_own_routine(DeleteOwnRoutineInput {
-            command_id: CommandId::new(),
-            project,
-            seat: SeatId::new(),
-            run,
-            routine,
-            expected_revision,
-        }),
-        Err(StoreError::RoutineNotFound)
-    ));
-    assert!(
-        fixture
-            .store
-            .routine(project, routine)
-            .unwrap()
-            .unwrap()
-            .deleted_at
-            .is_none()
-    );
-
     let input = DeleteOwnRoutineInput {
-        command_id,
+        command_id: CommandId::new(),
         project,
         seat,
         run,
         routine,
         expected_revision,
     };
-    fixture.store.delete_own_routine(input).unwrap();
-    assert!(
+    let deleted = || {
         fixture
             .store
             .routine(project, routine)
@@ -473,7 +446,17 @@ fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
             .unwrap()
             .deleted_at
             .is_some()
-    );
+    };
+    assert!(matches!(
+        fixture.store.delete_own_routine(DeleteOwnRoutineInput {
+            seat: SeatId::new(),
+            ..input.clone()
+        }),
+        Err(StoreError::RoutineNotFound)
+    ));
+    assert!(!deleted());
+    fixture.store.delete_own_routine(input).unwrap();
+    assert!(deleted());
 
     let deletion_events = fixture
         .store
@@ -531,17 +514,17 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
     let fixture = fixture();
     let original = fixture.run_now(fixture.input.clone()).unwrap();
     assert_eq!(original, fixture.input.occurrence);
+    let definition = fixture
+        .store
+        .routine(fixture.project, fixture.input.routine)
+        .unwrap()
+        .unwrap();
 
     for (table, column, id) in [
         (
             "tasks",
             "id",
             fixture.input.occurrence.task.unwrap().to_string(),
-        ),
-        (
-            "queue_items",
-            "id",
-            fixture.input.occurrence.obligation.unwrap().to_string(),
         ),
         (
             "wake_intents",
@@ -556,24 +539,38 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
     ] {
         assert_eq!(persisted_count(&fixture.store, table, column, &id), 1);
     }
+    let persisted_task: (String, String, String, String) = fixture
+        .store
+        .with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT owner,outcome,done_condition,execution_input_json FROM tasks WHERE id=?1",
+                    [fixture.input.occurrence.task.unwrap().to_string()],
+                    |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
+                )
+                .map_err(StoreError::from)
+        })
+        .unwrap();
+    assert_eq!(persisted_task.0, definition.definition.target.to_string());
+    assert_eq!(persisted_task.1, definition.definition.work.outcome);
+    assert_eq!(persisted_task.2, definition.definition.work.done_condition);
     assert_eq!(
-        persisted_count(
-            &fixture.store,
-            "work_intents",
-            "task_id",
-            &fixture.input.occurrence.task.unwrap().to_string(),
-        ),
-        1
+        serde_json::from_str::<ArtifactRef>(&persisted_task.3).unwrap(),
+        fixture.payload
     );
-    assert_eq!(
-        persisted_count(
-            &fixture.store,
-            "work_execution_inputs",
-            "task_id",
-            &fixture.input.occurrence.task.unwrap().to_string(),
-        ),
-        1
-    );
+    let replaced_table_count: i64 = fixture
+        .store
+        .with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('queue_items','work_intents','work_execution_inputs','work_evidence','work_outcomes','work_acceptances','work_cancellations')",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(StoreError::from)
+        })
+        .unwrap();
+    assert_eq!(replaced_table_count, 0);
     let pinned_event_count: i64 = fixture
         .store
         .with_connection(|connection| {
@@ -589,26 +586,55 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
         })
         .unwrap();
     assert_eq!(pinned_event_count, 1);
-    let persisted_payload: String = fixture
-        .store
-        .with_connection(|connection| {
-            connection
-                .query_row(
-                    "SELECT artifact_json FROM work_execution_inputs WHERE task_id=?1",
-                    [fixture.input.occurrence.task.unwrap().to_string()],
-                    |row| row.get(0),
-                )
-                .map_err(StoreError::from)
-        })
-        .unwrap();
-    assert_eq!(
-        serde_json::from_str::<ArtifactRef>(&persisted_payload).unwrap(),
-        fixture.payload
-    );
-
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
     assert_eq!(persisted_occurrence(&reopened, original.id), original);
+    let task = original.task.unwrap();
+    let task_snapshot = reopened.work_snapshot(fixture.project, task, 50).unwrap();
+    assert_eq!(task_snapshot.task, task);
+    assert_eq!(
+        task_snapshot.outcome.as_deref(),
+        Some(definition.definition.work.outcome.as_str())
+    );
+    assert_eq!(
+        task_snapshot.done_condition.as_deref(),
+        Some(definition.definition.work.done_condition.as_str())
+    );
+    assert_eq!(task_snapshot.owner, definition.definition.target);
+    assert_eq!(task_snapshot.state, crate::TaskState::Pending);
+    assert_eq!(task_snapshot.blocked_reason, None);
+    assert_eq!(
+        task_snapshot.execution_input.as_ref().unwrap().artifact,
+        fixture.payload
+    );
+    let active_work = reopened.project_active_work(fixture.project).unwrap();
+    let admitted = active_work
+        .items
+        .iter()
+        .find(|candidate| candidate.task == task)
+        .expect("reopened routine task remains admitted as active work");
+    assert_eq!(admitted.title, fixture.input.title);
+    assert_eq!(
+        admitted.pending_obligations,
+        Ok(crate::PendingWorkObligations {
+            count: 1,
+            owner_seat_ids: vec![definition.definition.target],
+        })
+    );
+    assert_eq!(
+        reopened
+            .task_execution_input(fixture.project, task)
+            .unwrap(),
+        Some(fixture.payload.clone())
+    );
+    let wake = reopened
+        .wake_history(fixture.project, 10)
+        .unwrap()
+        .into_iter()
+        .find(|wake| Some(wake.id) == original.wake)
+        .unwrap();
+    assert_eq!(wake.task, task);
+    assert_eq!(wake.target, definition.definition.target);
     assert_eq!(
         persisted_count(
             &reopened,
@@ -638,24 +664,9 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     };
     task_collision.occurrence.id = OccurrenceId::new();
     task_collision.occurrence.task = created.task;
-    task_collision.occurrence.obligation = Some(QueueItemId::new());
     task_collision.occurrence.wake = Some(WakeId::new());
     assert!(matches!(
         fixture.run_now(task_collision),
-        Err(StoreError::RoutineRunIdentifierConflict)
-    ));
-
-    let mut obligation_collision = fixture.input.clone();
-    obligation_collision.command_id = CommandId::new();
-    obligation_collision.occurrence.key = OccurrenceKey::RunNow {
-        command: obligation_collision.command_id,
-    };
-    obligation_collision.occurrence.id = OccurrenceId::new();
-    obligation_collision.occurrence.task = Some(TaskId::new());
-    obligation_collision.occurrence.obligation = created.obligation;
-    obligation_collision.occurrence.wake = Some(WakeId::new());
-    assert!(matches!(
-        fixture.run_now(obligation_collision),
         Err(StoreError::RoutineRunIdentifierConflict)
     ));
 
@@ -666,7 +677,6 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     };
     wake_collision.occurrence.id = OccurrenceId::new();
     wake_collision.occurrence.task = Some(TaskId::new());
-    wake_collision.occurrence.obligation = Some(QueueItemId::new());
     wake_collision.occurrence.wake = created.wake;
     assert!(matches!(
         fixture.run_now(wake_collision),
@@ -680,7 +690,6 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     };
     occurrence_collision.occurrence.id = created.id;
     occurrence_collision.occurrence.task = Some(TaskId::new());
-    occurrence_collision.occurrence.obligation = Some(QueueItemId::new());
     occurrence_collision.occurrence.wake = Some(WakeId::new());
     assert!(matches!(
         fixture.run_now(occurrence_collision),
@@ -689,20 +698,13 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
 }
 
 #[test]
-fn routine_run_admissions_reject_missing_task_or_obligation_identity() {
+fn routine_run_admissions_reject_missing_task_identity() {
     let fixture = fixture();
 
     let mut missing_task = fixture.input.clone();
     missing_task.occurrence.task = None;
     assert!(matches!(
         fixture.run_now(missing_task),
-        Err(StoreError::InvalidRoutine)
-    ));
-
-    let mut missing_obligation = fixture.input.clone();
-    missing_obligation.occurrence.obligation = None;
-    assert!(matches!(
-        fixture.run_now(missing_obligation),
         Err(StoreError::InvalidRoutine)
     ));
 
@@ -719,13 +721,6 @@ fn routine_run_admissions_reject_missing_task_or_obligation_identity() {
     missing_scheduled_task.occurrence.task = None;
     assert!(matches!(
         fixture.admit_scheduled(missing_scheduled_task),
-        Err(StoreError::InvalidRoutine)
-    ));
-
-    let mut missing_scheduled_obligation = scheduled_input(&fixture, due, Timestamp::now());
-    missing_scheduled_obligation.occurrence.obligation = None;
-    assert!(matches!(
-        fixture.admit_scheduled(missing_scheduled_obligation),
         Err(StoreError::InvalidRoutine)
     ));
 }
@@ -754,11 +749,6 @@ fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
             fixture.input.occurrence.task.unwrap().to_string(),
         ),
         (
-            "queue_items",
-            "id",
-            fixture.input.occurrence.obligation.unwrap().to_string(),
-        ),
-        (
             "wake_intents",
             "id",
             fixture.input.occurrence.wake.unwrap().to_string(),
@@ -773,16 +763,6 @@ fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
             "command_id",
             fixture.input.command_id.to_string(),
         ),
-        (
-            "work_intents",
-            "task_id",
-            fixture.input.occurrence.task.unwrap().to_string(),
-        ),
-        (
-            "work_execution_inputs",
-            "task_id",
-            fixture.input.occurrence.task.unwrap().to_string(),
-        ),
     ] {
         assert_eq!(persisted_count(&fixture.store, table, column, &id), 0);
     }
@@ -792,12 +772,8 @@ fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
             connection
                 .query_row(
                     "SELECT COUNT(*) FROM events
-                     WHERE json_extract(payload,'$.event.data.task')=?1
-                        OR json_extract(payload,'$.event.data.item')=?2",
-                    rusqlite::params![
-                        fixture.input.occurrence.task.unwrap().to_string(),
-                        fixture.input.occurrence.obligation.unwrap().to_string(),
-                    ],
+                     WHERE json_extract(payload,'$.event.data.task')=?1",
+                    [fixture.input.occurrence.task.unwrap().to_string()],
                     |row| row.get(0),
                 )
                 .map_err(StoreError::from)

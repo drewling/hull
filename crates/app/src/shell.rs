@@ -53,7 +53,9 @@ use helpers::{
     toggle_sidebar_state, watch_contrast_preference,
 };
 mod destination_navigation;
+mod project_acceptance;
 mod project_active_work_rendering;
+mod project_completed_work_rendering;
 mod project_events;
 mod project_home_rendering;
 mod project_lead_recovery;
@@ -76,16 +78,6 @@ use destination_navigation::initial_destination;
 struct PortableImportNotice {
     message: String,
     choose_folder: bool,
-}
-
-#[cfg(feature = "offscreen-capture")]
-fn project_open_busy_notice_capture_fixture() -> Option<PortableImportNotice> {
-    std::env::var_os("HULL_OFFSCREEN_SCENARIO")?;
-    (std::env::var("HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE").ok()?.as_str() == "1")
-        .then(|| PortableImportNotice {
-            message: "A project change is still in progress. Try opening this folder again when it finishes.".to_owned(),
-            choose_folder: false,
-        })
 }
 
 struct PendingRunStream {
@@ -117,9 +109,6 @@ pub struct AppShell {
     settings_view: Option<gpui::Entity<crate::settings_view::SettingsView>>,
     settings_subscription: Option<gpui::Subscription>,
     pub(crate) new_work: Option<gpui::Entity<NewWorkComposer>>,
-    #[cfg(feature = "offscreen-capture")]
-    capture_new_work_recording:
-        Option<gpui::Entity<crate::capture_fixtures::NewWorkRecordingFixture>>,
     new_work_subscription: Option<Subscription>,
     new_work_notice: Option<String>,
     destination: AppDestination,
@@ -162,6 +151,8 @@ pub struct AppShell {
     project_load_task: Option<Task<()>>,
     project_home: Option<ProjectHomeModel>,
     project_home_task: Option<Task<()>>,
+    completed_work_task: Option<Task<()>>,
+    completed_work_refresh_pending: bool,
     mission_usage_task: Option<Task<()>>,
     mission_usage_refresh: crate::project_home::MissionUsageRefresh,
     project_root_recovery_task: Option<Task<()>>,
@@ -178,6 +169,7 @@ pub struct AppShell {
     no_project_open_folder_focus: FocusHandle,
     no_project_open_folder_focus_pending: bool,
     project_home_title_focus: FocusHandle,
+    project_completed_work_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
     new_work_return_focus: Option<WeakFocusHandle>,
     rail_index: usize,
@@ -309,49 +301,17 @@ impl AppShell {
         if cx.try_global::<KeymapState>().is_none() {
             cx.set_global(KeymapState::load());
         }
-        #[cfg(any(test, feature = "offscreen-capture"))]
+        #[cfg(test)]
         let snapshot = launch
             .fixture
             .clone()
             .unwrap_or_else(|| SeatRoster::loading("Hull".to_owned()));
-        #[cfg(not(any(test, feature = "offscreen-capture")))]
+        #[cfg(not(test))]
         let snapshot = SeatRoster::loading("Hull".to_owned());
-        #[cfg(any(test, feature = "offscreen-capture"))]
+        #[cfg(test)]
         let capture_mode = launch.fixture.is_some();
-        #[cfg(not(any(test, feature = "offscreen-capture")))]
+        #[cfg(not(test))]
         let capture_mode = false;
-        #[cfg(feature = "offscreen-capture")]
-        let capture_new_work_recording = if launch
-            .fixture
-            .as_ref()
-            .is_some_and(|snapshot| !snapshot.seats.is_empty())
-            && crate::voice_controls::capture_fixture_state()
-                == Some(crate::voice_controls::VoiceControlState::Recording)
-        {
-            Some(cx.new(|cx| crate::capture_fixtures::NewWorkRecordingFixture::new(window, cx)))
-        } else {
-            None
-        };
-        #[cfg(feature = "offscreen-capture")]
-        let project_items = if capture_new_work_recording.is_some() {
-            snapshot
-                .project_name
-                .as_ref()
-                .map(|name| {
-                    vec![hull_runtime::ProjectListItem {
-                        id: ProjectId::new(),
-                        name: name.clone(),
-                        root: std::path::PathBuf::new(),
-                        created_at: hull_core::Timestamp::now(),
-                        order: 0,
-                        archived_at: None,
-                    }]
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        #[cfg(not(feature = "offscreen-capture"))]
         let project_items = Vec::new();
         let destination = initial_destination(&launch);
         let appearance_subscription =
@@ -379,7 +339,7 @@ impl AppShell {
                     .ok();
             });
         }
-        let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
+        let increase_contrast = current_increase_contrast(cx);
         let contrast_task = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
         let window_handle = window.window_handle();
@@ -387,6 +347,7 @@ impl AppShell {
         let no_project_open_folder_focus = cx.focus_handle().tab_stop(true);
         let no_project_open_folder_focus_pending = snapshot.project_name.is_none();
         let project_home_title_focus = cx.focus_handle().tab_stop(true);
+        let project_completed_work_focus = cx.focus_handle().tab_stop(true);
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
@@ -414,8 +375,6 @@ impl AppShell {
             settings_view: None,
             settings_subscription: None,
             new_work: None,
-            #[cfg(feature = "offscreen-capture")]
-            capture_new_work_recording,
             new_work_subscription: None,
             new_work_notice: None,
             destination,
@@ -458,6 +417,8 @@ impl AppShell {
             project_load_task: None,
             project_home: None,
             project_home_task: None,
+            completed_work_task: None,
+            completed_work_refresh_pending: false,
             mission_usage_task: None,
             mission_usage_refresh: crate::project_home::MissionUsageRefresh::default(),
             project_root_recovery_task: None,
@@ -477,6 +438,7 @@ impl AppShell {
             no_project_open_folder_focus,
             no_project_open_folder_focus_pending,
             project_home_title_focus,
+            project_completed_work_focus,
             overlay_focus_handle,
             new_work_return_focus: None,
             rail_index: 0,
@@ -485,11 +447,20 @@ impl AppShell {
             palette_return_focus: None,
         };
         #[cfg(feature = "offscreen-capture")]
-        if let Some(notice) = project_open_busy_notice_capture_fixture() {
-            shell.portable_import_notice = Some(notice);
+        if cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .is_some_and(|scenario| scenario.project_open_busy)
+        {
+            shell.portable_import_notice = Some(PortableImportNotice {
+                message: "A project change is still in progress. Try opening this folder again when it finishes.".to_owned(),
+                choose_folder: false,
+            });
         }
         #[cfg(feature = "offscreen-capture")]
-        if shell.capture_mode && shell.away.update(cx, |away, _| away.seed_capture()) {
+        if cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .is_some_and(|scenario| scenario.away.is_some())
+        {
             shell.destination = AppDestination::AwayBriefing;
             shell.away_return_destination = Some(AppDestination::ProjectHome);
         }
@@ -648,30 +619,20 @@ fn selected_seat_unavailability(
     (!snapshot.seats.iter().any(|seat| seat.seat == seat_id)).then_some("Seat was removed")
 }
 
+#[cfg(target_os = "macos")]
 fn system_increase_contrast_enabled() -> bool {
     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
 }
 
-fn fixture_increase_contrast(system_setting: bool) -> bool {
-    if !crate::theme::overrides_enabled() {
-        return system_setting;
-    }
-    increase_contrast_override(
-        std::env::var("HULL_INCREASE_CONTRAST").ok().as_deref(),
-        system_setting,
-    )
+#[cfg(not(target_os = "macos"))]
+fn system_increase_contrast_enabled() -> bool {
+    false
 }
 
-pub(crate) fn current_increase_contrast() -> bool {
-    fixture_increase_contrast(system_increase_contrast_enabled())
-}
-
-fn increase_contrast_override(value: Option<&str>, fallback: bool) -> bool {
-    match value {
-        Some("1") => true,
-        Some("0") => false,
-        _ => fallback,
-    }
+pub(crate) fn current_increase_contrast(cx: &gpui::App) -> bool {
+    cx.try_global::<crate::theme::AppearanceOverrides>()
+        .and_then(|overrides| overrides.increase_contrast)
+        .unwrap_or_else(system_increase_contrast_enabled)
 }
 
 impl AppShell {
