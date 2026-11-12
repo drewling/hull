@@ -677,7 +677,9 @@ impl SeatView {
             Some(false) => Some(
                 "This scheduled draft belongs to the project lead. Open the current lead chat or clear the draft.",
             ),
-            None => Some("Checking the project lead before sending this scheduled draft."),
+            None => Some(
+                "Can't confirm the project lead. Keep this scheduled draft and try again after the project loads.",
+            ),
         }
     }
 
