@@ -6,16 +6,16 @@ Use the shared dev app for screenshots. Do not build a separate app for a captur
 scripts/ui-capture/dev.sh shot ~/.jcode/scratch/frames/mine scripts/ui-capture/workbench.scn dark
 ```
 
-`shot` prints the app binary SHA and build time, then writes PNGs to the output directory. With no app arguments it creates a fresh scratch data directory. `workbench.scn` is the standard offscreen scenario. For a Runtime-backed state, seed a fresh scratch directory with the shared `capture_seed` executable, then pass it after `--`:
+`shot` prints the configured app binary SHA and build time, creates and seeds a private scratch data directory through the shared Runtime example, then writes PNGs to the output directory. `workbench.scn` is the standard offscreen scenario. The scratch directory is intentionally not caller-selectable: `shot` rejects app-supplied `--data-dir` arguments, and the internal `capture.sh` worker accepts only a directory created by `dev.sh`. This prevents a capture from reading or modifying normal Hull data. Empty-install captures are not supported by this command.
+
+For a Project Home error preview, the named scenario is paired with the explicit one-run state override:
 
 ```sh
-SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
-DATA=$(mktemp -d "$SCRATCH_ROOT/hull-seed.XXXXXX")
-"${HULL_DEV_TARGET:-$HOME/.hull-target-dev}/debug/examples/capture_seed" "$DATA"
-scripts/ui-capture/dev.sh shot "$SCRATCH_ROOT/frames/seeded" scripts/ui-capture/workbench.scn dark 1280x800 -- --data-dir "$DATA"
+HULL_CAPTURE_PROJECT_HOME_STATE=error scripts/ui-capture/dev.sh shot "$HOME/.jcode/scratch/frames/project-home-error" scripts/ui-capture/project-home-state.scn dark 1280x800
 ```
 
-Use only the fixture flags required by the screen being reviewed, and keep their seed and scenario support in place for active UI work. Seed scratch data, never the normal Hull data directory.
+The command still seeds a fresh scratch project; the override places the visible error state in the real Project Home component. Seed scratch data only through `dev.sh shot`, never the normal Hull data directory.
+For a simulated recording in the real New Work composer, use `dev.sh recording <out-dir> <scenario> [light|dark] [WxH]`. It creates and seeds its own scratch directory and opens New Work before playing the scenario. App arguments are rejected. Voice previews never open the microphone. Loading/error previews are initialized once on connected view state; Retry uses the normal Runtime path.
 
 The busy project-folder notice can be captured deterministically with the real shell notice component:
 

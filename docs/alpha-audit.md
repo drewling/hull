@@ -441,7 +441,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **Build, signing, notarisation**
 - [ ] Signed with Developer ID, `--options runtime`, a secure timestamp and minimal entitlements (audio input only).
 - [ ] `notarytool submit --wait` succeeds and the ticket is stapled. `spctl -a -vv Hull.app` reports "accepted" on a machine that has never seen Hull.
-- [ ] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths (P1-08).
+- [x] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths.
 
 **Install and first run**
 - [ ] A downloaded zip opens without a Gatekeeper override.

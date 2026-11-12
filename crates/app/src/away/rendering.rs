@@ -1,6 +1,8 @@
 use super::*;
 use crate::{
-    components::{empty_state, empty_state_note, error_state, loading_state, page_title},
+    components::{
+        empty_state, empty_state_note, error_state_with_debug_selector, loading_state, page_title,
+    },
     theme::{
         ActiveHullTheme as _, BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, INBOX_DECISION_ROW_HEIGHT,
         META_SIZE, spacing,
@@ -103,14 +105,10 @@ impl AwayView {
     }
 
     fn render_loaded(&self, mut content: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        #[cfg(feature = "offscreen-capture")]
-        let long_reference = self.capture_long_reference();
-        #[cfg(not(feature = "offscreen-capture"))]
-        let long_reference = false;
         let view = cx.entity();
         for item in &self.items {
             let project = project_named(item.project, &self.projects);
-            content = content.child(briefing_item(item, &view, long_reference, project, cx));
+            content = content.child(briefing_item(item, &view, project, cx));
         }
         if self.briefing_failed {
             let message = if self.items.is_empty() {
@@ -156,12 +154,13 @@ impl AwayView {
 
     fn render_retry(&self, message: &'static str, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.hull_theme();
-        if self.data.is_some() || cfg!(feature = "offscreen-capture") {
-            error_state(
+        if self.data.is_some() {
+            error_state_with_debug_selector(
                 "away-briefing-retry",
                 message,
                 self.briefing_loading,
                 cx.listener(|view, _, _, cx| view.retry(cx)),
+                "away-briefing-retry",
                 cx,
             )
             .into_any_element()
@@ -177,7 +176,6 @@ impl AwayView {
 fn briefing_item(
     item: &BriefingItem,
     view: &Entity<AwayView>,
-    long_reference: bool,
     project: Option<&ProjectListItem>,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
@@ -211,11 +209,7 @@ fn briefing_item(
     if item.run.is_some() {
         reference_labels.push("Run activity".to_owned());
     }
-    let references = if long_reference {
-        "A very long recorded reference path showing how lengthy activity details wrap and truncate in the Away briefing at a compact window width".to_owned()
-    } else {
-        reference_labels.join(" · ")
-    };
+    let references = reference_labels.join(" · ");
     let evidence_count = (!item.evidence.is_empty()).then(|| {
         let count = item.evidence.len();
         let label = if count == 1 { "item" } else { "items" };
