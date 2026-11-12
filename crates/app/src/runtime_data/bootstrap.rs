@@ -36,7 +36,6 @@ pub(crate) use project_home::ProjectHomeLoadOutcome;
 use read_admission::ReadAdmission;
 pub(super) use read_admission::{ReadGuard, ReadTracker};
 pub use runtime_host::RuntimeHost;
-pub(crate) use runtime_host::RuntimeHostGlobal;
 use std::{
     collections::HashMap,
     future::Future,
