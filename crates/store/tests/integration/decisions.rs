@@ -454,7 +454,18 @@ fn assert_answered_history(store: &Store, project: ProjectId, decision: Decision
     let history = store
         .decision_history_page(Actor::User, &[project], project, decision, None, 20)
         .unwrap();
-    assert_eq!(history.events.len(), 3);
+    assert_eq!(
+        history
+            .items
+            .iter()
+            .map(|item| item.kind)
+            .collect::<Vec<_>>(),
+        vec![
+            hull_core::DecisionActivityKind::Opened,
+            hull_core::DecisionActivityKind::Routed,
+            hull_core::DecisionActivityKind::Answered
+        ]
+    );
 }
 
 fn setup() -> (TempDir, Store, ProjectId, SeatId, TaskId, TaskId, SeatId) {
@@ -568,11 +579,11 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
     let second_history = store
         .decision_history_page(Actor::User, &[project], project, second_id, None, 10)
         .unwrap();
-    assert_eq!(second_history.events.len(), 1);
-    assert!(matches!(
-        first_page.events[0].event,
-        hull_core::DomainEvent::DecisionRouteAdvanced { .. }
-    ));
+    assert_eq!(second_history.items.len(), 1);
+    assert_eq!(
+        first_page.items[0].kind,
+        hull_core::DecisionActivityKind::Routed
+    );
     let cursor = first_page.next_before_id.unwrap();
     assert!(matches!(
         store.decision_history_page(
@@ -580,7 +591,7 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
             &[project],
             project,
             first_id,
-            Some(second_history.events[0].id),
+            Some(second_history.items[0].id),
             1
         ),
         Err(StoreError::InvalidDecisionCursor)
@@ -588,11 +599,8 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
     let next = store
         .decision_history_page(Actor::User, &[project], project, first_id, Some(cursor), 1)
         .unwrap();
-    assert_eq!(next.events.len(), 1);
-    assert!(matches!(
-        next.events[0].event,
-        hull_core::DomainEvent::DecisionCreated { .. }
-    ));
+    assert_eq!(next.items.len(), 1);
+    assert_eq!(next.items[0].kind, hull_core::DecisionActivityKind::Opened);
     assert!(next.next_before_id.is_none());
 }
 
@@ -717,7 +725,8 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         owner: None,
         continuation_wake: None,
     };
-    store.answer_decision(answer).unwrap();
+    assert!(created_record.answer.is_none());
+    store.answer_decision(answer.clone()).unwrap();
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
@@ -725,11 +734,8 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         .get_decision(Actor::User, &[project], project, decision)
         .unwrap();
     assert_eq!(answered_record.snapshot.request.review_links, review_links);
-    assert_eq!(
-        answered_record.created_cursor,
-        created_record.created_cursor
-    );
-    assert!(answered_record.updated_cursor > created_record.updated_cursor);
+    assert_eq!(answered_record.answer, Some(answer.answer));
+    assert!(answered_record.snapshot.request.revision > created_record.snapshot.request.revision);
     let connection = rusqlite::Connection::open(&path).unwrap();
     let decision_rows: i64 = connection
         .query_row(
@@ -895,7 +901,7 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
     let history_after = store
         .decision_history_page(Actor::User, &[project], project, decision, None, 20)
         .unwrap();
-    assert_eq!(history_after.events, history_before.events);
+    assert_eq!(history_after.items, history_before.items);
 }
 
 #[test]
@@ -968,7 +974,7 @@ fn route_override_reason_is_preserved_in_event_history() {
     let latest = store
         .decision_history_page(Actor::User, &[project], project, decision, None, 1)
         .unwrap();
-    assert_eq!(latest.events.len(), 1);
+    assert_eq!(latest.items.len(), 1);
     let older = store
         .decision_history_page(
             Actor::User,
@@ -980,16 +986,15 @@ fn route_override_reason_is_preserved_in_event_history() {
         )
         .unwrap();
     assert!(latest.next_before_id.is_some());
-    assert_eq!(older.events.len(), 1);
+    assert_eq!(older.items.len(), 1);
     assert!(older.next_before_id.is_none());
-    let history_events: Vec<_> = latest.events.into_iter().chain(older.events).collect();
-    assert!(history_events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::DecisionRouteAdvanced {
-            user_override_reason: Some(reason),
-            ..
-        } if reason == "Urgent owner unavailable"
-    )));
+    let history_items: Vec<_> = latest.items.into_iter().chain(older.items).collect();
+    assert!(
+        history_items
+            .iter()
+            .any(|item| item.kind == hull_core::DecisionActivityKind::Routed
+                && item.reason.as_deref() == Some("Urgent owner unavailable"))
+    );
 }
 
 #[test]

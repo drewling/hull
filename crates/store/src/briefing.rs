@@ -1,7 +1,6 @@
 use hull_core::{
     Actor, ArtifactRef, AwayBriefing, AwayBriefingInput, AwayIntervalId, BriefingItem,
-    BriefingKind, DecisionId, DecisionState, DomainEvent, EventCursor, EventEnvelope, ProjectId,
-    RunId, TaskId,
+    BriefingKind, DecisionId, EventCursor, EventEnvelope, ProjectId, RunId, TaskId,
 };
 use rusqlite::{TransactionBehavior, params};
 
@@ -94,32 +93,7 @@ impl Store {
                     interval.started_at,
                 )?);
                 run_items.extend(load_run_activity(&transaction, *project, input.interval)?);
-                let mut carry_decisions = transaction.prepare(
-                    "SELECT e.cursor,e.payload FROM events e JOIN (
-                         SELECT decision_id,MAX(cursor) AS cursor FROM events
-                         WHERE project_id=?1 AND cursor<=?2 AND decision_id IS NOT NULL
-                         GROUP BY decision_id
-                     ) latest ON latest.cursor=e.cursor
-                     ORDER BY e.cursor ASC",
-                )?;
-                let decision_rows = carry_decisions.query_map(
-                    params![project.to_string(), to_i64(start)?],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-                )?;
-                for row in decision_rows {
-                    let (stored_cursor, payload) = row?;
-                    let envelope = decode_briefing_event(stored_cursor, &payload, *project)?;
-                    let is_open = matches!(
-                        &envelope.event,
-                        DomainEvent::DecisionCreated { snapshot }
-                            | DomainEvent::DecisionRouteAdvanced { snapshot, .. }
-                            if snapshot.request.state == DecisionState::Open
-                    );
-                    if is_open {
-                        projection.push(&transaction, envelope)?;
-                    }
-                }
-                drop(carry_decisions);
+                run_items.extend(load_decision_activity(&transaction, *project, input.interval)?);
 
                 let mut statement = transaction.prepare(
                     "SELECT cursor,payload FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
@@ -206,11 +180,10 @@ fn load_blocked_task_carry_in(
         .collect()
 }
 
-fn load_run_activity(
+fn activity_window(
     transaction: &rusqlite::Transaction<'_>,
-    project: ProjectId,
     interval: AwayIntervalId,
-) -> Result<Vec<BriefingItem>, StoreError> {
+) -> Result<(i64, i64), StoreError> {
     let (start, end): (i64, i64) = transaction.query_row(
         "SELECT start_activity_id,COALESCE(end_activity_id,(SELECT COALESCE(MAX(id),0) FROM activity)) FROM away_intervals WHERE id=?1",
         [interval.to_string()],
@@ -219,6 +192,85 @@ fn load_run_activity(
     if start > end {
         return Err(StoreError::MalformedRecord);
     }
+    Ok((start, end))
+}
+
+fn load_decision_activity(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    interval: AwayIntervalId,
+) -> Result<Vec<BriefingItem>, StoreError> {
+    let (start, end) = activity_window(transaction, interval)?;
+    let mut statement = transaction.prepare(
+        "SELECT a.id,a.at,a.kind,a.ref_id,d.snapshot_json,d.answer_command_json FROM activity a JOIN (SELECT ref_id,MAX(id) AS id FROM activity WHERE project_id=?1 AND kind LIKE 'decision_%' AND id<=?2 GROUP BY ref_id) latest ON a.id=latest.id JOIN decisions d ON d.project_id=a.project_id AND d.decision_id=a.ref_id WHERE a.project_id=?1 ORDER BY a.id",
+    )?;
+    let rows = statement.query_map(params![project.to_string(), end], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, Option<String>>(5)?,
+        ))
+    })?;
+    let mut items = Vec::new();
+    for row in rows {
+        let (id, at, kind, reference, snapshot, answer) = row?;
+        let snapshot: hull_core::DecisionSnapshot = serde_json::from_str(&snapshot)?;
+        if snapshot.request.scope.project() != project
+            || snapshot.request.id != parse_id::<DecisionId>(&reference)?
+        {
+            return Err(StoreError::MalformedRecord);
+        }
+        let (kind, detail, reason) = match kind.as_str() {
+            "decision_opened" | "decision_routed" => (
+                BriefingKind::Waiting,
+                None,
+                (!snapshot.request.blocked.summary.trim().is_empty())
+                    .then(|| briefing_text(&snapshot.request.blocked.summary)),
+            ),
+            "decision_answered" if id > start => {
+                let answer: crate::AnswerDecisionInput =
+                    serde_json::from_str(answer.as_deref().ok_or(StoreError::MalformedRecord)?)?;
+                let reason = answer
+                    .answer
+                    .note
+                    .as_deref()
+                    .filter(|note| !note.trim().is_empty())
+                    .map(briefing_text);
+                (
+                    BriefingKind::DecisionAnswered,
+                    projection::answer_detail(&snapshot, &answer.answer),
+                    reason,
+                )
+            }
+            "decision_answered" | "decision_cancelled" => continue,
+            _ => return Err(StoreError::MalformedRecord),
+        };
+        items.push(BriefingItem {
+            id: format!("activity/{id}"),
+            occurred_at: crate::parse_timestamp(&at)?,
+            project,
+            kind,
+            task: snapshot.request.origin.task,
+            decision: Some(snapshot.request.id),
+            run: None,
+            summary: Some(briefing_text(&snapshot.request.question)),
+            detail,
+            reason,
+            evidence: decision_evidence(&snapshot.request.evidence)?,
+        });
+    }
+    Ok(items)
+}
+
+fn load_run_activity(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    interval: AwayIntervalId,
+) -> Result<Vec<BriefingItem>, StoreError> {
+    let (start, end) = activity_window(transaction, interval)?;
     let mut statement = transaction.prepare(
         "SELECT a.id,a.at,a.kind,a.ref_id,r.task_id,t.title FROM activity a JOIN runs r ON r.id=a.ref_id AND r.project_id=a.project_id LEFT JOIN tasks t ON t.id=r.task_id AND t.project_id=a.project_id WHERE a.project_id=?1 AND a.id>?2 AND a.id<=?3 ORDER BY a.id",
     )?;
