@@ -120,6 +120,11 @@ shot|recording)
   fi
   ENV_ARGS=()
   for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_AWAY_CAPTURE HULL_USER_MODEL_CAPTURE_ERROR HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
+    if [[ $name == HULL_AWAY_CAPTURE ]]; then
+      case "${HULL_AWAY_CAPTURE:-}" in
+        rows|empty|none|long) continue ;;
+      esac
+    fi
     if [[ ${!name+x} ]]; then
       ENV_ARGS+=("$name=${!name}")
     fi
