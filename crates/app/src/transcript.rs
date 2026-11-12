@@ -55,6 +55,7 @@ pub(crate) struct TranscriptView {
     run: Option<RunId>,
     history_lookup_allowed: bool,
     run_descriptors: Vec<SeatTranscriptRun>,
+    pub(crate) live_failure: Option<RunId>,
     loaded_runs: Vec<LoadedTranscriptRun>,
     rows: Vec<TranscriptRow>,
     next_older_run_index: usize,
@@ -263,6 +264,29 @@ fn transcript_message_for_display(message: &Message) -> Option<Cow<'_, Message>>
     if hull_runtime::is_default_seat_system_message(message) {
         return None;
     }
+    if message.role() == Role::HookNote
+        && let [ContentBlock::Text { text }] = message.content()
+        && let Some((event, detail)) = text.split_once(": ")
+        && matches!(
+            event,
+            "SessionStart"
+                | "UserPromptSubmit"
+                | "PreToolUse"
+                | "PostToolUse"
+                | "PreCompact"
+                | "Stop"
+        )
+        && (detail == "completed"
+            || (detail.starts_with("started (") && detail.ends_with(')'))
+            || (event == "UserPromptSubmit" && detail == "accepted")
+            || (event == "SessionStart"
+                && detail
+                    .strip_prefix("completed (")
+                    .and_then(|count| count.strip_suffix(" handler(s))"))
+                    .is_some_and(|count| count.parse::<usize>().is_ok())))
+    {
+        return None;
+    }
     Some(Cow::Borrowed(message))
 }
 
@@ -388,6 +412,7 @@ impl TranscriptView {
             run,
             history_lookup_allowed: selection_matches,
             run_descriptors: Vec::new(),
+            live_failure: None,
             loaded_runs: Vec::new(),
             rows: Vec::new(),
             next_older_run_index: 0,
@@ -466,6 +491,7 @@ impl TranscriptView {
         self.run = run;
         self.history_lookup_allowed = selection_matches;
         self.run_descriptors.clear();
+        self.live_failure = None;
         self.loaded_runs.clear();
         self.rows.clear();
         self.next_older_run_index = 0;

@@ -15,6 +15,34 @@ use crate::{
 
 use super::{RuntimeSeatView, SeatView};
 
+pub(super) fn turn_failure_message(
+    result: &Result<
+        Result<hull_core::RunState, hull_runtime::RuntimeError>,
+        tokio::sync::oneshot::error::RecvError,
+    >,
+) -> Option<String> {
+    match result {
+        Ok(Err(hull_runtime::RuntimeError::Provider(error))) => {
+            let source = match error {
+                hull_runtime::ProviderError::HttpResponse { source, .. } => source.as_ref(),
+                other => other,
+            };
+            Some(match source {
+                hull_runtime::ProviderError::Authentication => "Hull could not verify your provider sign-in.",
+                hull_runtime::ProviderError::RateLimited { .. } => "The provider is receiving too many requests. Check the transcript before sending again.",
+                _ => "The provider could not complete the response. Check the transcript before sending again.",
+            }.to_owned())
+        }
+        Ok(Err(_))
+        | Ok(Ok(hull_core::RunState::Failed | hull_core::RunState::Interrupted))
+        | Err(_) => Some(
+            "The response could not be completed. Check the transcript before sending again."
+                .to_owned(),
+        ),
+        _ => None,
+    }
+}
+
 fn header_role(role: &str) -> String {
     if role.eq_ignore_ascii_case("operator") || role.eq_ignore_ascii_case("lead") {
         return "Project lead".to_owned();
@@ -223,6 +251,15 @@ impl SeatView {
                     .or_else(|| picker.credential_notice.clone())
             }),
             recovery_notice,
+            error_action: self.failed_sent_draft.as_ref().and_then(|_| {
+                self.composer_error.as_ref().map(|_| {
+                    if self.editor.read(cx).value().is_empty() {
+                        "Edit and resend"
+                    } else {
+                        "Copy message"
+                    }
+                })
+            }),
             error: self
                 .composer_error
                 .clone()
@@ -266,6 +303,25 @@ impl SeatView {
     ) {
         match event {
             ComposerEvent::Send => self.send_message(cx),
+            ComposerEvent::Retry => {
+                if let Some(failed) = self.failed_sent_draft.as_ref() {
+                    if self.editor.read(cx).value().is_empty() {
+                        let text = failed.text.clone();
+                        self.editor
+                            .update(cx, |editor, cx| editor.set_value(text, window, cx));
+                        self.failed_sent_draft = None;
+                        self.transcript.update(cx, |transcript, cx| {
+                            transcript.live_failure = None;
+                            cx.notify();
+                        });
+                        self.composer_error = None;
+                        self.focus_composer(window, cx);
+                    } else {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(failed.text.clone()));
+                    }
+                    cx.notify();
+                }
+            }
             ComposerEvent::ModelMenuOpen(open) => {
                 if let Some(picker) = &self.model_picker {
                     picker.update(cx, |picker, cx| picker.set_open(*open, cx));

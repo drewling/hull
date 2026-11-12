@@ -22,7 +22,7 @@ Secondary: the `...` menu holds only supported actions (Copy seat id); hover or 
 | Status chip | One word with a matching tooltip and accessible name: Running "This seat is working.", Waiting "This seat is waiting for something.", Idle "This seat is idle.", Failed "This seat's latest run failed.", Stale "This seat hasn't checked in recently." Never a Human or "You have control" state; show Idle or Running by run state. |
 | Loading | Real header, three skeleton message blocks, composer. Never "No transcript entries yet" while loading. Retry only after a failure. |
 | Empty (no run yet) | "No messages yet" centred, composer ready; sending starts the seat. |
-| Chat error | Inline line in the column with Retry; header and composer stay. |
+| Chat errors | Load: inline line with Retry. Turn failure: one sanitized status above the composer; Edit and resend restores the admitted message for review without sending, or Copy message preserves a newer draft. The action lasts only for the current view; the original and generic failed status remain in the transcript after reopening. |
 | Plan error | Strip says "Couldn't load the plan" with a text button "Retry". |
 | Stopped seat | Plan strip reads "Waiting: this seat needs to be restarted" in the waiting colour, never red, no system wording. |
 | Message sent mid-run | Normal bubble plus a muted right-aligned line "Waiting for {seat}'s next turn", gone when picked up. If undeliverable: "Couldn't send. Try again." with ghost Retry. Automatic messages and Inbox answers never touch an unsent draft. |

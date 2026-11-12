@@ -20,4 +20,5 @@ impl Render for SeatViewFocusHarness {
 }
 
 mod drafts;
+mod live_failure;
 mod send;

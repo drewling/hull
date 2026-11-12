@@ -198,7 +198,7 @@ impl TranscriptView {
 
     pub(super) fn reorder_run_rows(&mut self) {
         let mut rows = Vec::with_capacity(self.rows.len());
-        for loaded in &self.loaded_runs {
+        for loaded in self.loaded_runs.iter().rev() {
             rows.extend(
                 self.rows
                     .iter()
@@ -225,6 +225,7 @@ impl TranscriptView {
     fn loaded_run_order(&self) -> Vec<RunId> {
         self.loaded_runs
             .iter()
+            .rev()
             .filter(|loaded| self.rows.iter().any(|row| row.run == loaded.metadata.run))
             .map(|loaded| loaded.metadata.run)
             .collect()
@@ -233,7 +234,8 @@ impl TranscriptView {
     fn row_insertion_for_run_index(&self, index: usize) -> usize {
         self.loaded_runs
             .iter()
-            .skip(index + 1)
+            .take(index)
+            .rev()
             .find_map(|loaded| {
                 self.rows
                     .iter()

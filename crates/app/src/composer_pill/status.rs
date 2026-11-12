@@ -63,9 +63,10 @@ impl Composer {
         let id_prefix = self.config.id_prefix;
         let retry_id = format!("{id_prefix}.retry");
         let retry = self
-            .config
-            .retry_button
-            .then(|| Self::emit(cx, ComposerEvent::Retry));
+            .status
+            .error_action
+            .or_else(|| self.config.retry_button.then_some("Retry"))
+            .map(|label| (label, Self::emit(cx, ComposerEvent::Retry)));
         Some(
             div()
                 .id(format!("{id_prefix}.error"))
@@ -77,12 +78,12 @@ impl Composer {
                 .text_size(px(META_SIZE))
                 .text_color(theme.status_error)
                 .child(error)
-                .when_some(retry, |this, handler| {
+                .when_some(retry, |this, (label, handler)| {
                     this.child(
                         Button::new(retry_id.clone())
                             .accessibility_id(retry_id)
                             .debug_selector(|| "composer-retry".to_owned())
-                            .label("Retry")
+                            .label(label)
                             .small()
                             .ghost()
                             .rounded(px(CONTROL_RADIUS))

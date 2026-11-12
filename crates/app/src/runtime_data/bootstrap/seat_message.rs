@@ -232,7 +232,7 @@ impl super::RuntimeHostData {
                     let was_admitted = std::iter::from_fn(|| admitted.try_recv().ok())
                         .any(|event| event.project == project && event.task == task && event.owner == owner && event.run == run);
                     if !was_admitted && result.is_err() {
-                        return Err(result.err().map_or_else(|| "The message could not start.".to_owned(), |error| error.to_string()));
+                        return Err("Couldn't confirm the message. Check the transcript before sending again.".to_owned());
                     }
                     let (sender, completion) = oneshot::channel();
                     drop(sender.send(result));

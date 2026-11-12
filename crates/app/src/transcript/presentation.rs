@@ -1,6 +1,7 @@
 use super::*;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::Sizable;
+use gpui_kit::TestSupportExt;
 
 mod message_content;
 mod research;
@@ -298,6 +299,15 @@ impl TranscriptView {
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
+        let failed_runs: HashSet<_> = self
+            .loaded_runs
+            .iter()
+            .filter(|loaded| {
+                loaded.metadata.state == Some(hull_core::RunState::Failed)
+                    && Some(loaded.metadata.run) != self.live_failure
+            })
+            .map(|loaded| loaded.metadata.run)
+            .collect();
         let find_results = self.find.as_ref().map(|find| find.results.clone());
         let mut content = div()
             .flex_1()
@@ -330,7 +340,7 @@ impl TranscriptView {
                                     return div().w_full().h(px(0.)).min_h_0().into_any();
                                 };
                                 let display_message = display_message.as_ref();
-                                match &row.kind {
+                                let rendered = match &row.kind {
                                     TranscriptRowKind::Prompt { task, index, .. } => {
                                         render_message_row(
                                             display_message,
@@ -358,6 +368,32 @@ impl TranscriptView {
                                         &render_context,
                                     )
                                     .into_any(),
+                                };
+                                let last_visible = !rows
+                                    .iter()
+                                    .skip(index + 1)
+                                    .take_while(|next| next.run == row.run)
+                                    .any(|next| {
+                                        transcript_message_for_display(next.message()).is_some()
+                                    });
+                                if failed_runs.contains(&row.run) && last_visible {
+                                    div()
+                                        .child(rendered)
+                                        .child(
+                                            div()
+                                                .id(format!("run-failure-{}", row.run))
+                                                .role(gpui::Role::Status)
+                                                .aria_label("Response failed.")
+                                                .text_size(px(crate::theme::META_SIZE))
+                                                .text_color(
+                                                    render_context.cx.hull_theme().status_error,
+                                                )
+                                                .child("Response failed.")
+                                                .test_support(),
+                                        )
+                                        .into_any()
+                                } else {
+                                    rendered
                                 }
                             },
                         )
