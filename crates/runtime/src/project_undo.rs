@@ -25,9 +25,10 @@ pub struct ProjectUndoResult {
 impl Runtime {
     /// Restores unchanged files from the newest retained project mutation round for a seat.
     ///
-    /// Paths changed since their recorded after-image are reported individually and left alone;
-    /// other unchanged paths in that round are restored atomically as a group. Shell effects are
-    /// outside the snapshot protocol and are never undone.
+    /// Paths changed since their recorded after-image are reported individually and left alone.
+    /// Each clean path is replaced atomically, but a later failure can leave a partial restore.
+    /// If the caller is dropped, the outcome may be unknown; inspect files before another undo,
+    /// which may select an older round. Shell effects are never undone.
     ///
     /// # Errors
     /// Returns an error if the project, Store, or snapshot records cannot be read, or if restoring
