@@ -335,7 +335,7 @@ impl TranscriptView {
             Some((loaded.metadata.run, notice))
         }).collect();
         let find_results = self.find.as_ref().map(|find| find.results.clone());
-        let content = div().flex_1().min_h_0().w_full().flex().flex_col().child(
+        div().flex_1().min_h_0().w_full().flex().flex_col().child(
             div()
                 .w_full()
                 .flex_1()
@@ -443,8 +443,7 @@ impl TranscriptView {
                         .h_full(),
                     ),
                 ),
-        );
-        content
+        )
     }
 
     pub(super) fn prepare_code_scroll_controls(
