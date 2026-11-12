@@ -224,21 +224,22 @@ pub(super) fn project_home_active_work_row(
         ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => Vec::new(),
     };
     use crate::project_home::ProjectSeatStatus;
-    let status = if seat_statuses.contains(&ProjectSeatStatus::Running) {
+    let observed_running = matches!((&model.seats, &item.observed_active_seat_ids),
+        (ProjectHomeSection::Ready(seats), Ok(ids)) if seats.iter().any(|seat|
+            ids.contains(&seat.view.seat) && model.seat_status(seat) == ProjectSeatStatus::Running));
+    let waiting_to_start = matches!(&item.pending_obligations, Ok(pending) if pending.count > 0);
+    let status = if observed_running {
         "Running".to_owned()
-    } else if recovery_issue.is_some() || status_unconfirmed {
-        active_work_status_label(
-            item,
-            recovery_issue,
-            status_unconfirmed,
-            last_seen_age.as_deref(),
-        )
+    } else if recovery_issue.is_some() {
+        "Paused".to_owned()
+    } else if waiting_to_start {
+        "Waiting to start".to_owned()
+    } else if status_unconfirmed {
+        "Status unknown".to_owned()
     } else if seat_statuses.contains(&ProjectSeatStatus::Waiting) {
         "Waiting on you".to_owned()
-    } else if seat_statuses.contains(&ProjectSeatStatus::Queued) {
-        "Waiting to start".to_owned()
-    } else if seat_statuses.contains(&ProjectSeatStatus::Unknown) {
-        "Unknown".to_owned()
+    } else if !seat_statuses.is_empty() {
+        "Status unknown".to_owned()
     } else {
         active_work_status_label(
             item,
@@ -251,7 +252,7 @@ pub(super) fn project_home_active_work_row(
     let status_color = match status.as_str() {
         "Running" => theme.status_running,
         "Waiting on you" | "Waiting to start" | "Paused" => theme.status_waiting,
-        "Unknown" => theme.text_muted,
+        "Unknown" | "Status unknown" => theme.text_muted,
         _ => active_work_status_color(item, recovery_issue, status_unconfirmed, cx),
     };
     let title = item.title.clone();
@@ -293,6 +294,13 @@ pub(super) fn project_home_active_work_row(
                         )
                         .child(
                             div()
+                                .id(("active-work-status", index))
+                                .debug_selector({
+                                    let status = status.clone();
+                                    move || format!("active-work-status-{status}")
+                                })
+                                .role(gpui::Role::Label)
+                                .aria_label(status.clone())
                                 .text_size(px(META_SIZE))
                                 .text_color(theme.text_muted)
                                 .child(status),
@@ -434,7 +442,7 @@ fn active_work_status_label(
         )
         || item.observed_active_seat_ids_coverage != Ok(())
     {
-        return "Unknown".to_owned();
+        return "Status unknown".to_owned();
     }
     if matches!(
         &item.pending_obligations,
@@ -442,7 +450,7 @@ fn active_work_status_label(
     ) {
         return "Waiting to start".to_owned();
     }
-    "Unknown".to_owned()
+    "Status unknown".to_owned()
 }
 
 fn active_work_status_color(
@@ -634,6 +642,68 @@ mod tests {
         }
     }
 
+    struct StatusHarness {
+        item: hull_runtime::ProjectActiveWorkItem,
+        model: ProjectHomeModel,
+    }
+
+    impl gpui::Render for StatusHarness {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            project_home_active_work_row(0, &self.item, &self.model, cx)
+        }
+    }
+
+    #[gpui::test]
+    fn waiting_work_does_not_inherit_an_owners_other_running_task(cx: &mut gpui::TestAppContext) {
+        use crate::project_home::ProjectHomeSeat;
+        cx.update(crate::theme::init_test_app);
+        let project = hull_core::ProjectId::new();
+        let mut seat =
+            crate::view_model::fixture_snapshot(crate::view_model::CaptureState::Populated)
+                .seats
+                .remove(0);
+        seat.project = project;
+        let mut item = pending_item(Ok(Vec::new()));
+        item.pending_obligations = Ok(hull_core::PendingWorkObligations {
+            count: 1,
+            owner_seat_ids: vec![seat.seat],
+        });
+        let mut model = ProjectHomeModel::new(
+            crate::runtime_data::ProjectSelection::new(project, hull_core::CommandId::new()),
+            "Project",
+        );
+        model.seats = ProjectHomeSection::Ready(vec![ProjectHomeSeat {
+            view: seat,
+            role: None,
+            pod: None,
+        }]);
+        let (view, window) = cx.add_window_view(move |_, _| StatusHarness { item, model });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            window
+                .debug_bounds("active-work-status-Waiting to start")
+                .is_some()
+        );
+        assert!(window.debug_bounds("active-work-status-Running").is_none());
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.item.observed_active_seat_ids = Err(ViewError::Unknown);
+                view.item.observed_active_seat_ids_coverage = Err(ViewError::Unknown);
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            window
+                .debug_bounds("active-work-status-Waiting to start")
+                .is_some()
+        );
+    }
+
     #[test]
     fn project_recovery_pauses_only_known_pending_work_without_running_seats() {
         let issue = Some(ProjectRecoveryIssue::MissingRoot);
@@ -672,7 +742,7 @@ mod tests {
         );
         assert_eq!(
             active_work_status_label(&seat_state_unknown, unknown_seat_issue, false, None),
-            "Unknown"
+            "Status unknown"
         );
         assert_eq!(
             active_work_status_label(&pending, None, false, None),
