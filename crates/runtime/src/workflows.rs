@@ -23,7 +23,7 @@ impl Runtime {
         actor: hull_core::Actor,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.accept_task(task, actor))
+        self.store_change(None, None, move |store| store.accept_task(task, actor))
             .await
     }
 
@@ -33,9 +33,9 @@ impl Runtime {
     /// Returns an error if the runtime is shutting down or the store rejects the work.
     pub async fn create_work(&self, input: hull_core::CreateWorkInput) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.create_work(input))
+        let project = input.scope.project();
+        self.store_change(Some(project), None, move |store| store.create_work(input))
             .await?;
-        self.inner.routine_scheduler_changed.notify_one();
         Ok(())
     }
 
@@ -156,7 +156,6 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         self.complete_work_with_evidence_inner(command_id, project_hint, task, owner, evidence)
             .await?;
-        self.inner.routine_scheduler_changed.notify_one();
         Ok(())
     }
 
@@ -177,7 +176,7 @@ impl Runtime {
         }
         self.verify_work_artifacts(project_hint, task, evidence.clone())
             .await?;
-        self.store_call(move |store| {
+        self.store_change(None, None, move |store| {
             store.complete_work_with_evidence(command_id, task, owner, evidence)
         })
         .await
