@@ -117,6 +117,35 @@ fn assert_model_chip_focused(window: &mut gpui::VisualTestContext, view: &Entity
     });
 }
 
+fn assert_signed_out_providers(window: &mut gpui::VisualTestContext) {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        for label in ["Connect OpenAI", "Connect Anthropic"] {
+            assert!(
+                snapshots
+                    .iter()
+                    .any(|snapshot| snapshot.label().is_some_and(|text| text.starts_with(label))),
+                "missing {label}"
+            );
+        }
+    });
+}
+
+fn configure_signed_out_providers(root: &std::path::Path, base: &str) {
+    let document = serde_json::json!({"default_route":"base","routes":[
+        {"id":"base","provider_id":"openai-base","provider":"openai","endpoint":"https://api.openai.com/v1","model":base,"auth":"openai_siwc"},
+        {"id":"anthropic","provider_id":"anthropic-base","provider":"anthropic","endpoint":"https://api.anthropic.com","model":hull_runtime::catalog_models("anthropic").first().unwrap().id,"auth":"anthropic_subscription_oauth"}
+    ]});
+    std::fs::write(
+        root.join("provider-routes.json"),
+        serde_json::to_vec(&document).unwrap(),
+    )
+    .unwrap();
+}
+
 #[gpui::test]
 async fn signed_out_model_menu_offers_both_providers_and_restores_chip_focus(
     test_cx: &mut gpui::TestAppContext,
@@ -130,15 +159,7 @@ async fn signed_out_model_menu_offers_both_providers_and_restores_chip_focus(
         .unwrap();
     let base = hull_runtime::catalog_models("openai").first().unwrap().id;
     let (runtime, data, target, seat_view) = catalog_fixture(root.path(), &executor, base);
-    let document = serde_json::json!({"default_route":"base","routes":[
-        {"id":"base","provider_id":"openai-base","provider":"openai","endpoint":"https://api.openai.com/v1","model":base,"auth":"openai_siwc"},
-        {"id":"anthropic","provider_id":"anthropic-base","provider":"anthropic","endpoint":"https://api.anthropic.com","model":hull_runtime::catalog_models("anthropic").first().unwrap().id,"auth":"anthropic_subscription_oauth"}
-    ]});
-    std::fs::write(
-        root.path().join("provider-routes.json"),
-        serde_json::to_vec(&document).unwrap(),
-    )
-    .unwrap();
+    configure_signed_out_providers(root.path(), base);
     runtime.refresh_host_provider_routes(root.path()).unwrap();
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(
@@ -172,20 +193,7 @@ async fn signed_out_model_menu_offers_both_providers_and_restores_chip_focus(
     window
         .condition(&picker, |picker, _| picker.open && !picker.is_loading())
         .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        for label in ["Connect OpenAI", "Connect Anthropic"] {
-            assert!(
-                snapshots
-                    .iter()
-                    .any(|snapshot| snapshot.label().is_some_and(|text| text.starts_with(label))),
-                "missing {label}"
-            );
-        }
-    });
+    assert_signed_out_providers(window);
     window.simulate_keystrokes("escape");
     assert_model_chip_focused(window, &view);
     window.simulate_keystrokes("enter");
