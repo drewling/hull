@@ -1076,6 +1076,144 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
 }
 
 #[tokio::test]
+async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
+    use hull_core::{Actor, AwayIntervalId, PresenceMode, SetPresenceInput, Timestamp};
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let (project, seat, _) =
+        super::profile_cadence::seed_profile(&store, root.path(), "Private profile preference");
+    let input = super::profile_cadence::create_question(&store, project, seat);
+    let decision = input.answer.decision;
+    let option = input.answer.selected_option;
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let host = Arc::new(
+        ScriptedProvider::new(vec![
+            text_turn("The first turn finished"),
+            tool_turn(
+                "late-answer",
+                "answer_decision",
+                serde_json::json!({
+                    "project_id": project.to_string(), "decision_id": decision.to_string(),
+                    "option_id": option.to_string(), "answer": "Keep", "basis": "Looks reversible"
+                }),
+            ),
+            text_turn("Left in Inbox"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let (host_route, provider_id) = route("delayed-triage");
+    let runtime = Runtime::new(
+        store.clone(),
+        root.path().join("artifacts"),
+        vec![host_route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "host".into(),
+            adapter: host.clone(),
+        }],
+    )
+    .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("delayed-triage")),
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let first_runtime = runtime.clone();
+    let first = tokio::spawn(async move {
+        first_runtime
+            .send_to_seat(DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: SeatId::HULL_LEAD,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Keep Hull busy".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: RouteId::from("delayed-triage"),
+                    max_output_tokens: None,
+                },
+            })
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    let policy = runtime.away_policy().await.unwrap();
+    let interval = AwayIntervalId::new();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .await
+        .unwrap();
+    assert_eq!(store.pending_messages(None).unwrap().len(), 1);
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Present,
+            interval: Some(interval),
+        })
+        .await
+        .unwrap();
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), first)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("queued triage should reach Hull");
+    host.requests(|requests| {
+        let text = format!("{:?}", requests[1].messages);
+        assert!(text.contains(&decision.to_string()));
+        assert!(!text.contains("Private profile preference"));
+    });
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("the rejected answer result should reach Hull");
+    host.requests(|requests| {
+        assert!(format!("{:?}", requests[2].messages).contains("could not be confirmed"))
+    });
+    release.notify_one();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        runtime.shutdown(ShutdownMode::Drain),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let decision = store
+        .get_decision(Actor::User, &[project], project, decision)
+        .unwrap();
+    assert_eq!(
+        decision.snapshot.request.state,
+        hull_core::DecisionState::Open
+    );
+    assert!(
+        store
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
     use hull_core::{Actor, AwayIntervalId, PresenceMode, SetPresenceInput, Timestamp};
     use hull_runtime::{DecisionInboxFilter, DecisionReadContext};
