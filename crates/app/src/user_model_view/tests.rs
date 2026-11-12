@@ -1,0 +1,115 @@
+use super::*;
+
+#[gpui::test]
+async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let reset = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Reset profile"))
+            .expect("reset action");
+        assert_eq!(reset.disabled(), Some(true));
+    });
+}
+
+#[gpui::test]
+async fn paused_learning_disables_update_now(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+    store.answer_decision(answer).unwrap();
+    let revision = store.user_profile().unwrap().revision;
+    store.set_profile_learning(revision, false).unwrap();
+    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert_eq!(
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some("Update now"))
+                .expect("update action")
+                .disabled(),
+            Some(true)
+        );
+    });
+}
+
+#[gpui::test]
+async fn keyboard_forget_confirms_the_selected_evidence(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    for _ in 0..2 {
+        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+        store.answer_decision(answer).unwrap();
+    }
+    let evidence = store.user_profile().unwrap().evidence;
+    let first = evidence.first().unwrap().id;
+    let second = evidence.get(1).unwrap().id;
+    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    window
+        .condition(&view, |view, _| {
+            view.profile.as_ref().is_some_and(|p| p.evidence.len() == 2)
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focus = view.read(cx).evidence_focus.get(&first).unwrap().clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        assert!(
+            view.read(cx)
+                .evidence_focus
+                .get(&second)
+                .unwrap()
+                .is_focused(window)
+        );
+    });
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| {
+        assert!(
+            view.read(cx)
+                .evidence_focus
+                .get(&first)
+                .unwrap()
+                .is_focused(window)
+        );
+    });
+    window.simulate_keystrokes("space");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(view.read(cx).confirm_focus.is_focused(window));
+    });
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| assert!(view.read(cx).cancel_focus.is_focused(window)));
+    window.simulate_keystrokes("shift-tab");
+    window.simulate_keystrokes("enter");
+    window
+        .condition(&view, |view, _| {
+            !view.busy && view.profile.as_ref().is_some_and(|p| p.evidence.len() == 1)
+        })
+        .await;
+    let remaining = store.user_profile().unwrap();
+    assert_eq!(remaining.evidence.len(), 1);
+    assert_eq!(remaining.evidence.first().unwrap().id, second);
+}
