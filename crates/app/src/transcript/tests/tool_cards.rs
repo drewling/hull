@@ -397,3 +397,16 @@ fn list_and_poll_rows_count_what_they_returned_and_mark_partial_pages() {
         "no count is invented from free text"
     );
 }
+
+#[test]
+fn lead_workflow_rows_read_as_plain_actions_without_the_project_prefix() {
+    for (name, title) in [
+        ("project.ask_user", "Asked you a question"),
+        ("project.set_working_directory", "Set working folder"),
+        ("project.complete_work", "Marked work complete"),
+    ] {
+        let card = team_card(name, serde_json::json!({}), text_success("ok"));
+        assert_eq!(card.title, title);
+        assert_eq!(card.preview, None);
+    }
+}
