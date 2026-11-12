@@ -206,14 +206,17 @@ impl DecisionsView {
                 );
                 return list.child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .px_3()
                         .py_2()
                         .flex()
-                        .items_center()
+                        .flex_col()
+                        .items_start()
                         .gap(px(spacing::SM))
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child(message)
+                        .child(div().w_full().min_w_0().child(message))
                         .child(inbox_button_tooltip(
                             Button::new("retry-inbox-refresh")
                                 .label("Retry")
