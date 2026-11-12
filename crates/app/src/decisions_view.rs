@@ -23,7 +23,9 @@ use keyboard::{InboxKeyContext, inbox_key_action, voice_capture_blocks_key};
 #[cfg(test)]
 mod tests;
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
+    rc::Rc,
     time::{Duration, Instant},
 };
 use tokio::sync::oneshot;
@@ -95,6 +97,8 @@ pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
     detail_focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
+    list_scroll: gpui::ScrollHandle,
+    reveal_selected_row: Rc<Cell<bool>>,
     choice_focus_handle: FocusHandle,
     voice_focus_handle: FocusHandle,
     voice_stop_focus_handle: FocusHandle,
@@ -329,6 +333,8 @@ impl DecisionsView {
             choice_selection: None,
             choice_focus: None,
             focus_first_row_pending: false,
+            list_scroll: gpui::ScrollHandle::new(),
+            reveal_selected_row: Rc::new(Cell::new(false)),
             state: InboxState::default(),
             dictation: cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx)),
             data,
@@ -649,6 +655,7 @@ impl DecisionsView {
             .visible_rows()
             .any(|row| Some(row.request.id) == self.state.selected)
         {
+            self.reveal_selected_row.set(true);
             self.row_focus_handle.focus(window, cx);
         } else {
             self.focus_handle.focus(window, cx);

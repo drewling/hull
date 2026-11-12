@@ -26,3 +26,4 @@ mod handling;
 mod inline;
 mod keys;
 mod refresh;
+mod scroll;

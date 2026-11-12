@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::ElementExt as _;
 
 impl DecisionsView {
     pub(in crate::decisions_view) fn list_load_message(&self) -> Option<&'static str> {
@@ -47,7 +48,12 @@ impl DecisionsView {
         let answered = self.state.filter == DecisionInboxFilter::Answered;
         let age = crate::format::relative_age_since(request.created_at);
         let selected = self.state.selected == Some(id);
-        let mut row = HullRow::new(("decision", index))
+        let row_kind = if handling {
+            "handling-decision"
+        } else {
+            "decision"
+        };
+        let mut row = HullRow::new((row_kind, index))
             .selected(selected)
             .accessibility_label(request.question.clone())
             .tooltip(format!(
@@ -105,7 +111,41 @@ impl DecisionsView {
         row = row.on_click(cx.listener(move |this, _, window, cx| {
             this.select(id, true, window, cx);
         }));
-        Some(row.into_any_element())
+        let reveal = self.reveal_selected_row.clone();
+        let scroll = self.list_scroll.clone();
+        Some(
+            div()
+                .id(format!("inbox-row-reveal-{id}"))
+                .debug_selector(move || {
+                    if handling {
+                        "inbox-handling-row"
+                    } else {
+                        "inbox-waiting-row"
+                    }
+                    .to_owned()
+                })
+                .on_prepaint(move |bounds, window, _| {
+                    if !selected || !reveal.replace(false) {
+                        return;
+                    }
+                    let viewport = scroll.bounds();
+                    let offset = scroll.offset();
+                    let target = if bounds.top() < viewport.top() {
+                        offset.y + viewport.top() - bounds.top()
+                    } else if bounds.bottom() > viewport.bottom() {
+                        offset.y + viewport.bottom() - bounds.bottom()
+                    } else {
+                        return;
+                    };
+                    scroll.set_offset(gpui::point(
+                        offset.x,
+                        target.clamp(-scroll.max_offset().y, px(0.)),
+                    ));
+                    window.request_animation_frame();
+                })
+                .child(row)
+                .into_any_element(),
+        )
     }
 
     pub(in crate::decisions_view) fn render_list(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -144,6 +184,7 @@ impl DecisionsView {
                 .id("inbox-list")
                 .flex_1()
                 .overflow_y_scroll()
+                .track_scroll(&self.list_scroll)
                 .child(div().p_6().child(empty_state(
                     IconName::Inbox,
                     self.state.empty_message(),
@@ -186,6 +227,7 @@ impl DecisionsView {
                 .id("inbox-list")
                 .flex_1()
                 .overflow_y_scroll()
+                .track_scroll(&self.list_scroll)
                 .children(rows)
                 .when_some(self.render_handling_group(cx), |list, group| {
                     list.child(group)
@@ -225,23 +267,23 @@ impl DecisionsView {
             return None;
         }
         let expanded = self.state.handling_expanded;
-        let mut group = div().w_full().flex().flex_col().child(
-            Button::new("handling-inbox-toggle")
-                .label(format!("Hull is handling {count}"))
-                .icon(if expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .accessibility_label(format!(
-                    "Hull is handling {count}, {}",
-                    if expanded { "expanded" } else { "collapsed" }
-                ))
-                .small()
-                .ghost()
-                .w_full()
-                .justify_start()
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_handling(window, cx))),
+        let mut group = div().w_full().flex().flex_col().pt_2().child(
+            div().w_full().flex().justify_start().child(
+                Button::new("handling-inbox-toggle")
+                    .label(format!("Hull is handling {count}"))
+                    .icon(if expanded {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .accessibility_label(format!(
+                        "Hull is handling {count}, {}",
+                        if expanded { "expanded" } else { "collapsed" }
+                    ))
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_handling(window, cx))),
+            ),
         );
         if self.state.handling_error {
             group = group.child(error_state(
@@ -283,14 +325,10 @@ impl DecisionsView {
                 self.render_decision_row(row.request.id, self.state.rows.len() + index, cx)
             })
             .collect();
-        if self.state.handling_next.is_some() {
+        if self.state.handling_next.is_some() && !self.state.handling_error {
             rows.push(
                 Button::new("more-handling-inbox")
-                    .label(if self.state.handling_error {
-                        "Retry"
-                    } else {
-                        "Load more"
-                    })
+                    .label("Load more")
                     .small()
                     .ghost()
                     .disabled(self.state.handling_loading)
