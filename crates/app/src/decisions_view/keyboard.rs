@@ -25,6 +25,11 @@ impl DecisionsView {
             return true;
         }
         let focus = self.inbox_focus_at(forced_focus, window, cx);
+        if self.inline && focus == InboxFocusStop::Editor && key == "escape" {
+            self.choice_focus_handle.focus(window, cx);
+            window.prevent_default();
+            return true;
+        }
         if Self::handle_inbox_tab_key(event, window, cx) {
             return true;
         }
@@ -162,6 +167,9 @@ impl DecisionsView {
     }
 
     pub(super) fn inbox_detail_is_visible(&self, window: &Window) -> bool {
+        if self.inline {
+            return self.detail_visible;
+        }
         self.detail_open || window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT)
     }
 

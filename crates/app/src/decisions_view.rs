@@ -85,6 +85,9 @@ enum ConfirmationButtonFocus {
     reason = "Independent focus and detail-visibility facts drive separate inbox interactions."
 )]
 pub(crate) struct DecisionsView {
+    inline: bool,
+    inline_source: Option<(SeatId, hull_core::RunId)>,
+    inline_refresh_pending: bool,
     focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
     choice_focus_handle: FocusHandle,
@@ -130,7 +133,7 @@ pub(crate) struct DecisionsView {
     load_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
     loop_stop_retry: loop_stop_retry::LoopStopRetryState,
-    _clock: Task<()>,
+    _clock: Option<Task<()>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -265,6 +268,42 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let mut view = Self::build(data, initial_filter, project_scope, window, cx);
+        view._clock = Some(Self::start_clock(cx));
+        view.reload(false, cx);
+        cx.on_next_frame(window, Self::focus);
+        view
+    }
+
+    pub(crate) fn new_inline(
+        data: RuntimeProjectData,
+        target: (ProjectId, SeatId, hull_core::RunId),
+        decision: DecisionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (project, seat, run) = target;
+        let mut view = Self::build(
+            data,
+            DecisionInboxFilter::WaitingOnYou,
+            Some(project),
+            window,
+            cx,
+        );
+        view.inline = true;
+        view.inline_source = Some((seat, run));
+        view.state.status = InboxStatus::Ready;
+        view.open_decision(Some(project), decision, window, cx);
+        view
+    }
+
+    fn build(
+        data: RuntimeProjectData,
+        initial_filter: DecisionInboxFilter,
+        project_scope: Option<ProjectId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your answer"));
         let editor_focus = editor.read(cx).focus_handle(cx);
         let weak_view = cx.entity().downgrade();
@@ -306,6 +345,9 @@ impl DecisionsView {
             }
         });
         let mut view = Self {
+            inline: false,
+            inline_source: None,
+            inline_refresh_pending: false,
             focus_handle: cx.focus_handle(),
             row_focus_handle: cx.focus_handle().tab_stop(true),
             choice_focus_handle: cx.focus_handle().tab_stop(true),
@@ -351,7 +393,7 @@ impl DecisionsView {
             load_task: None,
             answer_task: None,
             loop_stop_retry: loop_stop_retry::LoopStopRetryState::default(),
-            _clock: Self::start_clock(cx),
+            _clock: None,
         };
         view._undo_focus_in = Some(cx.on_focus_in(
             &view.snooze_undo_focus_handle,
@@ -367,8 +409,6 @@ impl DecisionsView {
             view.sync_detail_visibility(window, cx)
         }));
         view.state.filter = initial_filter;
-        view.reload(false, cx);
-        cx.on_next_frame(window, Self::focus);
         view
     }
 
@@ -684,6 +724,15 @@ impl DecisionsView {
         if self.detail_visible != detail_visible {
             self.detail_visible = detail_visible;
             cx.notify();
+        }
+    }
+
+    pub(crate) fn set_inline_visibility(&mut self, visible: bool) {
+        if self.inline {
+            if self.detail_visible && !visible {
+                self.invalidate_review_link_activation();
+            }
+            self.detail_visible = visible;
         }
     }
 

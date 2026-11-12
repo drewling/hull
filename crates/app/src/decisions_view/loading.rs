@@ -10,6 +10,26 @@ use super::{
 };
 
 impl DecisionsView {
+    pub(crate) fn refresh_inline_answer(&mut self, cx: &mut Context<Self>) {
+        if self.inline {
+            self.inline_refresh_pending = true;
+            self.refresh_pending_inline_answer(cx);
+        }
+    }
+
+    pub(super) fn refresh_pending_inline_answer(&mut self, cx: &mut Context<Self>) {
+        if !self.inline_refresh_pending
+            || self.state.answer_in_flight
+            || self.direct_decision_loading.is_some()
+        {
+            return;
+        }
+        if let Some((project, decision)) = self.direct_decision_target {
+            self.inline_refresh_pending = false;
+            self.load_direct_decision(project, decision, cx);
+        }
+    }
+
     pub(super) fn reload(&mut self, append: bool, cx: &mut Context<Self>) {
         self.reload_with_completion(append, None, cx);
     }
@@ -201,7 +221,7 @@ impl DecisionsView {
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
             let result = match load_workspace_projects(&data).await {
-                Ok((projects, _)) => {
+                Ok((projects, names)) => {
                     let candidates = project.map_or_else(|| projects.clone(), |id| vec![id]);
                     let mut snapshot = None;
                     let mut error = None;
@@ -223,12 +243,17 @@ impl DecisionsView {
                     }
                     match error {
                         Some(error) => Err(error),
-                        None => Ok((projects, snapshot)),
+                        None => Ok((projects, names, snapshot)),
                     }
                 }
                 Err(error) => Err(error),
             };
-            // The view or window may already be closed.
+            let seat_names = match &result {
+                Ok((_, _, Some(snapshot))) => {
+                    load_project_seat_names(&data, [snapshot.request.scope.project()]).await
+                }
+                _ => HashMap::new(),
+            };
             this.update(cx, |this, cx| {
                 if this.direct_decision_request_id != request_id
                     || this.direct_decision_target != Some((project, decision))
@@ -238,14 +263,27 @@ impl DecisionsView {
                 }
                 this.direct_decision_loading = None;
                 match result {
-                    Ok((projects, Some(snapshot))) => {
+                    Ok((projects, names, Some(snapshot))) => {
+                        if this.inline_source.is_some_and(|(seat, run)| {
+                            snapshot.request.origin.requester != seat
+                                || snapshot.source_run != Some(run)
+                        }) {
+                            this.state.finish_direct_detail(decision, None);
+                            this.notices.error =
+                                Some("This question does not belong to this seat.".to_owned());
+                            cx.notify();
+                            return;
+                        }
+                        this.state.project_names.extend(names);
+                        this.state.seat_names.extend(seat_names);
+                        this.state.authorized_projects.clone_from(&projects);
                         this.direct_decision_projects.clone_from(&projects);
                         if this.state.finish_direct_detail(decision, Some(snapshot)) {
                             this.notices.error = None;
                             this.refresh_history_with_projects(projects, cx);
                         }
                     }
-                    Ok((projects, None)) => {
+                    Ok((projects, _, None)) => {
                         this.direct_decision_projects = projects;
                         this.state.finish_direct_detail(decision, None);
                         this.notices.error =
@@ -260,6 +298,7 @@ impl DecisionsView {
                         }
                     }
                 }
+                this.refresh_pending_inline_answer(cx);
                 cx.notify();
             })
             .ok();

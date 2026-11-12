@@ -198,6 +198,9 @@ fn waiting_tab_label(state: &InboxState) -> String {
 
 impl Render for DecisionsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.inline {
+            return self.render_inline_answer(window, cx).into_any_element();
+        }
         let theme = cx.hull_theme();
         let tabs = self.render_tabs(cx);
         let list = self.render_list(window, cx);
@@ -260,10 +263,14 @@ impl Render for DecisionsView {
                     cx.stop_propagation();
                 }
             }))
+            .into_any_element()
     }
 }
 
-fn render_answer_confirmation(message: &str, cx: &gpui::App) -> impl IntoElement + use<> {
+pub(super) fn render_answer_confirmation(
+    message: &str,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
     div()
         .id("inbox-accepted-confirmation")
