@@ -265,7 +265,7 @@ impl RoutinesView {
 
     fn render_routine_actions(
         routine: &RoutineDefinition,
-        last_run: Option<hull_runtime::RoutineLastRun>,
+        last_run: Option<hull_core::RoutineLastRun>,
         expanded: bool,
         run_now_blocked_reason: Option<&'static str>,
         command_busy: bool,

@@ -150,7 +150,7 @@ pub(in crate::routines_view) fn next_run_tooltip(routine: &RoutineDefinition) ->
 }
 
 pub(in crate::routines_view) fn last_run_display(
-    last_run: Option<hull_runtime::RoutineLastRun>,
+    last_run: Option<hull_core::RoutineLastRun>,
     now: Timestamp,
     timezone: &TimeZone,
 ) -> (String, Option<String>) {
@@ -158,8 +158,8 @@ pub(in crate::routines_view) fn last_run_display(
         return ("Not run yet".to_owned(), None);
     };
     let state = match last_run.state {
-        hull_runtime::RoutineLastRunState::Ok => "Succeeded",
-        hull_runtime::RoutineLastRunState::Failed => "Failed",
+        hull_core::RoutineLastRunState::Ok => "Succeeded",
+        hull_core::RoutineLastRunState::Failed => "Failed",
     };
     let (compact, full) = crate::format::format_local_timestamp(last_run.at, now, timezone);
     (
@@ -169,12 +169,12 @@ pub(in crate::routines_view) fn last_run_display(
 }
 
 pub(in crate::routines_view) fn one_off_last_run_display(
-    last_run: Option<hull_runtime::RoutineLastRun>,
+    last_run: Option<hull_core::RoutineLastRun>,
     now: Timestamp,
     timezone: &TimeZone,
 ) -> (String, Option<String>) {
     let (label, tooltip) = last_run_display(last_run, now, timezone);
-    if last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Ok) {
+    if last_run.is_some_and(|run| run.state == hull_core::RoutineLastRunState::Ok) {
         let time = label.strip_prefix("Succeeded · ").unwrap_or(&label);
         (format!("Ran {time}"), tooltip)
     } else {
@@ -183,7 +183,7 @@ pub(in crate::routines_view) fn one_off_last_run_display(
 }
 
 pub(in crate::routines_view) fn render_last_run(
-    last_run: Option<hull_runtime::RoutineLastRun>,
+    last_run: Option<hull_core::RoutineLastRun>,
     routine_id: RoutineId,
     compact: bool,
     queued: bool,
@@ -191,8 +191,8 @@ pub(in crate::routines_view) fn render_last_run(
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
-    let failed = !queued
-        && last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Failed);
+    let failed =
+        !queued && last_run.is_some_and(|run| run.state == hull_core::RoutineLastRunState::Failed);
     let run_label = if queued {
         Some("Run status")
     } else if one_off && last_run.is_some() {

@@ -29,11 +29,11 @@ use hull_core::{
     RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp, ValidatedZone,
     WakeId,
 };
-use hull_runtime::WorkSnapshot;
-use hull_runtime::{
+use hull_core::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RunRoutineNowInput,
     SetRoutinePausedInput,
 };
+use hull_runtime::WorkSnapshot;
 
 use crate::components::{empty_state, error_state, loading_state};
 use crate::runtime_data::ProjectLoadError;
@@ -109,7 +109,7 @@ fn accepted_run_is_queued(
     accepted_run: Option<AcceptedRoutineRun>,
     selection: ProjectSelection,
     routine: RoutineId,
-    last_run: Option<hull_runtime::RoutineLastRun>,
+    last_run: Option<hull_core::RoutineLastRun>,
 ) -> bool {
     accepted_run.is_some_and(|accepted| {
         accepted.selection == selection
@@ -174,7 +174,7 @@ enum FrequencyChange {
 struct DeclaredResultDetail {
     selection: ProjectSelection,
     routine: RoutineId,
-    last_run: hull_runtime::RoutineLastRun,
+    last_run: hull_core::RoutineLastRun,
     load: DeclaredResultLoad,
 }
 
@@ -196,7 +196,7 @@ const MAX_DECLARED_RESULT_CHARS: usize = 1_200;
 fn declared_result_value(
     project: ProjectId,
     routine: RoutineId,
-    last_run: hull_runtime::RoutineLastRun,
+    last_run: hull_core::RoutineLastRun,
     snapshot_project: ProjectId,
     snapshot_task: TaskId,
     completion: Option<(&str, TaskId)>,

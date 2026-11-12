@@ -1,15 +1,14 @@
 use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
+    AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
+    EditRoutineInput, RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
+    ScheduledOccurrenceHistory, SetRoutinePausedInput,
+};
+use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, NominalRange,
     NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
     OccurrenceResolution, OccurrenceTiming, ProjectId, ProjectRelativePath, Role,
     RoutineDefinition, RoutineId, RunId, SkipReason, TaskId, Timestamp, WakeId,
-};
-use hull_store::{
-    AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
-    DeleteOwnRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, ScheduledOccurrenceHistory,
-    SetRoutinePausedInput,
 };
 use std::{
     fs,
@@ -331,7 +330,7 @@ impl Runtime {
         &self,
         project: ProjectId,
         input: AdmitScheduledOccurrenceInput,
-    ) -> Result<AdmitScheduledOccurrenceOutcome, RuntimeError> {
+    ) -> Result<Occurrence, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let (routine_project, item) = self
             .store_call({
@@ -568,7 +567,7 @@ impl Runtime {
     pub async fn run_routine_now(
         &self,
         input: RunRoutineNowInput,
-    ) -> Result<RunRoutineNowOutcome, RuntimeError> {
+    ) -> Result<Occurrence, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let (project, item) = self
             .store_call({
