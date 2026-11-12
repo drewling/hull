@@ -301,8 +301,30 @@ impl DecisionsView {
             .iter()
             .any(|row| row.request.id == snapshot.request.id)
         {
-            for (_, _, label) in answer_choices(&snapshot.request, "") {
-                content = content.child(div().text_color(cx.hull_theme().text_muted).child(label));
+            let theme = cx.hull_theme();
+            content = content.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Hull is handling this question"),
+            );
+            let choices = answer_choices(&snapshot.request, "");
+            if !choices.is_empty() {
+                content = content.child(
+                    div()
+                        .mt(px(spacing::SM))
+                        .text_size(px(META_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text_muted)
+                        .child("Options"),
+                );
+                for (_, _, label) in choices {
+                    content = content.child(
+                        div()
+                            .text_color(theme.text_muted)
+                            .child(format!("• {label}")),
+                    );
+                }
             }
         }
         if let Some(input) = self.confirmation.clone() {

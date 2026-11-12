@@ -51,6 +51,14 @@ impl DecisionsView {
                 )
                 .await
                 .result;
+            let seat_names = load_project_seat_names(
+                &data,
+                result
+                    .iter()
+                    .flat_map(|page| &page.decisions)
+                    .map(|row| row.request.scope.project()),
+            )
+            .await;
             this.update(cx, |this, cx| {
                 if this.project_scope != scope || this.state.handling_next != Some(cursor) {
                     return;
@@ -59,6 +67,7 @@ impl DecisionsView {
                 match result {
                     Ok(page) => {
                         this.state.handling_rows.extend(page.decisions);
+                        this.state.seat_names.extend(seat_names);
                         this.state.handling_next = page.next_after_id;
                         this.state.handling_error = false;
                     }

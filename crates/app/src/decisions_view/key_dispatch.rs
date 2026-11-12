@@ -107,6 +107,7 @@ impl DecisionsView {
             }
             InboxKeyAction::MoveSelection(direction) => {
                 if let Some(id) = self.state.move_selection(direction) {
+                    self.reveal_selected_row.set(true);
                     self.select(id, self.inbox_detail_is_visible(window), window, cx);
                 }
                 window.prevent_default();
