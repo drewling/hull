@@ -626,8 +626,20 @@ impl AppShell {
             self.sidebar_region_focus.contains_focused(window, cx)
                 || self.sidebar_switcher_focus.contains_focused(window, cx)
         };
-        if hiding && focused {
-            self.main_content_focus.focus(window, cx);
+        let focus_missing = window.focused(cx).is_none()
+            || self.focus_handle.is_focused(window)
+            || !self.focus_handle.contains_focused(window, cx);
+        if hiding && (focused || focus_missing) {
+            let chat = match self.destination {
+                AppDestination::Seats => self.seat_view.clone(),
+                AppDestination::HullConversation => self.hull_conversation.clone(),
+                _ => None,
+            };
+            if let Some(chat) = chat {
+                chat.update(cx, |chat, cx| chat.focus_composer(window, cx));
+            } else {
+                self.main_content_focus.focus(window, cx);
+            }
         }
         if hiding {
             self.sidebar
