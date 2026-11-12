@@ -301,8 +301,6 @@ fn switcher_button(
         .w(px(trigger_width))
         .h(px(SIDEBAR_HEADER_HEIGHT))
         .mx(px(SIDEBAR_HEADER_INSET_X))
-        .mt(px(8.))
-        .mb(px(4.))
         .px(px(0.))
         .when(compact, |this| {
             this.w(px(SIDEBAR_RAIL_WIDTH)).mx(px(0.)).justify_center()

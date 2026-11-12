@@ -1,7 +1,7 @@
 use super::{
-    ActionId, AppDestination, AppShell, Context, KeymapState, PaletteFocusTarget, ProjectHomeRow,
-    WideFocusTarget, WideSidebarVisibility, Window, consume_palette_enter_key_up,
-    focus_narrow_detail, keymap, move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
+    ActionId, AppDestination, AppShell, Context, KeymapState, ProjectHomeRow, WideFocusTarget,
+    WideSidebarVisibility, Window, consume_palette_enter_key_up, focus_narrow_detail, keymap,
+    move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
     schedule_composer_on_next_frame, set_keyboard_navigation_active, sidebar_is_visible,
     step_roster_index, step_wide_focus_target, toggle_sidebar_state,
 };
@@ -21,8 +21,7 @@ impl AppShell {
             normalized_key.as_str(),
             "tab" | "up" | "down" | "left" | "right" | "enter"
         ) && !content_enter)
-            || (event.keystroke.modifiers.platform
-                && matches!(normalized_key.as_str(), "1" | "2" | "\\"))
+            || (event.keystroke.modifiers.platform && matches!(normalized_key.as_str(), "1" | "2"))
         {
             set_keyboard_navigation_active(&mut self.ui.roster, true);
         }
@@ -428,11 +427,7 @@ impl AppShell {
 
     pub(super) fn toggle_roster_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let narrow = window.bounds().size.width < px(960.);
-        let focus_target = toggle_sidebar_state(&mut self.ui.roster, true, narrow);
-        match focus_target {
-            PaletteFocusTarget::Shell => self.focus_handle.focus(window, cx),
-            PaletteFocusTarget::SidebarOverlay => self.overlay_focus_handle.focus(window, cx),
-        }
+        toggle_sidebar_state(&mut self.ui.roster, narrow);
         cx.notify();
     }
 
