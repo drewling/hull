@@ -83,7 +83,7 @@ fn opening_schema_77_quarantines_unknown_hook_tool_calls_before_prompt_history()
         .append_transcript(
             run,
             attempt,
-            hull_core::Message::new(
+            &hull_core::Message::new(
                 hull_core::MessageId::new(),
                 hull_core::Role::Assistant,
                 vec![hull_core::ContentBlock::ToolCall(
@@ -248,7 +248,6 @@ fn max_turns_stop_input(
 ) -> StopRunWithDecisionInput {
     let now = Timestamp::now();
     StopRunWithDecisionInput {
-        command_id: CommandId::new(),
         run,
         attempt,
         owner,
@@ -381,16 +380,7 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
     assert_eq!(transcripts.len(), 1);
     assert_eq!(transcripts[0].sequence, 1);
     assert_eq!(transcripts[0].message, initial_user_turn);
-    let events = store
-        .events_after(project, EventCursor::ZERO, 100)
-        .unwrap()
-        .events;
-    assert!(events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::TranscriptCommitted {
-            run: event_run,
-            message,
-            sequence: 1,
-        } if *event_run == run && message == &initial_user_turn
-    )));
+    let record = store.run_record(Some(project), run).unwrap().unwrap();
+    assert_eq!(record.state, RunState::Running);
+    assert_eq!(record.context.owner, owner);
 }

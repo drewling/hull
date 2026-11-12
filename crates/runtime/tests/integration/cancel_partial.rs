@@ -65,13 +65,10 @@ async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
-    tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        runtime.cancel(CommandId::new(), first),
-    )
-    .await
-    .expect("cancellation must finish after finalization")
-    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), runtime.cancel(first))
+        .await
+        .expect("cancellation must finish after finalization")
+        .unwrap();
     let transcript = runtime
         .transcript_content_page(None, first, None, 100, 65536)
         .await
@@ -92,6 +89,47 @@ async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
 }
 
 #[tokio::test]
+async fn concurrent_cancellations_publish_terminal_after_partial_transcript() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let (runtime, provider) = runtime(root.path(), started.clone());
+    let mut changes = runtime.subscribe_run_changes();
+    let run = RunId::new();
+    let running = runtime.clone();
+    let generation = tokio::spawn(async move { running.send_to_seat(message(run)).await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let cancellations = async {
+        let (first, second) = tokio::join!(runtime.cancel(run), runtime.cancel(run));
+        first.unwrap();
+        second.unwrap();
+    };
+    let terminal = async {
+        loop {
+            let change = changes.recv().await.unwrap();
+            if change.run == run && change.state == Some(RunState::Cancelled) {
+                break;
+            }
+        }
+        let transcript = runtime
+            .transcript_content_page(None, run, None, 100, 65536)
+            .await
+            .unwrap();
+        assert!(transcript.blocks.iter().any(|block| block.message.role() == Role::Assistant
+            && block.message.content().iter().any(|content| matches!(content, ContentBlock::Text { text } if text == "partial answer"))));
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(cancellations, terminal)
+    })
+    .await
+    .expect("both cancellation callers and the terminal hint must finish");
+    assert!(generation.await.unwrap().is_err());
+    assert_eq!(provider.request_count(), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn cancelled_partial_write_failure_reaches_generation_caller() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
@@ -104,13 +142,10 @@ async fn cancelled_partial_write_failure_reaches_generation_caller() {
         .unwrap();
     let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
     connection.execute_batch("CREATE TRIGGER reject_partial BEFORE INSERT ON transcripts BEGIN SELECT RAISE(ABORT, 'injected transcript failure'); END;").unwrap();
-    tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        runtime.cancel(CommandId::new(), run),
-    )
-    .await
-    .expect("cancellation must not hang when transcript storage fails")
-    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), runtime.cancel(run))
+        .await
+        .expect("cancellation must not hang when transcript storage fails")
+        .unwrap();
     let error = generation
         .await
         .unwrap()

@@ -35,7 +35,6 @@ pub struct CreateDecisionForRunInput {
 /// Atomically interrupts a run and creates its user-facing stuck decision.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct StopRunWithDecisionInput {
-    pub command_id: hull_core::CommandId,
     pub run: RunId,
     pub attempt: AttemptId,
     pub owner: SeatId,

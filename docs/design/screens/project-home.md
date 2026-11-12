@@ -4,6 +4,7 @@ Job: "What is this project doing and what's stuck?" One scrolling page (max widt
 ## Layout
 ```
 Header: name, folder · N seats · {w} working, {i} idle · cost      [Message lead]
+If older data was moved aside, show its backup name in a persistent inline strip below the header with a keyboard-accessible Dismiss action; never cover the primary action.
 (one muted project notice line, only when something is wrong)
 ACTIVE WORK · n
   o Title ............................................ Waiting on you

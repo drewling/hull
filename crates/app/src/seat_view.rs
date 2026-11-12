@@ -11,7 +11,7 @@ use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window, prelude::*,
 };
 use gpui_component::input::{InputEvent, TextareaState};
-use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewError};
+use hull_core::{RunId, RunState, SeatView as RuntimeSeatView, ViewError};
 
 use crate::{
     composer_pill::{Composer, ComposerConfig, Listener},
@@ -203,7 +203,7 @@ impl SeatView {
         let data = self.data.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = data.cancel_run(CommandId::new(), run).await;
+            let result = data.cancel_run(run).await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.target != target || this.stop_requested_for != Some((target, run)) {
@@ -539,7 +539,7 @@ impl SeatView {
         Ok(())
     }
 
-    fn refresh_run_state(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_run_state(&mut self, cx: &mut Context<Self>) {
         let target = self.target;
         let data = self.data.clone();
         let (_, provisional) = data.subscribe_run_streams();

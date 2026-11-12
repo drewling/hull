@@ -77,10 +77,8 @@ impl AwayView {
                     .await
                     .ok()
                     .flatten()
-                    .filter(|returned| returned.id == interval)
-                    .and_then(|returned| {
-                        returned.ended.map(|ended| (returned.id, ended.end_cursor))
-                    })
+                    .filter(|returned| returned.id == interval && returned.ended.is_some())
+                    .map(|returned| returned.id)
             } else {
                 None
             };

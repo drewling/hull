@@ -64,6 +64,7 @@ mod project_lead_recovery;
 mod project_management;
 mod project_root_recovery;
 mod project_scope_slices;
+mod run_changes;
 use crate::routines_view::RoutinesView;
 use crate::runtime_data::{
     PortableProjectFolderOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
@@ -108,6 +109,7 @@ pub struct AppShell {
     settings_view: Option<gpui::Entity<crate::settings_view::SettingsView>>,
     settings_subscription: Option<gpui::Subscription>,
     new_work_notice: Option<String>,
+    data_reset_notice: Option<String>,
     lead_notice_task: Option<(String, Task<()>)>,
     pending_lead_chat: Option<(ProjectId, AppDestination)>,
     pending_lead_command: Option<String>,
@@ -165,6 +167,7 @@ pub struct AppShell {
     mission_usage_refresh: crate::project_home::MissionUsageRefresh,
     project_root_recovery_task: Option<Task<()>>,
     project_event_task: Option<Task<()>>,
+    run_change_task: Option<Task<()>>,
     project_event_generation: u64,
     project_event_progress: project_events::ProjectEventProgress,
     capacity_wait_task: Option<Task<()>>,
@@ -250,9 +253,10 @@ impl AppShell {
         self.start_destination_restore(provider_data.clone(), cx);
         if let Some(backup) = host.data_reset() {
             let notice = format!("Previous Hull data is preserved in the data folder as {backup}.");
-            self.new_work_notice = Some(notice);
+            self.data_reset_notice = Some(notice);
         }
         self.runtime_host = Some(host);
+        self.start_run_change_consumer(&provider_data, cx);
         if let Some(view) = &self.settings_view {
             view.update(cx, |view, cx| {
                 view.set_runtime_state(Some(provider_data), false, cx)
@@ -380,6 +384,7 @@ impl AppShell {
             settings_view: None,
             settings_subscription: None,
             new_work_notice: None,
+            data_reset_notice: None,
             lead_notice_task: None,
             pending_lead_chat: None,
             pending_lead_command: None,
@@ -436,6 +441,7 @@ impl AppShell {
             mission_usage_refresh: crate::project_home::MissionUsageRefresh::default(),
             project_root_recovery_task: None,
             project_event_task: None,
+            run_change_task: None,
             project_event_generation: 0,
             project_event_progress: project_events::ProjectEventProgress::default(),
             capacity_wait_task: None,

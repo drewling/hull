@@ -71,11 +71,12 @@ impl Store {
             let payload: String = transaction.query_row("SELECT payload FROM events WHERE cursor=?1", [cursor], |row| row.get(0))?;
             let event: EventEnvelope = serde_json::from_str(&payload)?;
             let at = timestamp_text(event.occurred_at);
+            let activity_id: i64 = transaction.query_row("SELECT COALESCE(MAX(id),0) FROM activity", [], |row| row.get(0))?;
             if starting {
-                transaction.execute("INSERT INTO away_intervals(id,started_at,start_cursor,start_revision) VALUES(?1,?2,?3,?4)", params![interval.to_string(), at, cursor, revision])?;
+                transaction.execute("INSERT INTO away_intervals(id,started_at,start_cursor,start_activity_id,start_revision) VALUES(?1,?2,?3,?4,?5)", params![interval.to_string(), at, cursor, activity_id, revision])?;
                 snapshot_blockers(&transaction, interval)?;
             } else {
-                transaction.execute("UPDATE away_intervals SET ended_at=?2,end_cursor=?3,end_revision=?4 WHERE id=?1", params![interval.to_string(), at, cursor, revision])?;
+                transaction.execute("UPDATE away_intervals SET ended_at=?2,end_cursor=?3,end_activity_id=?4,end_revision=?5 WHERE id=?1", params![interval.to_string(), at, cursor, activity_id, revision])?;
             }
             transaction.execute("UPDATE settings SET away=?1,current_interval=?2,revision=?3 WHERE singleton=1", params![starting, starting.then(|| interval.to_string()), revision])?;
             transaction.commit()?;
