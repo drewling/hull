@@ -60,6 +60,7 @@ fn manual_answer_evidence_commits_once_with_the_validated_decision() {
     store.answer_decision(input.clone()).unwrap();
     let profile = store.user_profile().unwrap();
     assert_eq!(profile.evidence.len(), 1);
+    assert_eq!(profile.new_evidence_count, 1);
     assert_eq!(
         profile.evidence[0].source,
         hull_core::ProfileEvidenceSource::Answer(decision)
@@ -73,6 +74,10 @@ fn manual_answer_evidence_commits_once_with_the_validated_decision() {
     assert!(profile.evidence[0].text.contains("Rollback matters"));
     store.answer_decision(input).unwrap();
     assert_eq!(store.user_profile().unwrap(), profile);
+    store
+        .commit_profile_rewrite(profile.revision, "Reversible choices matter".into())
+        .unwrap();
+    assert_eq!(store.user_profile().unwrap().new_evidence_count, 0);
 }
 
 #[test]
@@ -135,6 +140,7 @@ fn user_override_records_reason_only_when_learning_is_enabled() {
     let paused = store.user_profile().unwrap();
     assert!(!paused.learning_enabled);
     assert_eq!(paused.evidence, profile.evidence);
+    assert_eq!(paused.new_evidence_count, 1);
     store
         .edit_user_profile(
             paused.revision,
@@ -151,6 +157,7 @@ fn user_override_records_reason_only_when_learning_is_enabled() {
     assert!(forgotten.text.is_empty());
     assert!(forgotten.previous_text.is_none());
     assert!(forgotten.rewrite_required);
+    assert_eq!(forgotten.new_evidence_count, 0);
     assert_eq!(forgotten.evidence.len(), 1);
 }
 
@@ -193,11 +200,43 @@ fn evidence_capacity_retains_the_latest_edit_and_recent_user_overrides() {
     }
     let profile = store.user_profile().unwrap();
     assert_eq!(profile.evidence.len(), hull_core::USER_PROFILE_MAX_EVIDENCE);
+    assert_eq!(profile.new_evidence_count, 65);
     assert!(serde_json::to_vec(&profile).unwrap().len() <= hull_core::USER_PROFILE_MAX_BYTES);
     assert!(profile.evidence.iter().any(|row| row.id == edit));
     assert!(profile.evidence.iter().any(
         |row| Some(row.source.clone()) == last.map(hull_core::ProfileEvidenceSource::Override)
     ));
+}
+
+#[test]
+fn large_overrides_stay_bounded_without_blocking_decision_routes() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    for _ in 0..24 {
+        let question = request(project, requester, task, item);
+        let decision = question.id;
+        store
+            .create_decision(CreateDecisionInput {
+                command_id: CommandId::new(),
+                actor: Actor::Seat(requester),
+                owner,
+                request: question,
+            })
+            .unwrap();
+        store
+            .advance_decision_route(AdvanceDecisionRouteInput {
+                command_id: CommandId::new(),
+                decision,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::User,
+                owner: None,
+                user_override_reason: Some("é".repeat(4000)),
+            })
+            .unwrap();
+    }
+    let profile = store.user_profile().unwrap();
+    assert!(!profile.evidence.is_empty());
+    assert!(profile.evidence.len() < 24);
+    assert!(serde_json::to_vec(&profile).unwrap().len() <= hull_core::USER_PROFILE_MAX_BYTES);
 }
 
 #[test]

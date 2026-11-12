@@ -94,10 +94,9 @@ pub use host_config::{
     open_host_runtime, open_project_free_host_runtime,
 };
 pub use hull_core::{
-    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, EventCursor,
-    LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode, SeatModelRoute,
-    SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SetPresenceInput,
-    WorkExecutionInputPin, WorkExecutionInputV1,
+    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, EventCursor, PodId,
+    PresenceMode, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget,
+    SetPresenceInput, WorkExecutionInputPin, WorkExecutionInputV1,
 };
 #[cfg(feature = "test-support")]
 pub use hull_providers::testing;

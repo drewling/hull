@@ -46,7 +46,6 @@ mod team_composition;
 mod todo;
 mod transcript;
 mod usage;
-mod user_model;
 mod user_profile;
 mod wake_commands;
 mod wake_queries;
@@ -93,12 +92,6 @@ pub use seat_view::{EnsureNativeSeatInput, SeatTranscriptRunSource};
 use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
-pub use user_model::{
-    AdvanceUserBehaviorCursorInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
-    EvidencePageCursor, ModelSourcePage, ModelSourcePageCursor, RecordEvidenceInput,
-    RegisterModelSourceInput, RemoveModelSourceInput, ReplaceUserModelInput,
-    SetLearningControlsInput, UserBehaviorCursor, UserModelSnapshot,
-};
 pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
@@ -305,16 +298,6 @@ pub enum StoreError {
     AwayIntervalNotFound,
     #[error("briefings require the user actor")]
     BriefingNotAuthorized,
-    #[error("user-model mutation is not authorized for this actor or fence")]
-    UserModelNotAuthorized,
-    #[error("user-behavior cursor is missing; source registration must be retried")]
-    UserBehaviorCursorMissing,
-    #[error("user model does not exist")]
-    UserModelNotFound,
-    #[error("user-model identity is already bound to a different scope")]
-    UserModelScopeConflict,
-    #[error("user-model page cursor is invalid for this model, scope, or pinned boundary")]
-    InvalidUserModelCursor,
     #[error("todo plan is invalid")]
     InvalidTodoPlan,
     #[error("todo plan exceeds the saved-plan byte limit")]

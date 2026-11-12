@@ -39,7 +39,7 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             transaction.execute(
-                "UPDATE user_profile SET previous_text=text,text=?1,rewrite_required=0,revision=revision+1 WHERE singleton=1",
+                "UPDATE user_profile SET previous_text=text,text=?1,rewrite_required=0,new_evidence_count=0,revision=revision+1 WHERE singleton=1",
                 [&text],
             )?;
             check_budget(&transaction)?;
@@ -68,7 +68,7 @@ impl Store {
             transaction.execute("DELETE FROM user_profile_evidence WHERE json_extract(source_json,'$.kind')='edit'", [])?;
             insert_evidence(&transaction, &evidence)?;
             transaction.execute(
-                "UPDATE user_profile SET previous_text=text,text=?1,rewrite_required=0,revision=revision+1 WHERE singleton=1",
+                "UPDATE user_profile SET previous_text=text,text=?1,rewrite_required=0,new_evidence_count=0,revision=revision+1 WHERE singleton=1",
                 [&text],
             )?;
             check_budget(&transaction)?;
@@ -126,7 +126,7 @@ impl Store {
             // The existing prose and previous revision may contain the forgotten evidence.
             // Clear them before any later rewrite so forgotten facts cannot be reintroduced.
             transaction.execute(
-                "UPDATE user_profile SET text='',previous_text=NULL,rewrite_required=EXISTS(SELECT 1 FROM user_profile_evidence),revision=revision+1 WHERE singleton=1",
+                "UPDATE user_profile SET text='',previous_text=NULL,rewrite_required=EXISTS(SELECT 1 FROM user_profile_evidence),new_evidence_count=0,revision=revision+1 WHERE singleton=1",
                 [],
             )?;
             transaction.commit()?;
@@ -145,7 +145,7 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             transaction.execute("DELETE FROM user_profile_evidence", [])?;
-            transaction.execute("UPDATE user_profile SET text='',previous_text=NULL,rewrite_required=0,revision=revision+1 WHERE singleton=1", [])?;
+            transaction.execute("UPDATE user_profile SET text='',previous_text=NULL,rewrite_required=0,new_evidence_count=0,revision=revision+1 WHERE singleton=1", [])?;
             transaction.commit()?;
             Ok(())
         })
@@ -180,7 +180,6 @@ pub(crate) fn record_decision_evidence(
         at: Timestamp::now(),
     };
     insert_evidence(transaction, &evidence)?;
-    mark_rewrite_required(transaction)?;
     loop {
         match check_budget(transaction) {
             Ok(()) => break,
@@ -196,13 +195,22 @@ pub(crate) fn record_decision_evidence(
             Err(error) => return Err(error),
         }
     }
+    let retained: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM user_profile_evidence WHERE id=?1)",
+        [evidence.id.to_string()],
+        |row| row.get(0),
+    )?;
+    transaction.execute(
+        "UPDATE user_profile SET rewrite_required=1,new_evidence_count=new_evidence_count+?1,revision=revision+1 WHERE singleton=1",
+        [retained],
+    )?;
     Ok(())
 }
 
 fn read_profile(transaction: &Transaction<'_>) -> Result<UserProfileSnapshot, StoreError> {
-    let (text, previous_text, learning_enabled, rewrite_required, revision): (String, Option<String>, bool, bool, i64) = transaction.query_row(
-        "SELECT text,previous_text,learning_enabled,rewrite_required,revision FROM user_profile WHERE singleton=1", [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+    let (text, previous_text, learning_enabled, rewrite_required, new_evidence_count, revision): (String, Option<String>, bool, bool, i64, i64) = transaction.query_row(
+        "SELECT text,previous_text,learning_enabled,rewrite_required,new_evidence_count,revision FROM user_profile WHERE singleton=1", [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
     )?;
     let mut statement = transaction
         .prepare("SELECT id,source_json,text,at FROM user_profile_evidence ORDER BY rowid")?;
@@ -229,6 +237,8 @@ fn read_profile(transaction: &Transaction<'_>) -> Result<UserProfileSnapshot, St
         previous_text,
         evidence,
         learning_enabled,
+        new_evidence_count: u64::try_from(new_evidence_count)
+            .map_err(|_| StoreError::MalformedRecord)?,
         rewrite_required,
         revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
     })
@@ -254,14 +264,6 @@ fn insert_evidence(
             LIMIT (SELECT MAX(COUNT(*)-?1,0) FROM user_profile_evidence)
         )",
         [i64::try_from(USER_PROFILE_MAX_EVIDENCE).map_err(|_| StoreError::LimitExceeded)?],
-    )?;
-    Ok(())
-}
-
-fn mark_rewrite_required(transaction: &Transaction<'_>) -> Result<(), StoreError> {
-    transaction.execute(
-        "UPDATE user_profile SET rewrite_required=1,revision=revision+1 WHERE singleton=1",
-        [],
     )?;
     Ok(())
 }
