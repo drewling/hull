@@ -113,7 +113,7 @@ async fn provider_rejection_is_visible_and_the_sent_composer_is_cleared(
         assert!(
             snapshots.iter().any(|item| item
                 .label()
-                .is_some_and(|label| label.contains("could not verify your provider sign-in"))),
+                .is_some_and(|label| label.contains("couldn't verify the provider connection"))),
             "sanitized authentication failure must be visible"
         );
         assert!(

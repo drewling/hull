@@ -39,27 +39,6 @@ pub enum ProviderRecoveryStatus {
     },
 }
 
-/// Outcome after OAuth completes. A configured route still does not guarantee the provider will
-/// accept a future request.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProviderConnectOutcome {
-    ConfiguredRouteSelected {
-        route_id: RouteId,
-    },
-    ConnectedButNotSelected {
-        connected_route: RouteId,
-        selected_route: Option<RouteId>,
-    },
-    ConnectedButProfileChanged {
-        connected_route: RouteId,
-        selected_route: Option<RouteId>,
-    },
-    ConnectedButRefreshFailed {
-        connected_route: RouteId,
-        reason: &'static str,
-    },
-}
-
 /// Outcome after an explicit OAuth reconnect that does not change the selected route.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProviderReconnectOutcome {
@@ -67,22 +46,6 @@ pub enum ProviderReconnectOutcome {
         route_id: RouteId,
     },
     SignInCompletedButRefreshFailed {
-        route_id: RouteId,
-        reason: &'static str,
-    },
-}
-
-/// Result of an explicit route selection. Saving and live registry refresh are reported separately.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProviderRouteSelectionOutcome {
-    Selected {
-        route_id: RouteId,
-    },
-    SelectionChanged {
-        requested_route: RouteId,
-        selected_route: Option<RouteId>,
-    },
-    SavedButRefreshFailed {
         route_id: RouteId,
         reason: &'static str,
     },
@@ -249,47 +212,6 @@ impl Runtime {
         }
     }
 
-    /// Runs the provider OAuth flow, makes that route the default and refreshes the route registry.
-    ///
-    /// # Errors
-    /// Returns a redacted login or profile error. A post-login configuration refresh problem is
-    /// returned as a partial-success outcome because credentials may already be stored.
-    pub async fn connect_provider(
-        &self,
-        data_dir: &Path,
-        route_id: RouteId,
-    ) -> Result<ProviderConnectOutcome, ProviderConnectionError> {
-        let profile = find_profile(data_dir, &route_id)?;
-        auth::login(data_dir, profile.provider, &profile.route_id, false).await?;
-        let Ok(_guard) = self.inner.provider_config_writes.lock() else {
-            return Ok(ProviderConnectOutcome::ConnectedButRefreshFailed {
-                connected_route: route_id,
-                reason: "Provider sign-in completed, but settings could not be updated. Refresh settings and retry.",
-            });
-        };
-        let selected = select_route(data_dir, &route_id);
-        let refreshed = self.refresh_host_provider_routes_locked(data_dir);
-        Ok(match (selected, refreshed) {
-            (Err(ProviderConnectionError::ProfileUnavailable), Ok(settings)) => {
-                ProviderConnectOutcome::ConnectedButProfileChanged {
-                    connected_route: route_id,
-                    selected_route: settings.default_route,
-                }
-            }
-            (Err(_), _) | (_, Err(_)) => ProviderConnectOutcome::ConnectedButRefreshFailed {
-                connected_route: route_id,
-                reason: "Provider sign-in completed, but settings could not be updated. Refresh settings and retry.",
-            },
-            (Ok(()), Ok(settings)) if settings.default_route.as_ref() == Some(&route_id) => {
-                ProviderConnectOutcome::ConfiguredRouteSelected { route_id }
-            }
-            (Ok(()), Ok(settings)) => ProviderConnectOutcome::ConnectedButNotSelected {
-                connected_route: route_id,
-                selected_route: settings.default_route,
-            },
-        })
-    }
-
     /// Reconnects an OAuth provider. Only the first sign-in on a new data directory selects the
     /// route; an existing default is never changed.
     ///
@@ -351,38 +273,6 @@ impl Runtime {
         refresh_result
             .map(|_| ())
             .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)
-    }
-
-    /// Explicitly selects a connected OAuth route for future generation requests. Existing
-    /// requests keep the route and adapter captured at admission.
-    ///
-    /// # Errors
-    /// Returns a redacted error when the route is no longer configured or lacks a credential
-    /// reference.
-    pub fn use_provider_route(
-        &self,
-        data_dir: &Path,
-        route_id: RouteId,
-    ) -> Result<ProviderRouteSelectionOutcome, ProviderConnectionError> {
-        let _guard = self
-            .inner
-            .provider_config_writes
-            .lock()
-            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
-        select_connected_route(data_dir, &route_id)?;
-        match self.refresh_host_provider_routes_locked(data_dir) {
-            Ok(settings) if settings.default_route.as_ref() == Some(&route_id) => {
-                Ok(ProviderRouteSelectionOutcome::Selected { route_id })
-            }
-            Ok(settings) => Ok(ProviderRouteSelectionOutcome::SelectionChanged {
-                requested_route: route_id,
-                selected_route: settings.default_route,
-            }),
-            Err(_) => Ok(ProviderRouteSelectionOutcome::SavedButRefreshFailed {
-                route_id,
-                reason: "Your provider choice was saved, but Hull could not refresh settings. Refresh settings and try again.",
-            }),
-        }
     }
 
     /// Retries route setup after credentials were saved but the initial route refresh failed.
@@ -614,7 +504,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn concurrent_catalog_and_default_writes_preserve_both_changes() {
+    async fn concurrent_catalog_and_retry_default_writes_preserve_both_changes() {
         let directory = tempfile::tempdir().unwrap();
         let (runtime, data_dir, settings, project, seat) =
             concurrent_fixture(directory.path()).await;
@@ -655,7 +545,7 @@ mod tests {
         let default_runtime = runtime.clone();
         let default_dir = data_dir.clone();
         let change_default = tokio::task::spawn_blocking(move || {
-            default_runtime.use_provider_route(&default_dir, RouteId::from("anthropic"))
+            default_runtime.retry_provider_routes(&default_dir, &RouteId::from("anthropic"))
         });
         release_tx.send(()).unwrap();
         guard_thread.join().unwrap();

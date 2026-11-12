@@ -31,7 +31,7 @@ fn unavailable_model_update_is_project_only_and_creates_no_task() {
             Err(error) => error,
             Ok(_) => panic!("missing route credentials must prevent a rebuild"),
         },
-        "Sign in to OpenAI to start work."
+        "Connect OpenAI to start work."
     );
 
     let tasks = fixture
