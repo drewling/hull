@@ -789,6 +789,10 @@ async fn retry_failed_completed_page(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises mounted tab order and Inbox navigation together."
+)]
 async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
@@ -817,6 +821,32 @@ async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestA
         });
         window.draw(cx).clear(cx);
     });
+    window.update(|window, cx| {
+        window.blur(cx);
+        window.focus_next(cx);
+    });
+    let mut focus_order = Vec::new();
+    for _ in 0..30 {
+        let focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|snapshot| snapshot.focused() == Some(true))
+                .and_then(|snapshot| snapshot.label().map(str::to_owned))
+        });
+        if let Some(label) = focused
+            && (label == "New work" || label == "3 waiting in Inbox")
+        {
+            if !focus_order.contains(&label) {
+                focus_order.push(label);
+            }
+            if focus_order.len() == 2 {
+                break;
+            }
+        }
+        window.simulate_keystrokes("tab");
+    }
+    assert_eq!(focus_order, ["New work", "3 waiting in Inbox"]);
     let button = window
         .debug_bounds("project-home-inbox")
         .expect("Inbox link");
