@@ -28,7 +28,7 @@ impl Composer {
             div()
                 .flex()
                 .flex_col()
-                .items_center()
+                .items_start()
                 .gap(px(spacing::XS))
                 .text_color(theme.text_muted)
                 .child(
