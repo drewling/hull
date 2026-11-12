@@ -3,10 +3,8 @@
 use super::RuntimeProjectData;
 use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use crate::decisions::AnswerRejection;
-use hull_core::{CommandId, DecisionId, DecisionSnapshot, EventId, ProjectId};
-use hull_runtime::{
-    AnswerDecisionInput, DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage,
-};
+use hull_core::{CommandId, DecisionHistoryPage, DecisionId, DecisionSnapshot, ProjectId};
+use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, DecisionInboxPage};
 use hull_runtime::{DecisionReadContext, ReviewLinkActivation, RuntimeError};
 
 #[derive(Debug)]
@@ -186,7 +184,10 @@ impl RuntimeHostData {
             .spawn(async move {
                 let _guard = guard;
                 let context = DecisionReadContext::for_local_user(projects)?;
-                runtime.get_decision(&context, project, decision).await
+                runtime
+                    .get_decision(&context, project, decision)
+                    .await
+                    .map(|record| record.map(|record| record.snapshot))
             })
             .await
             .map_err(super::map_join_error)?
@@ -224,7 +225,7 @@ impl RuntimeHostData {
         projects: Vec<ProjectId>,
         project: ProjectId,
         decision: DecisionId,
-        before_id: Option<EventId>,
+        before_id: Option<u64>,
     ) -> Result<DecisionHistoryPage, ProjectLoadError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(g) => g,

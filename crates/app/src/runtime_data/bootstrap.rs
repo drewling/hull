@@ -19,15 +19,16 @@ pub(crate) mod user_model;
 mod wake_consumer;
 pub(crate) use decisions::AnswerSubmissionError;
 use hull_core::CreateWorkInput;
+use hull_core::EventCursor;
+use hull_core::ProjectListPage;
 use hull_core::{
-    Actor, AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, Role, RunId, RunState,
-    Scope, SeatId, SeatView as RuntimeSeatView, TaskId,
+    Actor, AttemptId, CommandId, Message, MessageId, ProjectId, Role, RunId, RunState, Scope,
+    SeatId, SeatView as RuntimeSeatView, TaskId,
 };
-use hull_core::{ProjectListChangePage, ProjectListPage};
 use hull_runtime::StoreError;
 use hull_runtime::{
-    HostProviderRouteSettings, ProjectListEventSubscription, ProvisionalOutput, Runtime,
-    RuntimeError, open_project_free_host_runtime,
+    HostProviderRouteSettings, ProvisionalOutput, Runtime, RuntimeError,
+    open_project_free_host_runtime,
 };
 pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
@@ -482,62 +483,6 @@ impl RuntimeHostData {
             .run_tracked_read(async move { runtime.project_list_snapshot(offset, limit).await })
             .await;
         ProjectListSnapshotLoadOutcome { offset, result }
-    }
-
-    pub(crate) fn subscribe_project_list_events(
-        &self,
-        cursor: EventCursor,
-    ) -> Result<ProjectListEventSubscription, ProjectLoadError> {
-        let _guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
-        self.runtime
-            .subscribe_project_list_events(cursor)
-            .map_err(ProjectLoadError::from)
-    }
-
-    pub(crate) async fn next_project_list_event_page(
-        &self,
-        mut subscription: ProjectListEventSubscription,
-    ) -> Result<(ProjectListEventSubscription, ProjectListChangePage), ProjectLoadError> {
-        self.run_on_executor(async move {
-            let page = subscription
-                .next_page()
-                .await
-                .map_err(ProjectLoadError::from)?;
-            Ok((subscription, page))
-        })
-        .await
-    }
-
-    pub(crate) async fn project_list_changes_after(
-        &self,
-        cursor: EventCursor,
-    ) -> Result<ProjectListChangePage, ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        self.run_on_executor(async move {
-            runtime
-                .project_list_changes_after(cursor)
-                .await
-                .map_err(ProjectLoadError::from)
-        })
-        .await
-    }
-
-    pub(crate) async fn project_list_changes_through(
-        &self,
-        cursor: EventCursor,
-        high_water: EventCursor,
-    ) -> Result<ProjectListChangePage, ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        self.run_on_executor(async move {
-            runtime
-                .project_list_changes_through(cursor, high_water)
-                .await
-                .map_err(ProjectLoadError::from)
-        })
-        .await
     }
 
     pub async fn submit_project_command<F, Fut>(

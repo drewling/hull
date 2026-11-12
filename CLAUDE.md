@@ -1,6 +1,7 @@
 @AGENTS.md
 
 ## Lessons
+- Before gating a shared-module import to tests, inspect child modules that import it through the parent.
 - Gate even targeted Clippy on host load before starting it; printing the load does not prevent overload.
 - Check whether each Runtime project argument is optional before passing it to a scoped invalidation API.
 - A focusable gpui-component Button does not itself guarantee Enter or Space activation; test and wire keyboard activation for new controls.
