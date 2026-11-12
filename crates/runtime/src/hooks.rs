@@ -331,7 +331,7 @@ pub(crate) fn pre_tool_use_decision(
         && code == "process_exit_2"
     {
         return Ok(BeforeDispatchDecision::Veto {
-            reason: pre_tool_use_veto_reason("tool use was blocked by a configured hook", outcome),
+            reason: "tool use was blocked by a configured hook".to_owned(),
         });
     }
     let output = parse_event_output(outcome, HookEvent::PreToolUse)?;
@@ -351,7 +351,7 @@ pub(crate) fn pre_tool_use_decision(
                     .filter(|reason| !reason.is_empty() && reason.len() <= 4 * 1024)
                     .unwrap_or("tool use was blocked by a configured hook");
                 return Ok(BeforeDispatchDecision::Veto {
-                    reason: pre_tool_use_veto_reason(reason, outcome),
+                    reason: reason.to_owned(),
                 });
             }
             Some(_) => return Err("PreToolUse used an unsupported permission decision"),
@@ -367,33 +367,6 @@ pub(crate) fn pre_tool_use_decision(
     Ok(BeforeDispatchDecision::Continue {
         additional_context: None,
     })
-}
-
-fn pre_tool_use_veto_reason(reason: &str, outcome: &ToolOutcome) -> String {
-    let text = match outcome {
-        ToolOutcome::Success { content } => content.iter().find_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.as_str()),
-            _ => None,
-        }),
-        ToolOutcome::Error { message, .. } => Some(message.as_str()),
-        ToolOutcome::Denied { .. } | ToolOutcome::Cancelled => None,
-    };
-    let stderr = text
-        .and_then(|text| text.split_once("\nstderr:").map(|(_, stderr)| stderr))
-        .map(|stderr| {
-            stderr
-                .trim_start_matches(['\n', ' '])
-                .lines()
-                .next()
-                .unwrap_or_default()
-        })
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(redact_sensitive_text);
-    match stderr {
-        Some(stderr) => format!("{reason}\nHook stderr: {stderr}"),
-        None => reason.to_owned(),
-    }
 }
 
 pub(crate) fn post_tool_use_feedback(
@@ -528,7 +501,7 @@ fn parse_additional_context(output: Option<Value>) -> Result<Option<String>, &'s
     if context.len() > 32 * 1024 {
         return Err("additionalContext exceeded the size limit");
     }
-    Ok((!context.is_empty()).then(|| context.to_owned()))
+    Ok((!context.is_empty()).then(|| redact_sensitive_text(context)))
 }
 
 pub(crate) fn session_start_context(outcome: &ToolOutcome) -> Result<Option<String>, &'static str> {
@@ -563,6 +536,8 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
                 "secret",
                 "password",
                 "authorization",
+                "cookie",
+                "credential",
             ]
             .iter()
             .any(|marker| lower.contains(marker))
@@ -583,7 +558,7 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
 pub(crate) const SESSION_START_CONTEXT_LABEL: &str = "Context from SessionStart hooks:\n";
 
 /// Returns the transcript-safe display copy of a `SessionStart` context message.
-/// The original message remains unchanged for provider input and persistence.
+/// Hook context is also redacted before it reaches provider input or persistence.
 #[must_use]
 pub fn session_start_context_display_copy(text: &str) -> Option<String> {
     let context = text.strip_prefix(SESSION_START_CONTEXT_LABEL)?;
@@ -702,7 +677,7 @@ mod tests {
         assert_eq!(
             pre_tool_use_decision(&denied).unwrap(),
             BeforeDispatchDecision::Veto {
-                reason: "tool policy\nHook stderr: blocked by policy".into()
+                reason: "tool policy".into()
             }
         );
 
