@@ -1,31 +1,17 @@
-use crate::message_helpers::hook_event_notes;
-use crate::{
-    ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, generation_activation,
-    has_hook_completion, hooks, latest_user_prompt,
-};
+use crate::{Runtime, RuntimeError, generation_activation, hooks, latest_user_prompt};
 use hull_core::{ProjectId, RunId, SeatId, ToolSchema};
 
 async fn prepare_session_start(
     runtime: &Runtime,
     activation: &mut generation_activation::GenerationActivation,
 ) -> Result<(), RuntimeError> {
-    let hooks_already_ran = hook_event_notes(&activation.transcript_history, "SessionStart")
-        .next()
-        .is_some();
-    if let Some(paths) = runtime.hook_paths_for_run(activation.context.project())
-        && !hooks_already_ran
-    {
-        let event_matcher = if activation.retry_interrupted {
-            "resume"
-        } else {
-            "startup"
-        };
+    if let Some(paths) = runtime.hook_paths_for_run(activation.context.project()) {
         let hook_messages = runtime
             .run_session_start_hooks(
                 paths,
                 &activation.context,
                 activation.attempt,
-                event_matcher,
+                "startup",
                 activation.cancellation.clone(),
             )
             .await?;
@@ -34,20 +20,6 @@ async fn prepare_session_start(
                 activation.prior_transcript_sequence.saturating_add(1);
         }
         activation.transcript_history.extend(hook_messages);
-    } else if hooks_already_ran && !has_hook_completion(&activation.transcript_history) {
-        let notice = Message::new(
-            MessageId::new(),
-            Role::System,
-            vec![ContentBlock::Text {
-                text: "The SessionStart hook event was interrupted. Hull did not replay completed or remaining handlers because external outcomes may be uncertain.".to_owned(),
-            }],
-        );
-        runtime
-            .persist_transcript(activation.run, activation.attempt, notice.clone())
-            .await?;
-        activation.prior_transcript_sequence =
-            activation.prior_transcript_sequence.saturating_add(1);
-        activation.transcript_history.push(notice);
     }
 
     Ok(())
@@ -61,19 +33,6 @@ pub(super) async fn prepare(
 
     let mut prompt_veto = None;
     let mut pre_dispatch_error = None;
-    if activation.retry_interrupted {
-        let previous =
-            hook_event_notes(&activation.transcript_history, "UserPromptSubmit").rfind(|text| {
-                text.starts_with("started (") || matches!(*text, "accepted" | "vetoed" | "failed")
-            });
-        match previous {
-            Some("accepted") => return Ok((None, None)),
-            Some("vetoed") => return Ok((Some("prompt was blocked by a configured hook".into()), None)),
-            Some("failed") => return Ok((None, Some(RuntimeError::HookFailed("The previous prompt hook failed; start a new turn.".into())))),
-            Some(_) => return Ok((None, Some(RuntimeError::HookFailed("The previous prompt hook was interrupted; its outcome is unknown and it was not replayed.".into())))),
-            None => {}
-        }
-    }
     if let Some(paths) = runtime.hook_paths_for_run(activation.context.project()) {
         let prompt = latest_user_prompt(&activation.messages);
         if let Some(prompt) = prompt {
