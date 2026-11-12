@@ -296,6 +296,21 @@ CREATE TABLE user_model_sources(
     source_json TEXT NOT NULL,
     PRIMARY KEY(model_id,source_id)
 );
+CREATE TABLE user_profile(
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    text TEXT NOT NULL,
+    previous_text TEXT,
+    learning_enabled INTEGER NOT NULL CHECK(learning_enabled IN (0,1)),
+    rewrite_required INTEGER NOT NULL CHECK(rewrite_required IN (0,1)),
+    revision INTEGER NOT NULL CHECK(revision>=0)
+);
+INSERT INTO user_profile(singleton,text,previous_text,learning_enabled,rewrite_required,revision) VALUES(1,'',NULL,1,0,0);
+CREATE TABLE user_profile_evidence(
+    id TEXT PRIMARY KEY,
+    source_json TEXT NOT NULL,
+    text TEXT NOT NULL,
+    at TEXT NOT NULL
+);
 CREATE TABLE wake_intents(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),

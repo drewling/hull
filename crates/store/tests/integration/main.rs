@@ -2,6 +2,7 @@
 
 mod pending_admission;
 mod pending_pin;
+mod user_profile_api;
 
 use hull_core::{CommandId, DomainEvent, EventCursor, JournalScope, ProjectId, Scope, SeatId};
 use hull_store::{Store, StoreError};
