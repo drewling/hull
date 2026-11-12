@@ -292,10 +292,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-02 First-run path and one provider notice**, blocker, fix, M
 - Merges: UX-03, UX-M3.
-- Evidence: there is no onboarding. Sign-in is a ghost link on No project. `hull.md:12` defers project-free startup. `seat.webp` stacks 3-4 provider errors. Two recovery implementations disagree on copy (`hull_conversation.rs:387-402` and `seat_view/provider_recovery.rs:145-160`), plus "Saved model unavailable" and "No model" chips.
-- How: one `provider_notice(status) -> (message, action)` rendered as a single composer banner (about -150 LOC). First run: connect a provider, then open a folder, then land in Hull chat with the project lead staffed. About 200 LOC new.
+- Evidence: `no_provider_recovery_opens_settings` covers project-free startup before provider routes initialize; recovery loads two default OAuth profiles and exposes one Connect action that dispatches Settings. A real provider connection, message, answer and continuation remain unverified; QA did not sign in or send a model request.
+- How: replace the composer provider-choice popover with one Connect button that opens Settings directly. Keep provider selection in the model picker, use Connect for provider actions, and leave Open folder independently available. Acceptance: a clean no-project/no-provider install can connect, send in Hull chat and continue without opening a project.
 - Depends on: none.
-- Update: signed-main observation used copied-in auth metadata; on clean no-auth data, the composer was unavailable until Connect OpenAI, but clicking showed no visible flow; QA is investigating.
 
 **P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
 - Merges: UX-04.
@@ -415,7 +414,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **Install and first run**
 - [ ] A downloaded zip opens without a Gatekeeper override.
-- [ ] First run leads to: connect a provider, open a folder, land in Hull chat with the project lead staffed (P3-01, P3-02).
+- [ ] First run reaches Hull chat, connects a provider, sends and continues without requiring a project; Open folder remains available (P3-01, P3-02).
 - [ ] The README quick start works for someone outside the team.
 
 **Data safety and restart**
