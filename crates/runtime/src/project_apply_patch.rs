@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -56,6 +56,10 @@ pub(crate) enum ApplyPatchError {
     InvalidFileState,
     #[error("project files could not be staged safely")]
     FilesystemFailure,
+    #[error("project file changed since it was read")]
+    StaleRead,
+    #[error("patch extends outside the observed file page")]
+    OutsideReadPage,
 }
 
 struct CapturedSnapshot {
@@ -166,7 +170,35 @@ impl Runtime {
         else {
             return patch_error("invalid_patch", "patch must be a V4A patch string");
         };
-        let planned = match validate_project_patch(root.clone(), patch.to_owned()).await {
+        let operations = match parse_patch(patch) {
+            Ok(operations) => operations,
+            Err(error) => return patch_error("invalid_patch", &error.to_string()),
+        };
+        let mut receipts = HashMap::new();
+        for operation in &operations {
+            let path = match operation {
+                Operation::Add { .. } => continue,
+                Operation::Update { path, .. } | Operation::Delete { path } => path,
+            };
+            let Some(receipt) = crate::project_edit::take_read_receipt(
+                self,
+                project,
+                context.run.owner,
+                context.run.run,
+                context.tool_round,
+                path.as_str(),
+            ) else {
+                return patch_error("read_required", &format!("read {path} before patching it"));
+            };
+            if matches!(operation, Operation::Delete { .. }) && receipt.page_range.is_some() {
+                return patch_error(
+                    "read_required",
+                    &format!("read all of {path} before deleting it"),
+                );
+            }
+            receipts.insert(path.clone(), receipt);
+        }
+        let planned = match validate_project_patch(root.clone(), patch.to_owned(), receipts).await {
             Ok(planned) => planned,
             Err(error) => return error,
         };
@@ -174,33 +206,6 @@ impl Runtime {
             return patch_error("cancelled", "patch was cancelled before any files changed");
         }
 
-        for change in &planned {
-            if let Some(expected) = &change.before_hash {
-                let receipt = crate::project_edit::take_read_receipt(
-                    self,
-                    project,
-                    context.run.owner,
-                    context.run.run,
-                    context.tool_round,
-                    change.path.as_str(),
-                );
-                match receipt {
-                    None => {
-                        return patch_error(
-                            "read_required",
-                            &format!("read {} before patching it", change.path),
-                        );
-                    }
-                    Some(receipt) if &receipt.hash != expected => {
-                        return patch_error(
-                            "file_changed",
-                            &format!("{} changed since it was read; read it again", change.path),
-                        );
-                    }
-                    Some(_) => {}
-                }
-            }
-        }
         let admission = self.project_write_lock(project).await;
         for change in &planned {
             crate::project_edit::invalidate_read(
@@ -351,13 +356,35 @@ fn discard_patch_captures(
 async fn validate_project_patch(
     root: PathBuf,
     patch: String,
+    receipts: HashMap<ProjectRelativePath, crate::project_edit::ReadReceipt>,
 ) -> Result<Vec<StreamPlannedFileChange>, ToolOutcome> {
     match tokio::task::spawn_blocking(move || {
         let root = fs::canonicalize(root).map_err(|_| ApplyPatchError::InvalidPath)?;
         plan_patch_with_after(
             &patch,
             |path| read_project_file(&root, path),
-            spool_patch_after,
+            |operation, before| {
+                match operation {
+                    Operation::Update { path, hunks } => {
+                        let receipt = receipts.get(path).ok_or(ApplyPatchError::InvalidContext)?;
+                        let source = before.ok_or(ApplyPatchError::InvalidFileState)?;
+                        if ContentHash::sha256(source) != receipt.hash {
+                            return Err(ApplyPatchError::StaleRead);
+                        }
+                        if let Some(range) = &receipt.page_range {
+                            validate_hunks_in_page(source, hunks, range)?;
+                        }
+                    }
+                    Operation::Delete { path } => {
+                        let receipt = receipts.get(path).ok_or(ApplyPatchError::InvalidContext)?;
+                        if before.map(ContentHash::sha256).as_ref() != Some(&receipt.hash) {
+                            return Err(ApplyPatchError::StaleRead);
+                        }
+                    }
+                    Operation::Add { .. } => {}
+                }
+                spool_patch_after(operation, before)
+            },
             |path, before, after| {
                 Ok(StreamPlannedFileChange {
                     path,
@@ -370,12 +397,61 @@ async fn validate_project_patch(
     .await
     {
         Ok(Ok(planned)) => Ok(planned),
+        Ok(Err(ApplyPatchError::StaleRead)) => Err(patch_error(
+            "file_changed",
+            "project file changed since it was read; read it again",
+        )),
+        Ok(Err(ApplyPatchError::OutsideReadPage)) => Err(patch_error(
+            "read_required",
+            "read the page containing each patch hunk before editing it",
+        )),
         Ok(Err(error)) => Err(patch_error("invalid_patch", &error.to_string())),
         Err(_) => Err(patch_error(
             "patch_failed",
             "patch validation could not complete",
         )),
     }
+}
+
+fn validate_hunks_in_page(
+    source: &[u8],
+    hunks: &[parse::Hunk],
+    range: &std::ops::Range<u64>,
+) -> Result<(), ApplyPatchError> {
+    if hunks.iter().any(|hunk| {
+        !hunk.lines.iter().any(|line| {
+            matches!(
+                line,
+                parse::HunkLine::Context(_) | parse::HunkLine::Remove(_)
+            )
+        })
+    }) {
+        return Err(ApplyPatchError::OutsideReadPage);
+    }
+    let start = usize::try_from(range.start).map_err(|_| ApplyPatchError::OutsideReadPage)?;
+    let end = usize::try_from(range.end).map_err(|_| ApplyPatchError::OutsideReadPage)?;
+    let mut page = source
+        .get(start..end)
+        .ok_or(ApplyPatchError::OutsideReadPage)?;
+    if start > 0 && source.get(start - 1) != Some(&b'\n') {
+        let boundary = page
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .ok_or(ApplyPatchError::OutsideReadPage)?;
+        page = page
+            .get(boundary + 1..)
+            .ok_or(ApplyPatchError::OutsideReadPage)?;
+    }
+    if end < source.len() && page.last() != Some(&b'\n') {
+        let boundary = page
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .ok_or(ApplyPatchError::OutsideReadPage)?;
+        page = page
+            .get(..=boundary)
+            .ok_or(ApplyPatchError::OutsideReadPage)?;
+    }
+    write_hunks(page, hunks, &mut std::io::sink()).map_err(|_| ApplyPatchError::OutsideReadPage)
 }
 
 fn patch_error(code: &str, message: &str) -> ToolOutcome {
