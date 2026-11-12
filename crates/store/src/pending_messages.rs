@@ -1,6 +1,12 @@
-use crate::{CreateWorkInput, TransactionBehavior, work_creation::persist_create_work};
+use crate::{
+    CreateWorkInput, TransactionBehavior, append_event,
+    work_creation::{persist_create_work, validate_task_input_artifact},
+};
 use crate::{Store, StoreError, parse_id, parse_timestamp, seat_view::timestamp_text};
-use hull_core::{MessageId, ProjectId, SeatId, TaskId, Timestamp};
+use hull_core::{
+    Actor, ArtifactRef, ContentBlock, ContentHash, DomainEvent, Message, MessageId, ProjectId,
+    Role, SeatId, TaskId, Timestamp, WorkExecutionInputV1,
+};
 use rusqlite::{OptionalExtension, params};
 
 /// A message to a seat that has not yet been handed to that seat's turn.
@@ -15,6 +21,39 @@ pub struct PendingMessage {
     pub created_at: Timestamp,
 }
 
+pub(super) fn framed_pending_text(
+    transaction: &rusqlite::Transaction<'_>,
+    pending: &PendingMessage,
+) -> Result<String, StoreError> {
+    let sender = if pending.from_seat == SeatId::HULL_LEAD {
+        "Hull, the Hull lead".to_owned()
+    } else if let Some((project, _)) = pending.work {
+        let name: Option<String> = transaction
+            .query_row(
+                "SELECT name FROM seats WHERE id=?1 AND project_id=?2",
+                params![pending.from_seat.to_string(), project.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        format!(
+            "{} (a teammate on this project)",
+            name.unwrap_or_else(|| pending.from_seat.to_string())
+        )
+    } else {
+        let label: Option<(String, Option<String>)> = transaction.query_row(
+            "SELECT seats.name, projects.name FROM seats LEFT JOIN projects ON projects.id=seats.project_id WHERE seats.id=?1",
+            [pending.from_seat.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?;
+        match label {
+            Some((name, Some(project))) => format!("{name} on {project}"),
+            Some((name, None)) => name,
+            None => pending.from_seat.to_string(),
+        }
+    };
+    Ok(format!("Message from {sender}:\n\n{}", pending.text))
+}
+
 impl Store {
     /// Records a message and, for a project seat, the task that will receive it in one transaction.
     ///
@@ -24,12 +63,41 @@ impl Store {
         &self,
         message: &PendingMessage,
         work: Option<&CreateWorkInput>,
+        input: Option<&ArtifactRef>,
     ) -> Result<(), StoreError> {
+        if input.is_some() && work.is_none() {
+            return Err(StoreError::InvalidWorkExecutionInput);
+        }
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(work) = work {
+                if message.work != Some((work.scope.project(), work.task)) || message.seat != work.owner {
+                    return Err(StoreError::InvalidWorkExecutionInput);
+                }
                 persist_create_work(&transaction, work)?;
+                if let Some(input) = input {
+                    validate_task_input_artifact(work.scope.project(), input)?;
+                    let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
+                        version: 1,
+                        messages: vec![Message::new(message.id, Role::User, vec![ContentBlock::Text {
+                            text: framed_pending_text(&transaction, message)?,
+                        }])],
+                    })?;
+                    if input.content_hash != ContentHash::sha256(&bytes) {
+                        return Err(StoreError::InvalidWorkExecutionInput);
+                    }
+                    transaction.execute(
+                        "UPDATE tasks SET execution_input_revision=1,execution_input_json=?2 WHERE id=?1",
+                        params![work.task.to_string(), serde_json::to_string(input)?],
+                    )?;
+                    append_event(
+                        &transaction,
+                        &work.scope,
+                        Actor::Seat(message.from_seat),
+                        DomainEvent::WorkExecutionInputPinned { task: work.task, revision: 1, artifact: input.clone() },
+                    )?;
+                }
             }
             transaction.execute(
                 "INSERT INTO pending_messages(id, seat_id, task_id, from_seat, text, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
