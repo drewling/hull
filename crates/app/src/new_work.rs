@@ -4,7 +4,6 @@ mod input;
 mod presentation;
 #[cfg(test)]
 mod project_selection_tests;
-use crate::model_picker;
 use crate::theme::ActiveHullTheme as _;
 mod read;
 #[cfg(test)]
@@ -26,12 +25,11 @@ use hull_core::ProjectListItem;
 #[cfg(test)]
 use hull_core::{AttemptId, ContentBlock, RunId, TaskId};
 use hull_core::{ProjectId, SeatId};
-use hull_runtime::{PROVIDER_CHECK_FAILED_MESSAGE, SeatModelUnavailableReason};
 
 use crate::{
     composer_pill::{
-        Composer, ComposerConfig, ComposerEvent, ComposerFocusMode, ComposerStatus as PillStatus,
-        ModelChipState, NEW_WORK_EXAMPLES,
+        Composer, ComposerConfig, ComposerEvent, ComposerFocusMode, ComposerRecoveryNotice,
+        ComposerStatus as PillStatus, NEW_WORK_EXAMPLES,
     },
     dictation::Dictation,
     keymap::KeymapState,
@@ -41,37 +39,10 @@ use crate::{
 
 const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
-const MODEL_ROUTE_UNAVAILABLE_MESSAGE: &str = "Choose a model first.";
-
-fn unavailable_model_reason(reason: Option<SeatModelUnavailableReason>) -> &'static str {
-    match reason {
-        Some(
-            SeatModelUnavailableReason::HostRouteSettingsUnavailable
-            | SeatModelUnavailableReason::ProviderConfigurationUnavailable,
-        ) => PROVIDER_CHECK_FAILED_MESSAGE,
-        Some(SeatModelUnavailableReason::NoHostDefault) => "No default model is set up.",
-        Some(SeatModelUnavailableReason::RouteRemoved) => "The saved model is no longer available.",
-        Some(SeatModelUnavailableReason::ProviderRegistrationMissing) => {
-            "The saved provider is not available."
-        }
-        None => "The saved model is unavailable.",
-    }
-}
-
-fn unavailable_model_send_blocker(
-    chip_state: ModelChipState,
-    routine_selected: bool,
-    explicit_seat_selected: bool,
-) -> Option<&'static str> {
-    (!routine_selected && explicit_seat_selected && chip_state == ModelChipState::Unavailable)
-        .then_some(MODEL_ROUTE_UNAVAILABLE_MESSAGE)
-}
-
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct WorkDraft {
     pub project: Option<ProjectId>,
     pub ask: String,
-    pub seat: Option<SeatId>,
     pub command_instruction: Option<String>,
     pub routine_intent: bool,
 }
@@ -146,9 +117,9 @@ enum RosterAuthority {
 
 struct ComposerPresentation {
     project_name: String,
-    seat_label: String,
     error: Option<String>,
     send_disabled_reason: Option<String>,
+    recovery_notice: Option<ComposerRecoveryNotice>,
     progress: Option<String>,
 }
 
@@ -165,7 +136,6 @@ pub(crate) struct NewWorkComposer {
     _pill_subscription: Subscription,
     _editor_subscription: Subscription,
     status: ComposerStatus,
-    model_picker: Entity<model_picker::ModelPicker>,
     open: bool,
     submit_attempted: bool,
     drafts: BTreeMap<ProjectId, WorkDraft>,
@@ -266,10 +236,10 @@ impl NewWorkComposer {
         if let Some(reason) = draft.validation_reason(self.status.projects_loaded, true) {
             return Some(reason);
         }
-        (!draft.routine_intent && self.has_authoritatively_empty_roster())
+        (!draft.routine_intent && self.status.roster_authority == RosterAuthority::Authoritative)
             .then(|| self.data.default_route_presentation().disabled_reason)
             .flatten()
-            .map(|_| "Check provider connection and model settings")
+            .map(|_| "Check provider settings")
     }
 
     pub(crate) fn start_from_palette(&mut self, cx: &mut Context<Self>) {
@@ -336,9 +306,6 @@ impl NewWorkComposer {
                 InputEvent::Focus | InputEvent::Blur => {}
             },
         );
-        let model_picker = model_picker::create(data.clone(), cx);
-        model_picker.update(cx, |picker, _| picker.set_close_when_unavailable(true));
-        cx.observe(&model_picker, |_, _, cx| cx.notify()).detach();
         let dictation = cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx));
         let pill = cx.new(|cx| {
             Composer::new(
@@ -353,8 +320,8 @@ impl NewWorkComposer {
                     show_routine: true,
                     show_schedule: true,
                     retry_button: true,
-                    show_model_chip: true,
-                    provider_sign_in: true,
+                    show_model_chip: false,
+                    provider_sign_in: false,
                     reserve_model_status_line: true,
                     focus_mode: ComposerFocusMode::Modal,
                 },
@@ -373,7 +340,6 @@ impl NewWorkComposer {
             _pill_subscription: pill_subscription,
             _editor_subscription: subscription,
             status: ComposerStatus::default(),
-            model_picker,
             open: false,
             submit_attempted: false,
             drafts: BTreeMap::new(),
@@ -443,7 +409,26 @@ impl NewWorkComposer {
 
     pub(crate) fn resume_after_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = true;
-        self.editor.read(cx).focus_handle(cx).focus(window, cx);
+        let needs_recovery = self.presentation().recovery_notice.is_some();
+        self.sync_pill(cx);
+        if needs_recovery {
+            cx.on_next_frame(window, |this, window, cx| {
+                let focus = this
+                    .pill
+                    .read(cx)
+                    .focus_handles()
+                    .recovery_actions
+                    .first()
+                    .cloned();
+                if let Some(focus) = focus {
+                    focus.focus(window, cx);
+                } else {
+                    this.editor.read(cx).focus_handle(cx).focus(window, cx);
+                }
+            });
+        } else {
+            self.editor.read(cx).focus_handle(cx).focus(window, cx);
+        }
         cx.notify();
     }
 
@@ -459,65 +444,6 @@ impl NewWorkComposer {
         self.status.routine_notice.take()
     }
 
-    fn has_authoritatively_empty_roster(&self) -> bool {
-        self.status.roster_authority == RosterAuthority::Authoritative
-            && self.status.seats.is_empty()
-    }
-
-    fn model_picker_seat(&self) -> Option<SeatId> {
-        let project = self.status.selected_project?;
-        let selected = self.drafts.get(&project).and_then(|draft| draft.seat);
-        selected
-            .filter(|seat| self.status.seats.iter().any(|item| item.seat == *seat))
-            // Auto's final owner is chosen by Store at admission. This first roster seat is only
-            // the model picker's display context, never a work-start eligibility decision.
-            .or_else(|| self.status.seats.first().map(|seat| seat.seat))
-    }
-
-    fn send_disabled_reason(
-        &self,
-        picker: &model_picker::ModelPicker,
-        chip_state: ModelChipState,
-        selected_draft: Option<&WorkDraft>,
-        fallback: Option<String>,
-    ) -> Option<String> {
-        let routine_selected = selected_draft.is_some_and(|draft| draft.routine_intent);
-        let explicit_seat_selected = selected_draft
-            .and_then(|draft| draft.seat)
-            .is_some_and(|seat| self.status.seats.iter().any(|item| item.seat == seat));
-        picker
-            .submission_blocker()
-            .or_else(|| picker.first_load_blocker())
-            .or_else(|| {
-                unavailable_model_send_blocker(chip_state, routine_selected, explicit_seat_selected)
-            })
-            .map(str::to_owned)
-            .or(fallback)
-    }
-
-    fn set_model_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.model_picker
-            .update(cx, |picker, cx| picker.set_open(open, cx));
-    }
-
-    pub(crate) fn refresh_model_selection(
-        &mut self,
-        events: &[hull_core::EventEnvelope],
-        cx: &mut Context<Self>,
-    ) {
-        self.model_picker
-            .update(cx, |picker, cx| picker.refresh_for_events(events, cx));
-    }
-
-    fn select_model(
-        &mut self,
-        target: crate::composer_pill::ModelChoiceTarget,
-        cx: &mut Context<Self>,
-    ) {
-        self.model_picker
-            .update(cx, |picker, cx| picker.select(target, cx));
-    }
-
     fn on_pill_event(
         &mut self,
         _: &Entity<Composer>,
@@ -531,109 +457,30 @@ impl NewWorkComposer {
                 self.fill_example(NEW_WORK_EXAMPLES[*index].1, window, cx);
             }
             ComposerEvent::Project => self.next_project(window, cx),
-            ComposerEvent::Seat => self.cycle_seat(cx),
-            ComposerEvent::ModelChanged(target) => self.select_model(target.clone(), cx),
-            ComposerEvent::ModelMenuOpen(open) => self.set_model_menu_open(*open, cx),
             ComposerEvent::RoutineIntent(schedule) => self.set_routine_intent(*schedule, cx),
             ComposerEvent::Send => self.begin_submit(cx),
             ComposerEvent::Retry => {
-                if self.model_picker.read(cx).error.is_some() {
-                    self.model_picker
-                        .update(cx, |picker, cx| picker.set_open(true, cx));
-                } else if let Some(input) = self.status.pending.clone() {
+                if let Some(input) = self.status.pending.clone() {
                     self.submit(input, cx);
                 }
+            }
+            ComposerEvent::RecoveryAction(0) => {
+                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
             }
             _ => {}
         }
     }
 }
 
-fn auto_unavailable_model_status(seat_name: &str) -> String {
-    format!("{seat_name}'s model is unavailable. Auto picks the seat when the work is accepted.")
-}
-
-fn model_status(
-    picker: &model_picker::ModelPicker,
-    auto_preview_seat_name: Option<&str>,
-    seat_name: Option<&str>,
-) -> Option<String> {
-    match picker.chip_state() {
-        ModelChipState::Loading => None,
-        ModelChipState::Unavailable => Some(auto_preview_seat_name.map_or_else(
-            || unavailable_model_reason(picker.unavailable_reason()).to_owned(),
-            auto_unavailable_model_status,
-        )),
-        ModelChipState::Ready | ModelChipState::Quiet => picker.notice(seat_name),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn auto_route_unavailable_status_names_the_preview_seat_without_claiming_fallback() {
-        assert_eq!(
-            auto_unavailable_model_status("Builder"),
-            "Builder's model is unavailable. Auto picks the seat when the work is accepted."
-        );
-    }
-
-    #[test]
-    fn unavailable_route_copy_names_the_issue_without_claiming_a_fallback() {
-        assert_eq!(
-            unavailable_model_reason(Some(
-                SeatModelUnavailableReason::HostRouteSettingsUnavailable
-            )),
-            PROVIDER_CHECK_FAILED_MESSAGE
-        );
-        assert_eq!(
-            unavailable_model_reason(Some(
-                SeatModelUnavailableReason::ProviderConfigurationUnavailable
-            )),
-            PROVIDER_CHECK_FAILED_MESSAGE
-        );
-        assert_eq!(
-            unavailable_model_reason(Some(SeatModelUnavailableReason::NoHostDefault)),
-            "No default model is set up."
-        );
-        assert_eq!(
-            unavailable_model_reason(Some(SeatModelUnavailableReason::RouteRemoved)),
-            "The saved model is no longer available."
-        );
-        assert!(
-            !unavailable_model_reason(Some(SeatModelUnavailableReason::NoHostDefault))
-                .contains("Auto")
-        );
-        assert_eq!(MODEL_ROUTE_UNAVAILABLE_MESSAGE, "Choose a model first.");
-    }
-
-    #[test]
-    fn unavailable_model_route_blocks_explicit_run_now_but_not_auto_or_routines() {
-        assert_eq!(
-            unavailable_model_send_blocker(ModelChipState::Unavailable, false, true),
-            Some(MODEL_ROUTE_UNAVAILABLE_MESSAGE)
-        );
-        assert_eq!(
-            unavailable_model_send_blocker(ModelChipState::Unavailable, false, false),
-            None
-        );
-        assert_eq!(
-            unavailable_model_send_blocker(ModelChipState::Unavailable, true, true),
-            None
-        );
-        assert_eq!(
-            unavailable_model_send_blocker(ModelChipState::Ready, false, true),
-            None
-        );
-        assert_eq!(
-            unavailable_model_send_blocker(ModelChipState::Loading, false, true),
-            None
-        );
-    }
-
     #[gpui::test]
-    fn missing_default_route_reason_waits_for_authoritative_empty_roster(
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Exercises recovery across loading, unknown, empty and populated rosters."
+    )]
+    fn missing_default_route_reason_waits_for_authoritative_roster(
         test_cx: &mut gpui::TestAppContext,
     ) {
         test_cx.update(crate::theme::init_test_app);
@@ -694,17 +541,54 @@ mod tests {
                 composer.status.roster_authority = RosterAuthority::Authoritative;
             });
         });
-        let empty_roster_reason =
-            window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason);
-
+        let presentation = window.update(|_, cx| composer.read(cx).presentation());
         assert_eq!(
-            empty_roster_reason.as_deref(),
-            Some("No default model is set up.")
+            presentation.send_disabled_reason.as_deref(),
+            Some("Connect a provider first")
         );
+        let notice = presentation.recovery_notice.expect("provider recovery");
+        assert_eq!(notice.message, "Connect a provider to start work.");
+        assert_eq!(notice.action_label, "Connect");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            assert!(snapshots.iter().any(|item| item.label() == Some("Connect")));
+            assert!(
+                !snapshots
+                    .iter()
+                    .filter_map(|item| item.label())
+                    .any(|label| label.starts_with("Seat ·") || label == "No model")
+            );
+        });
         assert_eq!(
             window.update(|_, cx| composer.read(cx).palette_start_reason()),
-            Some("Check provider connection and model settings")
+            Some("Check provider settings")
         );
+
+        window.update(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.status.seats =
+                    crate::view_model::fixture_snapshot(crate::view_model::CaptureState::Populated)
+                        .seats;
+                assert!(!composer.status.seats.is_empty());
+                let presentation = composer.presentation();
+                assert_eq!(
+                    presentation.recovery_notice.unwrap().message,
+                    "Connect a provider to start work."
+                );
+                assert_eq!(
+                    presentation.send_disabled_reason.as_deref(),
+                    Some("Connect a provider first")
+                );
+                assert_eq!(
+                    composer.palette_start_reason(),
+                    Some("Check provider settings")
+                );
+                composer.begin_submit(cx);
+                assert!(!composer.status.submitting);
+                assert!(composer.status.pending.is_none());
+            });
+        });
 
         window.update(|_window, cx| {
             composer.update(cx, |composer, cx| {
@@ -765,11 +649,14 @@ mod tests {
     }
 
     impl Render for ComposerCloseHarness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let shell_owns_composer = self.shell.read(cx).new_work.is_some();
             div()
                 .size_full()
                 .child(self.shell.clone())
-                .child(self.composer.clone())
+                .when(!shell_owns_composer, |view| {
+                    view.child(self.composer.clone())
+                })
         }
     }
 
@@ -855,6 +742,93 @@ mod tests {
     }
 
     #[gpui::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Exercises missing-default recovery through the mounted Settings round trip."
+    )]
+    fn saved_metadata_without_a_default_opens_settings_with_honest_recovery(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(crate::theme::init_test_app);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let root = tempfile::tempdir().expect("scratch data");
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("executor");
+        let runtime = hull_runtime::Runtime::new(
+            hull_runtime::Store::open(root.path().join("hull.sqlite")).expect("store"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("runtime");
+        runtime
+            .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+                route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
+                    id: hull_runtime::RouteId::from("saved-profile"),
+                    provider_id: "saved-provider".into(),
+                    credential_route: None,
+                    model: "saved-model".into(),
+                    provider_name: "OpenAI",
+                    oauth_provider: None,
+                    has_credential_metadata: true,
+                }],
+                ..Default::default()
+            })
+            .expect("route metadata");
+        let project = ProjectId::new();
+        let data = RuntimeProjectData::for_test_with_data_dir(
+            runtime,
+            executor.handle().clone(),
+            project,
+            "Project",
+            root.path().to_path_buf(),
+        );
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| {
+            let shell = harness.read(cx).shell.clone();
+            let composer = harness.read(cx).composer.clone();
+            shell.update(cx, |shell, _| shell.new_work = Some(composer.clone()));
+            composer.update(cx, |composer, cx| {
+                composer.status.selected_project = Some(project);
+                composer.status.roster_authority = RosterAuthority::Authoritative;
+                composer.fill_example("Keep this draft", window, cx);
+                let notice = composer
+                    .presentation()
+                    .recovery_notice
+                    .expect("recovery notice");
+                assert_eq!(
+                    notice.message,
+                    "No provider is selected for new work. Open Settings to reconnect a provider."
+                );
+                assert_eq!(notice.action_label, "Open Settings");
+            });
+            window.draw(cx).clear(cx);
+        });
+        let action = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Open Settings"))
+                .expect("recovery action")
+                .bounds()
+        });
+        window.simulate_click(action.center(), gpui::Modifiers::default());
+        window.run_until_parked();
+        window.update(|window, cx| {
+            let shell = harness.read(cx).shell.clone();
+            let composer = harness.read(cx).composer.clone();
+            assert!(!composer.read(cx).is_open());
+            shell.update(cx, |shell, cx| {
+                assert!(shell.return_from_settings(window, cx))
+            });
+            assert_eq!(composer.read(cx).editor.read(cx).value(), "Keep this draft");
+        });
+    }
+
+    #[gpui::test]
     fn returning_from_settings_restores_the_open_new_work_draft(
         test_cx: &mut gpui::TestAppContext,
     ) {
@@ -872,14 +846,22 @@ mod tests {
             shell.update(cx, |shell, _| shell.new_work = Some(composer.clone()));
             composer.update(cx, |composer, cx| {
                 composer.status.selected_project = Some(project);
+                composer.status.roster_authority = RosterAuthority::Authoritative;
+                composer.status.seats.clear();
                 composer.fill_example("Keep this draft", window, cx);
             });
-            shell.update(cx, |shell, cx| {
-                shell.open_settings_from_interaction(window, cx);
-            });
+            window.draw(cx).clear(cx);
         });
+        let recovery = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Connect"))
+                .expect("provider recovery action")
+                .bounds()
+        });
+        window.simulate_click(recovery.center(), gpui::Modifiers::default());
         window.run_until_parked();
-
         window.update(|window, cx| {
             let harness = harness.read(cx);
             let shell = harness.shell.clone();
@@ -888,9 +870,13 @@ mod tests {
             shell.update(cx, |shell, cx| {
                 assert!(shell.return_from_settings(window, cx));
             });
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
             composer.update(cx, |composer, cx| {
                 assert!(composer.is_open());
                 assert_eq!(composer.editor.read(cx).value(), "Keep this draft");
+                assert!(composer.pill.read(cx).recovery_action_focused(window));
                 assert_eq!(
                     composer
                         .drafts
@@ -1007,50 +993,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn model_picker_retry_reopens_picker_without_submitting_work(
-        test_cx: &mut gpui::TestAppContext,
-    ) {
-        test_cx.update(crate::theme::init_test_app);
-        test_cx.update(|cx| cx.set_global(KeymapState::default()));
-        let (_root, _executor, data) = close_test_data();
-        let (harness, window) = close_test_harness(test_cx, &data);
-
-        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
-        window.update(|_, cx| {
-            let picker = composer.read(cx).model_picker.clone();
-            picker.update(cx, |picker, cx| {
-                picker.error =
-                    Some("Could not load the saved model selection. Try again.".to_owned());
-                cx.notify();
-            });
-        });
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        let retry = window
-            .debug_bounds("composer-retry")
-            .expect("picker error exposes a Retry button");
-        window.simulate_click(retry.center(), gpui::Modifiers::default());
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-        });
-
-        window.update(|window, cx| {
-            let composer = composer.read(cx);
-            assert!(composer.model_picker.read(cx).open);
-            assert!(composer.status.pending.is_none());
-            let menu = composer
-                .model_picker
-                .read(cx)
-                .menu
-                .borrow()
-                .clone()
-                .expect("Retry reopens the model menu");
-            assert!(menu.focus_handle(cx).is_focused(window));
-        });
-    }
-
-    #[gpui::test]
     fn tab_traverses_composer_controls_and_escape_restores_shell_focus(
         test_cx: &mut gpui::TestAppContext,
     ) {
@@ -1059,19 +1001,16 @@ mod tests {
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
         window.update(|window, cx| window.draw(cx).clear(cx));
-        let (routine_focus, schedule_focus, project_focus, seat_focus, model_focus, voice_focus) =
-            window.update(|_, cx| {
-                let composer = harness.read(cx).composer.clone();
-                let composer = composer.read(cx);
-                (
-                    composer.pill.read(cx).focus_handles().routine.clone(),
-                    composer.pill.read(cx).focus_handles().schedule.clone(),
-                    composer.pill.read(cx).focus_handles().project.clone(),
-                    composer.pill.read(cx).focus_handles().seat.clone(),
-                    composer.pill.read(cx).focus_handles().model.clone(),
-                    composer.pill.read(cx).focus_handles().voice.clone(),
-                )
-            });
+        let (routine_focus, schedule_focus, project_focus, voice_focus) = window.update(|_, cx| {
+            let composer = harness.read(cx).composer.clone();
+            let composer = composer.read(cx);
+            (
+                composer.pill.read(cx).focus_handles().routine.clone(),
+                composer.pill.read(cx).focus_handles().schedule.clone(),
+                composer.pill.read(cx).focus_handles().project.clone(),
+                composer.pill.read(cx).focus_handles().voice.clone(),
+            )
+        });
 
         window.update(|window, cx| {
             let composer = harness.read(cx).composer.clone();
@@ -1084,16 +1023,6 @@ mod tests {
         window.simulate_keystrokes("tab");
         window.update(|window, cx| {
             assert_eq!(window.focused(cx).as_ref(), Some(&project_focus));
-        });
-
-        window.simulate_keystrokes("tab");
-        window.update(|window, cx| {
-            assert_eq!(window.focused(cx).as_ref(), Some(&seat_focus));
-        });
-
-        window.simulate_keystrokes("tab");
-        window.update(|window, cx| {
-            assert_eq!(window.focused(cx).as_ref(), Some(&model_focus));
         });
 
         window.simulate_keystrokes("tab");
@@ -1121,6 +1050,77 @@ mod tests {
                     .read(cx)
                     .focus_handle
                     .contains_focused(window, cx)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn delayed_voice_error_does_not_move_provider_recovery(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(crate::theme::init_test_app);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        let bounds = |window: &mut gpui::Window, cx: &mut gpui::App| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.label() == Some("Connect"))
+                .expect("provider recovery")
+                .bounds()
+        };
+        let before = window.update(|window, cx| {
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, _| {
+                composer.status.selected_project = Some(project);
+                composer.status.roster_authority = RosterAuthority::Authoritative;
+            });
+            bounds(window, cx)
+        });
+        let after = window.update(|window, cx| {
+            harness.read(cx).composer.clone().update(cx, |composer, _| {
+                composer.status.error =
+                    Some(crate::voice_controls::MODEL_MISSING_MESSAGE.to_owned());
+            });
+            bounds(window, cx)
+        });
+        assert_eq!(before, after);
+    }
+
+    #[gpui::test]
+    fn tab_from_close_reaches_provider_recovery(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(crate::theme::init_test_app);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| {
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| {
+                composer.status.selected_project = Some(project);
+                composer.status.roster_authority = RosterAuthority::Authoritative;
+                composer.sync_pill(cx);
+            });
+            window.draw(cx).clear(cx);
+            let close = composer
+                .read(cx)
+                .pill
+                .read(cx)
+                .focus_handles()
+                .close
+                .clone();
+            close.focus(window, cx);
+        });
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert!(
+                harness
+                    .read(cx)
+                    .composer
+                    .read(cx)
+                    .pill
+                    .read(cx)
+                    .recovery_action_focused(window)
             );
         });
     }
@@ -1195,7 +1195,7 @@ mod tests {
             assert!(!draft.routine_intent);
         });
 
-        for _ in 0..5 {
+        for _ in 0..3 {
             window.simulate_keystrokes("tab");
         }
         window.update(|window, cx| {
@@ -1440,7 +1440,7 @@ mod tests {
 
     #[test]
     fn seat_unavailable_message_waits_until_start_is_attempted() {
-        let unavailable = Some("No available seat. Choose a seat or try again later.".to_owned());
+        let unavailable = Some("Couldn't start this. No seat can take it right now.".to_owned());
         assert_eq!(
             visible_error_after_attempt(false, None, None, unavailable.clone()),
             None
@@ -1457,7 +1457,6 @@ mod tests {
         let draft = WorkDraft {
             project: Some(ProjectId::new()),
             ask: ask.clone(),
-            seat: None,
             command_instruction: None,
             ..WorkDraft::default()
         };
@@ -1481,6 +1480,10 @@ mod tests {
         };
 
         let plan = work_start_plan(&draft, SeatId::new()).expect("nonempty prompt creates plan");
+        assert!(
+            plan.explicit_seat.is_none(),
+            "work uses automatic seat admission"
+        );
         let content = plan.authored_message.content();
         assert_eq!(content.len(), 2);
         assert!(matches!(

@@ -228,8 +228,8 @@ pub struct OAuthRouteProfile {
 /// routes are not yet configured.
 ///
 /// # Errors
-/// Returns an error for unreadable or invalid configuration. Error text intentionally omits
-/// values from the file.
+/// Returns an error for unreadable files or invalid route entries. A stale default selection is
+/// retained as unavailable so Runtime can recover it after sign-in.
 pub fn load_host_provider_routes(
     data_dir: &Path,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
@@ -372,7 +372,8 @@ fn load_host_provider_routes_with_sources(
 /// This reads only route metadata and is safe to call before opening the Runtime or Keychain.
 ///
 /// # Errors
-/// Returns an error when route configuration is unreadable or invalid.
+/// Returns an error when the file is unreadable or route entries are invalid. A stale default
+/// selection does not prevent profile lookup.
 pub fn configured_oauth_profiles(
     data_dir: &Path,
 ) -> Result<Vec<OAuthRouteProfile>, HostProviderConfigError> {

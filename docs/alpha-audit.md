@@ -317,10 +317,10 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `gpui_component::diff::{DiffState, Diff}`, collapsed by default inside the `tool_calls.rs` row, with a patch synthesised for edit. About 80 LOC.
 - Depends on: applied-diff bytes; patch fragments do not prove what was applied and deletes lack before-content.
 
-**P3-07 New work: drop the seat and model pickers**, high, simplify, M
+**P3-07 New work: move scheduling into lead chat**, high, simplify, M
 - Merges: UX-07.
-- Evidence: the modal shows project, "Seat · Auto", "No model", Run now/Schedule, Dictate and Send, plus "model route is unavailable". It is about 3K LOC. AGENTS.md:13 says agents manage the team.
-- How: keep project, text, Send and Schedule, and rely on Auto admission (`new_work.rs:570`). Then decide whether Cmd-N should focus the lead's chat with Schedule in ComposerPill (Q8). About 1.2K LOC.
+- Evidence: New Work remains a separate modal for project, text, Run now/Schedule, Dictate and Send. Q8 directs Cmd-N to the lead chat.
+- How: add Schedule to ComposerPill, route Cmd-N to the lead chat, and delete the modal once one-off scheduling is proven there. Preserve project drafts, provider recovery and no-replay behavior.
 - Depends on: P2-47.
 
 **P3-09 "What Hull has learned" becomes a Settings section**, high, simplify, M

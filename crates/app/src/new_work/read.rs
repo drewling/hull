@@ -107,28 +107,4 @@ impl NewWorkComposer {
         let next = &self.status.projects[(index + 1) % self.status.projects.len()];
         self.select_project(next.id, next.name.clone(), window, cx);
     }
-
-    pub(super) fn cycle_seat(&mut self, cx: &mut Context<Self>) {
-        let Some(project) = self.status.selected_project else {
-            return;
-        };
-        let choices: Vec<_> = self.status.seats.iter().map(|seat| seat.seat).collect();
-        let draft = self.drafts.entry(project).or_insert_with(|| WorkDraft {
-            project: Some(project),
-            ..WorkDraft::default()
-        });
-        draft.seat = match draft.seat {
-            None => choices.first().copied(),
-            Some(current) => choices
-                .iter()
-                .position(|seat| *seat == current)
-                .and_then(|index| choices.get(index + 1).copied()),
-        };
-        self.cancel_dictation(cx);
-        self.status.pending = None;
-        self.status.error = None;
-        self.status.seat_ready_for_pending = false;
-        self.status.progress = None;
-        cx.notify();
-    }
 }

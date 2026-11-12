@@ -5,6 +5,20 @@ fn default_route_presentation_reports_missing_auth_metadata() {
     let mut fixture = ComposerStartFixture::new();
     let presentation = fixture.data.default_route_presentation();
     assert!(presentation.disabled_reason.is_none());
+    assert!(presentation.has_credential_metadata);
+    fixture.data.route_settings.default_route = None;
+    let presentation = fixture.data.default_route_presentation();
+    assert!(presentation.disabled_reason.is_some());
+    assert!(
+        presentation.has_credential_metadata,
+        "a missing default does not mean signed out"
+    );
+    fixture.data.route_settings.default_route = fixture
+        .data
+        .route_settings
+        .configured_routes
+        .first()
+        .cloned();
 
     fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
     let presentation = fixture.data.default_route_presentation();
@@ -12,6 +26,7 @@ fn default_route_presentation_reports_missing_auth_metadata() {
         presentation.disabled_reason.as_deref(),
         Some("Connect OpenAI to start work.")
     );
+    assert!(!presentation.has_credential_metadata);
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
