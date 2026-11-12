@@ -199,7 +199,7 @@ async fn verify_provider_controls(
             shell.destination == super::AppDestination::Settings
         })
         .await;
-    return_to_hull_chat(window, shell).await;
+    return_to_hull_chat(window, shell, chat).await;
     verify_provider_keyboard(window, shell, chat).await;
 }
 
@@ -228,10 +228,14 @@ async fn verify_provider_keyboard(
             shell.destination == super::AppDestination::Settings
         })
         .await;
-    return_to_hull_chat(window, shell).await;
+    return_to_hull_chat(window, shell, chat).await;
 }
 
-async fn return_to_hull_chat(window: &mut gpui::VisualTestContext, shell: &gpui::Entity<AppShell>) {
+async fn return_to_hull_chat(
+    window: &mut gpui::VisualTestContext,
+    shell: &gpui::Entity<AppShell>,
+    chat: &gpui::Entity<crate::seat_view::SeatView>,
+) {
     window.update(|window, cx| {
         let returned = shell.update(cx, |shell, cx| shell.return_from_settings(window, cx));
         assert!(
@@ -244,6 +248,7 @@ async fn return_to_hull_chat(window: &mut gpui::VisualTestContext, shell: &gpui:
             shell.destination == super::AppDestination::HullConversation
         })
         .await;
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
 }
 
 fn assert_composer_focused(window: &mut gpui::VisualTestContext, message: &str) {
