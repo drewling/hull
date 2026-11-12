@@ -140,7 +140,9 @@ async fn assert_reopens_by_keyboard(
     picker: &gpui::Entity<crate::model_picker::ModelPicker>,
 ) {
     window.simulate_keystrokes("enter");
-    window.condition(picker, |picker, _| picker.open).await;
+    window
+        .condition(picker, |picker, _| picker.open && !picker.is_loading())
+        .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
