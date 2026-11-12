@@ -34,7 +34,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
             "send_message",
             serde_json::json!({
                 "type": "object",
-                "description": "Send a message to a project's lead, for example to delegate work. An idle lead starts a turn with it; a busy lead gets it at its next turn. The lead replies by messaging you back.",
+                "description": "Send a new message to a project's lead, for example to delegate work. Each successful call creates a new message; wait for the lead's reply instead of sending the same request again. An idle lead starts a turn with it; a busy lead gets it at its next turn.",
                 "properties": {
                     "to": {"type": "string", "description": "`<project name> lead` or `<project id> lead`, as listed by list_projects."},
                     "text": {"type": "string", "description": "The message."}
