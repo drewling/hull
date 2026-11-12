@@ -18,6 +18,13 @@ fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/server.py")
 }
 
+fn python_available() -> bool {
+    std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_ok()
+}
+
 fn temp_root() -> PathBuf {
     let path = std::env::temp_dir().join(format!("hull-mcp-test-{}", ProjectId::new()));
     fs::create_dir_all(&path).unwrap();
@@ -94,11 +101,7 @@ async fn start_http_fixture(
 
 #[tokio::test]
 async fn stdio_connects_and_invokes_one_tool() {
-    if std::process::Command::new("python3")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
+    if !python_available() {
         eprintln!("skipped: python3 not found on PATH");
         return;
     }
@@ -106,6 +109,7 @@ async fn stdio_connects_and_invokes_one_tool() {
     let project = ProjectId::new();
     let call_log = root.join("calls.jsonl");
     let exit_marker = root.join("server-exited");
+    let exit_path = exit_marker.as_os_str().to_owned();
     let exit_notification = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let exit_address = exit_notification.local_addr().unwrap().to_string();
     let server = StdioServer {
@@ -114,10 +118,7 @@ async fn stdio_connects_and_invokes_one_tool() {
         working_directory: root.clone(),
         environment: vec![
             ("MCP_CALL_LOG".into(), call_log.clone().into_os_string()),
-            (
-                "MCP_EXIT_MARKER".into(),
-                exit_marker.clone().into_os_string(),
-            ),
+            ("MCP_EXIT_MARKER".into(), exit_path),
             ("MCP_EXIT_NOTIFY".into(), exit_address.into()),
         ],
     };
@@ -159,10 +160,7 @@ async fn stdio_connects_and_invokes_one_tool() {
         .await
         .expect("server did not signal fixture shutdown")
         .expect("could not accept fixture shutdown signal");
-    assert!(
-        exit_marker.exists(),
-        "server must write the exit marker before signalling"
-    );
+    assert!(exit_marker.exists(), "missing shutdown marker");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -208,11 +206,7 @@ async fn stdio_server_is_found_by_bare_name_through_the_inherited_path() {
 
 #[tokio::test]
 async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying_it() {
-    if std::process::Command::new("python3")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
+    if !python_available() {
         eprintln!("skipped: python3 not found on PATH");
         return;
     }
