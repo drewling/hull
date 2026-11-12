@@ -132,6 +132,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: step 1 adds `hull seed --data-dir <scratch> --scenario <name>` (or uses the `capture_seed` example) and switches the capture scripts to it, proving parity. Step 2 deletes `capture_fixtures.rs`, `away/capture.rs`, `bootstrap/fixtures.rs`, `voice_controls/fixture.rs`, CAPTURE_MODE and the branches. All scenario reads move into `offscreen_capture.rs`, which produces one CaptureScenario passed in at construction. Gate the CLI dotenv loader with `cfg(any(debug_assertions, feature="dev-env"))` and drop the manifest-dir fallback. About -900 LOC.
 - Depends on: none.
 
+**P1-09 Away: the app answers ordinary questions as the user would**, blocker, build, M
+- Evidence: GOAL 8 and DECISIONS (2026-10-25 Away and return) say the Away switch enables ordinary automatic decisions, but no production caller exists. `project.ask_user` always ends the turn waiting (`tool_turn.rs:191-200`), the Hull lead has only `list_projects` and `send_message` (`tools/host.rs:22`), and `AnswerOrigin::Automatic` is constructed only in tests; Store validates it only while Away (`decision/commands.rs:282-286`). The profile never reaches a prompt.
+- How: while Away, route an ordinary waiting question to the lead that asked for it (or the Hull lead) with the bounded, labelled untrusted profile as context, and give that lead one answer tool that records `AnswerOrigin::Automatic` with its basis through the existing continuation transaction. Risky, destructive or unclear questions stay in the Inbox. The return briefing already lists decisions and basis. Reuse the existing seams; no new subsystem.
+- Accept: with Away on, a question from a seat is answered by the lead without the user, the seat continues, and the briefing shows the decision and basis; with Away off it still waits in the Inbox.
+- Depends on: P2-12.
+
 ### Phase 2: rewrite and collapse
 
 #### 2a. Store hot paths and store replacement
