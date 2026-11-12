@@ -26,9 +26,7 @@ pub(crate) enum ActionId {
     AnswerInbox,
     NextInbox,
     PreviousInbox,
-    SnoozeInbox,
     RetryInbox,
-    RetryStoppedRun,
     OpenInbox,
     OpenAwayBriefing,
     FindInChat,
@@ -53,9 +51,7 @@ impl ActionId {
             Self::AnswerInbox => "answer_inbox",
             Self::NextInbox => "next_inbox",
             Self::PreviousInbox => "previous_inbox",
-            Self::SnoozeInbox => "snooze_inbox",
             Self::RetryInbox => "retry_inbox",
-            Self::RetryStoppedRun => "retry_stopped_run",
             Self::OpenInbox => "open_inbox",
             Self::OpenAwayBriefing => "open_away_briefing",
             Self::FindInChat => "find_in_chat",
@@ -164,13 +160,6 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         context: "In the Inbox",
     },
     ActionBinding {
-        id: ActionId::SnoozeInbox,
-        label: "Snooze",
-        section: "Inbox",
-        chord: "h",
-        context: "In the Inbox",
-    },
-    ActionBinding {
         id: ActionId::RetryInbox,
         label: "Retry",
         section: "Inbox",
@@ -190,13 +179,6 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "Navigation",
         chord: "f1",
         context: "Anywhere",
-    },
-    ActionBinding {
-        id: ActionId::RetryStoppedRun,
-        label: "Retry stopped run",
-        section: "Inbox",
-        chord: "secondary-shift-r",
-        context: "In the Inbox when a stopped run can be retried",
     },
     ActionBinding {
         id: ActionId::SwitchProject,
@@ -278,8 +260,8 @@ impl KeymapState {
                 state.overrides = overrides
                     .into_iter()
                     .filter(|(key, chord)| {
-                        ACTION_BINDINGS.iter().any(|item| item.id.key() == key)
-                            && chord.as_ref().is_none_or(|chord| {
+                        !ACTION_BINDINGS.iter().any(|item| item.id.key() == key)
+                            || chord.as_ref().is_none_or(|chord| {
                                 chord.chars().count() <= MAX_KEYMAP_CHORD_CHARS
                                     && !Keystroke::parse(chord)
                                         .is_ok_and(|parsed| text_edit_chord(&parsed))
@@ -434,7 +416,7 @@ fn text_edit_chord(chord: &Keystroke) -> bool {
 }
 
 fn inbox_local_key_conflict(id: ActionId, chord: &Keystroke) -> bool {
-    matches!(id, ActionId::RetryInbox | ActionId::RetryStoppedRun)
+    id == ActionId::RetryInbox
         && ["1", "2", "up", "down", "j", "k"]
             .iter()
             .filter_map(|key| Keystroke::parse(key).ok())
@@ -600,6 +582,32 @@ mod tests {
     }
 
     #[test]
+    fn editing_a_shortcut_preserves_removed_action_overrides() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let path = directory.path().join("keymap.json");
+        std::fs::write(
+            &path,
+            r#"{"snooze_inbox":"h","retry_stopped_run":"secondary-shift-r"}"#,
+        )
+        .expect("write prior keymap");
+        let mut state = KeymapState::load_from_path(path.clone());
+        state
+            .set(ActionId::RetryInbox, Some("t".to_owned()))
+            .expect("save shortcut");
+        let saved: BTreeMap<String, Option<String>> =
+            serde_json::from_slice(&std::fs::read(path).expect("read keymap"))
+                .expect("parse keymap");
+        assert_eq!(
+            saved.get("snooze_inbox").and_then(Option::as_deref),
+            Some("h")
+        );
+        assert_eq!(
+            saved.get("retry_stopped_run").and_then(Option::as_deref),
+            Some("secondary-shift-r")
+        );
+    }
+
+    #[test]
     fn loading_ignores_overlong_chords_and_preserves_other_overrides() {
         let directory = tempfile::tempdir().expect("temporary keymap directory");
         let path = directory.path().join("keymap.json");
@@ -670,11 +678,6 @@ mod tests {
         let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
 
         assert_eq!(
-            state.set(ActionId::RetryInbox, Some("h".to_owned())),
-            Err("Snooze".to_owned())
-        );
-
-        assert_eq!(
             state.set(ActionId::RetryInbox, Some("j".to_owned())),
             Err("Inbox choice and navigation keys are reserved".to_owned())
         );
@@ -685,14 +688,12 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary keymap directory");
         let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
 
-        for action in [ActionId::RetryInbox, ActionId::RetryStoppedRun] {
-            for chord in ["1", "2", "up", "down", "j", "k"] {
-                assert_eq!(
-                    state.set(action, Some(chord.to_owned())),
-                    Err("Inbox choice and navigation keys are reserved".to_owned()),
-                    "{action:?} must not take {chord}"
-                );
-            }
+        for chord in ["1", "2", "up", "down", "j", "k"] {
+            assert_eq!(
+                state.set(ActionId::RetryInbox, Some(chord.to_owned())),
+                Err("Inbox choice and navigation keys are reserved".to_owned()),
+                "Retry must not take {chord}"
+            );
         }
 
         let up = Keystroke::parse("up").expect("Up parses");

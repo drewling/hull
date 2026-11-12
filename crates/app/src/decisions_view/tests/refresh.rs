@@ -307,7 +307,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
 }
 
 #[gpui::test]
-fn snoozing_a_question_displays_and_edits_only_the_next_questions_draft(
+fn switching_questions_keeps_their_drafts_and_cancels_recording(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use crate::runtime_data::RuntimeProjectData;
@@ -317,18 +317,18 @@ fn snoozing_a_question_displays_and_edits_only_the_next_questions_draft(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let root = tempfile::tempdir().expect("snooze draft directory");
+    let root = tempfile::tempdir().expect("draft directory");
     let runtime = Runtime::new(
-        Store::open(root.path().join("draft.sqlite")).expect("snooze draft store"),
+        Store::open(root.path().join("draft.sqlite")).expect("draft store"),
         root.path().join("artifacts"),
         vec![],
         vec![],
     )
-    .expect("snooze draft runtime");
+    .expect("draft runtime");
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .expect("snooze draft executor");
+        .expect("draft executor");
     let project = ProjectId::new();
     let data =
         RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Draft review");
@@ -371,10 +371,9 @@ fn snoozing_a_question_displays_and_edits_only_the_next_questions_draft(
             view.row_focus_handle.focus(window, cx);
         });
     });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window.simulate_keystrokes("h");
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
+            view.select(second_id, window, cx);
             assert!(!*microphone.capturing.borrow());
             view.dictation
                 .update(cx, |dictation, cx| dictation.stop(cx));
@@ -385,19 +384,25 @@ fn snoozing_a_question_displays_and_edits_only_the_next_questions_draft(
             view.editor.read(cx).focus_handle(cx).focus(window, cx);
         });
     });
-    window.simulate_keystrokes("cmd-a");
-    window.simulate_input("Second answer edited");
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let undo = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|snapshot| snapshot.label() == Some("Undo snooze"))
-            .expect("accessible undo action")
-            .bounds()
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.row_focus_handle.focus(window, cx));
+        window.draw(cx).clear(cx);
     });
-    window.simulate_click(undo.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("h");
+    assert_eq!(
+        window.update(|_, cx| view.read(cx).state.selected),
+        Some(second_id)
+    );
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
+            view.editor.read(cx).focus_handle(cx).focus(window, cx)
+        });
+    });
+    window.simulate_keystrokes("cmd-a");
+    window.simulate_input("Second answer edited");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.select(first_id, window, cx);
             assert_eq!(view.editor.read(cx).value(), "First answer");
             view.select(second_id, window, cx);
             assert_eq!(view.state.draft, "Second answer edited");

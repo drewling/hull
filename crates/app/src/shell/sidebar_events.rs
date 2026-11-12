@@ -107,7 +107,6 @@ impl AppShell {
         let epoch = self.inbox_count_epoch;
         drop(self.inbox_count_task.take());
         self.inbox_count = InboxCountState::Loading;
-        let excluded_decisions = self.session_snoozed_decisions.clone();
         let Some(data) = self.host_runtime_data() else {
             self.inbox_count = InboxCountState::Failed;
             cx.notify();
@@ -117,9 +116,8 @@ impl AppShell {
             let result = match load_consistent_project_window(&data, None, EventCursor::ZERO).await
             {
                 Ok(window) => Some(
-                    data.load_inbox_count_excluding(
+                    data.load_inbox_count(
                         window.projects.iter().map(|project| project.id).collect(),
-                        excluded_decisions,
                     )
                     .await,
                 ),

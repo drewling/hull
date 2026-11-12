@@ -325,38 +325,19 @@ impl AppShell {
                 _ => None,
             };
             let filter = hull_runtime::DecisionInboxFilter::WaitingOnYou;
-            let inbox = cx.new(|cx| {
-                let mut view = match project_scope {
-                    Some(project) => crate::decisions_view::DecisionsView::new_scoped(
-                        data,
-                        filter,
-                        Some(project),
-                        window,
-                        cx,
-                    ),
-                    None => crate::decisions_view::DecisionsView::new(data, filter, window, cx),
-                };
-                view.restore_session_snoozes(
-                    self.session_snoozed_decisions.clone(),
-                    self.session_snooze_undo,
-                );
-                view
+            let inbox = cx.new(|cx| match project_scope {
+                Some(project) => crate::decisions_view::DecisionsView::new_scoped(
+                    data,
+                    filter,
+                    Some(project),
+                    window,
+                    cx,
+                ),
+                None => crate::decisions_view::DecisionsView::new(data, filter, window, cx),
             });
             self.inbox_subscription = Some(cx.subscribe(
                 &inbox,
-                |shell, _inbox, event: &crate::decisions_view::InboxCountInvalidated, cx| {
-                    shell
-                        .session_snoozed_decisions
-                        .clone_from(&event.snoozed_decisions);
-                    if shell
-                        .session_snooze_undo
-                        .is_some_and(|decision| !event.snoozed_decisions.contains(&decision))
-                    {
-                        shell.session_snooze_undo = None;
-                    }
-                    if let Some(home) = shell.project_home.as_mut() {
-                        home.snoozed.clone_from(&shell.session_snoozed_decisions);
-                    }
+                |shell, _inbox, _: &crate::decisions_view::InboxCountInvalidated, cx| {
                     shell.refresh_inbox_count(cx);
                     cx.notify();
                 },

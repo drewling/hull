@@ -19,7 +19,7 @@ use hull_core::{
 use hull_core::{PodRecord, ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRecord};
 use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Path, PathBuf},
 };
 
@@ -190,7 +190,6 @@ pub(crate) struct ProjectHomeModel {
     pub mission_usage: ProjectHomeSection<UsageTotals>,
     pub mission_usage_mission: Option<hull_core::MissionId>,
     mission_usage_generation: u64,
-    pub snoozed: HashSet<hull_core::DecisionId>,
     metadata_cursor: Option<hull_core::EventCursor>,
     lead_cursor: Option<hull_core::EventCursor>,
     mission_tree_cursor: Option<hull_core::EventCursor>,
@@ -279,7 +278,6 @@ impl ProjectHomeModel {
             mission_usage: ProjectHomeSection::Loading,
             mission_usage_mission: None,
             mission_usage_generation: 0,
-            snoozed: HashSet::new(),
             metadata_cursor: None,
             lead_cursor: None,
             mission_tree_cursor: None,
@@ -318,13 +316,7 @@ impl ProjectHomeModel {
 
     pub(crate) fn visible_needs_you_rows(&self) -> Option<Vec<&NeedsYouRow>> {
         match &self.needs_you {
-            ProjectHomeSection::Ready(needs_you) => Some(
-                needs_you
-                    .rows
-                    .iter()
-                    .filter(|row| !self.snoozed.contains(&row.decision.request.id))
-                    .collect(),
-            ),
+            ProjectHomeSection::Ready(needs_you) => Some(needs_you.rows.iter().collect()),
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         }
     }

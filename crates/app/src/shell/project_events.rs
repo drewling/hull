@@ -186,7 +186,6 @@ impl AppShell {
             .scope()
             .filter(|scope| scope.project() == data.project());
         let selection = ProjectSelection::new_with_scope(data.project(), scope, CommandId::new());
-        let snoozed = self.session_snoozed_decisions.clone();
         let mut home = ProjectHomeModel::new(selection, data.project_name().to_owned());
         if let Some(previous) = self
             .project_home
@@ -198,7 +197,6 @@ impl AppShell {
                 .clone_from(&previous.root_recovery_path);
             home.root_recovery_feedback = previous.root_recovery_feedback;
         }
-        home.snoozed = snoozed;
         drop(self.completed_work_task.take());
         self.completed_work_refresh_pending = false;
         self.project_home = Some(home);
