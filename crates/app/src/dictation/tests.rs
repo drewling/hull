@@ -132,6 +132,26 @@ fn text(harness: &Entity<Harness>, cx: &mut gpui::VisualTestContext) -> String {
 }
 
 #[gpui::test]
+fn released_hold_does_not_start_recording_during_a_new_press(test_cx: &mut TestAppContext) {
+    let clock = test_cx.executor();
+    let (harness, cx) = harness(test_cx);
+    act(&harness, cx, |dictation, _, cx| dictation.hold_press(cx));
+    clock.advance_clock(std::time::Duration::from_millis(150));
+    act(&harness, cx, |dictation, _, cx| {
+        dictation.hold_button_release(cx)
+    });
+    act(&harness, cx, |dictation, _, cx| dictation.hold_press(cx));
+    clock.advance_clock(std::time::Duration::from_millis(100));
+    assert!(!harness.read_with(cx, |harness, _| *harness.microphone.capturing.borrow()));
+    clock.advance_clock(std::time::Duration::from_millis(150));
+    assert!(harness.read_with(cx, |harness, _| *harness.microphone.capturing.borrow()));
+    act(&harness, cx, |dictation, _, cx| {
+        dictation.hold_button_release(cx)
+    });
+    assert!(!harness.read_with(cx, |harness, _| *harness.microphone.capturing.borrow()));
+}
+
+#[gpui::test]
 fn transcript_lands_at_the_cursor_and_discard_restores_the_text(test_cx: &mut TestAppContext) {
     let (harness, cx) = harness(test_cx);
     type_text(&harness, "ship the ", cx);
