@@ -34,6 +34,19 @@ async fn login_shell_noise_and_non_utf8_home_are_safely_captured() {
 }
 
 #[tokio::test]
+async fn exited_login_shell_still_cleans_up_background_pipe_holders() {
+    let root = tempfile::tempdir().unwrap();
+    let shell = controlled_shell(root.path(), "/bin/sleep 30 & exec /bin/sh -c \"$3\"");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        capture_login_shell_environment(&shell, Vec::new(), CancellationToken::new()),
+    )
+    .await
+    .expect("background pipe holder must be cleaned up")
+    .unwrap();
+}
+
+#[tokio::test]
 async fn malformed_or_failed_login_shell_never_exposes_output_in_errors() {
     let root = tempfile::tempdir().unwrap();
     for body in [

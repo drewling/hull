@@ -70,7 +70,35 @@ fn init_diagnostics() {
         .ok();
 }
 
+extern "C" fn report_sigterm(_: libc::c_int) {
+    const MESSAGE: &[u8] = b"hull: received SIGTERM\n";
+    // SAFETY: write and _exit are async-signal-safe and the message is static.
+    unsafe {
+        libc::write(libc::STDERR_FILENO, MESSAGE.as_ptr().cast(), MESSAGE.len());
+        libc::_exit(128 + libc::SIGTERM);
+    }
+}
+
+fn init_startup_diagnostics() {
+    // SAFETY: sigaction is initialized before installation; getpgrp/getppid only read process IDs.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = report_sigterm as *const () as libc::sighandler_t;
+        libc::sigemptyset(&mut action.sa_mask);
+        if libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut()) != 0 {
+            eprintln!("hull: could not install SIGTERM handler");
+        }
+        eprintln!(
+            "hull: start pid={} pgid={} ppid={}",
+            std::process::id(),
+            libc::getpgrp(),
+            libc::getppid()
+        );
+    }
+}
+
 fn main() {
+    init_startup_diagnostics();
     let mut launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
         Ok(launch) => launch,
         Err(error) if error == usage() => {
@@ -172,6 +200,7 @@ fn main() {
                 window_size = offscreen.size;
                 show = false;
             }
+            eprintln!("hull: opening window");
             let Some(window) = open_main_window(launch.clone(), window_size, show, cx) else {
                 return;
             };
@@ -328,6 +357,30 @@ mod tests {
     use gpui::{
         AppContext, Context, Render, TestAppContext, VisualTestContext, Window, WindowOptions,
     };
+
+    #[test]
+    fn startup_sigterm_handler_reports_and_exits() {
+        const CHILD: &str = "HULL_STARTUP_SIGTERM_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            super::init_startup_diagnostics();
+            // SAFETY: this sends SIGTERM only to the exact subprocess started by this test.
+            unsafe { libc::raise(libc::SIGTERM) };
+            std::process::exit(1);
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::startup_sigterm_handler_reports_and_exits",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(143));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("hull: start pid="));
+        assert!(stderr.contains("hull: received SIGTERM"));
+    }
 
     struct TestRoot;
 
