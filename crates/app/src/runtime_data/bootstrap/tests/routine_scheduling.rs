@@ -1,7 +1,7 @@
 use super::super::{RuntimeHostData, RuntimeProjectData, SeatMessageResult};
 use hull_core::{
-    CommandId, ContentHash, ProjectId, ProjectRelativePath, Recurrence, RoutineLastRunState, RunId,
-    SeatId, SourceRevision, Timestamp,
+    CommandId, ContentHash, ProjectId, ProjectRelativePath, Recurrence, RoutineId,
+    RoutineLastRunState, RunId, SeatId, SourceRevision, Timestamp,
 };
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
 use hull_runtime::{
@@ -169,21 +169,33 @@ fn route_settings(route: RouteId) -> HostProviderRouteSettings {
     }
 }
 
-async fn due_wake(runtime: &Runtime, project: ProjectId, target: SeatId) -> WakeIntent {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let wakes = runtime
-                .pending_wakes_due(project, Timestamp::now(), 25)
-                .await
-                .expect("pending routine wakes");
-            if let Some(wake) = wakes.into_iter().find(|wake| wake.target == target) {
-                return wake;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("one-off routine wake becomes due")
+async fn prepare_due_wake(fixture: &RoutineProofFixture, routine: RoutineId) -> WakeIntent {
+    let now = fixture
+        .runtime
+        .scheduler_now()
+        .expect("read scheduler wall clock");
+    let candidate = fixture
+        .runtime
+        .prepare_scheduled_occurrence(fixture.project, routine, now)
+        .await
+        .expect("prepare scheduled occurrence")
+        .expect("persisted one-off routine is due");
+    let occurrence = fixture
+        .runtime
+        .admit_scheduled_occurrence(fixture.project, candidate)
+        .await
+        .expect("admit due one-off occurrence");
+    assert_eq!(occurrence.routine, routine);
+    let task = occurrence.task.expect("scheduled occurrence has task");
+    let wake_id = occurrence.wake.expect("scheduled occurrence has wake");
+    fixture
+        .runtime
+        .pending_wakes_due(fixture.project, now, 25)
+        .await
+        .expect("read admitted scheduled wake")
+        .into_iter()
+        .find(|wake| wake.id == wake_id && wake.task == task)
+        .expect("admitted wake is durably due")
 }
 
 async fn scheduled_admission(
@@ -213,13 +225,9 @@ async fn scheduled_admission(
     .expect("scheduled task is admitted for its target seat")
 }
 
-async fn fire_one_off(fixture: &RoutineProofFixture, submitted_run: RunId) {
+async fn fire_one_off(fixture: &RoutineProofFixture, submitted_run: RunId, routine: RoutineId) {
     let mut admitted = fixture.runtime.subscribe_run_admitted();
-    fixture
-        .runtime
-        .start_routine_scheduler()
-        .expect("start routine scheduler");
-    let wake = due_wake(&fixture.runtime, fixture.project, fixture.target).await;
+    let wake = prepare_due_wake(fixture, routine).await;
     assert_eq!(wake.project, fixture.project);
     assert_eq!(wake.target, fixture.target);
     let outcome = fixture
@@ -283,8 +291,8 @@ fn lead_tool_persists_and_dispatches_one_off_routine_to_requested_project_seat()
             .expect("project-lead tool result completes")
             .expect("project-lead completion channel")
             .expect("project-lead run completes");
-        assert_persisted_one_off(&fixture).await;
-        fire_one_off(&fixture, submitted_run).await;
+        let routine = assert_persisted_one_off(&fixture).await;
+        fire_one_off(&fixture, submitted_run, routine).await;
         assert!(fixture.provider.request_count() >= 3);
         fixture
             .runtime
@@ -294,7 +302,7 @@ fn lead_tool_persists_and_dispatches_one_off_routine_to_requested_project_seat()
     });
 }
 
-async fn assert_persisted_one_off(fixture: &RoutineProofFixture) {
+async fn assert_persisted_one_off(fixture: &RoutineProofFixture) -> RoutineId {
     let page = fixture
         .runtime
         .list_routines(fixture.project, 0, 25)
@@ -310,4 +318,5 @@ async fn assert_persisted_one_off(fixture: &RoutineProofFixture) {
         Recurrence::OneOff { at } if *at == fixture.scheduled_at
     ));
     assert!(routine.deleted_at.is_none());
+    routine.definition.id
 }
