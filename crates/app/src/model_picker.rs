@@ -6,11 +6,11 @@ use hull_runtime::{
     SeatModelUnavailableReason,
 };
 
-pub(crate) const LOADING_MODEL_STATUS: &str = "Loading saved model selection…";
+pub(crate) const LOADING_MODEL_STATUS: &str = "Loading models…";
 use std::future::Future;
 use std::time::Duration;
 
-use crate::composer_pill::{ModelChipState, ModelMenuState, ModelPickerChoice};
+use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelMenuState, ModelPickerChoice};
 use crate::runtime_data::RuntimeProjectData;
 
 mod choices;
@@ -50,6 +50,7 @@ pub(crate) struct ModelPicker {
     loading: bool,
     saving: bool,
     close_when_unavailable: bool,
+    include_catalog: bool,
     refresh_after_save: bool,
     pub status: Option<String>,
     pub error: Option<String>,
@@ -69,6 +70,7 @@ impl ModelPicker {
             loading: false,
             saving: false,
             close_when_unavailable: false,
+            include_catalog: false,
             refresh_after_save: false,
             status: Some("Choose an available seat to select its model.".to_owned()),
             error: None,
@@ -116,6 +118,10 @@ impl ModelPicker {
             self.reload_selection(true, cx);
         }
         cx.notify();
+    }
+
+    pub fn set_include_catalog(&mut self, include: bool) {
+        self.include_catalog = include;
     }
 
     pub fn set_close_when_unavailable(&mut self, close: bool) {
@@ -253,14 +259,24 @@ impl ModelPicker {
         .detach();
     }
 
-    pub fn select(&mut self, target: SeatModelTarget, cx: &mut Context<Self>) {
-        if self.loading || self.saving {
+    pub fn select(&mut self, target: ModelChoiceTarget, cx: &mut Context<Self>) {
+        if matches!(target, ModelChoiceTarget::Retry) {
+            if !self.loading && !self.saving {
+                self.reload_selection(true, cx);
+            }
+            return;
+        }
+        if self.loading || self.saving || matches!(target, ModelChoiceTarget::OpenSettings) {
             return;
         }
         let (Some(seat), Some(selection)) = (self.seat, self.selection.as_ref()) else {
             return;
         };
         let revision = selection.selection.revision;
+        let route_source = self
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.route_source.clone());
         let generation = self.generation;
         let data = self.data.clone();
         self.saving = true;
@@ -270,14 +286,7 @@ impl ModelPicker {
         self.status = Some("Saving model for the next turn…".to_owned());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let saved = data.request_seat_model_change(seat, revision, target).await;
-            let result = match saved {
-                Ok(_) => data
-                    .seat_model_selection(seat)
-                    .await
-                    .map_err(|error| format!("Selection saved, but could not reload it: {error}")),
-                Err(error) => Err(format!("Model change failed: {error}")),
-            };
+            let result = save_model_choice(data, seat, revision, target, route_source).await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.generation != generation {
@@ -288,17 +297,21 @@ impl ModelPicker {
                 *this.menu.borrow_mut() = None;
                 match result {
                     Ok(selection) => {
+                        this.settings = selection.route_settings.clone();
                         this.selection = Some(selection);
                         this.status = Some("Saved for the next turn.".to_owned());
                         if refresh_after_save {
                             this.reload(cx);
                         }
                     }
-                    Err(error) => {
-                        // A save may have succeeded before the follow-up read failed,
-                        // or another writer may have changed the selection. Do not
-                        // continue displaying the old snapshot as saved truth.
-                        this.selection = None;
+                    Err(failure) => {
+                        let (error, observed) = *failure;
+                        // A failed command can have an unknown outcome. Only a fresh read
+                        // can establish which model remains selected.
+                        if let Some(selection) = &observed {
+                            this.settings = selection.route_settings.clone();
+                        }
+                        this.selection = observed;
                         this.error = Some(error);
                         this.status = None;
                     }
@@ -383,18 +396,36 @@ impl ModelPicker {
     }
 
     pub fn choices(&self) -> Vec<ModelPickerChoice> {
-        let Some(settings) = &self.settings else {
+        if self.include_catalog && self.loading {
             return Vec::new();
-        };
-        let mut choices = choices::choices(settings, self.selection.as_ref());
+        }
+        let mut choices = self.settings.as_ref().map_or_else(Vec::new, |settings| {
+            choices::choices(settings, self.selection.as_ref(), self.include_catalog)
+        });
         if self.loading || self.saving || self.selection.is_none() {
             for choice in &mut choices {
+                if matches!(
+                    choice.target,
+                    Some(ModelChoiceTarget::OpenSettings | ModelChoiceTarget::Retry)
+                ) {
+                    continue;
+                }
                 choice.disabled_reason = Some(if self.loading || self.saving {
                     "Wait for the saved selection to load".to_owned()
                 } else {
                     "The saved selection could not be loaded.".to_owned()
                 });
             }
+        }
+        if self.error.is_some() && !self.loading && !self.saving {
+            choices.push(ModelPickerChoice {
+                heading: None,
+                label: "Couldn't load models. Retry".to_owned(),
+                detail: String::new(),
+                target: Some(ModelChoiceTarget::Retry),
+                selected: false,
+                disabled_reason: None,
+            });
         }
         choices
     }
@@ -414,6 +445,62 @@ impl ModelPicker {
             menu.update(cx, |menu, cx| {
                 menu.update_contents(choices, status, cx);
             });
+        }
+    }
+}
+
+async fn save_model_choice(
+    data: RuntimeProjectData,
+    seat: SeatId,
+    revision: u64,
+    target: ModelChoiceTarget,
+    route_source: Option<hull_core::SourceRevision>,
+) -> Result<SeatModelSelectionView, Box<(String, Option<SeatModelSelectionView>)>> {
+    let candidate = match &target {
+        ModelChoiceTarget::Catalog { model, .. } => Some(model.clone()),
+        _ => None,
+    };
+    let saved = match target {
+        ModelChoiceTarget::OpenSettings | ModelChoiceTarget::Retry => {
+            Err("No model selected".to_owned())
+        }
+        ModelChoiceTarget::Configured(target) => {
+            data.request_seat_model_change(seat, revision, target).await
+        }
+        ModelChoiceTarget::Catalog {
+            source_route,
+            model,
+        } => match route_source {
+            Some(route_source) => {
+                data.request_catalog_model_change(hull_runtime::CatalogModelRequest {
+                    project: data.project(),
+                    seat,
+                    expected_revision: revision,
+                    source_route,
+                    model,
+                    route_source,
+                })
+                .await
+            }
+            None => Err("Provider configuration is unavailable".to_owned()),
+        },
+    };
+    match saved {
+        Ok(_) => data.seat_model_selection(seat).await.map_err(|error| {
+            Box::new((
+                format!("Selection saved, but could not reload it: {error}"),
+                None,
+            ))
+        }),
+        Err(error) => {
+            let message = candidate.map_or_else(
+                || format!("Model change failed: {error}"),
+                |model| format!("Couldn't add {model}. Try again."),
+            );
+            Err(Box::new((
+                message,
+                data.seat_model_selection(seat).await.ok(),
+            )))
         }
     }
 }
@@ -447,7 +534,7 @@ fn selection_notice(
         ""
     };
     Some(format!(
-        "Next turn: {}{replaced}",
+        "Next: {}{replaced}",
         selection.pending_route.as_ref().map_or_else(
             || "Model unavailable".to_owned(),
             |route| route_label(target, route),
@@ -457,7 +544,7 @@ fn selection_notice(
 
 fn route_label(target: &SeatModelTarget, route: &SeatModelRouteStatus) -> String {
     match (target, route) {
-        (_, SeatModelRouteStatus::Unavailable { .. }) => "Saved model unavailable".to_owned(),
+        (_, SeatModelRouteStatus::Unavailable { .. }) => "Model unavailable".to_owned(),
         (SeatModelTarget::HostDefault, SeatModelRouteStatus::Configured { model, .. }) => {
             format!("Auto · {model}")
         }
@@ -533,6 +620,7 @@ mod tests {
             route_summaries: vec![ConfiguredRouteSummary {
                 id: route_id.clone(),
                 provider_id: "openai".to_owned(),
+                credential_route: None,
                 model: "gpt-test".to_owned(),
                 provider_name: "OpenAI",
                 oauth_provider: None,

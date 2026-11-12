@@ -2,17 +2,17 @@ use super::super::*;
 use super::super::{Composer, ComposerConfig, ComposerEvent, ComposerFocusMode};
 use gpui::{Context, Entity, EntityId, Render, TestAppContext, VisualTestContext, div};
 
-fn explicit_target() -> SeatModelTarget {
-    SeatModelTarget::Explicit(
+fn explicit_target() -> ModelChoiceTarget {
+    ModelChoiceTarget::Configured(SeatModelTarget::Explicit(
         hull_core::SeatModelRoute::new("anthropic:haiku").expect("valid route target"),
-    )
+    ))
 }
 
 struct ModelMenuHarness {
     props: ComposerStatus,
     composer: Entity<Composer>,
     _subscription: gpui::Subscription,
-    selected: Option<SeatModelTarget>,
+    selected: Option<ModelChoiceTarget>,
     provider_settings_opened: bool,
 }
 
@@ -84,6 +84,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
             model_chip_state: ModelChipState::Ready,
             model_choices: vec![
                 ModelPickerChoice {
+                    heading: None,
                     label: "Unavailable route".to_owned(),
                     detail: "Configuration changed".to_owned(),
                     target: None,
@@ -91,13 +92,15 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                     disabled_reason: Some("Choose another model".to_owned()),
                 },
                 ModelPickerChoice {
+                    heading: None,
                     label: "Auto".to_owned(),
                     detail: "Configured host default".to_owned(),
-                    target: Some(SeatModelTarget::HostDefault),
+                    target: Some(ModelChoiceTarget::Configured(SeatModelTarget::HostDefault)),
                     selected: true,
                     disabled_reason: None,
                 },
                 ModelPickerChoice {
+                    heading: None,
                     label: "Claude Haiku".to_owned(),
                     detail: "Anthropic · anthropic:haiku".to_owned(),
                     target: Some(explicit_target()),
@@ -289,7 +292,9 @@ fn refresh_menu_after_credential_timeout(
             Some("Local session: Unknown (lookup timed out)")
         );
         assert!(menu.read(cx).choices.iter().any(|choice| {
-            choice.label == "Auto" && choice.target == Some(SeatModelTarget::HostDefault)
+            choice.label == "Auto"
+                && choice.target
+                    == Some(ModelChoiceTarget::Configured(SeatModelTarget::HostDefault))
         }));
         assert_eq!(menu.read(cx).selected, expected_selected);
     });
@@ -391,7 +396,7 @@ fn assert_keyboard_target_survives_loading(
         menu.update(cx, |menu, cx| {
             menu.update_contents(
                 loading_choices,
-                Some("Loading saved model selection…".to_owned()),
+                Some(crate::model_picker::LOADING_MODEL_STATUS.to_owned()),
                 cx,
             );
         });
@@ -422,7 +427,7 @@ fn assert_keyboard_target_survives_loading(
         menu.update(cx, |menu, cx| {
             menu.update_contents(
                 loading_choices,
-                Some("Loading saved model selection…".to_owned()),
+                Some(crate::model_picker::LOADING_MODEL_STATUS.to_owned()),
                 cx,
             );
         });

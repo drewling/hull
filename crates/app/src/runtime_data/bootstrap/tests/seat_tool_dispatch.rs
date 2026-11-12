@@ -216,6 +216,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         route_summaries: vec![ConfiguredRouteSummary {
             id: route_id,
             provider_id: "fixture-provider".into(),
+            credential_route: None,
             model: "fixture-model".into(),
             provider_name: "OpenAI",
             oauth_provider: None,
@@ -479,6 +480,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
         route_summaries: vec![ConfiguredRouteSummary {
             id: route_id,
             provider_id: "parallel-seat-provider".into(),
+            credential_route: None,
             model: "fixture-model".into(),
             provider_name: "OpenAI",
             oauth_provider: None,

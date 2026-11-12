@@ -43,13 +43,25 @@ pub(crate) const NEW_WORK_EXAMPLES: [(&str, &str); 3] = [
 
 pub(crate) type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type ModelMenuState = Rc<std::cell::RefCell<Option<Entity<model_menu::ModelMenu>>>>;
-pub(crate) type ModelChoiceListener = Rc<dyn Fn(&SeatModelTarget, &mut Window, &mut App)>;
+pub(crate) type ModelChoiceListener = Rc<dyn Fn(&ModelChoiceTarget, &mut Window, &mut App)>;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ModelChoiceTarget {
+    OpenSettings,
+    Retry,
+    Configured(SeatModelTarget),
+    Catalog {
+        source_route: hull_runtime::RouteId,
+        model: String,
+    },
+}
 
 #[derive(Clone)]
 pub(crate) struct ModelPickerChoice {
+    pub heading: Option<String>,
     pub label: String,
     pub detail: String,
-    pub target: Option<SeatModelTarget>,
+    pub target: Option<ModelChoiceTarget>,
     pub selected: bool,
     pub disabled_reason: Option<String>,
 }
@@ -111,7 +123,7 @@ pub(crate) enum ComposerEvent {
     Retry,
     Example(usize),
     ModelMenuOpen(bool),
-    ModelChanged(SeatModelTarget),
+    ModelChanged(ModelChoiceTarget),
     RecoveryAction(usize),
 }
 

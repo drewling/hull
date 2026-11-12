@@ -165,7 +165,6 @@ impl Composer {
         let model = self.status.model.as_str();
         let label = match state {
             ModelChipState::Loading if model.trim().is_empty() => "Loading model…",
-            ModelChipState::Unavailable if model == "Saved model unavailable" => "No model",
             _ if model.trim().is_empty() || model == "Model unknown" => "No model",
             _ => model,
         }
@@ -285,11 +284,10 @@ impl Composer {
         let choices = self.status.model_choices.clone();
         let status = self.status.model_menu_status.clone();
         let open = self.status.model_menu_open;
-        let handler: super::ModelChoiceListener = Rc::new(cx.listener(
-            |_, target: &hull_core::SeatModelTarget, _, cx| {
+        let handler: super::ModelChoiceListener =
+            Rc::new(cx.listener(|_, target: &super::ModelChoiceTarget, _, cx| {
                 cx.emit(ComposerEvent::ModelChanged(target.clone()));
-            },
-        ));
+            }));
         let open_handler = Self::open_listener(cx);
         let focus = self.focus.model.clone();
         let trigger = model_trigger(

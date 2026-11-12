@@ -133,7 +133,10 @@ pub use seat_credentials::{
     SeatModelCredentialObservation, SeatModelCredentialRoute, SeatModelCredentialStatus,
     SeatModelCredentialUnknownReason,
 };
-pub use seat_model::{SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason};
+pub use seat_model::{
+    CatalogModelRequest, SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason,
+    catalog_models,
+};
 pub use seat_view::{
     DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatMessageDelivery, SeatMessageExecution,
     SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,

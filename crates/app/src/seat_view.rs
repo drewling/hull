@@ -339,6 +339,7 @@ impl SeatView {
         let provider_recovery = provider_recovery::load(&data);
         let model_picker = project_seat.as_ref().map(|(project, _)| {
             let picker = crate::model_picker::create(project.clone(), cx);
+            picker.update(cx, |picker, _| picker.set_include_catalog(true));
             cx.observe(&picker, |_, _, cx| cx.notify()).detach();
             picker
         });
@@ -488,6 +489,7 @@ impl SeatView {
             });
             self.model_picker = project_seat.as_ref().map(|(project, _)| {
                 let picker = crate::model_picker::create(project.clone(), cx);
+                picker.update(cx, |picker, _| picker.set_include_catalog(true));
                 cx.observe(&picker, |_, _, cx| cx.notify()).detach();
                 picker
             });
