@@ -70,12 +70,18 @@ fn save_hold_to_talk(path: &Path, enabled: bool) -> Result<(), String> {
     })
 }
 
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(crate) struct SeatComposerDraft {
+    pub text: String,
+    pub schedule: bool,
+}
+
 pub(crate) fn load_seat_composer_draft(
     path: &Path,
     data_dir: Option<&Path>,
     project: Option<hull_core::ProjectId>,
     seat: hull_core::SeatId,
-) -> Result<Option<String>, String> {
+) -> Result<Option<SeatComposerDraft>, String> {
     let Some(data_dir) = data_dir else {
         return Ok(None);
     };
@@ -89,13 +95,33 @@ pub(crate) fn load_seat_composer_draft(
     let drafts = drafts
         .as_object()
         .ok_or_else(|| "Seat composer drafts must contain a JSON object".to_owned())?;
+    let key = seat_draft_key(data_dir, project, seat);
+    let schedule = preferences
+        .get("seat_schedule_drafts")
+        .map(|value| {
+            value
+                .as_object()
+                .ok_or_else(|| "Seat schedule drafts must contain a JSON object".to_owned())
+                .and_then(|schedules| {
+                    schedules.get(&key).map_or(Ok(false), |value| {
+                        value
+                            .as_bool()
+                            .ok_or_else(|| "Seat schedule intent must be a boolean".to_owned())
+                    })
+                })
+        })
+        .transpose()?
+        .unwrap_or(false);
     drafts
-        .get(&seat_draft_key(data_dir, project, seat))
+        .get(&key)
         .map(|draft| {
-            draft
+            let text = draft
                 .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| "Seat composer draft must be a string".to_owned())
+                .ok_or_else(|| "Seat composer draft must be a string".to_owned())?;
+            Ok(SeatComposerDraft {
+                text: text.to_owned(),
+                schedule,
+            })
         })
         .transpose()
 }
@@ -105,18 +131,19 @@ pub(crate) fn save_seat_composer_draft(
     data_dir: Option<&Path>,
     project: Option<hull_core::ProjectId>,
     seat: hull_core::SeatId,
-    text: &str,
+    draft: &SeatComposerDraft,
 ) -> Result<(), String> {
     let Some(data_dir) = data_dir else {
         return Ok(());
     };
     update_preferences(path, |preferences| {
-        if text.is_empty() {
+        let key = seat_draft_key(data_dir, project, seat);
+        if draft.text.is_empty() {
             if let Some(drafts) = preferences.get_mut("seat_composer_drafts") {
                 let drafts = drafts
                     .as_object_mut()
                     .ok_or_else(|| "Seat composer drafts must contain a JSON object".to_owned())?;
-                drafts.remove(&seat_draft_key(data_dir, project, seat));
+                drafts.remove(&key);
                 if drafts.is_empty() {
                     preferences.remove("seat_composer_drafts");
                 }
@@ -128,10 +155,24 @@ pub(crate) fn save_seat_composer_draft(
             let drafts = drafts
                 .as_object_mut()
                 .ok_or_else(|| "Seat composer drafts must contain a JSON object".to_owned())?;
-            drafts.insert(
-                seat_draft_key(data_dir, project, seat),
-                serde_json::Value::String(text.to_owned()),
-            );
+            drafts.insert(key.clone(), serde_json::Value::String(draft.text.clone()));
+        }
+        if draft.schedule && !draft.text.is_empty() {
+            let schedules = preferences
+                .entry("seat_schedule_drafts".to_owned())
+                .or_insert_with(|| serde_json::json!({}));
+            schedules
+                .as_object_mut()
+                .ok_or_else(|| "Seat schedule drafts must contain a JSON object".to_owned())?
+                .insert(key, serde_json::Value::Bool(true));
+        } else if let Some(schedules) = preferences.get_mut("seat_schedule_drafts") {
+            let schedules = schedules
+                .as_object_mut()
+                .ok_or_else(|| "Seat schedule drafts must contain a JSON object".to_owned())?;
+            schedules.remove(&key);
+            if schedules.is_empty() {
+                preferences.remove("seat_schedule_drafts");
+            }
         }
         Ok(())
     })

@@ -222,7 +222,7 @@ impl NewWorkComposer {
         let window_handle = self.window_handle;
         cx.spawn(async move |this, cx| {
             let result = data
-                .send_routine_intent_to_lead(ask.clone(), None)
+                .send_routine_intent_to_lead(ask.clone(), None, None, hull_core::RunId::new())
                 .await;
             // The view or window may already be closed.
             cx.update_window(window_handle, |_, window, app| {
