@@ -318,11 +318,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn add_project_control_has_an_accessible_name(test_cx: &mut gpui::TestAppContext) {
+    fn empty_project_sidebar_has_one_empty_state_and_a_named_add_control(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
         use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
         use crate::decisions::InboxCountState;
         use crate::sidebar::{Active, SeatList, SidebarProps, WideFocus};
-        test_cx.update(crate::theme::init_test_app);
+        crate::theme::prepare_test_app_context(test_cx);
         let (_sidebar, window) = test_cx.add_window_view(|_, cx| {
             let mut sidebar = Sidebar::new(Vec::new());
             sidebar.set_props(SidebarProps {
@@ -359,12 +361,21 @@ mod tests {
         window.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            assert!(snapshots.iter().any(|item| {
+                item.visible()
+                    && item.role() == Some(gpui::Role::Label)
+                    && item.label() == Some("No projects yet")
+            }));
             assert!(
-                gpui_kit::base::test_support::snapshots(window)
+                !snapshots
                     .iter()
-                    .any(|item| item.role() == Some(gpui::Role::Button)
-                        && item.label() == Some("Add project"))
+                    .any(|item| { item.visible() && item.label() == Some("No seats yet") }),
+                "an empty project list should not repeat the seat-empty message"
             );
+            assert!(snapshots.iter().any(|item| {
+                item.role() == Some(gpui::Role::Button) && item.label() == Some("Add project")
+            }));
         });
     }
 
