@@ -21,11 +21,19 @@ pub struct DecisionActivity {
     pub reason: Option<String>,
 }
 
+/// One user-supplied override reason, retained in full on the decision.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DecisionOverride {
+    pub activity_id: u64,
+    pub reason: String,
+}
+
 /// Current decision state and the exact answer accepted by the Store, if any.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DecisionRecord {
     pub snapshot: DecisionSnapshot,
     pub answer: Option<DecisionAnswer>,
+    pub overrides: Vec<DecisionOverride>,
 }
 
 /// A bounded page of decision activity in chronological display order.
