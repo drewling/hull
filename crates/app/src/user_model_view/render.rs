@@ -41,6 +41,7 @@ impl Render for UserModelView {
                 }
                 if this.busy
                     || event.is_held
+                    || event.keystroke.modifiers.modified()
                     || !matches!(event.keystroke.key.as_str(), "enter" | "space")
                 {
                     return;
@@ -49,6 +50,12 @@ impl Render for UserModelView {
                     this.confirm(cx);
                 } else if this.cancel_focus.is_focused(window) && this.confirmation.is_some() {
                     this.cancel_confirmation(window, cx);
+                } else if this.reset_focus.is_focused(window)
+                    && this.profile.as_ref().is_some_and(|profile| {
+                        !profile.text.is_empty() || !profile.evidence.is_empty()
+                    })
+                {
+                    this.begin_confirmation(Confirmation::Reset, window, cx);
                 } else if let Some(id) = this
                     .evidence_focus
                     .iter()
@@ -117,7 +124,7 @@ impl UserModelView {
                 ),
         );
         content = content
-            .child(self.render_actions(profile, cx))
+            .child(self.render_actions(profile, window, cx))
             .child(self.render_evidence(profile, window, cx));
         if matches!(self.confirmation, Some(Confirmation::Reset)) {
             content = content.child(self.render_confirmation(Confirmation::Reset, window, cx));
@@ -160,10 +167,30 @@ impl UserModelView {
     fn render_actions(
         &self,
         profile: &UserProfileSnapshot,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let rewrite_weak = cx.weak_entity();
         let reset_weak = cx.weak_entity();
+        let reset_disabled = self.busy || (profile.text.is_empty() && profile.evidence.is_empty());
+        let reset = Button::new("profile-reset")
+            .label("Reset profile")
+            .small()
+            .ghost()
+            .tab_stop(false)
+            .disabled(reset_disabled)
+            .on_click(move |_, window, cx| {
+                reset_weak
+                    .update(cx, |view, cx| {
+                        view.begin_confirmation(Confirmation::Reset, window, cx)
+                    })
+                    .ok();
+            });
+        let reset = if reset_disabled {
+            reset.into_any_element()
+        } else {
+            crate::theme::focus_ring(reset, &self.reset_focus, window, cx).into_any_element()
+        };
         h_flex()
             .gap(px(spacing::SM))
             .child(
@@ -178,20 +205,7 @@ impl UserModelView {
                             .ok();
                     }),
             )
-            .child(
-                Button::new("profile-reset")
-                    .label("Reset profile")
-                    .small()
-                    .ghost()
-                    .disabled(self.busy || (profile.text.is_empty() && profile.evidence.is_empty()))
-                    .on_click(move |_, window, cx| {
-                        reset_weak
-                            .update(cx, |view, cx| {
-                                view.begin_confirmation(Confirmation::Reset, window, cx)
-                            })
-                            .ok();
-                    }),
-            )
+            .child(reset)
     }
 
     fn render_evidence(

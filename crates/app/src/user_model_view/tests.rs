@@ -50,6 +50,42 @@ async fn paused_learning_disables_update_now(test_cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+    store.answer_decision(answer).unwrap();
+    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focus = view.read(cx).reset_focus.clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("space");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| assert!(view.read(cx).cancel_focus.is_focused(window)));
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(view.read(cx).reset_focus.is_focused(window));
+        assert!(view.read(cx).confirmation.is_none());
+    });
+    assert_eq!(store.user_profile().unwrap().evidence.len(), 1);
+}
+
+#[gpui::test]
 async fn keyboard_forget_confirms_the_selected_evidence(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -93,6 +129,19 @@ async fn keyboard_forget_confirms_the_selected_evidence(test_cx: &mut gpui::Test
                 .is_focused(window)
         );
     });
+    for chord in [
+        "cmd-enter",
+        "ctrl-enter",
+        "alt-enter",
+        "shift-enter",
+        "cmd-space",
+        "ctrl-space",
+        "alt-space",
+        "shift-space",
+    ] {
+        window.simulate_keystrokes(chord);
+        window.update(|_, cx| assert!(view.read(cx).confirmation.is_none()));
+    }
     window.simulate_keystrokes("space");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -100,6 +149,20 @@ async fn keyboard_forget_confirms_the_selected_evidence(test_cx: &mut gpui::Test
         window.draw(cx).clear(cx);
         assert!(view.read(cx).confirm_focus.is_focused(window));
     });
+    for chord in [
+        "cmd-enter",
+        "ctrl-enter",
+        "alt-enter",
+        "shift-enter",
+        "cmd-space",
+        "ctrl-space",
+        "alt-space",
+        "shift-space",
+    ] {
+        window.simulate_keystrokes(chord);
+        window.update(|_, cx| assert!(view.read(cx).confirmation.is_some()));
+        assert_eq!(store.user_profile().unwrap().evidence.len(), 2);
+    }
     window.simulate_keystrokes("tab");
     window.update(|window, cx| assert!(view.read(cx).cancel_focus.is_focused(window)));
     window.simulate_keystrokes("shift-tab");
