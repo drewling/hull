@@ -350,29 +350,31 @@ impl Runtime {
             input: pin.artifact,
             expected_source_task,
         };
-        self.generate_operation(
-            input.generate_command_id,
-            RunId::new(),
-            Some((scope, task)),
-            input.wake.target,
-            selected_route_id,
+        self.generate_operation(crate::generation_payload::GenerateInnerInput {
+            command_id: input.generate_command_id,
+            run: RunId::new(),
+            work: Some((scope, task)),
+            owner: input.wake.target,
+            route_id: selected_route_id,
             messages,
-            input.max_output_tokens,
-            input.effort,
-            Some(wake_admission),
-            ToolDispatchMode::Enabled,
-            None,
-            Some(route_registry),
-            true,
-            Some(hull_store::SeatModelAdmission {
+            max_output_tokens: input.max_output_tokens,
+            effort: input.effort,
+            decision_retry: None,
+            retry_interrupted: false,
+            wake_admission: Some(wake_admission),
+            tool_dispatch: ToolDispatchMode::Enabled,
+            rewrite_pin: None,
+            route_registry: Some(route_registry),
+            use_seat_model_selection: true,
+            seat_model_admission: Some(hull_store::SeatModelAdmission {
                 expected_revision: selection.revision,
                 route: selected_route,
                 target,
                 apply_pending,
             }),
-            false,
-            None,
-        )
+            persist_user_turn: false,
+            pending_message: None,
+        })
         .await?;
         Ok(WakeDispatchOutcome::Dispatched { wake: wake_id })
     }
