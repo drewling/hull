@@ -358,7 +358,7 @@ pub(super) fn no_project_empty_state(
         .child({
             let settings = cx.entity().downgrade();
             Button::new("no-project-provider-settings")
-                .label("Sign in to a provider")
+                .label("Connect a provider")
                 .ghost()
                 .text_color(theme.accent)
                 .on_click(move |_, window, cx| {

@@ -57,7 +57,7 @@ pub(super) fn choices(
     }) {
         choices.push(ModelPickerChoice {
             label: "Saved model unavailable".to_owned(),
-            detail: "The saved provider route was removed".to_owned(),
+            detail: "The saved model was removed".to_owned(),
             target: None,
             selected: true,
             disabled_reason: Some("Choose another configured model".to_owned()),

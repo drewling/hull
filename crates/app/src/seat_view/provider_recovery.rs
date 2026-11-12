@@ -235,7 +235,7 @@ fn credentials_missing_feedback(
     let (message, action_label, actions) = if actions.is_empty() {
         let message = options_error.map_or_else(
             || format!("The {provider_name} sign-in profile is no longer available. Refresh provider settings and try again."),
-            |error| format!("Sign in to {provider_name} to start work. {error}"),
+            |error| format!("Connect {provider_name} to start work. {error}"),
         );
         (
             message,
@@ -244,8 +244,8 @@ fn credentials_missing_feedback(
         )
     } else {
         (
-            format!("Sign in to {provider_name} to start work."),
-            "Sign in".to_owned(),
+            format!("Connect {provider_name} to start work."),
+            "Connect".to_owned(),
             actions,
         )
     };
@@ -267,7 +267,7 @@ pub(super) fn connect_outcome(
             let provider_name = provider_name(&route_id, options).unwrap_or(fallback_provider);
             Feedback {
                 message: format!(
-                    "Signed in to {provider_name}. This route is selected for new work."
+                    "Signed in to {provider_name}. This provider is used for new work."
                 ),
                 action_label: String::new(),
                 actions: Vec::new(),
@@ -280,7 +280,7 @@ pub(super) fn connect_outcome(
             let provider_name =
                 provider_name(&connected_route, options).unwrap_or(fallback_provider);
             Feedback {
-                message: format!("{provider_name} connected. Your current route is unchanged."),
+                message: format!("{provider_name} connected. Your current model is unchanged."),
                 action_label: format!("Use {provider_name}"),
                 actions: vec![Action::UseRoute {
                     route_id: connected_route,
@@ -295,7 +295,7 @@ pub(super) fn connect_outcome(
             let provider_name =
                 provider_name(&connected_route, options).unwrap_or(fallback_provider);
             Feedback {
-                message: format!("{provider_name} connected, but its route profile changed."),
+                message: format!("{provider_name} connected, but its settings changed."),
                 action_label: "Refresh settings".to_owned(),
                 actions: vec![Action::Refresh { provider_name }],
                 blocks_send: true,
@@ -364,10 +364,10 @@ pub(super) fn selection_outcome(
                     "{selected_provider} is currently selected. {fallback_provider} was not selected because provider settings changed."
                 ),
                 (Some(_), None) => format!(
-                    "A different provider route is currently selected. {fallback_provider} was not selected."
+                    "A different provider is currently selected. {fallback_provider} was not selected."
                 ),
                 (None, _) => format!(
-                    "No provider route is currently selected. {fallback_provider} was not selected because provider settings changed."
+                    "No provider is currently selected. {fallback_provider} was not selected because provider settings changed."
                 ),
             };
             Feedback {
@@ -554,7 +554,7 @@ mod tests {
         )
         .expect("missing credentials have recovery guidance");
 
-        assert_eq!(feedback.message, "Sign in to Anthropic to start work.");
+        assert_eq!(feedback.message, "Connect Anthropic to start work.");
         assert_eq!(
             feedback.actions,
             vec![Action::Connect {
@@ -628,7 +628,7 @@ mod tests {
         let options = vec![option("anthropic_subscription_oauth", "Anthropic")];
         let feedback = from_status(
             &ProviderRecoveryStatus::Unavailable {
-                reason: "The selected provider route is unavailable. Refresh provider settings and try again.",
+                reason: "The selected model is unavailable. Refresh provider settings and try again.",
             },
             &options,
             None,
@@ -644,17 +644,17 @@ mod tests {
     fn unavailable_route_with_options_error_offers_refresh() {
         let feedback = from_status(
             &ProviderRecoveryStatus::Unavailable {
-                reason: "The selected provider route is unavailable.",
+                reason: "The selected model is unavailable.",
             },
             &[],
-            Some("Provider route configuration could not be read."),
+            Some("Provider settings could not be read."),
         )
         .expect("unavailable route has recovery guidance");
 
         assert!(
             feedback
                 .message
-                .contains("Provider route configuration could not be read.")
+                .contains("Provider settings could not be read.")
         );
         assert_eq!(feedback.action_label, "Refresh settings");
         assert!(matches!(
@@ -699,7 +699,7 @@ mod tests {
 
         assert_eq!(
             feedback.message,
-            "Anthropic connected. Your current route is unchanged."
+            "Anthropic connected. Your current model is unchanged."
         );
         assert_eq!(feedback.action_label, "Use Anthropic");
         assert!(matches!(
@@ -754,7 +754,7 @@ mod tests {
         assert!(
             feedback
                 .message
-                .contains("No provider route is currently selected")
+                .contains("No provider is currently selected")
         );
         assert!(feedback.message.contains("Anthropic was not selected"));
         assert_eq!(feedback.action_label, "Use Anthropic");
@@ -766,7 +766,7 @@ mod tests {
         let feedback = selection_outcome(
             ProviderRouteSelectionOutcome::SavedButRefreshFailed {
                 route_id: RouteId::from("anthropic_subscription_oauth"),
-                reason: "The route was saved, but Hull could not refresh. Refresh settings and try again.",
+                reason: "Your choice was saved, but Hull could not refresh. Refresh settings and try again.",
             },
             &[],
             "Anthropic",

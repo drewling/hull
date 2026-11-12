@@ -166,7 +166,7 @@ pub(super) fn project_scope_view(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .child("Scoped work items and decision details are not available yet."),
+                .child("Mission and slice details are not available yet."),
         )
     } else {
         let content = content.child(

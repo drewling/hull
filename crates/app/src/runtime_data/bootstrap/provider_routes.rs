@@ -34,14 +34,14 @@ impl RuntimeHostData {
         let route = settings
             .default_route
             .as_ref()
-            .ok_or_else(|| "No default provider route is configured.".to_owned())?;
+            .ok_or_else(|| "No default model is set up.".to_owned())?;
         settings
             .route_summaries
             .iter()
             .find(|summary| &summary.id == route)
             .cloned()
             .ok_or_else(|| {
-                "The default provider route is not available. Check provider settings.".to_owned()
+                "The default model is not available. Check provider settings.".to_owned()
             })
     }
 
@@ -75,13 +75,13 @@ impl RuntimeHostData {
         let route = settings
             .default_route
             .as_ref()
-            .ok_or_else(|| "No default provider route is configured.".to_owned())?;
+            .ok_or_else(|| "No default model is set up.".to_owned())?;
         let summary = settings
             .route_summaries
             .iter()
             .find(|summary| &summary.id == route)
             .ok_or_else(|| {
-                "The default provider route is not available. Check provider settings.".to_owned()
+                "The default model is not available. Check provider settings.".to_owned()
             })?;
         if !summary.has_credential_metadata {
             return Err(sign_in_reason(summary.provider_name));
