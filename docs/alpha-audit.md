@@ -346,6 +346,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: the seat picker is Auto plus one entry per route in `provider-routes.json` (`model_picker/choices.rs`), and the default file seeds one model per provider, so a signed-in user sees two.
 - How: list each connected provider's models (`providers/src/catalog.rs` plus its list endpoint when it has one); picking one not in the file adds it. Per-seat model stays the one manual team control (DECISIONS; not the P3-07 New Work picker). Accept: the seat menu lists the provider's models, a pick applies at the next turn and survives restart.
 
+**P3-17 One rail item and one switcher placement**, medium, fix, S
+- Evidence: rail items mix `HullRow` (`theme.rs` `list_row`, square 32px hover) and gpui-component `Button` (rounded: the Away button in `away/footer.rs` and the rail switcher in `sidebar/menu.rs`). The Away on dot is `.absolute().right(-3).bottom(-3)` and is clipped, so Away on is nearly invisible in the rail. The rail footer has no bottom inset and Settings hover is cut by the window corner. The switcher is a title-row chip from 960 wide and the rail's top mark below it. Checked natively in light at 760; no code ends Away except an explicit `SetAway(false)` (`shell/sidebar_events.rs`, `away/requests.rs`, `store/away.rs`), so the one-off Away that ended within about a minute and opened "While you were away" needs a reproduction with an input log before any fix.
+- How: one `rail_item` in `sidebar/rail.rs` (HullRow, `SIDEBAR_RAIL_BUTTON`, `CONTROL_RADIUS`, focus, tooltip) for Hull chat, Inbox, seats, Settings, Away and the briefing button; delete the Button-based compact Away and rail switcher mark. Away on is the selected fill, an accent moon and the dot inside the box, with the tooltip "Away is on. Click to return."; the rail footer gets an inset of at least the window corner radius; the switcher lives only in the title row (name chip from 960, mark and chevron below).
+- Accept: light and dark at 760 and 1280, every rail icon centred in identical boxes on hover, selected and focus; Settings and Away fully visible at the corner; Away on is visible at a glance and clearly differs from off; the switcher never changes place; Away causes no extra process or dock change (`lsappinfo`).
+- Depends on: P3-15.
+
 ### Phase 4: release hardening
 
 **P4-03 Pre-release real-model smoke and the footprint check**, medium, fix, S
