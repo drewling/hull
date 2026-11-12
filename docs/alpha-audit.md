@@ -339,7 +339,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Depends on: P2-12.
 
 **P3-10 Plain words in user copy**, medium, fix, S
-- Evidence: route, queue, driver and executor are gone from user copy by hand; a runtime start failure still shows its raw reason inline.
+- Evidence: route, driver and executor wording is replaced on the provider, New Work, Project home and seat screens; the routine "Queued" label (`routines_view/presentation/labels.rs`) and the runtime start failure still show internal wording.
 - How: "Hull couldn't start its agents" with an expandable details row (`runtime_host.rs`).
 
 **P3-11 Project home: consistent status and less duplication**, medium, fix, M
