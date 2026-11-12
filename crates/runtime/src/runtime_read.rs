@@ -326,7 +326,7 @@ impl Runtime {
         }
     }
 
-    /// Reads one bounded, project-scoped decision event history page.
+    /// Reads one bounded, project-scoped decision activity history page.
     ///
     /// # Errors
     ///
@@ -337,7 +337,7 @@ impl Runtime {
         context: &DecisionReadContext,
         project: ProjectId,
         decision: DecisionId,
-        before_id: Option<hull_core::EventId>,
+        before_id: Option<u64>,
         limit: usize,
     ) -> Result<DecisionHistoryPage, RuntimeError> {
         let _operation = self.begin_public_operation()?;
