@@ -316,8 +316,12 @@ impl SeatView {
         let editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
             InputEvent::Change => {
                 let raw_text = editor_for_events.read(cx).value().clone();
-                if raw_text.is_empty() {
+                if raw_text.is_empty() && view.schedule_selected {
                     view.schedule_selected = false;
+                    let lead = view.project_lead == Some(true);
+                    view.composer.update(cx, |composer, cx| {
+                        composer.set_schedule_available(lead, false, cx)
+                    });
                 }
                 let restoring_draft = view.restoring_draft.take();
                 if restoring_draft.as_deref() == Some(raw_text.as_str()) {
@@ -675,7 +679,7 @@ impl SeatView {
         match self.project_lead {
             Some(true) => None,
             Some(false) => Some(
-                "This scheduled draft belongs to the project lead. Open the current lead chat or clear the draft.",
+                "This was a scheduled message for the project lead. Choose Run now or restore the lead.",
             ),
             None => Some(
                 "Can't confirm the project lead. Keep this scheduled draft and try again after the project loads.",
@@ -686,8 +690,9 @@ impl SeatView {
     pub(crate) fn set_project_lead(&mut self, is_lead: Option<bool>, cx: &mut Context<Self>) {
         if self.project_lead != is_lead {
             self.project_lead = is_lead;
+            let stale_draft = is_lead == Some(false) && self.schedule_selected;
             self.composer.update(cx, |composer, cx| {
-                composer.set_schedule_available(is_lead == Some(true), cx)
+                composer.set_schedule_available(is_lead == Some(true), stale_draft, cx)
             });
             cx.notify();
         }
