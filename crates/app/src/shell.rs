@@ -55,6 +55,7 @@ use helpers::{
     toggle_sidebar_state, watch_contrast_preference,
 };
 mod destination_navigation;
+mod destination_persistence;
 mod project_acceptance;
 mod project_active_work_rendering;
 mod project_completed_work_rendering;
@@ -124,6 +125,12 @@ pub struct AppShell {
     away_return_destination: Option<AppDestination>,
     away_return_focus: Option<FocusHandle>,
     runtime_data_dir: Option<std::path::PathBuf>,
+    destination_restore_task: Option<Task<()>>,
+    destination_read: Option<destination_persistence::DestinationRead>,
+    destination_restore_finished: bool,
+    destination_restore_overridden: bool,
+    destination_writer:
+        Option<tokio::sync::watch::Sender<Option<destination_persistence::SavedDestination>>>,
     shell_path: Option<std::path::PathBuf>,
     inherited_shell_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     startup_cancellation: tokio_util::sync::CancellationToken,
@@ -232,9 +239,17 @@ impl AppShell {
     }
 
     fn attach_runtime_host(&mut self, host: Arc<RuntimeHost>, cx: &mut Context<Self>) {
+        if self.runtime_startup_error.is_some() && !self.destination_restore_overridden {
+            self.set_destination(AppDestination::HullConversation, cx);
+            self.destination_restore_overridden = false;
+        }
         self.runtime_startup_error = None;
         self.runtime_data = host.selected_project_data();
         let provider_data = host.data();
+        if let Some(root) = provider_data.data_dir().map(std::path::Path::to_owned) {
+            self.start_destination_storage(root, cx);
+        }
+        self.start_destination_restore(provider_data.clone(), cx);
         if let Some(backup) = host.data_reset() {
             let notice = format!("Previous Hull data is preserved in the data folder as {backup}.");
             self.new_work_notice = Some(notice);
@@ -257,7 +272,6 @@ impl AppShell {
                 seats: Vec::new(),
             };
             self.no_project_open_folder_focus_pending = true;
-            self.set_destination(AppDestination::ProjectHome, cx);
         }
         self.request_project_list(cx);
         self.request_project_entry_load(cx);
@@ -389,6 +403,11 @@ impl AppShell {
             away_return_destination: None,
             away_return_focus: None,
             runtime_data_dir: launch.data_dir,
+            destination_restore_task: None,
+            destination_read: None,
+            destination_restore_finished: false,
+            destination_restore_overridden: false,
+            destination_writer: None,
             shell_path: launch.shell_path,
             inherited_shell_environment: launch.inherited_shell_environment,
             startup_cancellation: tokio_util::sync::CancellationToken::new(),
@@ -478,6 +497,7 @@ impl AppShell {
             }
             shell.sync_sidebar(cx);
             shell.ensure_hull_view(window, cx);
+            shell.persist_current_destination();
             let away = shell.away.read(cx).is_away();
             if let Some(chat) = &shell.hull_conversation {
                 chat.update(cx, |chat, cx| chat.set_away(away, cx));
@@ -546,7 +566,6 @@ impl AppShell {
                             view.update(cx, |view, cx| view.set_runtime_state(None, false, cx));
                         }
                         shell.snapshot = SeatRoster::load_error("Hull".to_owned());
-                        shell.set_destination(AppDestination::Inbox, cx);
                         cx.notify();
                     }
                 }

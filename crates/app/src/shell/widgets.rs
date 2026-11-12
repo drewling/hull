@@ -3,6 +3,7 @@ use crate::components::{page_title, section_heading};
 use crate::format::truncate_seat_name;
 use crate::theme::ActiveHullTheme as _;
 use gpui::StatefulInteractiveElement;
+use gpui_kit::TestSupportExt;
 use hull_core::SeatView;
 
 pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
@@ -20,6 +21,7 @@ pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
 pub(super) fn new_work_started_notice(notice: &str, cx: &gpui::App) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
     div()
+        .id("new-work-notice")
         .absolute()
         .bottom(px(20.0))
         .right(px(20.0))
@@ -32,7 +34,10 @@ pub(super) fn new_work_started_notice(notice: &str, cx: &gpui::App) -> impl Into
         .text_color(theme.text)
         .text_size(px(LABEL_SIZE))
         .shadow_md()
+        .role(gpui::Role::Label)
+        .aria_label(notice.to_owned())
         .child(notice.to_owned())
+        .test_support()
 }
 
 pub(super) fn sidebar_overlay(
