@@ -22,6 +22,7 @@ fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
 }
 
 mod context_compaction_runtime;
+mod context_usage;
 mod generation_routes;
 mod hooks_acceptance;
 mod messaging;
