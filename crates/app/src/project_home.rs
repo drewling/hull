@@ -13,7 +13,8 @@ use crate::runtime_data::{
     ProjectSelection,
 };
 use hull_core::{
-    DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot, UsageTotals, ViewError,
+    DecisionId, DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot,
+    UsageTotals, ViewError,
 };
 use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot, ProjectLeadDesignation};
 use hull_runtime::{PodRecord, ProjectMissionSnapshot, ProjectRecord};
@@ -87,7 +88,7 @@ impl ProjectHomeRow {
 pub(crate) struct NeedsYouSection {
     pub rows: Vec<NeedsYouRow>,
     /// Present when the bounded first page has more rows. Counts must not infer an exact total.
-    pub next: Option<hull_runtime::DecisionInboxCursor>,
+    pub next: Option<DecisionId>,
 }
 
 #[derive(Default)]
@@ -724,10 +725,7 @@ impl ProjectHomeModel {
         requester_names: &HashMap<SeatId, String>,
         snapshot_cursor: Option<hull_core::EventCursor>,
     ) {
-        let cursor = needs_you
-            .as_ref()
-            .ok()
-            .map_or(snapshot_cursor, |page| Some(page.high_water));
+        let cursor = snapshot_cursor;
         if !home_seat_snapshot_is_current(cursor, self.needs_you_cursor) {
             return;
         }
@@ -751,7 +749,7 @@ impl ProjectHomeModel {
                         }
                     })
                     .collect(),
-                next: page.next,
+                next: page.next_after_id,
             }),
             Err(error) => ProjectHomeSection::Failed(error),
         };

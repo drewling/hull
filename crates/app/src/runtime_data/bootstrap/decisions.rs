@@ -3,10 +3,9 @@
 use super::RuntimeProjectData;
 use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use crate::decisions::AnswerRejection;
-use hull_core::{CommandId, DecisionId, DecisionSnapshot, EventCursor, ProjectId};
+use hull_core::{CommandId, DecisionId, DecisionSnapshot, EventId, ProjectId};
 use hull_runtime::{
-    AnswerDecisionInput, DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxCursor,
-    DecisionInboxFilter, DecisionInboxPage,
+    AnswerDecisionInput, DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage,
 };
 use hull_runtime::{
     DecisionReadContext, ManualAnswerLearningStatus, ReviewLinkActivation, RuntimeError,
@@ -71,14 +70,14 @@ impl RuntimeHostData {
             .spawn(async move {
                 let _guard = guard;
                 let context = DecisionReadContext::for_local_user(projects)?;
-                let mut cursor = None;
+                let mut after_id = None;
                 let mut count = 0usize;
                 loop {
                     let page = runtime
                         .decision_inbox_page(
                             &context,
                             DecisionInboxFilter::WaitingOnYou,
-                            cursor,
+                            after_id,
                             100,
                         )
                         .await?;
@@ -88,8 +87,8 @@ impl RuntimeHostData {
                             .filter(|decision| !excluded_decisions.contains(&decision.request.id))
                             .count(),
                     );
-                    cursor = page.next;
-                    if cursor.is_none() {
+                    after_id = page.next_after_id;
+                    if after_id.is_none() {
                         return Ok::<usize, RuntimeError>(count);
                     }
                 }
@@ -104,15 +103,14 @@ impl RuntimeHostData {
         request: CommandId,
         projects: Vec<ProjectId>,
         filter: DecisionInboxFilter,
-        cursor: Option<DecisionInboxCursor>,
+        after_id: Option<DecisionId>,
     ) -> InboxLoadOutcome {
         if projects.is_empty() {
             return InboxLoadOutcome {
                 request,
                 result: Ok(DecisionInboxPage {
                     decisions: Vec::new(),
-                    high_water: EventCursor::ZERO,
-                    next: None,
+                    next_after_id: None,
                 }),
             };
         }
@@ -138,7 +136,7 @@ impl RuntimeHostData {
                 let _guard = guard;
                 let context = DecisionReadContext::for_local_user(projects)?;
                 runtime
-                    .decision_inbox_page(&context, filter, cursor, 100)
+                    .decision_inbox_page(&context, filter, after_id, 100)
                     .await
             })
             .await
@@ -201,7 +199,7 @@ impl RuntimeHostData {
         projects: Vec<ProjectId>,
         project: ProjectId,
         decision: DecisionId,
-        cursor: Option<DecisionHistoryCursor>,
+        before_id: Option<EventId>,
     ) -> Result<DecisionHistoryPage, ProjectLoadError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(g) => g,
@@ -214,7 +212,7 @@ impl RuntimeHostData {
                 let _guard = guard;
                 let context = DecisionReadContext::for_local_user(projects)?;
                 runtime
-                    .decision_history_page(&context, project, decision, cursor, 100)
+                    .decision_history_page(&context, project, decision, before_id, 100)
                     .await
             })
             .await
