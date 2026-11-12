@@ -3,8 +3,8 @@ use super::{
     Actor, AnswerDecisionInput, AnswerOrigin, AnswerSubmissionError, CommandId,
     ConfirmationButtonFocus, ConfirmationFocusState, Context, DecisionAnswer, DecisionConstraint,
     DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, DecisionsView,
-    InboxCountInvalidated, InboxStatus, Instant, ManualAnswerLearningStatus, ProjectLoadError,
-    continuation_wake, detail, requires_answer_confirmation, retry_answer_status,
+    InboxCountInvalidated, InboxStatus, Instant, ProjectLoadError, continuation_wake, detail,
+    requires_answer_confirmation, retry_answer_status,
 };
 
 use crate::{
@@ -198,24 +198,12 @@ impl DecisionsView {
         }
     }
 
-    pub(super) fn finish_successful_answer(
-        &mut self,
-        command: CommandId,
-        learning: ManualAnswerLearningStatus,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn finish_successful_answer(&mut self, command: CommandId, cx: &mut Context<Self>) {
         let finished = self.state.finish_answer(command, Ok(()));
         let scope_changed = self.take_pending_scope_reload();
         if finished && !scope_changed {
-            let confirmation = match learning {
-                ManualAnswerLearningStatus::Unavailable => {
-                    "Answer recorded; learning could not be updated."
-                }
-                ManualAnswerLearningStatus::NotApplicable
-                | ManualAnswerLearningStatus::Disabled
-                | ManualAnswerLearningStatus::Drained => "Answer recorded",
-            };
-            self.notices.confirm_action(confirmation, Instant::now());
+            self.notices
+                .confirm_action("Answer recorded", Instant::now());
         }
         cx.emit(InboxCountInvalidated);
         self.reload_after_answer(cx);
@@ -229,8 +217,8 @@ impl DecisionsView {
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 match result {
-                    Ok(learning) => {
-                        this.finish_successful_answer(command, learning, cx);
+                    Ok(()) => {
+                        this.finish_successful_answer(command, cx);
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
                         let finished = this.state.finish_rejected_answer(command, reason);

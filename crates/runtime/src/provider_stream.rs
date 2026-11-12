@@ -18,6 +18,12 @@ pub(super) struct ProviderTurn {
     pub(super) activity_started: bool,
 }
 
+pub(super) struct StreamPublication {
+    pub(super) run: RunId,
+    pub(super) attempt: AttemptId,
+    pub(super) context_usage: bool,
+}
+
 struct StartedToolCall {
     provider_call_id: hull_core::ProviderCallId,
     name: String,
@@ -28,9 +34,8 @@ struct StartedToolCall {
 
 impl Runtime {
     #[expect(
-        clippy::too_many_lines,
         clippy::too_many_arguments,
-        reason = "Provider event ordering, correlation checks and partial-usage preservation are one stream protocol state machine."
+        reason = "Existing run dispatch carries the provider, run and seat context."
     )]
     #[tracing::instrument(
         name = "runtime.provider_call",
@@ -74,23 +79,56 @@ impl Runtime {
             messages,
             &dispatch_context,
             include_saved_plan,
+            publish_provisional,
         )
         .await
         {
             Ok(messages) => messages,
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
-        let route_id = route.id.clone();
-        let provider_id = route.provider.as_str().to_owned();
-        let model = route.model.clone();
         let request =
             ProviderRequest::new(route, messages, tools, max_output_tokens).with_effort(effort);
+        let publication = publish_provisional.then_some(StreamPublication {
+            run,
+            attempt,
+            context_usage: publish_context_usage,
+        });
+        self.collect_provider_stream(
+            adapter,
+            request,
+            cancellation,
+            publication,
+            max_text_bytes,
+            false,
+        )
+        .await
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "Provider events form one stream protocol state machine."
+    )]
+    pub(super) async fn collect_provider_stream(
+        &self,
+        adapter: Arc<dyn Provider>,
+        request: ProviderRequest,
+        cancellation: CancellationToken,
+        publication: Option<StreamPublication>,
+        max_text_bytes: Option<usize>,
+        reject_tools: bool,
+    ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
+        let route_id = request.route().id.clone();
+        let provider_id = request.route().provider.as_str().to_owned();
+        let model = request.route().model.clone();
         let mut sequence = 0_u64;
-        if publish_context_usage {
+        if let Some(publication) = &publication
+            && publication.context_usage
+        {
             sequence = 1;
             drop(self.inner.provisional.send(ProvisionalOutput {
-                run,
-                attempt,
+                run: publication.run,
+                attempt: publication.attempt,
                 sequence,
                 text: String::new(),
                 context_usage: Some(ContextUsageState::Unknown),
@@ -130,11 +168,11 @@ impl Runtime {
                         return Err((RuntimeError::ProviderOutputLimitExceeded, Box::new(turn)));
                     }
                     turn.text.push_str(&delta);
-                    if publish_provisional {
+                    if let Some(publication) = &publication {
                         // Provisional output has no durable observer requirement.
                         drop(self.inner.provisional.send(ProvisionalOutput {
-                            run,
-                            attempt,
+                            run: publication.run,
+                            attempt: publication.attempt,
                             sequence,
                             text: delta,
                             context_usage: None,
@@ -144,6 +182,10 @@ impl Runtime {
                 Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),
                 Some(Ok(ProviderEvent::RateLimitWindow(window))) => {
                     self.observe_rate_limit_window(&route_id, window);
+                }
+                Some(Ok(ProviderEvent::ToolCallStarted { .. })) if reject_tools => {
+                    cancellation.cancel();
+                    return Err((RuntimeError::InvalidUserModelRewriteOutput, Box::new(turn)));
                 }
                 Some(Ok(ProviderEvent::ToolCallStarted {
                     index,
@@ -296,7 +338,9 @@ impl Runtime {
                 }
                 turn.tool_calls.push(call);
             }
-            if publish_context_usage {
+            if let Some(publication) = &publication
+                && publication.context_usage
+            {
                 sequence = sequence.saturating_add(1);
                 let context_usage = turn
                     .tokens
@@ -316,8 +360,8 @@ impl Runtime {
                         })
                     });
                 drop(self.inner.provisional.send(ProvisionalOutput {
-                    run,
-                    attempt,
+                    run: publication.run,
+                    attempt: publication.attempt,
                     sequence,
                     text: String::new(),
                     context_usage: Some(context_usage),

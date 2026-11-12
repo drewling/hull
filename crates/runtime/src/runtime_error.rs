@@ -119,16 +119,10 @@ pub enum RuntimeError {
     ProjectUndoFailed(String),
     #[error("task execution input artifact is invalid or unsupported")]
     InvalidWorkExecutionInput,
-    #[error("user-model input or scope is invalid")]
-    InvalidUserModelInput,
     #[error("user-model rewrite has no eligible evidence or another rewrite is already active")]
     UserModelRewriteUnavailable,
-    #[error("user-model rewrite input exceeds the bounded evidence limit")]
-    UserModelRewriteLimitExceeded,
     #[error("user-model rewrite output is invalid or does not match its evidence")]
     InvalidUserModelRewriteOutput,
-    #[error("user-model state or source permissions changed during rewrite")]
-    UserModelRewriteStale,
     #[error("seat message must be a non-empty user text message")]
     InvalidSeatMessage,
 }

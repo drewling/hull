@@ -13,6 +13,266 @@ use hull_store::{
 use tempfile::TempDir;
 
 #[test]
+fn manual_answer_evidence_commits_once_with_the_validated_decision() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    let question = request(project, requester, task, item);
+    let decision = question.id;
+    let option = question.response_options[0].id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner,
+            request: question,
+        })
+        .unwrap();
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(requester),
+            owner: Some(owner),
+            user_override_reason: None,
+        })
+        .unwrap();
+    let input = AnswerDecisionInput {
+        answer: DecisionAnswer {
+            decision,
+            expected_revision: DecisionRevision::new(2).unwrap(),
+            command: CommandId::new(),
+            actor: Actor::User,
+            origin: hull_core::AnswerOrigin::Manual,
+            selected_option: option,
+            payload: DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("Keep it reversible".into()),
+            },
+            proposal: None,
+            note: Some("Rollback matters".into()),
+        },
+        owner: None,
+        continuation_wake: None,
+    };
+    let mut invalid = input.clone();
+    invalid.continuation_wake = Some(hull_core::WakeId::new());
+    assert!(store.answer_decision(invalid).is_err());
+    assert!(store.user_profile().unwrap().evidence.is_empty());
+    store.answer_decision(input.clone()).unwrap();
+    let profile = store.user_profile().unwrap();
+    assert_eq!(profile.evidence.len(), 1);
+    assert_eq!(profile.new_evidence_count, 1);
+    assert_eq!(
+        profile.evidence[0].source,
+        hull_core::ProfileEvidenceSource::Answer(decision)
+    );
+    assert!(
+        profile.evidence[0]
+            .text
+            .contains("Which option should we use?")
+    );
+    assert!(profile.evidence[0].text.contains("Keep it reversible"));
+    assert!(profile.evidence[0].text.contains("Rollback matters"));
+    store.answer_decision(input).unwrap();
+    assert_eq!(store.user_profile().unwrap(), profile);
+    store
+        .commit_profile_rewrite(profile.revision, "Reversible choices matter")
+        .unwrap();
+    assert_eq!(store.user_profile().unwrap().new_evidence_count, 0);
+}
+
+#[test]
+fn user_override_records_reason_only_when_learning_is_enabled() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    let question = request(project, requester, task, item);
+    let decision = question.id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner,
+            request: question,
+        })
+        .unwrap();
+    let route = AdvanceDecisionRouteInput {
+        command_id: CommandId::new(),
+        decision,
+        expected_revision: DecisionRevision::FIRST,
+        actor: Actor::User,
+        owner: None,
+        user_override_reason: Some("Avoid an irreversible change".into()),
+    };
+    store.advance_decision_route(route.clone()).unwrap();
+    let profile = store.user_profile().unwrap();
+    assert_eq!(profile.evidence.len(), 1);
+    assert_eq!(
+        profile.evidence[0].source,
+        hull_core::ProfileEvidenceSource::Override(decision)
+    );
+    assert!(
+        profile.evidence[0]
+            .text
+            .contains("Avoid an irreversible change")
+    );
+    assert!(store.advance_decision_route(route).is_err());
+    assert_eq!(store.user_profile().unwrap(), profile);
+
+    let forgotten_id = profile.evidence[0].id;
+    let second = request(project, requester, task, item);
+    let second_id = second.id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner,
+            request: second,
+        })
+        .unwrap();
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision: second_id,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::User,
+            owner: None,
+            user_override_reason: Some("Keep it concise".into()),
+        })
+        .unwrap();
+    let profile = store.user_profile().unwrap();
+    store.set_profile_learning(profile.revision, false).unwrap();
+    let another = request(project, requester, task, item);
+    let another_id = another.id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner,
+            request: another,
+        })
+        .unwrap();
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision: another_id,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::User,
+            owner: None,
+            user_override_reason: Some("No learning while paused".into()),
+        })
+        .unwrap();
+    let paused = store.user_profile().unwrap();
+    assert!(!paused.learning_enabled);
+    assert_eq!(paused.evidence, profile.evidence);
+    assert_eq!(paused.new_evidence_count, 2);
+    store
+        .forget_profile_evidence(paused.revision, forgotten_id)
+        .unwrap();
+    let forgotten = store.user_profile().unwrap();
+    assert!(forgotten.text.is_empty());
+    assert!(forgotten.previous_text.is_none());
+    assert!(forgotten.rewrite_required);
+    assert!(forgotten.forget_rebuild_required);
+    assert_eq!(forgotten.new_evidence_count, 0);
+    assert_eq!(forgotten.evidence.len(), 1);
+    store
+        .set_profile_learning(forgotten.revision, true)
+        .unwrap();
+    let question = request(project, requester, task, item);
+    let next = question.id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner,
+            request: question,
+        })
+        .unwrap();
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision: next,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::User,
+            owner: None,
+            user_override_reason: Some("Another choice".into()),
+        })
+        .unwrap();
+    let pending = store.user_profile().unwrap();
+    assert!(pending.forget_rebuild_required);
+    assert_eq!(pending.new_evidence_count, 1);
+    store
+        .commit_profile_rewrite(pending.revision, "Rebuilt")
+        .unwrap();
+    assert!(!store.user_profile().unwrap().forget_rebuild_required);
+}
+
+#[test]
+fn evidence_capacity_retains_recent_user_overrides() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    let mut last = None;
+    for index in 0..65 {
+        let question = request(project, requester, task, item);
+        let decision = question.id;
+        store
+            .create_decision(CreateDecisionInput {
+                command_id: CommandId::new(),
+                actor: Actor::Seat(requester),
+                owner,
+                request: question,
+            })
+            .unwrap();
+        store
+            .advance_decision_route(AdvanceDecisionRouteInput {
+                command_id: CommandId::new(),
+                decision,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::User,
+                owner: None,
+                user_override_reason: Some(format!("Reason {index}")),
+            })
+            .unwrap();
+        last = Some(decision);
+    }
+    let profile = store.user_profile().unwrap();
+    assert_eq!(profile.evidence.len(), hull_core::USER_PROFILE_MAX_EVIDENCE);
+    assert_eq!(profile.new_evidence_count, 65);
+    assert!(serde_json::to_vec(&profile).unwrap().len() <= hull_core::USER_PROFILE_MAX_BYTES);
+    assert!(profile.evidence.iter().any(
+        |row| Some(row.source.clone()) == last.map(hull_core::ProfileEvidenceSource::Override)
+    ));
+}
+
+#[test]
+fn large_overrides_stay_bounded_without_blocking_decision_routes() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    for _ in 0..24 {
+        let question = request(project, requester, task, item);
+        let decision = question.id;
+        store
+            .create_decision(CreateDecisionInput {
+                command_id: CommandId::new(),
+                actor: Actor::Seat(requester),
+                owner,
+                request: question,
+            })
+            .unwrap();
+        store
+            .advance_decision_route(AdvanceDecisionRouteInput {
+                command_id: CommandId::new(),
+                decision,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::User,
+                owner: None,
+                user_override_reason: Some("é".repeat(4000)),
+            })
+            .unwrap();
+    }
+    let profile = store.user_profile().unwrap();
+    assert!(!profile.evidence.is_empty());
+    assert!(profile.evidence.len() < 24);
+    assert!(serde_json::to_vec(&profile).unwrap().len() <= hull_core::USER_PROFILE_MAX_BYTES);
+}
+
+#[test]
 fn historical_briefing_keeps_question_open_after_later_answer() {
     use hull_core::{
         AwayBriefingInput, AwayIntervalId, AwayPolicyRevision, BriefingKind, PresenceMode,

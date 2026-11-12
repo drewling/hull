@@ -1,6 +1,7 @@
 @AGENTS.md
 
 ## Lessons
+- Enforce the load gate in the same shell command that starts a heavy check; printing uptime alone does not prevent an over-limit run.
 - Route retry may recover only an absent or unusable host default; preserve a valid configured default and make concurrency fixtures exercise the intended stale-default case.
 - Never place backticks inside a double-quoted `rig send` argument; use a single-quoted heredoc to prevent command substitution.
 - Decode nullable Store revision columns as optional and test preexisting unpinned rows before changing admission.
