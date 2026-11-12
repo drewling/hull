@@ -124,7 +124,7 @@ impl DecisionsView {
             && self.state.status == InboxStatus::Ready
         {
             let guidance = match self.state.filter {
-                DecisionInboxFilter::WaitingOnYou => "Questions routed to you will appear here.",
+                DecisionInboxFilter::WaitingOnYou => "Questions for you will appear here.",
                 DecisionInboxFilter::InProgressElsewhere => {
                     "Questions your teammates are handling will appear here."
                 }

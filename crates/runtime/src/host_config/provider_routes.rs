@@ -6,7 +6,7 @@ mod runtime_open;
 pub(crate) use catalog::ensure_catalog_route;
 pub(crate) use hull_providers::valid_endpoint;
 use hull_providers::{ProviderKind, RouteAuth, RouteSession, resolve_route};
-use route_config::{read_route_config, read_routes};
+use route_config::read_routes;
 pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 
 use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};
@@ -87,6 +87,17 @@ pub struct HostProviderRoutes {
 }
 
 impl HostProviderRoutes {
+    fn empty() -> Self {
+        Self {
+            routes: Vec::new(),
+            providers: Vec::new(),
+            default_route: None,
+            route_source: None,
+            request_defaults: Vec::new(),
+            route_summaries: Vec::new(),
+        }
+    }
+
     pub(crate) fn settings(&self) -> HostProviderRouteSettings {
         HostProviderRouteSettings {
             default_route: self.default_route.clone(),
@@ -94,6 +105,7 @@ impl HostProviderRoutes {
             request_defaults: self.request_defaults.clone(),
             configured_routes: self.routes.iter().map(|route| route.id.clone()).collect(),
             route_summaries: self.route_summaries.clone(),
+            provider_config_unavailable: false,
         }
     }
 }
@@ -106,6 +118,8 @@ pub struct HostProviderRouteSettings {
     pub request_defaults: Vec<(RouteId, ProviderRequestDefaults)>,
     pub configured_routes: Vec<RouteId>,
     pub route_summaries: Vec<ConfiguredRouteSummary>,
+    /// Startup ignored an unreadable or invalid route file and installed no providers.
+    pub provider_config_unavailable: bool,
 }
 
 /// Non-secret route details for user-facing model and setup status.
@@ -140,8 +154,6 @@ pub enum OpenHostRuntimeError {
     },
     #[error("could not open the Hull Store: {0}")]
     Store(#[source] hull_store::StoreError),
-    #[error("provider route configuration could not be loaded")]
-    ProviderConfig(#[source] HostProviderConfigError),
     #[error("project MCP configuration could not be loaded")]
     McpConfig(#[source] HostMcpConfigError),
     #[error("project root is unavailable")]
@@ -171,19 +183,19 @@ pub struct ProviderRequestDefaults {
 /// A safe configuration-loading error that does not include config values or credentials.
 #[derive(Debug, Error)]
 pub enum HostProviderConfigError {
-    #[error("could not read provider route configuration")]
+    #[error("Provider settings could not be read.")]
     Read(#[source] std::io::Error),
-    #[error("provider route configuration is invalid")]
+    #[error("Provider settings are invalid.")]
     Invalid,
-    #[error("provider route configuration is invalid")]
+    #[error("Provider settings are invalid.")]
     InvalidJson(#[source] serde_json::Error),
-    #[error("provider route configuration is invalid")]
+    #[error("Provider settings are invalid.")]
     AuthMetadata(#[source] auth::AuthError),
-    #[error("provider route configuration is invalid")]
+    #[error("Provider settings are invalid.")]
     OAuthSession(#[source] OAuthError),
-    #[error("provider route configuration could not be fingerprinted")]
+    #[error("Provider settings could not be checked.")]
     Fingerprint,
-    #[error("provider route configuration could not be refreshed in Runtime")]
+    #[error("Provider settings could not be refreshed.")]
     Runtime(#[source] RuntimeError),
 }
 
@@ -251,14 +263,7 @@ fn load_host_provider_routes_with_sources(
     openrouter_credentials: &Arc<dyn CredentialSource>,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
     let Some((file, contents)) = read_routes(&host_provider_routes_path(data_dir))? else {
-        return Ok(HostProviderRoutes {
-            routes: Vec::new(),
-            providers: Vec::new(),
-            default_route: None,
-            route_source: None,
-            request_defaults: Vec::new(),
-            route_summaries: Vec::new(),
-        });
+        return Ok(HostProviderRoutes::empty());
     };
 
     let mut routes = Vec::with_capacity(file.routes.len());
@@ -432,9 +437,11 @@ pub(crate) fn set_default_route(
 ) -> Result<(), HostProviderConfigError> {
     initialize_host_provider_routes(data_dir)?;
     let path = host_provider_routes_path(data_dir);
+    let Some((_, contents)) = read_routes(&path)? else {
+        return Err(HostProviderConfigError::Invalid);
+    };
     let mut config: serde_json::Value =
-        serde_json::from_slice(&read_route_config(&path).map_err(HostProviderConfigError::Read)?)
-            .map_err(HostProviderConfigError::InvalidJson)?;
+        serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
     let route_exists = config["routes"].as_array().is_some_and(|routes| {
         routes
             .iter()

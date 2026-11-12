@@ -48,16 +48,25 @@ fn real_sqlite_snapshot_runs_from_a_non_tokio_executor_and_drains_on_shutdown() 
 }
 
 #[test]
-fn app_runtime_does_not_start_with_invalid_provider_routes() {
+fn app_runtime_starts_without_invalid_provider_routes_and_preserves_the_file() {
     let root = std::env::temp_dir().join(format!("hull-invalid-routes-{}", Uuid::now_v7()));
     fs::create_dir_all(&root).expect("app data directory exists");
-    fs::write(root.join("provider-routes.json"), b"not valid route config")
-        .expect("invalid provider routes are written");
+    let route_path = root.join("provider-routes.json");
+    fs::write(&route_path, b"not valid route config").expect("invalid provider routes are written");
 
-    let Err(error) = crate::runtime_data::test_support::start_test_host(root.clone()) else {
-        panic!("invalid routes must prevent Runtime startup");
-    };
-    assert_eq!(error, "Provider settings could not be loaded");
+    let mut host = crate::runtime_data::test_support::start_test_host(root.clone())
+        .expect("an invalid provider file does not prevent host startup");
+    let data = host.data();
+    assert!(matches!(
+        data.provider_recovery_status(),
+        hull_runtime::ProviderRecoveryStatus::Unavailable {
+            reason: hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE
+        }
+    ));
+    assert_eq!(fs::read(&route_path).unwrap(), b"not valid route config");
 
-    fs::remove_dir_all(root).expect("failed Runtime startup released the database");
+    drop(data);
+    host.shutdown_and_join();
+    drop(host);
+    fs::remove_dir_all(root).expect("the database is closed before cleanup");
 }
