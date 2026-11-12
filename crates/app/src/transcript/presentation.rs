@@ -346,7 +346,9 @@ impl TranscriptView {
                 .justify_center()
                 .on_children_prepainted(move |_, _, cx| {
                     // The transcript may close before prepaint.
-                    visibility_owner.update(cx, |this, cx| this.update_question_visibility(cx)).ok();
+                    visibility_owner
+                        .update(cx, |this, cx| this.update_question_visibility(cx))
+                        .ok();
                 })
                 .child(
                     chat_column().h_full().child(
