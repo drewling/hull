@@ -1,8 +1,6 @@
 CREATE TABLE decisions(
     project_id TEXT NOT NULL REFERENCES projects(id),
     decision_id TEXT PRIMARY KEY,
-    created_cursor INTEGER NOT NULL REFERENCES events(cursor),
-    updated_cursor INTEGER NOT NULL REFERENCES events(cursor),
     urgency TEXT NOT NULL CHECK(urgency IN ('urgent','normal')),
     created_at TEXT NOT NULL,
     routed_to_seat TEXT REFERENCES seats(id),
@@ -105,9 +103,9 @@ CREATE TABLE activity(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at TEXT NOT NULL,
     project_id TEXT REFERENCES projects(id),
-    seat_id TEXT NOT NULL REFERENCES seats(id),
-    kind TEXT NOT NULL CHECK(kind IN ('run_failed','run_interrupted')),
-    ref_id TEXT NOT NULL REFERENCES runs(id),
+    seat_id TEXT REFERENCES seats(id),
+    kind TEXT NOT NULL CHECK(kind IN ('run_failed','run_interrupted','decision_opened','decision_routed','decision_answered','decision_cancelled')),
+    ref_id TEXT NOT NULL,
     summary_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(summary_json))
 );
 CREATE INDEX activity_by_project_id ON activity(project_id,id);
@@ -289,7 +287,7 @@ CREATE TABLE wake_intents(
     continuation_context TEXT
 );
 CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
-CREATE INDEX decisions_by_project_cursor ON decisions(project_id,updated_cursor,decision_id);
+CREATE INDEX decisions_by_project_state ON decisions(project_id,state,created_at,decision_id);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
 CREATE INDEX decision_events_by_project ON events(project_id,decision_id,cursor)
     WHERE decision_id IS NOT NULL;
