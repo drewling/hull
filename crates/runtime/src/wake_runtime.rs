@@ -359,8 +359,6 @@ impl Runtime {
             messages,
             max_output_tokens: input.max_output_tokens,
             effort: input.effort,
-            decision_retry: None,
-            retry_interrupted: false,
             wake_admission: Some(wake_admission),
             tool_dispatch: ToolDispatchMode::Enabled,
             rewrite_pin: None,

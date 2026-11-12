@@ -22,7 +22,6 @@ pub(super) struct GenerationActivation {
     pub(super) messages: Vec<Message>,
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
-    pub(super) retry_interrupted: bool,
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) rewrite_pin: Option<UserModelRewriteDispatchPin>,
     pub(super) has_tools: bool,
@@ -64,8 +63,6 @@ pub(super) async fn activate_prepared(
         messages,
         max_output_tokens,
         effort,
-        retry_interrupted,
-        decision_retry,
         tool_dispatch,
         rewrite_pin,
         ..
@@ -90,30 +87,7 @@ pub(super) async fn activate_prepared(
         crate::tools::host::HULL_LEAD_PROMPT
     });
     let reservation = reserve_run(runtime, run)?;
-    let attempt = if retry_interrupted {
-        let (route_id, model) = (route.id.as_str().to_owned(), route.model.clone());
-        match runtime
-            .store_call(move |store| {
-                store.next_attempt(run, &route_id, &model, decision_retry.as_ref())
-            })
-            .await
-        {
-            Ok(attempt) => attempt,
-            Err(error) => {
-                if let Some(scope) = scope
-                    && runtime
-                        .cleanup_failed_attempt_admission(scope.project(), run, owner)
-                        .await
-                        .is_err()
-                {
-                    tracing::warn!(%run, "could not clean up failed attempt admission");
-                }
-                return Err(error);
-            }
-        }
-    } else {
-        AttemptId::FIRST
-    };
+    let attempt = AttemptId::FIRST;
     runtime.inner.tool_activity.set_attempt(run, attempt);
     let tool_activity = runtime.inner.tool_activity.finish_guard(run);
     // Admission observers are optional and may have disconnected.
@@ -142,7 +116,6 @@ pub(super) async fn activate_prepared(
         messages,
         max_output_tokens,
         effort,
-        retry_interrupted,
         tool_dispatch,
         rewrite_pin,
         has_tools,

@@ -57,8 +57,6 @@ pub enum RuntimeError {
     InvalidRouteSet,
     #[error("provider proposed a tool call during text-only generation")]
     TextOnlyToolCall,
-    #[error("project startup has unresolved durable work and requires reconciliation")]
-    StartupReconciliationRequired,
     #[error("tool registration is invalid or duplicated")]
     InvalidToolRegistration,
     #[error("provider usage snapshot is unavailable")]
