@@ -27,10 +27,10 @@ pub(super) fn notice(
     let status = match &observation.status {
         SeatModelCredentialStatus::OAuthProfile(
             OAuthCredentialObservationState::NoSavedSession,
-        ) => "No saved sign-in",
+        ) => "Not connected",
         SeatModelCredentialStatus::OAuthProfile(
             OAuthCredentialObservationState::SavedSession { .. },
-        ) => "Signed in",
+        ) => "Connected",
         SeatModelCredentialStatus::OAuthProfile(
             OAuthCredentialObservationState::LookupUnavailable { .. }
             | OAuthCredentialObservationState::Uninspectable { .. },

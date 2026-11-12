@@ -79,7 +79,16 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
         })
         .unwrap();
     assert!(matches!(
-        store.next_attempt(run, "route", "model", None),
+        store.switch_route(
+            run,
+            "route",
+            "model",
+            hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::Assistant,
+                vec![]
+            )
+        ),
         Err(StoreError::WorkBlocked)
     ));
     let interval = hull_core::AwayIntervalId::new();

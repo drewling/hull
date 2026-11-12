@@ -249,7 +249,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-37 Deterministic tests instead of wall-clock polling**, medium, rewrite, L
 - Merges: TC-12.
-- Evidence: there are 35 sleeps, 17 deadline loops, about 25 `wait_for_*` helpers and 66 tokio runtimes in app tests. `routines_view/tests.rs:9-46` sleeps on its own runtime. CI uses `--test-threads=2` because of flakes.
+- Evidence: Four transcript cases remain: `crates/app/src/transcript/tests/history.rs::{reopened_short_history_loads_three_runs_in_chronological_order,scrolling_up_loads_older_runs_after_reopening,hull_lead_history_shows_project_free_transcript}` and `crates/app/src/transcript/questions/tests/continuation.rs::answering_a_project_seat_question_in_its_transcript_continues_once`. The multi-thread Tokio attempt panicked because GPUI's test scheduler was used from the wrong thread. Current-thread run `4ce9253e-36f1-47cf-b0c5-e4dd5e9c5083` failed all four: three `wait_for_view` calls timed out after five seconds; the continuation editor bounds remained absent after render, `run_until_parked`, and a second render. The four cases need a readiness signal that the view does not expose.
 - How: use gpui's `run_until_parked` and `advance_clock`, a paused tokio clock, and channels. Keep one `eventually()` per crate for subprocess tests. Add `disallowed-methods` for `thread::sleep` and `tokio::time::sleep`. Drop `--test-threads=2`.
 - Depends on: P2-36.
 
@@ -301,10 +301,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-02 First-run path and one provider notice**, blocker, fix, M
 - Merges: UX-03, UX-M3.
-- Evidence: there is no onboarding. Sign-in is a ghost link on No project. `hull.md:12` defers project-free startup. `seat.webp` stacks 3-4 provider errors. Two recovery implementations disagree on copy (`hull_conversation.rs:387-402` and `seat_view/provider_recovery.rs:145-160`), plus "Saved model unavailable" and "No model" chips.
-- How: one `provider_notice(status) -> (message, action)` rendered as a single composer banner (about -150 LOC). First run: connect a provider, then open a folder, then land in Hull chat with the project lead staffed. About 200 LOC new.
+- Evidence: `no_provider_recovery_opens_settings` covers project-free startup before provider routes initialize; recovery loads two default OAuth profiles and exposes one Connect action that dispatches Settings. A real provider connection, message, answer and continuation remain unverified; QA did not sign in or send a model request.
+- How: replace the composer provider-choice popover with one Connect button that opens Settings directly. Keep provider selection in the model picker, use Connect for provider actions, and leave Open folder independently available. Acceptance: a clean no-project/no-provider install can connect, send in Hull chat and continue without opening a project.
 - Depends on: none.
-- Update: signed-main observation used copied-in auth metadata; on clean no-auth data, the composer was unavailable until Connect OpenAI, but clicking showed no visible flow; QA is investigating.
 
 **P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
 - Merges: UX-04.
@@ -418,7 +417,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **Install and first run**
 - [ ] A downloaded zip opens without a Gatekeeper override.
-- [ ] First run leads to: connect a provider, open a folder, land in Hull chat with the project lead staffed (P3-01, P3-02).
+- [ ] First run reaches Hull chat, connects a provider, sends and continues without requiring a project; Open folder remains available (P3-01, P3-02).
 - [ ] The README quick start works for someone outside the team.
 
 **Data safety and restart**

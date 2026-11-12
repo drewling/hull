@@ -273,7 +273,7 @@ impl Render for ModelMenu {
             .when_some(self.status.clone(), |menu, status| {
                 let unknown = status.contains("Unknown");
                 let displayed = if status.starts_with("Local session: Unknown") {
-                    "Sign-in not checked".to_owned()
+                    "Connection not checked".to_owned()
                 } else {
                     status.clone()
                 };

@@ -12,8 +12,8 @@ pub(super) struct ResolvedStartRoute {
     pub(super) defaults: hull_runtime::ProviderRequestDefaults,
 }
 
-fn sign_in_reason(provider_name: &str) -> String {
-    format!("Sign in to {provider_name} to start work.")
+fn connect_reason(provider_name: &str) -> String {
+    format!("Connect {provider_name} to start work.")
 }
 
 impl RuntimeHostData {
@@ -32,7 +32,7 @@ impl RuntimeHostData {
             .and_then(|settings| Self::resolve_default_route_with_settings(&settings))
         {
             Ok(route) => {
-                (!route.has_credential_metadata).then(|| sign_in_reason(route.provider_name))
+                (!route.has_credential_metadata).then(|| connect_reason(route.provider_name))
             }
             Err(reason) => Some(reason),
         };
@@ -99,7 +99,7 @@ impl RuntimeHostData {
                 "The default model is not available. Check provider settings.".to_owned()
             })?;
         if !summary.has_credential_metadata {
-            return Err(sign_in_reason(summary.provider_name));
+            return Err(connect_reason(summary.provider_name));
         }
         let route = summary.id.clone();
         let defaults = settings
