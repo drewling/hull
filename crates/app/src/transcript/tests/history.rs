@@ -15,8 +15,8 @@ async fn empty_hull_chat_invites_a_conversation(test_cx: &mut gpui::TestAppConte
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx.add_window_view(move |_, cx| {
-        TranscriptView::new(data.clone(), target, "Hull".into(), None, cx)
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
     });
     window
         .condition(&view, |view, _| {
@@ -86,8 +86,8 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     let mut reopened =
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
     let data = reopened.data();
-    let (view, window) = test_cx.add_window_view(move |_, cx| {
-        TranscriptView::new(data.clone(), target, "Hull".into(), None, cx)
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
     });
     window
         .condition(&view, |view, _| view.rows.iter().any(|row| row.run == run))
@@ -180,8 +180,8 @@ fn reopened_short_history_loads_three_runs_in_chronological_order(
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx.add_window_view(move |_, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, cx)
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
     });
     for _ in 0..10_000 {
         window.run_until_parked();
@@ -305,8 +305,8 @@ fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestAppCont
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx.add_window_view(move |_, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, cx)
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
     });
     for _ in 0..10_000 {
         window.run_until_parked();
@@ -408,8 +408,8 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
         seat: SeatId::HULL_LEAD,
     };
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
-    let (view, window) = test_cx.add_window_view(move |_, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, cx)
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
     });
     for _ in 0..10_000 {
         window.run_until_parked();

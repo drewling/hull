@@ -64,8 +64,8 @@ async fn streamed_response_stays_visible_until_durable_completion(
         project: None,
         seat: hull_core::SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx.add_window_view(|_, cx| {
-        TranscriptView::new(data.clone(), target, "Hull".into(), None, cx)
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
     });
     let result = data
         .send_seat_message(target, None, "hello".to_owned(), RunId::new())

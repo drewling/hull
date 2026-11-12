@@ -1,0 +1,266 @@
+use super::*;
+use crate::runtime_data::RuntimeProjectData;
+use hull_core::{
+    Actor, ArtifactRef, CommandId, ContentHash, DecisionState, MessageId, ProjectId,
+    ProjectRelativePath, Scope, SeatId, Timestamp,
+};
+use hull_runtime::{
+    CreateWorkInput, DecisionInboxFilter, DecisionReadContext, ProviderId, ProviderRegistration,
+    Route, RouteId, Runtime, SeatMessageExecution, Store, WakeDispatchInput, WakeDispatchOutcome,
+    WorkExecutionInputV1,
+    testing::{ScriptedProvider, text_turn, tool_calls_turn},
+};
+use std::sync::Arc;
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The real question, mounted answer and continuation form one end-to-end journey."
+)]
+async fn answering_a_project_seat_question_in_its_transcript_continues_once(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let artifacts = root.path().join("artifacts");
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[(
+            "inline-question",
+            "project.ask_user",
+            serde_json::json!({"question":"How should I continue?", "options":["Continue", "Stop"]}),
+        )]),
+        text_turn("continued after answer"),
+    ]));
+    let provider_id = ProviderId::from("inline-provider");
+    let route = RouteId::from("inline-route");
+    let runtime = Runtime::new(
+        store.clone(),
+        artifacts.clone(),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "inline-model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "Scripted".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = hull_core::TaskId::new();
+    executor.block_on(async {
+        runtime
+            .create_project(
+                CommandId::new(),
+                project,
+                "Inline".into(),
+                root.path().to_owned(),
+            )
+            .await
+            .unwrap();
+        runtime
+            .create_seat(
+                CommandId::new(),
+                project,
+                seat,
+                "Worker".into(),
+                "worker".into(),
+            )
+            .await
+            .unwrap();
+        runtime
+            .create_work(CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::of_project(project),
+                title: "Answer question".into(),
+                outcome: "Continue".into(),
+                done_condition: "Reply after the answer".into(),
+                owner: seat,
+                source_revision: None,
+            })
+            .await
+            .unwrap();
+    });
+    let original = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Original task".into(),
+        }],
+    );
+    let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
+        version: 1,
+        messages: vec![original.clone()],
+    })
+    .unwrap();
+    let path = ProjectRelativePath::new(format!("{project}/work/input.json")).unwrap();
+    let artifact_path = artifacts.join(path.as_str());
+    std::fs::create_dir_all(artifact_path.parent().unwrap()).unwrap();
+    std::fs::write(&artifact_path, &bytes).unwrap();
+    let artifact = ArtifactRef {
+        path,
+        content_hash: ContentHash::sha256(&bytes),
+        media_type: Some("application/json".into()),
+    };
+    executor
+        .block_on(runtime.set_work_execution_input(
+            CommandId::new(),
+            project,
+            task,
+            Actor::User,
+            0,
+            artifact,
+        ))
+        .unwrap();
+    let run = RunId::new();
+    executor
+        .block_on(runtime.generate(
+            CommandId::new(),
+            seat,
+            SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), task)),
+                route: route.clone(),
+                max_output_tokens: Some(32),
+            },
+            vec![original],
+            None,
+        ))
+        .unwrap();
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let inbox = executor
+        .block_on(runtime.decision_inbox_page(
+            &context,
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            10,
+        ))
+        .unwrap();
+    assert_eq!(inbox.decisions.len(), 1);
+    let decision = inbox.decisions[0].request.id;
+    assert_eq!(inbox.decisions[0].request.origin.requester, seat);
+    let seat_view = store
+        .seat_view_snapshot(project, 100)
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|item| item.seat == seat)
+        .unwrap();
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Inline",
+    );
+    let host = data.host_data();
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(host, target, "Worker".into(), Some(&seat_view), window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.question_answers.contains_key(&decision)
+        })
+        .await;
+    let mut editor_bounds = None;
+    for _ in 0..10_000 {
+        window.run_until_parked();
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        editor_bounds = window.debug_bounds("inbox-answer-editor");
+        if editor_bounds.is_some() {
+            break;
+        }
+        executor.block_on(async { tokio::task::yield_now().await });
+    }
+    window.simulate_click(
+        editor_bounds.expect("inline editor is mounted").center(),
+        gpui::Modifiers::default(),
+    );
+    window.simulate_input("Proceed carefully");
+    window.simulate_keystrokes("secondary-enter");
+    window
+        .condition(&view, |_, _| {
+            store
+                .get_decision(Actor::User, &[project], project, decision)
+                .is_ok_and(|record| record.snapshot.request.state == DecisionState::Answered)
+        })
+        .await;
+    let wakes = executor
+        .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))
+        .unwrap();
+    assert_eq!(wakes.len(), 1);
+    // Model an unknown response after commit: resend the identical durable command and wake.
+    let history = executor
+        .block_on(runtime.decision_history_page(&context, project, decision, None, 10))
+        .unwrap();
+    let committed = history
+        .events
+        .iter()
+        .find_map(|event| match &event.event {
+            hull_core::DomainEvent::DecisionAnswered { answer, .. } => Some(answer.clone()),
+            _ => None,
+        })
+        .expect("the inline answer is durable");
+    executor
+        .block_on(
+            runtime.answer_decision_with_learning(hull_runtime::AnswerDecisionInput {
+                answer: committed,
+                owner: None,
+                continuation_wake: Some(wakes[0].id),
+            }),
+        )
+        .unwrap();
+    let retry_wakes = executor
+        .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))
+        .unwrap();
+    assert_eq!(retry_wakes.len(), 1);
+    assert_eq!(retry_wakes[0].id, wakes[0].id);
+    let outcome = executor
+        .block_on(runtime.dispatch_wake(WakeDispatchInput {
+            project,
+            wake: wakes[0].clone(),
+            generate_command_id: CommandId::new(),
+            route: Some(route),
+            effort: None,
+            max_output_tokens: Some(32),
+        }))
+        .unwrap();
+    assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { .. }));
+    assert_eq!(provider.request_count(), 2);
+    let messages = provider
+        .requests(|requests| requests.last().map(|request| request.messages.clone()))
+        .unwrap();
+    assert!(messages.iter().any(|message| message.content().iter().any(
+        |block| matches!(block, ContentBlock::Text { text } if text.contains("Proceed carefully"))
+    )));
+    let events = executor
+        .block_on(runtime.events_after(project, hull_core::EventCursor::ZERO))
+        .unwrap()
+        .events;
+    assert!(events.iter().any(|event| matches!(&event.event, hull_core::DomainEvent::TranscriptCommitted { message, .. } if message.content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("continued after answer"))))));
+    assert!(
+        executor
+            .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))
+            .unwrap()
+            .is_empty()
+    );
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
