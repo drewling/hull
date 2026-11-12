@@ -1,7 +1,5 @@
 use super::{EventCursor, ProjectLoadError, RuntimeProjectData};
 use hull_runtime::ProjectEventSubscription;
-#[cfg(test)]
-use std::sync::mpsc;
 
 impl RuntimeProjectData {
     pub(crate) fn subscribe_project_events(
@@ -24,61 +22,6 @@ impl RuntimeProjectData {
         self.runtime
             .subscribe_project_events(self.project, cursor)
             .map_err(ProjectLoadError::from)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn signal_event_page_wait_for_test(&mut self, sender: mpsc::Sender<()>) {
-        *self
-            .event_page_wait_started
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn observe_event_subscriptions_for_test(&self, sender: mpsc::Sender<EventCursor>) {
-        *self
-            .event_subscribed_cursor
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn fail_next_event_page_for_test(&self) {
-        self.fail_next_event_page
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn wait_event_projection_barrier_for_test(&self) {
-        let barrier = self
-            .event_projection_barrier
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        if let Some((started, release)) = barrier {
-            let _test_result = started.send(());
-            release.notified().await;
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn observe_event_apply_for_test(&self, sender: mpsc::Sender<bool>) {
-        *self
-            .event_apply_result
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn report_event_apply_for_test(&self, applied: bool) {
-        if let Some(observer) = self
-            .event_apply_result
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
-            let _test_result = observer.send(applied);
-        }
     }
 
     pub(crate) async fn next_project_event_page(
