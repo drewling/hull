@@ -277,8 +277,13 @@ impl Composer {
         }
     }
 
-    pub(crate) fn set_schedule_available(&mut self, available: bool, cx: &mut Context<Self>) {
-        self.config.show_routine = available;
+    pub(crate) fn set_schedule_available(
+        &mut self,
+        available: bool,
+        stale_draft: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.config.show_routine = available || stale_draft;
         self.config.show_schedule = available;
         cx.notify();
     }
