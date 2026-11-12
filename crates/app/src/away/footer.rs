@@ -5,8 +5,8 @@ use gpui_component::switch::Switch;
 use gpui_component::{Disableable, Icon, Sizable};
 
 use crate::theme::{
-    BODY_SIZE, ICON_SIZE, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X as ROW_PAD_X,
-    SIDEBAR_STATUS_GAP as STATUS_GAP, SIDEBAR_STATUS_SLOT as STATUS_SLOT,
+    BODY_SIZE, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X as ROW_PAD_X, SIDEBAR_STATUS_GAP as STATUS_GAP,
+    SIDEBAR_STATUS_SLOT as STATUS_SLOT,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,12 +18,6 @@ pub(crate) enum AwayFooterStatus {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum AwayFooterLayout {
-    Full,
-    Compact,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AwayBriefingState {
     Hidden,
     Available,
@@ -31,7 +25,7 @@ pub(crate) enum AwayBriefingState {
 }
 
 impl AwayFooterStatus {
-    const fn accessible_label(self) -> &'static str {
+    pub(crate) const fn accessible_label(self) -> &'static str {
         match self {
             Self::Away => "I'm away, on",
             Self::Present => "I'm away, off",
@@ -40,7 +34,7 @@ impl AwayFooterStatus {
         }
     }
 
-    const fn tooltip(self) -> &'static str {
+    pub(crate) const fn tooltip(self) -> &'static str {
         match self {
             Self::Away => {
                 "Away mode is on. Hull may answer ordinary blocked decisions. Turn off when you return."
@@ -61,7 +55,6 @@ pub(crate) struct AwayFooterState {
 
 pub(crate) fn render(
     state: AwayFooterState,
-    layout: AwayFooterLayout,
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     on_open: impl Fn(&mut Window, &mut App) + 'static,
     cx: &gpui::App,
@@ -76,7 +69,7 @@ pub(crate) fn render(
     let (briefing_label, briefing_accessibility_label, briefing_tooltip) =
         briefing_copy(briefing == AwayBriefingState::Failed);
     let (on_change, on_open) = (std::rc::Rc::new(on_change), std::rc::Rc::new(on_open));
-    let icon = away_icon(layout);
+    let icon = away_icon();
     let switch_on_change = on_change.clone();
     let switch = Switch::new("away-mode")
         .checked(checked)
@@ -84,50 +77,6 @@ pub(crate) fn render(
         .accessibility_label(label)
         .tooltip(tooltip)
         .on_change(move |checked, window, cx| switch_on_change(checked, window, cx));
-
-    if layout == AwayFooterLayout::Compact {
-        let next_checked = !checked;
-        let compact_on_change = on_change.clone();
-        let compact_button = Button::new("away-mode-compact")
-            .ghost()
-            .w(px(crate::theme::SIDEBAR_RAIL_BUTTON))
-            .h(px(crate::theme::SIDEBAR_RAIL_BUTTON))
-            .justify_center()
-            .disabled(disabled)
-            .accessibility_label(label)
-            .tooltip(tooltip)
-            .child(div().relative().child(icon).when(checked, |icon| {
-                icon.child(
-                    div()
-                        .absolute()
-                        .right(px(-3.))
-                        .bottom(px(-3.))
-                        .size(px(6.))
-                        .rounded_full()
-                        .bg(theme.accent),
-                )
-            }))
-            .on_click(move |_, window, cx| compact_on_change(&next_checked, window, cx));
-        let mut compact_row = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(compact_button);
-        if briefing != AwayBriefingState::Hidden {
-            compact_row = compact_row.child(
-                Button::new("away-briefing-reopen-compact")
-                    .icon(gpui_component::IconName::FileText)
-                    .ghost()
-                    .w(px(crate::theme::SIDEBAR_RAIL_BUTTON))
-                    .h(px(crate::theme::SIDEBAR_RAIL_BUTTON))
-                    .accessibility_label(briefing_accessibility_label)
-                    .tooltip(briefing_tooltip)
-                    .on_click(move |_, window, cx| on_open(window, cx)),
-            );
-        }
-        return compact_row.into_any_element();
-    }
 
     theme
         .list_row(div().id("away-mode-row").flex().items_center(), checked)
@@ -161,13 +110,10 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-fn away_icon(layout: AwayFooterLayout) -> Icon {
+fn away_icon() -> Icon {
     Icon::default()
         .path("icons/moon.svg")
-        .size(px(match layout {
-            AwayFooterLayout::Full => crate::theme::SIDEBAR_NAV_ICON_SIZE,
-            AwayFooterLayout::Compact => ICON_SIZE,
-        }))
+        .size(px(crate::theme::SIDEBAR_NAV_ICON_SIZE))
 }
 
 fn away_label(checked: bool, cx: &gpui::App) -> impl IntoElement + use<> {
@@ -178,7 +124,7 @@ fn away_label(checked: bool, cx: &gpui::App) -> impl IntoElement + use<> {
         .child("I'm away")
 }
 
-fn briefing_copy(failed: bool) -> (&'static str, &'static str, &'static str) {
+pub(crate) fn briefing_copy(failed: bool) -> (&'static str, &'static str, &'static str) {
     if failed {
         (
             "Retry",
