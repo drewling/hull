@@ -273,12 +273,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: where a spawn is stored, delete the counter. Where it is detached, store it and then delete the counter. Keep at most 5 for channel results, each with a one-line reason. About -500 LOC.
 - Depends on: P2-14 (AbortOnDrop).
 
-**P2-46 Adopt the gpui-component 0.8.0 widgets Hull hand-builds**, high, rewrite, L
-- Merges: APP-13, UX-16, UX-M1.
-- Evidence: the pinned 0.8.0 ships sidebar, command, list, setting, title_bar, spinner, empty, skeleton, notification, tab, dialog, virtual_list, diff, questionnaire, message_scroller and speech. Hull uses only input, button, tooltip, menu, scroll, switch, kbd and text. It hand-builds the sidebar (about 2K LOC), `hull_spinner`, empty and loading states (duplicated at `shell/widgets.rs:597`), tabs (4 renderers), the title bar, focus_trap and list_nav. `components/` is only 362 LOC. There are 138 raw `px(<digit>)`.
-- How: keep Hull's branded spinner per DECISIONS, with static reduced-motion and increased-contrast states. Keep Empty/Skeleton: pinned 0.8 Empty hardcodes centred, p6 and dashed styling, while Skeleton always animates without a reduced-motion switch. Keep the sidebar: SidebarMenuItem owns submenu state and lacks Hull's externally controlled selection and focus path; pagination and event logic remain app-owned. Keep message_scroller: its private ListState has no external scroll callback for history paging or scroll-to-reveal for Find. Keep Settings pending P2-12: pinned Settings owns private page/search state and a separate sidebar, without replacing Hull's provider recovery or shortcut recorder. Assess TitleBar, tab, dialog and notification for net-deletion parity, verified with capture and score. Assess `page_header` and `row` seams and the raw-px check. Record a keep or adopt verdict per module in architecture.md.
-- Depends on: none.
-
 **P2-47 View code out of the data layer**, high, split, M
 - Merges: APP-05, UX-20.
 - Evidence: `runtime_data/bootstrap/runtime_host.rs` imports `gpui::Global`; the runtime host is still coupled to the app framework.
@@ -289,7 +283,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: APP-25.
 - Evidence: 28 of the 73 constants in `theme.rs` are screen-specific. `shell.rs:34-42` imports 25 of them. There are 131 raw `px` literals.
 - How: `theme.rs` keeps spacing, type, radius, colour and control heights, and geometry moves into each view. Extend the ratchet to count `px\([0-9]`.
-- Depends on: P2-46.
+- Depends on: none.
 
 ### Phase 3: the UX core loop
 
@@ -310,7 +304,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: UX-18.
 - Evidence: there is no diff rendering anywhere in the app. edit and apply_patch show as generic tool cards. gpui-component ships `diff`.
 - How: `gpui_component::diff::{DiffState, Diff}`, collapsed by default inside the `tool_calls.rs` row, with a patch synthesised for edit. About 80 LOC.
-- Depends on: P2-46.
+- Depends on: applied-diff bytes; patch fragments do not prove what was applied and deletes lack before-content.
 
 **P3-07 New work: drop the seat and model pickers**, high, simplify, M
 - Merges: UX-07.
