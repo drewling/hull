@@ -431,6 +431,16 @@ impl AppShell {
             {
                 return self.render_runtime_startup_error(error, cx);
             }
+            if let Some(view) = &self.hull_conversation {
+                let no_projects = self.sidebar.read(cx).has_no_projects();
+                let error = self
+                    .portable_import_notice
+                    .as_ref()
+                    .and_then(|notice| notice.choose_folder.then(|| notice.message.clone()));
+                view.update(cx, |view, cx| {
+                    view.set_open_folder_prompt(no_projects, error, cx)
+                });
+            }
             return self.hull_conversation.as_ref().map_or_else(
                 || {
                     empty_state(

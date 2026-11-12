@@ -189,9 +189,9 @@ fn model_chip_loading_and_unavailable_states_preserve_sign_in_accessibility(
         view.update(cx, |this, cx| {
             this.provider_settings_opened = false;
             this.props.recovery_notice = Some(ComposerRecoveryNotice {
-                message: "Sign in to Anthropic to use this provider.".to_owned(),
-                action_label: "Sign in to Anthropic".to_owned(),
-                actions: vec!["Sign in to Anthropic".to_owned()],
+                message: "Connect Anthropic to use this provider.".to_owned(),
+                action_label: "Connect Anthropic".to_owned(),
+                actions: vec!["Connect Anthropic".to_owned()],
                 busy: false,
             });
             cx.notify();

@@ -18,7 +18,9 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         match event {
-            SidebarEvent::OpenProject { id, name } => self.switch_project(*id, name.clone(), cx),
+            SidebarEvent::OpenProject { id, name } => {
+                self.switch_project(*id, name.clone(), false, cx)
+            }
             SidebarEvent::AddProject => self.create_project_from_picker(cx),
             SidebarEvent::RenameProject(id) => self.rename_project(*id, window, cx),
             SidebarEvent::ArchiveProject { id, archived } => {
@@ -37,7 +39,7 @@ impl AppShell {
                 let current = self.runtime_data.as_ref().map(|data| data.project());
                 if current != Some(*id) {
                     let name = self.project_name(*id, cx);
-                    self.switch_project(*id, name, cx);
+                    self.switch_project(*id, name, false, cx);
                 }
                 self.open_routines(window, cx);
             }

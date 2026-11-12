@@ -9,9 +9,9 @@ Primary action: **Open folder** (Cmd-O) opens the project-folder picker.
 
         [ Open folder  Cmd-O ]
    (picker message, inline, error color)
-        Sign in to a provider   (ghost accent)
+        Connect a provider   (ghost accent)
 ```
-Uses the existing empty-state component with no card or illustration. Same copy, order and keys on all three screens. Sign in to a provider opens Settings.
+Uses the existing empty-state component with no card or illustration. Same copy, order and keys on all three screens. Connect a provider opens Settings.
 
 ## States
 | State | What shows |

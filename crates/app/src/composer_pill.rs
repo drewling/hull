@@ -1,4 +1,7 @@
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use crate::theme::ActiveHullTheme as _;
 use gpui::{
@@ -55,6 +58,7 @@ pub(crate) struct ModelPickerChoice {
 pub(crate) struct ComposerPillFocusHandles {
     pub close: FocusHandle,
     pub project: FocusHandle,
+    pub open_folder: FocusHandle,
     pub seat: FocusHandle,
     pub model: FocusHandle,
     pub provider_settings: FocusHandle,
@@ -101,6 +105,7 @@ pub(crate) enum ComposerEvent {
     Stop,
     Close,
     Project,
+    OpenFolder,
     Seat,
     RoutineIntent(bool),
     Retry,
@@ -141,6 +146,8 @@ pub(crate) struct ComposerConfig {
 pub(crate) struct ComposerStatus {
     pub input_label: String,
     pub project: Option<String>,
+    pub show_open_folder: bool,
+    pub open_folder_error: Option<String>,
     pub seat: Option<String>,
     pub routine_selected: bool,
     pub model: String,
@@ -171,6 +178,8 @@ pub(crate) struct Composer {
     /// Dictates into `editor`. `None` where the composer has no mic, such as Hull chat.
     dictation: Option<Entity<Dictation>>,
     focus: ComposerPillFocusHandles,
+    recovery_menu_open: bool,
+    recovery_menu: Rc<RefCell<Option<Entity<gpui_component::menu::PopupMenu>>>>,
 }
 
 impl EventEmitter<ComposerEvent> for Composer {}
@@ -229,6 +238,7 @@ impl Composer {
         let focus = ComposerPillFocusHandles {
             close: cx.focus_handle(),
             project: cx.focus_handle(),
+            open_folder: cx.focus_handle(),
             seat: cx.focus_handle(),
             model: cx.focus_handle(),
             provider_settings: cx.focus_handle(),
@@ -251,6 +261,8 @@ impl Composer {
             editor,
             dictation,
             focus,
+            recovery_menu_open: false,
+            recovery_menu: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -264,6 +276,7 @@ impl Composer {
         [
             &self.editor.read(cx).focus_handle(cx),
             &focus.project,
+            &focus.open_folder,
             &focus.seat,
             &focus.model,
             &focus.voice,
@@ -383,7 +396,7 @@ impl Render for Composer {
         let focus_order =
             self.focus_order(&presentation, examples_visible, examples_interactive, cx);
         let status_messages = self.status_messages(window, cx.reduce_motion(), cx);
-        let recovery_notice = self.recovery_notice_element(window, cx);
+        let recovery_notice = self.recovery_notice_element(cx);
         let examples = self.example_buttons(examples_visible, examples_interactive, window, cx);
         let border = if composer_focus_active {
             theme.accent
@@ -403,8 +416,9 @@ impl Render for Composer {
             .child(toolbar)
             .children(status_messages)
             .when_some(self.error_view(cx), gpui::ParentElement::child);
-        let composer = self.container(recovery_notice, pill, examples);
-        self.attach_focus_handlers(composer, focus_order)
+        let open_folder = self.open_folder_element(cx);
+        let composer = self.container(recovery_notice, open_folder, pill, examples);
+        self.attach_focus_handlers(composer, focus_order, cx)
     }
 }
 

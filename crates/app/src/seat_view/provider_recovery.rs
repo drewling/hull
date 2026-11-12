@@ -235,7 +235,7 @@ fn credentials_missing_feedback(
     let (message, action_label, actions) = if actions.is_empty() {
         let message = options_error.map_or_else(
             || format!("The {provider_name} sign-in profile is no longer available. Refresh provider settings and try again."),
-            |error| format!("Sign in to {provider_name} to start work. {error}"),
+            |error| format!("Connect {provider_name} to start work. {error}"),
         );
         (
             message,
@@ -244,8 +244,8 @@ fn credentials_missing_feedback(
         )
     } else {
         (
-            format!("Sign in to {provider_name} to start work."),
-            "Sign in".to_owned(),
+            format!("Connect {provider_name} to start work."),
+            "Connect".to_owned(),
             actions,
         )
     };
@@ -554,7 +554,7 @@ mod tests {
         )
         .expect("missing credentials have recovery guidance");
 
-        assert_eq!(feedback.message, "Sign in to Anthropic to start work.");
+        assert_eq!(feedback.message, "Connect Anthropic to start work.");
         assert_eq!(
             feedback.actions,
             vec![Action::Connect {
