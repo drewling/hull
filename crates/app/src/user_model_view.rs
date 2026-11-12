@@ -1,9 +1,12 @@
 //! The global profile, its evidence and learning controls.
 
 mod render;
+#[cfg(test)]
+mod tests;
 
 use gpui::{Context, FocusHandle, Task, Window};
 use hull_core::{EventId, UserProfileSnapshot};
+use std::collections::HashMap;
 
 use crate::runtime_data::{RuntimeProjectData, user_model::ProfileChange};
 
@@ -21,6 +24,9 @@ pub(crate) struct UserModelView {
     notice: Option<String>,
     confirmation: Option<Confirmation>,
     focus: FocusHandle,
+    evidence_focus: HashMap<EventId, FocusHandle>,
+    confirm_focus: FocusHandle,
+    cancel_focus: FocusHandle,
     load_task: Option<Task<()>>,
     change_task: Option<Task<()>>,
 }
@@ -39,6 +45,9 @@ impl UserModelView {
             notice: None,
             confirmation: None,
             focus: cx.focus_handle().tab_stop(true),
+            evidence_focus: HashMap::new(),
+            confirm_focus: cx.focus_handle().tab_stop(true),
+            cancel_focus: cx.focus_handle().tab_stop(true),
             load_task: None,
             change_task: None,
         };
@@ -82,7 +91,17 @@ impl UserModelView {
             this.update(cx, |this, cx| {
                 this.loading = false;
                 match result {
-                    Ok(profile) => this.profile = Some(profile),
+                    Ok(profile) => {
+                        this.evidence_focus.retain(|id, _| {
+                            profile.evidence.iter().any(|evidence| evidence.id == *id)
+                        });
+                        for evidence in &profile.evidence {
+                            this.evidence_focus
+                                .entry(evidence.id)
+                                .or_insert_with(|| cx.focus_handle().tab_stop(true));
+                        }
+                        this.profile = Some(profile);
+                    }
                     Err(_) => this.notice = Some("Could not load the profile. Try again.".into()),
                 }
                 cx.notify();
@@ -90,6 +109,85 @@ impl UserModelView {
             .ok();
         }));
         cx.notify();
+    }
+
+    fn move_evidence_focus(
+        &self,
+        backwards: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(profile) = &self.profile else {
+            return false;
+        };
+        let mut order = Vec::new();
+        for evidence in &profile.evidence {
+            if matches!(self.confirmation, Some(Confirmation::Forget(id)) if id == evidence.id) {
+                order.push(self.confirm_focus.clone());
+                order.push(self.cancel_focus.clone());
+            } else if let Some(focus) = self.evidence_focus.get(&evidence.id) {
+                order.push(focus.clone());
+            }
+        }
+        if matches!(self.confirmation, Some(Confirmation::Reset)) {
+            order.push(self.confirm_focus.clone());
+            order.push(self.cancel_focus.clone());
+        }
+        let Some(index) = order.iter().position(|focus| focus.is_focused(window)) else {
+            return false;
+        };
+        let next = if backwards {
+            index.checked_sub(1)
+        } else {
+            index.checked_add(1).filter(|next| *next < order.len())
+        };
+        if let Some(focus) = next.and_then(|index| order.get(index)) {
+            focus.focus(window, cx);
+        } else if backwards {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        true
+    }
+
+    fn begin_confirmation(
+        &mut self,
+        confirmation: Confirmation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirmation = Some(confirmation);
+        cx.on_next_frame(window, |this, window, cx| {
+            this.confirm_focus.focus(window, cx)
+        });
+        cx.notify();
+    }
+
+    fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.confirmation.take();
+        if let Some(Confirmation::Forget(id)) = previous {
+            cx.on_next_frame(window, move |this, window, cx| {
+                if let Some(focus) = this.evidence_focus.get(&id) {
+                    focus.focus(window, cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    fn confirm(&mut self, cx: &mut Context<Self>) {
+        let (Some(confirmation), Some(profile)) = (self.confirmation, self.profile.as_ref()) else {
+            return;
+        };
+        let revision = profile.revision;
+        self.change(
+            match confirmation {
+                Confirmation::Forget(evidence) => ProfileChange::Forget { revision, evidence },
+                Confirmation::Reset => ProfileChange::Reset { revision },
+            },
+            cx,
+        );
     }
 
     fn change(&mut self, change: ProfileChange, cx: &mut Context<Self>) {

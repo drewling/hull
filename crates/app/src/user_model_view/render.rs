@@ -8,11 +8,11 @@ use crate::components::page_title;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, META_SIZE, spacing};
 
 impl Render for UserModelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let mut content = div().w_full().max_w(px(CHAT_COLUMN_MAX_WIDTH)).mx_auto()
             .p(px(spacing::XL)).flex().flex_col().gap(px(spacing::LG))
-            .child(page_title("User model"))
+            .child(page_title("What Hull has learned"))
             .child(div().text_size(px(BODY_SIZE)).text_color(theme.text_muted)
                 .child("A global profile of how you make decisions, learned from your answers and overrides."));
         if let Some(notice) = &self.notice {
@@ -26,11 +26,41 @@ impl Render for UserModelView {
             }));
         }
         if let Some(profile) = &self.profile {
-            content = content.child(self.render_profile(profile, cx));
+            content = content.child(self.render_profile(profile, window, cx));
         }
         div()
             .id("user-profile-view")
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key.eq_ignore_ascii_case("tab")
+                    && this.move_evidence_focus(event.keystroke.modifiers.shift, window, cx)
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.busy
+                    || event.is_held
+                    || !matches!(event.keystroke.key.as_str(), "enter" | "space")
+                {
+                    return;
+                }
+                if this.confirm_focus.is_focused(window) && this.confirmation.is_some() {
+                    this.confirm(cx);
+                } else if this.cancel_focus.is_focused(window) && this.confirmation.is_some() {
+                    this.cancel_confirmation(window, cx);
+                } else if let Some(id) = this
+                    .evidence_focus
+                    .iter()
+                    .find_map(|(id, focus)| focus.is_focused(window).then_some(*id))
+                {
+                    this.begin_confirmation(Confirmation::Forget(id), window, cx);
+                } else {
+                    return;
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+            }))
             .w_full()
             .h_full()
             .overflow_y_scroll()
@@ -44,64 +74,87 @@ impl UserModelView {
     fn render_profile(
         &self,
         profile: &UserProfileSnapshot,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let revision = profile.revision;
         let learning = profile.learning_enabled;
-        let weak = cx.weak_entity();
-        let mut content = div().flex().flex_col().gap(px(spacing::MD)).child(
-            h_flex()
-                .justify_between()
-                .gap(px(spacing::MD))
-                .child(div().child("Learn from answers and overrides"))
-                .child(
-                    Switch::new("profile-learning")
-                        .checked(learning)
-                        .disabled(self.busy)
-                        .accessibility_label("Learn from answers and overrides")
-                        .on_change(move |_, _, cx| {
-                            weak.update(cx, |view, cx| {
-                                view.change(
-                                    ProfileChange::Learning {
-                                        revision,
-                                        enabled: !learning,
-                                    },
-                                    cx,
-                                )
-                            })
-                            .ok();
-                        }),
-                ),
-        );
-        if profile.rewrite_required {
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::MD))
+            .child(self.render_learning(profile, cx));
+        if !learning || profile.rewrite_required {
+            let message = if learning {
+                "The profile needs rebuilding before it can be used for decisions."
+            } else {
+                "Learning is paused. Update now is unavailable until learning resumes."
+            };
             content = content.child(
                 div()
+                    .id("profile-learning-status")
+                    .role(gpui::Role::Status)
+                    .aria_label(message)
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(if learning {
-                        "The profile needs rebuilding before it can be used for decisions."
-                    } else {
-                        "Learning is paused. The profile will rebuild when learning resumes."
-                    }),
+                    .child(message),
             );
         }
         content = content.child(
             div()
-                .text_size(px(BODY_SIZE))
-                .child(if profile.text.is_empty() {
-                    "No profile yet.".to_owned()
-                } else {
-                    profile.text.clone()
-                }),
+                .flex()
+                .flex_col()
+                .gap(px(spacing::SM))
+                .child("Profile")
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .child(if profile.text.is_empty() {
+                            "No profile yet.".to_owned()
+                        } else {
+                            profile.text.clone()
+                        }),
+                ),
         );
         content = content
             .child(self.render_actions(profile, cx))
-            .child(self.render_evidence(profile, cx));
-        if let Some(confirmation) = self.confirmation {
-            content = content.child(self.render_confirmation(confirmation, revision, cx));
+            .child(self.render_evidence(profile, window, cx));
+        if matches!(self.confirmation, Some(Confirmation::Reset)) {
+            content = content.child(self.render_confirmation(Confirmation::Reset, window, cx));
         }
         content
+    }
+
+    fn render_learning(
+        &self,
+        profile: &UserProfileSnapshot,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let revision = profile.revision;
+        let learning = profile.learning_enabled;
+        let weak = cx.weak_entity();
+        h_flex()
+            .justify_between()
+            .gap(px(spacing::MD))
+            .child(div().child("Learn from answers and overrides"))
+            .child(
+                Switch::new("profile-learning")
+                    .checked(learning)
+                    .disabled(self.busy)
+                    .accessibility_label("Learn from answers and overrides")
+                    .on_change(move |_, _, cx| {
+                        weak.update(cx, |view, cx| {
+                            view.change(
+                                ProfileChange::Learning {
+                                    revision,
+                                    enabled: !learning,
+                                },
+                                cx,
+                            )
+                        })
+                        .ok();
+                    }),
+            )
     }
 
     fn render_actions(
@@ -130,12 +183,11 @@ impl UserModelView {
                     .label("Reset profile")
                     .small()
                     .ghost()
-                    .disabled(self.busy)
-                    .on_click(move |_, _, cx| {
+                    .disabled(self.busy || (profile.text.is_empty() && profile.evidence.is_empty()))
+                    .on_click(move |_, window, cx| {
                         reset_weak
                             .update(cx, |view, cx| {
-                                view.confirmation = Some(Confirmation::Reset);
-                                cx.notify();
+                                view.begin_confirmation(Confirmation::Reset, window, cx)
                             })
                             .ok();
                     }),
@@ -145,6 +197,7 @@ impl UserModelView {
     fn render_evidence(
         &self,
         profile: &UserProfileSnapshot,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.hull_theme();
@@ -164,27 +217,33 @@ impl UserModelView {
         for evidence in &profile.evidence {
             let evidence_id = evidence.id;
             let weak = cx.weak_entity();
-            content = content.child(
-                h_flex()
-                    .items_start()
-                    .justify_between()
-                    .gap(px(spacing::MD))
-                    .child(div().flex_1().min_w_0().child(evidence.text.clone()))
-                    .child(
-                        Button::new(format!("profile-forget-{evidence_id}"))
-                            .label("Forget")
-                            .small()
-                            .ghost()
-                            .disabled(self.busy)
-                            .on_click(move |_, _, cx| {
-                                weak.update(cx, |view, cx| {
-                                    view.confirmation = Some(Confirmation::Forget(evidence_id));
-                                    cx.notify();
-                                })
-                                .ok();
-                            }),
-                    ),
-            );
+            let mut row = h_flex()
+                .items_start()
+                .justify_between()
+                .gap(px(spacing::MD))
+                .child(div().flex_1().min_w_0().child(evidence.text.clone()));
+            if matches!(self.confirmation, Some(Confirmation::Forget(id)) if id == evidence_id) {
+                row = row.child(self.render_confirmation(
+                    Confirmation::Forget(evidence_id),
+                    window,
+                    cx,
+                ));
+            } else if let Some(focus) = self.evidence_focus.get(&evidence_id) {
+                let button = Button::new(format!("profile-forget-{evidence_id}"))
+                    .label("Forget")
+                    .small()
+                    .ghost()
+                    .tab_stop(false)
+                    .disabled(self.busy)
+                    .on_click(move |_, window, cx| {
+                        weak.update(cx, |view, cx| {
+                            view.begin_confirmation(Confirmation::Forget(evidence_id), window, cx)
+                        })
+                        .ok();
+                    });
+                row = row.child(crate::theme::focus_ring(button, focus, window, cx));
+            }
+            content = content.child(row);
         }
         content
     }
@@ -192,7 +251,7 @@ impl UserModelView {
     fn render_confirmation(
         &self,
         confirmation: Confirmation,
-        revision: u64,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let confirm_weak = cx.weak_entity();
@@ -201,49 +260,39 @@ impl UserModelView {
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
-            .child(match confirmation {
-                Confirmation::Forget(_) => "Forget this evidence and rebuild the profile?",
-                Confirmation::Reset => "Reset the profile and forget all evidence?",
+            .when(matches!(confirmation, Confirmation::Reset), |view| {
+                view.child("Reset the profile and forget all evidence?")
             })
             .child(
                 h_flex()
                     .gap(px(spacing::SM))
-                    .child(
+                    .child(crate::theme::focus_ring(
                         Button::new("profile-confirm")
                             .label("Confirm")
                             .small()
+                            .tab_stop(false)
                             .on_click(move |_, _, cx| {
-                                confirm_weak
-                                    .update(cx, |view, cx| {
-                                        view.change(
-                                            match confirmation {
-                                                Confirmation::Forget(evidence) => {
-                                                    ProfileChange::Forget { revision, evidence }
-                                                }
-                                                Confirmation::Reset => {
-                                                    ProfileChange::Reset { revision }
-                                                }
-                                            },
-                                            cx,
-                                        )
-                                    })
-                                    .ok();
+                                confirm_weak.update(cx, |view, cx| view.confirm(cx)).ok();
                             }),
-                    )
-                    .child(
+                        &self.confirm_focus,
+                        window,
+                        cx,
+                    ))
+                    .child(crate::theme::focus_ring(
                         Button::new("profile-cancel")
                             .label("Cancel")
                             .small()
                             .ghost()
-                            .on_click(move |_, _, cx| {
+                            .tab_stop(false)
+                            .on_click(move |_, window, cx| {
                                 cancel_weak
-                                    .update(cx, |view, cx| {
-                                        view.confirmation = None;
-                                        cx.notify();
-                                    })
+                                    .update(cx, |view, cx| view.cancel_confirmation(window, cx))
                                     .ok();
                             }),
-                    ),
+                        &self.cancel_focus,
+                        window,
+                        cx,
+                    )),
             )
     }
 }
