@@ -2,7 +2,7 @@ use super::{Runtime, RuntimeError, ToolDispatchMode};
 use crate::generation_payload;
 use hull_core::{CommandId, Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
-use hull_store::{CommitReceipt, WakeGenerateAdmission};
+use hull_store::CommitReceipt;
 
 impl Runtime {
     /// Generates a fresh turn using the seat's saved route selection, applying any pending target
@@ -26,24 +26,26 @@ impl Runtime {
         effort: Option<ProviderEffort>,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.generate_operation(
-            CommandId::new(),
+        self.generate_operation(generation_payload::GenerateInnerInput {
+            command_id: CommandId::new(),
             run,
-            Some((scope, task)),
+            work: Some((scope, task)),
             owner,
-            RouteId::from("seat-model-selection"),
+            route_id: RouteId::from("seat-model-selection"),
             messages,
             max_output_tokens,
             effort,
-            None,
-            ToolDispatchMode::Enabled,
-            None,
-            None,
-            true,
-            None,
-            false,
-            None,
-        )
+            decision_retry: None,
+            retry_interrupted: false,
+            wake_admission: None,
+            tool_dispatch: ToolDispatchMode::Enabled,
+            rewrite_pin: None,
+            route_registry: None,
+            use_seat_model_selection: true,
+            seat_model_admission: None,
+            persist_user_turn: false,
+            pending_message: None,
+        })
         .await
         .map(|_| ())
     }
@@ -64,73 +66,37 @@ impl Runtime {
         let work = execution
             .work
             .ok_or(RuntimeError::InvalidWorkExecutionInput)?;
-        self.generate_operation(
+        self.generate_operation(generation_payload::GenerateInnerInput {
             command_id,
-            execution.run,
-            Some(work),
+            run: execution.run,
+            work: Some(work),
             owner,
-            execution.route,
+            route_id: execution.route,
             messages,
-            execution.max_output_tokens,
+            max_output_tokens: execution.max_output_tokens,
             effort,
-            None,
-            ToolDispatchMode::Enabled,
-            None,
-            None,
-            false,
-            None,
-            false,
-            None,
-        )
+            decision_retry: None,
+            retry_interrupted: false,
+            wake_admission: None,
+            tool_dispatch: ToolDispatchMode::Enabled,
+            rewrite_pin: None,
+            route_registry: None,
+            use_seat_model_selection: false,
+            seat_model_admission: None,
+            persist_user_turn: false,
+            pending_message: None,
+        })
         .await?;
         self.inner.routine_scheduler_changed.notify_one();
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Generation admission carries the run, routing, message, and execution context."
-    )]
     pub(super) async fn generate_operation(
         &self,
-        command_id: CommandId,
-        run: RunId,
-        work: Option<(Scope, TaskId)>,
-        owner: SeatId,
-        route_id: RouteId,
-        messages: Vec<Message>,
-        max_output_tokens: Option<u32>,
-        effort: Option<ProviderEffort>,
-        wake_admission: Option<WakeGenerateAdmission>,
-        tool_dispatch: ToolDispatchMode,
-        rewrite_pin: Option<super::UserModelRewriteDispatchPin>,
-        route_registry: Option<super::RouteRegistry>,
-        use_seat_model_selection: bool,
-        seat_model_admission: Option<hull_store::SeatModelAdmission>,
-        persist_user_turn: bool,
-        pending_message: Option<hull_store::PendingMessage>,
+        input: generation_payload::GenerateInnerInput,
     ) -> Result<CommitReceipt, RuntimeError> {
-        let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
-            command_id,
-            run,
-            work,
-            owner,
-            route_id,
-            messages,
-            max_output_tokens,
-            effort,
-            decision_retry: None,
-            retry_interrupted: false,
-            wake_admission,
-            tool_dispatch,
-            rewrite_pin,
-            route_registry,
-            use_seat_model_selection,
-            seat_model_admission,
-            persist_user_turn,
-            pending_message,
-        }))
-        .await;
+        let run = input.run;
+        let result = Box::pin(self.generate_inner(input)).await;
         self.inner.shell_tasks.finish_run(run).await;
         result
     }
@@ -142,24 +108,26 @@ impl Runtime {
         pending_message: Option<hull_store::PendingMessage>,
     ) -> Result<(), RuntimeError> {
         let execution = input.execution;
-        self.generate_operation(
-            input.command_id,
-            execution.run,
-            execution.work,
-            input.seat,
-            execution.route,
-            vec![input.message],
-            execution.max_output_tokens,
-            None,
-            None,
-            ToolDispatchMode::Enabled,
-            None,
-            None,
+        self.generate_operation(generation_payload::GenerateInnerInput {
+            command_id: input.command_id,
+            run: execution.run,
+            work: execution.work,
+            owner: input.seat,
+            route_id: execution.route,
+            messages: vec![input.message],
+            max_output_tokens: execution.max_output_tokens,
+            effort: None,
+            decision_retry: None,
+            retry_interrupted: false,
+            wake_admission: None,
+            tool_dispatch: ToolDispatchMode::Enabled,
+            rewrite_pin: None,
+            route_registry: None,
             use_seat_model_selection,
-            None,
-            true,
+            seat_model_admission: None,
+            persist_user_turn: true,
             pending_message,
-        )
+        })
         .await
         .map(|_| ())
     }
