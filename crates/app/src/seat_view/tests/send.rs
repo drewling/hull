@@ -86,10 +86,14 @@ async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext)
         vec![],
     )
     .unwrap();
-    assert!(matches!(
-        runtime.provider_recovery_status(root.path()),
-        hull_runtime::ProviderRecoveryStatus::NoRoute
-    ));
+    let provider_status = runtime.provider_recovery_status(root.path());
+    assert!(
+        matches!(
+            &provider_status,
+            hull_runtime::ProviderRecoveryStatus::NoRoute
+        ),
+        "expected no provider route, got {provider_status:?}"
+    );
     let data = RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
         executor.handle().clone(),
@@ -98,6 +102,7 @@ async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext)
         root.path().to_owned(),
     )
     .host_data();
+    let data_for_assertion = data.clone();
     let target = SeatViewTarget {
         project: None,
         seat: hull_core::SeatId::HULL_LEAD,
@@ -113,15 +118,24 @@ async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext)
     window
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;
+    assert_eq!(
+        data_for_assertion
+            .provider_connection_options()
+            .unwrap()
+            .len(),
+        2
+    );
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
         view.update(cx, |view, cx| {
-            assert!(
-                view.provider_recovery
-                    .as_ref()
-                    .is_some_and(|notice| notice.blocks_send)
-            );
+            let notice = view
+                .provider_recovery
+                .as_ref()
+                .expect("missing provider blocks sends");
+            assert!(notice.blocks_send);
+            assert_eq!(notice.action_label, "Connect");
+            assert_eq!(notice.actions.len(), 1);
             view.focus_composer(window, cx);
         });
     });
