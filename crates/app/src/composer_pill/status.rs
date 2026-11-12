@@ -294,7 +294,11 @@ impl Composer {
             && !(self.is_new_work()
                 && self.voice_state(cx).is_busy()
                 && self.status.model_status.is_none());
-        if (reserve_model_status || self.status.model_status.is_some())
+        if self.is_new_work() && self.status.recovery_notice.is_some() {
+            if let Some(recovery) = self.recovery_notice_element(cx) {
+                messages.push(recovery);
+            }
+        } else if (reserve_model_status || self.status.model_status.is_some())
             && let Some(model_status) = self.model_status_message(window, cx)
         {
             messages.push(model_status);

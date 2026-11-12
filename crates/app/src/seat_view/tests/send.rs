@@ -139,14 +139,23 @@ async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext)
             view.focus_composer(window, cx);
         });
     });
-    window.update(|_, cx| {
-        let composer = view.read(cx).composer.clone();
-        composer.update(cx, |_, cx| {
-            cx.emit(crate::composer_pill::ComposerEvent::RecoveryAction(0))
-        });
+    let action = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Connect"))
+            .expect("provider recovery action")
+            .bounds()
     });
+    let provider_status_before = runtime.provider_recovery_status(root.path());
+    window.simulate_click(action.center(), gpui::Modifiers::default());
     window.run_until_parked();
     let opened = window.update(|_, cx| harness.read(cx).opened);
+    assert_eq!(
+        runtime.provider_recovery_status(root.path()),
+        provider_status_before
+    );
+    assert!(!root.path().join("provider-auth.json").exists());
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
