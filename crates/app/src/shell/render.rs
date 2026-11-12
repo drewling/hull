@@ -166,13 +166,14 @@ impl AppShell {
             if layout.narrow {
                 body = body.child(self.sidebar.clone());
             } else {
-                let handle = sidebar_resize_handle(cx);
                 body = body.child(
                     div()
                         .relative()
                         .flex_shrink_0()
+                        .track_focus(&self.sidebar_region_focus)
+                        .tab_stop(false)
                         .child(self.sidebar.clone())
-                        .child(handle),
+                        .child(sidebar_resize_handle(cx)),
                 );
             }
         }
