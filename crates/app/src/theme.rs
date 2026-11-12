@@ -272,6 +272,9 @@ impl Theme {
 // The kit type defaults (14/16 px) are web sized. Keep Hull on the macOS scale
 // below, which sits between Zed's Small (12) and Default (14) like Finder and Mail.
 pub const SIDEBAR_WIDTH: f32 = 248.0;
+pub const SIDEBAR_MIN_WIDTH: f32 = 220.0;
+pub const SIDEBAR_MAX_WIDTH: f32 = 360.0;
+pub const MAIN_MIN_WIDTH: f32 = 480.0;
 pub const SIDEBAR_RAIL_WIDTH: f32 = 48.0;
 pub const SEAT_ROW_HEIGHT: f32 = 36.0;
 pub const SIDEBAR_ROW_PAD_X: f32 = 12.0;
@@ -385,7 +388,8 @@ pub(crate) fn init_test_app(cx: &mut gpui::App) {
     Theme::set_active(WindowAppearance::Light, false, cx);
 }
 
-pub const TITLEBAR_HEIGHT: f32 = 28.0;
+pub const TITLEBAR_HEIGHT: f32 = 38.0;
+pub const TITLEBAR_SWITCHER_WIDTH: f32 = 240.0;
 pub const TITLEBAR_TOP_PAD: f32 = 4.0;
 pub const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
 pub const TITLEBAR_WINDOWED_LEADING_INSET: f32 = 88.0;
