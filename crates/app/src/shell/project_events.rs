@@ -302,9 +302,10 @@ impl AppShell {
                                 crate::project_home::ProjectHomeSection::Loading
                             )
                         }) {
-                            shell.new_work_notice =
-                                Some("The project lead could not be loaded. Try again.".to_owned());
-                            cx.notify();
+                            shell.show_lead_notice(
+                                "The project lead could not be loaded. Try again.",
+                                cx,
+                            );
                         } else {
                             shell.open_lead_chat(window, cx);
                         }
