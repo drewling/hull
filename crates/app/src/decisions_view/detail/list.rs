@@ -38,7 +38,11 @@ impl DecisionsView {
         let mut row = HullRow::new(("decision", index))
             .selected(selected)
             .accessibility_label(request.question.clone())
-            .tooltip(request.question.clone())
+            .tooltip(format!(
+                "{}\n{}",
+                request.question,
+                inbox_keyboard_hint_for(cx.try_global::<crate::keymap::KeymapState>()),
+            ))
             .w_full()
             .min_h(px(INBOX_DECISION_ROW_HEIGHT))
             .px_3()
@@ -92,11 +96,7 @@ impl DecisionsView {
         Some(row.into_any_element())
     }
 
-    pub(in crate::decisions_view) fn render_list(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    pub(in crate::decisions_view) fn render_list(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let mut list = div()
             .w(px(INBOX_LIST_WIDTH))
@@ -170,21 +170,6 @@ impl DecisionsView {
                 .overflow_y_scroll()
                 .children(rows);
             list = list.child(scroll_list);
-            if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
-                list = list.child(
-                    div()
-                        .id("inbox-compact-keyboard-hint")
-                        .flex_shrink_0()
-                        .px_3()
-                        .py_2()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(inbox_keyboard_hint_for(
-                            cx.try_global::<crate::keymap::KeymapState>(),
-                            self.can_retry_selected(),
-                        )),
-                );
-            }
         }
         if self.state.next.is_some() {
             list = list.child(
@@ -200,16 +185,44 @@ impl DecisionsView {
 
     fn render_list_status(&self, mut list: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        let message = self.list_load_message();
+        let forced_stale = cfg!(feature = "offscreen-capture")
+            && std::env::var_os("HULL_INBOX_CAPTURE_STALE").is_some();
+        let stale = !self.state.rows.is_empty()
+            && (self.state.status == InboxStatus::Failed || forced_stale);
+        let message = if forced_stale && stale {
+            Some("Could not refresh Inbox. Showing your last loaded items.")
+        } else {
+            self.list_load_message()
+        };
         if let Some(message) = message {
-            if self.state.status == InboxStatus::Failed && !self.state.rows.is_empty() {
+            if stale {
+                let tooltip = inbox_shortcut_label(
+                    cx.try_global::<crate::keymap::KeymapState>(),
+                    crate::keymap::ActionId::RetryInbox,
+                    "R",
+                    "Retry",
+                );
                 return list.child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .px_3()
                         .py_2()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(spacing::SM))
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child(message),
+                        .child(div().w_full().min_w_0().child(message))
+                        .child(inbox_button_tooltip(
+                            Button::new("retry-inbox-refresh")
+                                .label("Retry")
+                                .small()
+                                .ghost()
+                                .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
+                            tooltip,
+                        )),
                 );
             }
             list = list.child(error_state(

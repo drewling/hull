@@ -152,20 +152,19 @@ impl DecisionsView {
             .and_then(|state| {
                 crate::keymap::display_state_chord(crate::keymap::ActionId::RetryStoppedRun, state)
             });
-        let label = shortcut
-            .filter(|_| !busy)
-            .map_or_else(|| label.to_owned(), |key| format!("{label} · {key}"));
+        let tooltip = shortcut.map_or_else(|| label.to_owned(), |key| format!("{label} · {key}"));
         content = content
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child("Retry this stopped run without answering the decision. Your draft stays here.")
-            .child(
+            .child(inbox_button_tooltip(
                 Button::new("retry-stopped-run")
                     .label(label)
                     .small()
                     .disabled(!self.can_retry_stopped_run())
                     .on_click(cx.listener(|this, _, _, cx| this.retry_stopped_run(cx))),
-            );
+                tooltip,
+            ));
         if retry.errors.contains(&decision) {
             content = content.child("Retry outcome could not be confirmed. Retry again to check the same request; a changed stop will be rejected.");
         }

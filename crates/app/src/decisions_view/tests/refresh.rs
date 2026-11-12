@@ -3,11 +3,9 @@ use super::*;
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "Exercises retained Inbox content through a real Runtime outage and mounted refresh."
+    reason = "Exercises retained Inbox content through a real Runtime outage and reload."
 )]
-async fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn failed_reload_keeps_loaded_inbox_rows_and_warns(cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::{RuntimeProjectData, test_support};
     use hull_core::{CommandId, ProjectId};
     use hull_runtime::{Runtime, ShutdownMode, Store};
@@ -98,72 +96,7 @@ async fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("stop isolated Runtime after loading Inbox");
-    let header_focus = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.blur(cx);
-        // Root's Tab binding needs a focused dispatch path. Enter the first real
-        // rendered tab stop before exercising keyboard traversal through Root.
-        window.focus_next(cx);
-        window.focused(cx).expect("Inbox header has a tab stop")
-    });
-    // Identify the rendered Refresh handle, then start from the same row entry
-    // used by Cmd-I. Reaching Refresh must not depend on programmatically
-    // focusing the header, which hid the old closed detail cycle.
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| view.focus(window, cx));
-        window.draw(cx).clear(cx);
-        // GPUI tests have no platform frame loop to deliver this focus callback.
-        assert!(
-            window.simulate_next_frame(cx) > 0,
-            "entering Inbox should schedule the selected row focus"
-        );
-    });
-    window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(view.read(cx).row_focus_handle.is_focused(window));
-    });
-    let mut reverse_path = Vec::new();
-    for _ in 0..16 {
-        window.simulate_keystrokes("shift-tab");
-        let focused = window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.focused(cx).expect("reverse Tab retains focus")
-        });
-        assert!(
-            !reverse_path.contains(&focused),
-            "reverse Tab trapped focus before Refresh"
-        );
-        let reached_header = focused == header_focus;
-        reverse_path.push(focused);
-        if reached_header {
-            break;
-        }
-    }
-    window.update(|window, _cx| {
-        assert!(
-            header_focus.is_focused(window),
-            "Refresh must be reachable from the selected row"
-        );
-    });
-    let enter = gpui::Keystroke::parse("enter").expect("Enter parses");
-    window.simulate_event(gpui::KeyDownEvent {
-        keystroke: enter.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
-    window.update(|_, cx| {
-        let inbox = view.read(cx);
-        assert!(
-            inbox.confirmation.is_none()
-                && inbox.state.answer_status.is_none()
-                && !inbox.state.answer_in_flight,
-            "Enter on Refresh must not invoke Accept: answer status {:?}, in flight {}",
-            inbox.state.answer_status,
-            inbox.state.answer_in_flight,
-        );
-    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.reload(false, cx)));
     window
         .condition(&view, |view, _| {
             view.state.status == crate::decisions::InboxStatus::Failed
@@ -196,8 +129,12 @@ async fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
             .collect::<Vec<_>>()
     });
     assert!(
-        visible_buttons.iter().any(|label| label == "Refresh inbox"),
-        "the header Refresh action remains keyboard-accessible after a failed refresh"
+        !visible_buttons.iter().any(|label| label == "Refresh inbox"),
+        "the event-driven Inbox has no manual header refresh"
+    );
+    assert!(
+        visible_buttons.iter().any(|label| label == "Retry"),
+        "a failed reload remains recoverable"
     );
 }
 
