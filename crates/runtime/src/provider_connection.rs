@@ -386,7 +386,14 @@ fn select_connected_route(
     if auth::route_credential_reference(data_dir, profile.provider, &profile.route_id)?.is_none() {
         return Err(ProviderConnectionError::ProfileUnavailable);
     }
-    set_default_route(data_dir, route_id).map_err(ProviderConnectionError::Configuration)
+    let routes = load_host_provider_routes(data_dir)?;
+    if !matches!(
+        routes.settings().provider_recovery_status(),
+        ProviderRecoveryStatus::Configured { .. }
+    ) {
+        set_default_route(data_dir, route_id).map_err(ProviderConnectionError::Configuration)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -468,9 +475,10 @@ mod tests {
     ) {
         let data_dir = directory.join("data");
         fs::create_dir_all(&data_dir).unwrap();
-        let document = serde_json::json!({"default_route":"base","routes":[
+        let document = serde_json::json!({"default_route":"unusable","routes":[
             {"id":"base","provider_id":"openai-base","provider":"openai","endpoint":"https://api.openai.com/v1","model":hull_providers::DEFAULT_OPENAI_MODEL},
-            {"id":"anthropic","provider_id":"anthropic-base","provider":"anthropic","endpoint":"https://api.anthropic.com","model":hull_providers::DEFAULT_ANTHROPIC_MODEL,"auth":"anthropic_subscription_oauth"}
+            {"id":"anthropic","provider_id":"anthropic-base","provider":"anthropic","endpoint":"https://api.anthropic.com","model":hull_providers::DEFAULT_ANTHROPIC_MODEL,"auth":"anthropic_subscription_oauth"},
+            {"id":"unusable","provider_id":"anthropic-unavailable","provider":"anthropic","endpoint":"https://api.anthropic.com","model":hull_providers::DEFAULT_ANTHROPIC_MODEL,"auth":"anthropic_subscription_oauth"}
         ]});
         fs::write(
             host_provider_routes_path(&data_dir),
@@ -565,7 +573,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(settings.default_route, Some(RouteId::from("anthropic")));
-        assert_eq!(settings.route_summaries.len(), 3);
+        assert_eq!(settings.route_summaries.len(), 4);
         let selection = runtime.seat_model_selection(project, seat).await.unwrap();
         assert!(
             matches!(selection.current_route, crate::SeatModelRouteStatus::Configured { ref model, .. } if model == hull_providers::models_for_provider("openai").nth(1).unwrap().id)
