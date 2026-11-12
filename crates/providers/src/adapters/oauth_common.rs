@@ -75,15 +75,33 @@ pub(super) fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
+fn keychain_service_name(service: &str) -> Result<String, OAuthError> {
+    let suffix = match std::env::var("HULL_KEYCHAIN_SERVICE_SUFFIX") {
+        Ok(suffix) => Some(suffix),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => return Err(OAuthError::Other),
+    };
+    append_service_suffix(service, suffix.as_deref())
+}
+
+fn append_service_suffix(service: &str, suffix: Option<&str>) -> Result<String, OAuthError> {
+    match suffix {
+        None => Ok(service.to_owned()),
+        Some("") => Err(OAuthError::Other),
+        Some(suffix) => Ok(format!("{service}.{suffix}")),
+    }
+}
+
 /// One Keychain service. Each account holds a password string, usually a JSON record.
 #[derive(Clone)]
 pub(super) struct KeychainService {
     store: Arc<CredentialStore>,
-    service: &'static str,
+    service: String,
 }
 
 impl KeychainService {
     pub(super) fn open(service: &'static str) -> Result<Self, OAuthError> {
+        let service = keychain_service_name(service)?;
         let store: Arc<CredentialStore> = apple_native_keyring_store::keychain::Store::new()
             .map_err(OAuthError::from_keyring_error)?;
         Ok(Self { store, service })
@@ -91,7 +109,10 @@ impl KeychainService {
 
     #[cfg(test)]
     pub(super) fn with_store(store: Arc<CredentialStore>, service: &'static str) -> Self {
-        Self { store, service }
+        Self {
+            store,
+            service: service.to_owned(),
+        }
     }
 
     fn entry(&self, account: &str) -> Result<Entry, OAuthError> {
@@ -99,7 +120,7 @@ impl KeychainService {
             return Err(OAuthError::Other);
         }
         self.store
-            .build(self.service, account, None)
+            .build(&self.service, account, None)
             .map_err(OAuthError::from_keyring_error)
     }
 
@@ -133,5 +154,29 @@ impl KeychainService {
     pub(super) fn save<T: Serialize>(&self, account: &str, record: &T) -> Result<(), OAuthError> {
         let value = serde_json::to_string(record).map_err(OAuthError::with_source)?;
         self.set(account, &value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::append_service_suffix;
+
+    #[test]
+    fn suffix_namespaces_each_hull_owned_keychain_service_without_changing_defaults() {
+        let services = [
+            super::super::openai_siwc::KEYCHAIN_SERVICE,
+            super::super::anthropic_oauth::KEYCHAIN_SERVICE,
+        ];
+        for service in services {
+            assert!(matches!(
+                append_service_suffix(service, None),
+                Ok(name) if name == service
+            ));
+            assert!(matches!(
+                append_service_suffix(service, Some("capture")),
+                Ok(name) if name == format!("{service}.capture")
+            ));
+            assert!(append_service_suffix(service, Some("")).is_err());
+        }
     }
 }
