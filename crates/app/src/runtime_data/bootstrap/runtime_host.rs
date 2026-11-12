@@ -3,7 +3,6 @@ use super::{
     Arc, HostProviderRouteSettings, PathBuf, ProjectId, ReadTracker, Runtime, RuntimeHostData,
     RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
 };
-use gpui::Global;
 #[cfg(test)]
 use std::sync::Mutex;
 use std::{fs, path::Path, thread};
@@ -25,11 +24,6 @@ struct InitializedRuntime {
     data_reset: Option<String>,
     user_root: Option<PathBuf>,
 }
-
-#[derive(Clone)]
-pub(crate) struct RuntimeHostGlobal(pub(crate) Arc<RuntimeHost>);
-
-impl Global for RuntimeHostGlobal {}
 
 impl RuntimeHost {
     pub(crate) fn app_data_dir() -> Result<PathBuf, String> {
