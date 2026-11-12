@@ -135,13 +135,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         ))
     ));
     store
-        .finish_run(
-            CommandId::new(),
-            run,
-            hull_core::RunState::Completed,
-            seat,
-            None,
-        )
+        .finish_run(run, hull_core::RunState::Completed, seat, None)
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
