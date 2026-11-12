@@ -6,7 +6,7 @@ use hull_core::{
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState,
     DecisionUrgency, EventCursor, MissionId, ProjectId, ProjectRelativePath, RunId, RunState,
-    RunStopReason, Scope, SeatId, TaskId, Timestamp, WakeId,
+    Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
     CreateDecisionForRunInput, CreateTaskWithInput, DecisionInboxFilter, StopRunWithDecisionInput,
@@ -251,7 +251,6 @@ fn max_turns_stop_input(
         command_id: CommandId::new(),
         run,
         attempt,
-        reason: RunStopReason::MaxTurns,
         owner,
         decision: DecisionRequest {
             id: DecisionId::new(),
@@ -321,46 +320,14 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
         .unwrap();
     assert_eq!(inbox.decisions.len(), 1);
     assert_eq!(inbox.decisions[0].request.id, input.decision.id);
-    let events = store
-        .events_after(project, EventCursor::ZERO, 100)
-        .unwrap()
-        .events;
-    let decision_created_cursor = events
-        .iter()
-        .find_map(|event| match &event.event {
-            hull_core::DomainEvent::DecisionCreated { snapshot }
-                if snapshot.request.id == input.decision.id =>
-            {
-                Some(event.cursor)
-            }
-            _ => None,
-        })
-        .expect("stop decision event is recorded");
-    let mut stale = hull_store::InterruptedRunDecisionLink {
-        decision: input.decision.id,
-        run,
-        attempt,
-        reason: RunStopReason::MaxTurns,
-        decision_created_cursor,
-    };
-    stale.decision = DecisionId::new();
-    assert!(matches!(
-        store.next_attempt(run, "route", "model", Some(&stale)),
-        Err(StoreError::InvalidTransition)
-    ));
+    assert!(store.stop_run_with_decision(input).is_err());
     assert_eq!(
-        events
-            .iter()
-            .filter(|event| matches!(
-                &event.event,
-                hull_core::DomainEvent::RunStopRecorded {
-                    run: event_run,
-                    reason: RunStopReason::MaxTurns,
-                    ..
-                } if *event_run == run
-            ))
-            .count(),
-        1
+        store
+            .run_record(Some(project), run)
+            .unwrap()
+            .unwrap()
+            .attempt,
+        attempt
     );
 }
 

@@ -789,6 +789,80 @@ async fn retry_failed_completed_page(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises mounted tab order and Inbox navigation together."
+)]
+async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Inbox link");
+    let data = runtime_data(runtime.clone(), &executor, project, "Inbox link");
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
+            shell.destination = super::super::AppDestination::ProjectHome;
+            let mut home = crate::project_home::ProjectHomeModel::new(
+                ProjectSelection::new(project, CommandId::new()),
+                "Inbox link",
+            );
+            home.needs_you = crate::project_home::ProjectHomeSection::Ready(3);
+            shell.project_home = Some(home);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        window.blur(cx);
+        window.focus_next(cx);
+    });
+    let mut focus_order = Vec::new();
+    for _ in 0..30 {
+        let focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|snapshot| snapshot.focused() == Some(true))
+                .and_then(|snapshot| snapshot.label().map(str::to_owned))
+        });
+        if let Some(label) = focused
+            && (label == "New work" || label == "3 waiting in Inbox")
+        {
+            if !focus_order.contains(&label) {
+                focus_order.push(label);
+            }
+            if focus_order.len() == 2 {
+                break;
+            }
+        }
+        window.simulate_keystrokes("tab");
+    }
+    assert_eq!(focus_order, ["New work", "3 waiting in Inbox"]);
+    let button = window
+        .debug_bounds("project-home-inbox")
+        .expect("Inbox link");
+    window.simulate_click(button.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert_eq!(
+            harness.read(cx).shell.read(cx).destination,
+            super::super::AppDestination::ProjectInbox(project)
+        );
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
     test_cx: &mut gpui::TestAppContext,
 ) {

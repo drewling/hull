@@ -47,7 +47,16 @@ fn cancelling_a_running_run_ends_it_once() {
         Err(StoreError::InvalidTransition)
     ));
     assert!(matches!(
-        store.next_attempt(run, "route", "model", None),
+        store.switch_route(
+            run,
+            "route",
+            "model",
+            hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::Assistant,
+                vec![]
+            )
+        ),
         Err(StoreError::InvalidTransition)
     ));
 }
@@ -84,7 +93,7 @@ fn only_the_run_owner_can_finish_it() {
 }
 
 #[test]
-fn restarting_an_interrupted_run_while_its_seat_is_busy_reports_owner_busy() {
+fn route_switch_cannot_restart_an_interrupted_run_while_its_seat_is_busy() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
@@ -104,7 +113,16 @@ fn restarting_an_interrupted_run_while_its_seat_is_busy_reports_owner_busy() {
     let (_, _, second) = create_run(&store, project, owner);
     store.begin_run(&second).unwrap();
     assert!(matches!(
-        store.next_attempt(first_id, "route", "model", None),
-        Err(StoreError::OwnerBusy)
+        store.switch_route(
+            first_id,
+            "route",
+            "model",
+            hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::Assistant,
+                vec![]
+            )
+        ),
+        Err(StoreError::InvalidTransition)
     ));
 }
