@@ -414,7 +414,10 @@ impl Store {
     }
 }
 
-fn validate_task_input_artifact(project: ProjectId, input: &ArtifactRef) -> Result<(), StoreError> {
+pub(super) fn validate_task_input_artifact(
+    project: ProjectId,
+    input: &ArtifactRef,
+) -> Result<(), StoreError> {
     let artifact_path = input.path.as_str();
     let project_namespace = project.to_string();
     if artifact_path
