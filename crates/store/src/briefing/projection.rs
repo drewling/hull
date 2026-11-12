@@ -43,7 +43,6 @@ impl BriefingProjection {
             .scope
             .project()
             .ok_or(StoreError::MalformedRecord)?;
-        let event_cursor = envelope.cursor;
         let event = envelope.event.clone();
         match &event {
             DomainEvent::WorkOutcomeDeclared { task, .. } | DomainEvent::TaskCompleted { task } => {
@@ -97,13 +96,7 @@ impl BriefingProjection {
                         BriefingKind::Waiting,
                         request.origin.task,
                         Some(request.id),
-                        decision_evidence(
-                            transaction,
-                            project,
-                            request.id,
-                            event_cursor,
-                            &request.evidence,
-                        )?,
+                        decision_evidence(&request.evidence)?,
                     );
                     decision.summary = Some(briefing_text(&request.question));
                     decision.reason = (!request.blocked.summary.trim().is_empty())
@@ -122,13 +115,7 @@ impl BriefingProjection {
                     BriefingKind::DecisionAnswered,
                     request.origin.task,
                     Some(request.id),
-                    decision_evidence(
-                        transaction,
-                        project,
-                        request.id,
-                        event_cursor,
-                        &request.evidence,
-                    )?,
+                    decision_evidence(&request.evidence)?,
                 );
                 decision.summary = Some(briefing_text(&request.question));
                 decision.detail = answer_detail(snapshot, answer);

@@ -7,6 +7,7 @@ mod decision_continuation;
 mod file_tool_acceptance;
 mod hull_lead_acceptance;
 mod mcp_stdio_acceptance;
+mod model_restart;
 mod process_tool_acceptance;
 mod project_roster_acceptance;
 mod route_fallback;

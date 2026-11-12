@@ -166,12 +166,9 @@ fn load_needs_you_counts(
 ) -> Result<NeedsYouCounts, StoreError> {
     let holder = serde_json::to_string(&Actor::User)?;
     let mut statement = transaction.prepare(
-        "SELECT d.snapshot_json FROM decision_snapshots d
-         WHERE d.project_id=?1 AND d.cursor=(
-             SELECT MAX(d2.cursor) FROM decision_snapshots d2
-             WHERE d2.project_id=d.project_id AND d2.decision_id=d.decision_id AND d2.cursor<=?2
-         ) AND d.state='open' AND d.current_holder_json=?3
-         ORDER BY d.cursor,d.decision_id",
+        "SELECT d.snapshot_json FROM decisions d
+         WHERE d.project_id=?1 AND d.updated_cursor<=?2 AND d.state='open' AND d.current_holder_json=?3
+         ORDER BY d.updated_cursor,d.decision_id",
     )?;
     let rows = statement.query_map(
         params![

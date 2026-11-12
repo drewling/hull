@@ -3,9 +3,7 @@ use hull_core::{
     Actor, CommandId, DecisionConstraint, DecisionId, DecisionOption, DecisionResponseKind,
     DecisionResponsePayload, DecisionSnapshot, DecisionState, DecisionValue, ProjectId, SeatId,
 };
-use hull_runtime::{
-    AnswerDecisionInput, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
-};
+use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, DecisionInboxPage};
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
@@ -42,7 +40,7 @@ pub(crate) struct InboxState {
     pub selected: Option<DecisionId>,
     direct_detail_id: Option<DecisionId>,
     direct_detail: Option<DecisionSnapshot>,
-    pub next: Option<DecisionInboxCursor>,
+    pub next: Option<DecisionId>,
     pub status: InboxStatus,
     pub error: Option<String>,
     pub draft: String,
@@ -257,7 +255,7 @@ impl InboxState {
                         self.select_internal(next, false);
                     }
                 }
-                self.next = page.next;
+                self.next = page.next_after_id;
                 self.status = InboxStatus::Ready;
                 self.error = None;
             }

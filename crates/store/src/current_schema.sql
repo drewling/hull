@@ -1,18 +1,20 @@
-CREATE TABLE decision_snapshots(
+CREATE TABLE decisions(
     project_id TEXT NOT NULL REFERENCES projects(id),
-    decision_id TEXT NOT NULL,
-    cursor INTEGER NOT NULL REFERENCES events(cursor),
+    decision_id TEXT PRIMARY KEY,
+    created_cursor INTEGER NOT NULL REFERENCES events(cursor),
+    updated_cursor INTEGER NOT NULL REFERENCES events(cursor),
     urgency TEXT NOT NULL CHECK(urgency IN ('urgent','normal')),
     created_at TEXT NOT NULL,
+    routed_to_seat TEXT REFERENCES seats(id),
     current_holder_json TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
-    snapshot_json TEXT NOT NULL,
-    PRIMARY KEY(decision_id,cursor)
+    snapshot_json TEXT NOT NULL
 );
 CREATE TABLE events(
     cursor INTEGER PRIMARY KEY AUTOINCREMENT,
     event_id TEXT NOT NULL UNIQUE,
     project_id TEXT REFERENCES projects(id),
+    decision_id TEXT,
     payload TEXT NOT NULL,
     CHECK(COALESCE(
         (project_id IS NULL AND json_type(payload,'$.scope')='object' AND json(json_extract(payload,'$.scope'))='{"kind":"owner_global"}')
@@ -321,9 +323,11 @@ CREATE TABLE wake_intents(
     stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted')),
     continuation_context TEXT
 );
-CREATE INDEX decision_snapshots_by_inbox ON decision_snapshots(project_id,state,urgency,created_at,decision_id,cursor);
-CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_id,cursor,decision_id);
+CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
+CREATE INDEX decisions_by_project_cursor ON decisions(project_id,updated_cursor,decision_id);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
+CREATE INDEX decision_events_by_project ON events(project_id,decision_id,cursor)
+    WHERE decision_id IS NOT NULL;
 CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
 CREATE INDEX project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);
