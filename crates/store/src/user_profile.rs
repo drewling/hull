@@ -20,28 +20,6 @@ impl Store {
         })
     }
 
-    /// Records evidence when learning is enabled; duplicate IDs cannot change their contents.
-    ///
-    /// # Errors
-    /// Returns an error if learning is disabled, the evidence is invalid, or its budget is exceeded.
-    pub fn record_profile_evidence(&self, evidence: ProfileEvidence) -> Result<(), StoreError> {
-        if evidence.text.trim().is_empty() {
-            return Err(StoreError::InvalidTransition);
-        }
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if !read_profile(&transaction)?.learning_enabled {
-                return Err(StoreError::InvalidTransition);
-            }
-            insert_evidence(&transaction, &evidence)?;
-            mark_rewrite_required(&transaction)?;
-            check_budget(&transaction)?;
-            transaction.commit()?;
-            Ok(())
-        })
-    }
-
     /// Installs rewritten text only if the entire profile state remains unchanged and learning is on.
     ///
     /// # Errors
@@ -87,6 +65,7 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             let evidence = ProfileEvidence { id, source: ProfileEvidenceSource::Edit, text: text.clone(), at };
+            transaction.execute("DELETE FROM user_profile_evidence WHERE json_extract(source_json,'$.kind')='edit'", [])?;
             insert_evidence(&transaction, &evidence)?;
             transaction.execute(
                 "UPDATE user_profile SET previous_text=text,text=?1,rewrite_required=0,revision=revision+1 WHERE singleton=1",
@@ -144,7 +123,12 @@ impl Store {
             {
                 return Err(StoreError::InvalidTransition);
             }
-            mark_rewrite_required(&transaction)?;
+            // The existing prose and previous revision may contain the forgotten evidence.
+            // Clear them before any later rewrite so forgotten facts cannot be reintroduced.
+            transaction.execute(
+                "UPDATE user_profile SET text='',previous_text=NULL,rewrite_required=EXISTS(SELECT 1 FROM user_profile_evidence),revision=revision+1 WHERE singleton=1",
+                [],
+            )?;
             transaction.commit()?;
             Ok(())
         })
@@ -166,6 +150,53 @@ impl Store {
             Ok(())
         })
     }
+}
+
+pub(crate) fn bounded_evidence_field(text: &str, max_bytes: usize) -> String {
+    let mut length = 0;
+    text.chars()
+        .take_while(|character| {
+            length += character.len_utf8();
+            length <= max_bytes
+        })
+        .collect()
+}
+
+/// Records only caller-validated user actions within the decision transaction.
+pub(crate) fn record_decision_evidence(
+    transaction: &Transaction<'_>,
+    source: ProfileEvidenceSource,
+    id: EventId,
+    text: String,
+) -> Result<(), StoreError> {
+    if !read_profile(transaction)?.learning_enabled {
+        return Ok(());
+    }
+    let text = bounded_evidence_field(&text, 2048);
+    let evidence = ProfileEvidence {
+        id,
+        source,
+        text,
+        at: Timestamp::now(),
+    };
+    insert_evidence(transaction, &evidence)?;
+    mark_rewrite_required(transaction)?;
+    loop {
+        match check_budget(transaction) {
+            Ok(()) => break,
+            Err(StoreError::LimitExceeded) => {
+                let deleted = transaction.execute(
+                    "DELETE FROM user_profile_evidence WHERE id=(SELECT id FROM user_profile_evidence WHERE json_extract(source_json,'$.kind')!='edit' ORDER BY rowid LIMIT 1)",
+                    [],
+                )?;
+                if deleted == 0 {
+                    return Err(StoreError::LimitExceeded);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 fn read_profile(transaction: &Transaction<'_>) -> Result<UserProfileSnapshot, StoreError> {
