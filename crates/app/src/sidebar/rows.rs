@@ -4,14 +4,14 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, h_flex};
 
-use super::{Sidebar, SidebarEvent, SidebarProps};
-use crate::away::footer::{AwayFooterLayout, AwayFooterState};
+use super::{Sidebar, SidebarEvent, SidebarProps, rail};
+use crate::away::footer::AwayFooterState;
 use crate::decisions::InboxCountState;
 use crate::hull_row::HullRow;
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, META_SIZE, PROJECT_LIST_ROW_HEIGHT,
-    SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_RAIL_BUTTON, SIDEBAR_ROW_PAD_X,
-    SIDEBAR_STATUS_GAP, SIDEBAR_STATUS_SLOT, spacing,
+    SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
+    SIDEBAR_STATUS_SLOT, spacing,
 };
 
 pub(super) fn hull_chat_row(
@@ -21,7 +21,6 @@ pub(super) fn hull_chat_row(
     props: &SidebarProps,
     weak: &WeakEntity<Sidebar>,
 ) -> AnyElement {
-    let theme = cx.hull_theme();
     let id = if compact {
         "rail-hull-conversation"
     } else {
@@ -31,60 +30,22 @@ pub(super) fn hull_chat_row(
         .use_keyed_state(format!("{id}-focus"), cx, |_, cx| cx.focus_handle())
         .read(cx)
         .clone();
-    let (click, keyboard) = (weak.clone(), weak.clone());
-    let unread = props.chat_unread;
-    let label = if unread {
+    let label = if props.chat_unread {
         "Hull conversation, unread response"
     } else {
         "Hull conversation"
     };
-    let mut row = HullRow::new(id)
-        .selected(props.active == super::Active::HullChat)
-        .track_focus(&focus)
-        .focusable()
-        .relative()
-        .items_center()
-        .gap(px(SIDEBAR_STATUS_GAP))
-        .text_size(px(BODY_SIZE))
-        .accessibility_label(label)
-        .on_click(move |_, _, cx| Sidebar::send(&click, SidebarEvent::OpenHullChat, cx));
-    row = if compact {
-        row.size(px(SIDEBAR_RAIL_BUTTON))
-            .justify_center()
-            .tooltip(label)
-    } else {
-        row.w_full()
-            .h(px(PROJECT_LIST_ROW_HEIGHT))
-            .px(px(SIDEBAR_ROW_PAD_X))
-    };
-    row = row.child(
-        div()
-            .w(px(SIDEBAR_STATUS_SLOT))
-            .flex()
-            .justify_center()
-            .child(
-                Icon::new(gpui_kit::assets::IconName::MessageCircle)
-                    .size(px(if compact {
-                        ICON_SIZE
-                    } else {
-                        SIDEBAR_NAV_ICON_SIZE
-                    }))
-                    .text_color(theme.text_muted),
-            ),
+    let (click, keyboard) = (weak.clone(), weak.clone());
+    let mut row = hull_chat_button(
+        compact,
+        props.active == super::Active::HullChat,
+        label,
+        &focus,
+        cx,
     );
-    if !compact {
-        row = row.child("Hull").child(div().flex_1());
-    }
-    if unread {
-        row = row.child(
-            div()
-                .size(px(crate::theme::STATUS_DOT_SIZE))
-                .rounded_full()
-                .bg(theme.accent)
-                .when(compact, |dot| {
-                    dot.absolute().top(px(spacing::XXS)).right(px(spacing::XXS))
-                }),
-        );
+    row = row.on_click(move |_, _, cx| Sidebar::send(&click, SidebarEvent::OpenHullChat, cx));
+    if props.chat_unread {
+        row = row.child(unread_chat_dot(compact, cx));
     }
     div()
         .debug_selector(|| id.to_owned())
@@ -103,6 +64,66 @@ pub(super) fn hull_chat_row(
         })
         .child(row)
         .into_any_element()
+}
+
+fn hull_chat_button(
+    compact: bool,
+    selected: bool,
+    label: &'static str,
+    focus: &gpui::FocusHandle,
+    cx: &gpui::App,
+) -> HullRow {
+    let theme = cx.hull_theme();
+    let id = if compact {
+        "rail-hull-conversation"
+    } else {
+        "sidebar-hull-conversation"
+    };
+    let icon = Icon::new(gpui_kit::assets::IconName::MessageCircle)
+        .size(px(if compact {
+            ICON_SIZE
+        } else {
+            SIDEBAR_NAV_ICON_SIZE
+        }))
+        .text_color(theme.text_muted);
+    if compact {
+        rail::rail_item(id, label, selected, false, icon)
+            .track_focus(focus)
+            .relative()
+    } else {
+        HullRow::new(id)
+            .selected(selected)
+            .track_focus(focus)
+            .focusable()
+            .relative()
+            .items_center()
+            .gap(px(SIDEBAR_STATUS_GAP))
+            .text_size(px(BODY_SIZE))
+            .accessibility_label(label)
+            .w_full()
+            .h(px(PROJECT_LIST_ROW_HEIGHT))
+            .px(px(SIDEBAR_ROW_PAD_X))
+            .child(
+                div()
+                    .w(px(SIDEBAR_STATUS_SLOT))
+                    .flex()
+                    .justify_center()
+                    .child(icon),
+            )
+            .child("Hull")
+            .child(div().flex_1())
+    }
+}
+
+fn unread_chat_dot(compact: bool, cx: &gpui::App) -> impl IntoElement {
+    let theme = cx.hull_theme();
+    div()
+        .size(px(crate::theme::STATUS_DOT_SIZE))
+        .rounded_full()
+        .bg(theme.accent)
+        .when(compact, |dot| {
+            dot.absolute().top(px(spacing::XXS)).right(px(spacing::XXS))
+        })
 }
 
 /// Fixed Inbox entry above the project list. Dispatches the same action as the palette so every
@@ -169,33 +190,29 @@ pub(super) fn settings_row(
 ) -> impl IntoElement {
     let theme = cx.hull_theme();
     let weak = weak.clone();
-    let row = HullRow::new(if compact {
-        "rail-settings"
-    } else {
-        "sidebar-settings"
-    })
-    .selected(active)
-    .accessibility_label("Settings and shortcuts")
-    .on_click(move |_, _, cx| Sidebar::send(&weak, SidebarEvent::OpenSettings, cx));
     if compact {
-        let icon = Icon::new(IconName::Settings)
-            .size(px(ICON_SIZE))
-            .text_color(theme.text_muted);
         return div()
             .w_full()
             .flex()
             .justify_center()
             .child(
-                row.focusable()
-                    .size(px(SIDEBAR_RAIL_BUTTON))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .tooltip("Settings and shortcuts")
-                    .child(icon),
+                rail::rail_item(
+                    "rail-settings",
+                    "Settings and shortcuts",
+                    active,
+                    false,
+                    Icon::new(IconName::Settings)
+                        .size(px(ICON_SIZE))
+                        .text_color(theme.text_muted),
+                )
+                .on_click(move |_, _, cx| Sidebar::send(&weak, SidebarEvent::OpenSettings, cx)),
             )
             .into_any_element();
     }
+    let row = HullRow::new("sidebar-settings")
+        .selected(active)
+        .accessibility_label("Settings and shortcuts")
+        .on_click(move |_, _, cx| Sidebar::send(&weak, SidebarEvent::OpenSettings, cx));
     row.h(px(36.))
         .w_full()
         .items_center()
@@ -213,19 +230,22 @@ pub(super) fn settings_row(
 
 pub(super) fn away_footer(
     state: AwayFooterState,
-    layout: AwayFooterLayout,
+    compact: bool,
     weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
 ) -> impl IntoElement {
+    if compact {
+        return rail::away_footer(state, weak, cx).into_any_element();
+    }
     let toggle = weak.clone();
     let open = weak.clone();
     crate::away::footer::render(
         state,
-        layout,
         move |checked, _, cx| Sidebar::send(&toggle, SidebarEvent::SetAway(*checked), cx),
         move |_, cx| Sidebar::send(&open, SidebarEvent::ShowAwayBriefing, cx),
         cx,
     )
+    .into_any_element()
 }
 
 pub(crate) fn status_dot(

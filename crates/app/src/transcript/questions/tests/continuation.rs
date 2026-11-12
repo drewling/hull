@@ -219,13 +219,11 @@ async fn answering_a_project_seat_question_in_its_transcript_continues_once(
         })
         .expect("the inline answer is durable");
     executor
-        .block_on(
-            runtime.answer_decision_with_learning(hull_runtime::AnswerDecisionInput {
-                answer: committed,
-                owner: None,
-                continuation_wake: Some(wakes[0].id),
-            }),
-        )
+        .block_on(runtime.answer_decision(hull_runtime::AnswerDecisionInput {
+            answer: committed,
+            owner: None,
+            continuation_wake: Some(wakes[0].id),
+        }))
         .unwrap();
     let retry_wakes = executor
         .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))

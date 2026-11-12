@@ -122,9 +122,6 @@ impl Composer {
         if status.project.is_some() {
             order.push(handles.project.clone());
         }
-        if status.seat.is_some() {
-            order.push(handles.seat.clone());
-        }
         if config.reserve_model_status_line
             && status.model_chip_state == ModelChipState::Unavailable
         {

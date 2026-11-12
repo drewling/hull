@@ -45,31 +45,11 @@ pub(crate) fn empty_state(
     body: &'static str,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
-    empty_state_inner(Some(icon), title, body, cx)
-}
-
-/// A short title and one sentence for empty states that should not use an icon.
-pub(crate) fn empty_state_without_icon(
-    title: &'static str,
-    body: &'static str,
-    cx: &gpui::App,
-) -> impl IntoElement + use<> {
-    empty_state_inner(None, title, body, cx)
-}
-
-fn empty_state_inner(
-    icon: Option<IconName>,
-    title: &'static str,
-    body: &'static str,
-    cx: &gpui::App,
-) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
-    let title_element = div().font_weight(gpui::FontWeight::MEDIUM).child(title);
-    let title_element = if icon.is_some() {
-        title_element.mt(px(spacing::SM))
-    } else {
-        title_element
-    };
+    let title_element = div()
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .child(title)
+        .mt(px(spacing::SM));
 
     div()
         .flex()
@@ -77,11 +57,11 @@ fn empty_state_inner(
         .items_start()
         .gap(px(spacing::XS))
         .py(px(spacing::XS))
-        .children(icon.map(|icon| {
+        .child(
             Icon::new(icon)
                 .size(px(ICON_SIZE))
-                .text_color(theme.text_faint)
-        }))
+                .text_color(theme.text_faint),
+        )
         .child(title_element)
         .child(
             div()

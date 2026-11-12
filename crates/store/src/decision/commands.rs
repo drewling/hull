@@ -210,6 +210,22 @@ impl Store {
             );
             request.revision = next_revision;
             let snapshot = record;
+            if is_override && let Some(reason) = input.user_override_reason.as_deref() {
+                let evidence_id = hull_core::EventId::new();
+                crate::user_profile::record_decision_evidence(
+                    &transaction,
+                    hull_core::ProfileEvidenceSource::Override(input.decision),
+                    evidence_id,
+                    &format!(
+                        "Question: {}\nUser override: {}",
+                        crate::user_profile::bounded_evidence_field(
+                            &snapshot.request.question,
+                            768
+                        ),
+                        crate::user_profile::bounded_evidence_field(reason, 1024),
+                    ),
+                )?;
+            }
             let scope = snapshot.request.scope;
             let cursor = crate::append_event(
                 &transaction,
@@ -325,6 +341,24 @@ impl Store {
                 },
             )?;
             save_snapshot(&transaction, &snapshot, decision_cursor)?;
+            if answer.actor == Actor::User && answer.origin == hull_core::AnswerOrigin::Manual {
+                let option = snapshot.request.response_options.iter()
+                    .find(|option| option.id == answer.selected_option)
+                    .ok_or(StoreError::InvalidDecision)?;
+                let evidence_id = hull_core::EventId::new();
+                let payload = serde_json::to_string(&answer.payload)?;
+                crate::user_profile::record_decision_evidence(
+                    &transaction,
+                    hull_core::ProfileEvidenceSource::Answer(answer.decision),
+                    evidence_id,
+                    &format!("Question: {}\nChoice: {}\nAnswer: {}\nReason: {}",
+                        crate::user_profile::bounded_evidence_field(&snapshot.request.question, 384),
+                        crate::user_profile::bounded_evidence_field(&option.label, 256),
+                        crate::user_profile::bounded_evidence_field(&payload, 768),
+                        crate::user_profile::bounded_evidence_field(answer.note.as_deref().unwrap_or(""), 512),
+                    ),
+                )?;
+            }
             if resolves_block {
                 let pin = snapshot.blocker_pin.ok_or(StoreError::DecisionBlockerChanged)?;
                 let changed = transaction.execute(

@@ -33,19 +33,11 @@ impl NewWorkComposer {
             has_project,
             self.submit_attempted,
         );
-        let default_route = self.data.default_route_presentation();
-        let seat_name = draft
-            .seat
-            .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
-            .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
-        let seat_label = format!("Seat · {seat_name}");
-        let has_authoritatively_empty_roster = self.has_authoritatively_empty_roster();
-        let send_disabled_reason = if !draft.routine_intent && has_authoritatively_empty_roster {
-            // No existing seat can supply its saved route, so a new seat needs the host default.
-            default_route.disabled_reason.clone()
-        } else {
-            None
-        };
+        let (recovery_notice, send_disabled_reason) = self
+            .provider_recovery(draft.routine_intent)
+            .map_or((None, None), |(notice, reason)| {
+                (Some(notice), Some(reason))
+            });
         let send_disabled_reason = send_disabled_reason.or_else(|| {
             draft
                 .ask
@@ -57,69 +49,68 @@ impl NewWorkComposer {
 
         ComposerPresentation {
             project_name,
-            seat_label,
             error,
             send_disabled_reason,
+            recovery_notice,
             progress: self.status.progress.clone(),
         }
     }
 
-    fn sync_pill(&mut self, cx: &mut Context<Self>) {
-        let seat = self.model_picker_seat();
-        let preview_seat_name = seat
-            .as_ref()
-            .and_then(|selected| self.status.seats.iter().find(|item| &item.seat == selected))
-            .map(|item| item.display_name.clone());
-        let data = self.data.for_project(
-            self.status.selected_project.unwrap_or(self.data.project()),
-            self.data.project_name(),
-        );
-        self.model_picker
-            .update(cx, |picker, cx| picker.set_target(data, seat, cx));
+    fn provider_recovery(
+        &self,
+        routine_selected: bool,
+    ) -> Option<(ComposerRecoveryNotice, String)> {
+        // Starting work checks the host default before selecting any existing seat.
+        if routine_selected || self.status.roster_authority != RosterAuthority::Authoritative {
+            return None;
+        }
+        let route = self.data.default_route_presentation();
+        route.disabled_reason.as_ref()?;
+        let (message, action, tooltip) = if route.provider_check_unavailable {
+            (
+                "Couldn't check your providers. Open Settings > Providers.",
+                "Open Settings",
+                "Open Settings to check providers",
+            )
+        } else if route.has_credential_metadata {
+            (
+                "No provider is selected for new work. Open Settings to reconnect a provider.",
+                "Open Settings",
+                "Choose a provider first",
+            )
+        } else {
+            (
+                "Connect a provider to start work.",
+                "Connect",
+                "Connect a provider first",
+            )
+        };
+        Some((
+            ComposerRecoveryNotice {
+                message: message.to_owned(),
+                action_label: action.to_owned(),
+                actions: vec![action.to_owned()],
+                busy: false,
+            },
+            tooltip.to_owned(),
+        ))
+    }
+
+    pub(super) fn sync_pill(&mut self, cx: &mut Context<Self>) {
         let presentation = self.presentation();
-        let model_picker = self.model_picker.read(cx);
-        let model_chip_state = model_picker.chip_state();
         let selected_draft = self
             .status
             .selected_project
             .and_then(|project| self.drafts.get(&project));
-        let explicit_seat_selected = selected_draft
-            .and_then(|draft| draft.seat)
-            .is_some_and(|seat| self.status.seats.iter().any(|item| item.seat == seat));
-        let model_status = model_status(
-            model_picker,
-            (!explicit_seat_selected)
-                .then_some(preview_seat_name.as_deref())
-                .flatten(),
-            preview_seat_name.as_deref(),
-        );
         let routine_selected = selected_draft.is_some_and(|draft| draft.routine_intent);
         let status = PillStatus {
             input_label: "Describe the work".to_owned(),
             project: Some(presentation.project_name),
-            seat: Some(presentation.seat_label),
             routine_selected,
-            model: model_picker.label(),
-            model_chip_state,
-            model_status_quiet: model_chip_state == ModelChipState::Unavailable
-                && !explicit_seat_selected,
-            model_status,
-            model_choices: model_picker.choices(),
-            model_menu_open: model_picker.open,
-            model_menu: model_picker.menu.clone(),
-            model_menu_status: model_picker
-                .error
-                .clone()
-                .or_else(|| model_picker.status.clone())
-                .or_else(|| model_picker.credential_notice.clone()),
-            error: model_picker.error.clone().or(presentation.error),
+            recovery_notice: presentation.recovery_notice,
+            error: presentation.error,
             notice: self.status.routine_notice.clone(),
-            send_disabled_reason: self.send_disabled_reason(
-                model_picker,
-                model_chip_state,
-                selected_draft,
-                presentation.send_disabled_reason,
-            ),
+            send_disabled_reason: presentation.send_disabled_reason,
             editor_disabled: self.status.submitting,
             progress: presentation.progress,
             sending: self.status.submitting,
@@ -143,6 +134,19 @@ impl Render for NewWorkComposer {
         }));
         let focus_group = self.focus_group.clone();
         let close_focus = self.pill.read(cx).focus_handles().close.clone();
+        let recovery_focus = self.presentation().recovery_notice.and_then(|notice| {
+            (!notice.busy && !notice.actions.is_empty())
+                .then(|| {
+                    self.pill
+                        .read(cx)
+                        .focus_handles()
+                        .recovery_actions
+                        .first()
+                        .cloned()
+                })
+                .flatten()
+        });
+        let editor_focus = self.editor.read(cx).focus_handle(cx);
         let viewport = window.viewport_size();
         div()
             .absolute()
@@ -169,6 +173,9 @@ impl Render for NewWorkComposer {
                     .flex()
                     .flex_col()
                     .min_h(px(spacing::NONE))
+                    .p(px(spacing::SM))
+                    .rounded(px(crate::theme::SURFACE_RADIUS))
+                    .bg(theme.raised)
                     .track_focus(&self.focus_group)
                     .tab_group()
                     .tab_stop(false)
@@ -177,13 +184,20 @@ impl Render for NewWorkComposer {
                             && close_focus.is_focused(window)
                         {
                             window.prevent_default();
-                            crate::focus_trap::cycle_focus_within(
-                                &focus_group,
-                                &close_focus,
-                                event.keystroke.modifiers.shift,
-                                window,
-                                cx,
-                            );
+                            if event.keystroke.modifiers.shift {
+                                crate::focus_trap::cycle_focus_within(
+                                    &focus_group,
+                                    &close_focus,
+                                    true,
+                                    window,
+                                    cx,
+                                );
+                            } else {
+                                recovery_focus
+                                    .as_ref()
+                                    .unwrap_or(&editor_focus)
+                                    .focus(window, cx);
+                            }
                             cx.stop_propagation();
                         }
                     })
