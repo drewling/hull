@@ -266,14 +266,20 @@ fn initialize_runtime(
     inherited_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     cancellation: tokio_util::sync::CancellationToken,
 ) -> Result<InitializedRuntime, String> {
+    eprintln!("hull: opening data dir");
     fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
+    eprintln!("hull: capturing login shell");
     let shell_environment = tokio
         .block_on(hull_runtime::capture_login_shell_environment(
             shell_path,
             inherited_environment,
             cancellation,
         ))
-        .map_err(|_| "Hull could not load your login shell environment.".to_owned())?;
+        .map_err(|_| {
+            eprintln!("hull: could not load login shell environment");
+            "Hull could not load your login shell environment.".to_owned()
+        })?;
+    eprintln!("hull: login shell captured");
     let user_root = shell_environment.user_root().map(Path::to_owned);
     let opened = tokio
         .block_on(open_project_free_host_runtime(root, shell_environment))
