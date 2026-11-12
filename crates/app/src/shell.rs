@@ -622,32 +622,26 @@ impl AppShell {
         } else {
             self.ui.roster.wide_sidebar_visibility == WideSidebarVisibility::Visible
         };
-        let focused = if narrow {
+        let sidebar_has_focus = if narrow {
             self.overlay_focus_handle.contains_focused(window, cx)
         } else {
             self.sidebar_region_focus.contains_focused(window, cx)
-                || self.sidebar_switcher_focus.contains_focused(window, cx)
         };
-        let focus_missing = window.focused(cx).is_none()
-            || self.focus_handle.is_focused(window)
-            || !self.focus_handle.contains_focused(window, cx);
-        if hiding && (focused || focus_missing) {
-            let chat = match self.destination {
-                AppDestination::Seats => self.seat_view.clone(),
-                AppDestination::HullConversation => self.hull_conversation.clone(),
-                _ => None,
-            };
-            if let Some(chat) = chat {
-                chat.update(cx, |chat, cx| chat.focus_composer(window, cx));
-            } else {
-                self.main_content_focus.focus(window, cx);
-            }
+        let switcher_has_focus =
+            !narrow && self.sidebar_switcher_focus.contains_focused(window, cx);
+        if hiding && sidebar_has_focus {
+            self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
+            set_keyboard_navigation_active(&mut self.ui.roster, true);
+            self.overlay_focus_handle.focus(window, cx);
         }
         if hiding {
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.set_switcher_open(false, cx));
         }
         toggle_sidebar_state(&mut self.ui.roster, narrow);
+        if switcher_has_focus {
+            self.sidebar_switcher_focus.focus(window, cx);
+        }
         cx.notify();
     }
 
