@@ -120,7 +120,7 @@ async fn queued_followup_does_not_hide_first_run_failure(test_cx: &mut gpui::Tes
         assert!(
             snapshots.iter().any(|item| item
                 .label()
-                .is_some_and(|label| label.contains("could not verify your provider sign-in"))),
+                .is_some_and(|label| label.contains("couldn't verify the provider connection"))),
             "first run failure must stay visible despite queued follow-up"
         );
         assert!(

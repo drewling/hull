@@ -26,8 +26,7 @@ pub use away::{
 };
 pub use context::{RunContext, RunTarget};
 pub use events::{
-    Actor, DecisionBlockerPin, DecisionSnapshot, DomainEvent, EventEnvelope, JournalScope,
-    RunState, RunStopReason,
+    Actor, DecisionBlockerPin, DecisionSnapshot, DomainEvent, EventEnvelope, JournalScope, RunState,
 };
 pub use ids::{
     AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EventCursor, EventId,

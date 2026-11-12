@@ -253,7 +253,7 @@ impl ProviderProfiles {
                 div()
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
-                    .child("No provider sign-ins are set up. Add a provider to Hull's config, then reopen Settings."),
+                    .child("No provider connections are set up. Add a provider to Hull's config, then reopen Settings."),
             );
         } else {
             let mut groups = Vec::new();
@@ -288,7 +288,7 @@ impl ProviderProfiles {
         }
         settings_section(
             "Providers",
-            "Sign in to use your subscription.",
+            "Connect a provider to use your subscription.",
             None,
             content,
             cx,
@@ -466,7 +466,7 @@ async fn complete_profile_action(
         ProfileAction::SignOut => ActionCompletion {
             feedback: Some(match data.logout_provider(route_id.clone()).await {
                 Ok(()) => ProfileFeedback {
-                    message: "Signed out of this profile. Your model choice was left unchanged.",
+                    message: "Disconnected from this profile. Your model choice was left unchanged.",
                     is_error: false,
                     retry_sign_in: false,
                     retry_route_refresh: false,
@@ -653,10 +653,10 @@ fn render_profile_action(
         ProfileActionKind::SignOut => {
             let restore_focus = action_focus.clone();
             Button::new(format!("{row_id}-action"))
-                .label("Sign out")
+                .label("Disconnect")
                 .small()
                 .outline()
-                .tooltip("Removes saved credentials for this sign-in from this Mac")
+                .tooltip("Removes saved credentials for this provider from this Mac")
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let parent_focus = this.focus.clone();
@@ -680,7 +680,7 @@ fn render_profile_action(
                 .label(if kind == ProfileActionKind::TryAgain {
                     "Try again"
                 } else {
-                    "Sign in"
+                    "Connect"
                 })
                 .small()
                 .outline()
@@ -694,7 +694,7 @@ fn render_profile_action(
                 }))
         }
         ProfileActionKind::Disabled => Button::new(format!("{row_id}-action"))
-            .label("Sign in")
+            .label("Connect")
             .small()
             .outline()
             .disabled(true)
@@ -825,10 +825,10 @@ fn provider_label(provider: AuthProvider) -> &'static str {
 fn reconnect_message(outcome: &ProviderReconnectOutcome) -> &'static str {
     match outcome {
         ProviderReconnectOutcome::SignInCompleted { .. } => {
-            "Sign-in completed. Provider access is not verified until a request succeeds."
+            "Connected. Provider access is not verified until a request succeeds."
         }
         ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. } => {
-            "Sign-in is saved, but Hull could not refresh provider models. Refresh models."
+            "Connected, but Hull could not refresh provider models. Refresh models."
         }
     }
 }
@@ -849,18 +849,18 @@ fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion
                 hull_runtime::auth::NO_CLAUDE_CODE_LOGIN_MESSAGE
             }
             ProviderConnectionError::Authentication(AuthError::Provider) => {
-                "Provider sign-in couldn't be completed. Check your provider account and try again."
+                "Provider connection couldn't be completed. Check your provider account and try again."
             }
             ProviderConnectionError::Authentication(
                 AuthError::InvalidMetadata
                 | AuthError::InvalidMetadataJson(_)
                 | AuthError::SerializeMetadata(_),
-            ) => "Provider sign-in metadata is invalid. Review provider settings and try again.",
+            ) => "Provider connection metadata is invalid. Review provider settings and try again.",
             ProviderConnectionError::Authentication(
                 AuthError::MetadataIo
                 | AuthError::MetadataIoCause(_)
                 | AuthError::MetadataWorker(_),
-            ) => "Hull couldn't update provider sign-in metadata. Try again.",
+            ) => "Hull couldn't update provider connection details. Try again.",
             ProviderConnectionError::Authentication(AuthError::ProfileNotConfigured)
             | ProviderConnectionError::ProfileUnavailable => {
                 "The selected provider profile is no longer configured. Refresh provider settings and try again."
@@ -875,7 +875,7 @@ fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion
                 "Hull is unavailable. Reopen the project and try again."
             }
             ProviderConnectionError::Authentication(_) => {
-                "Provider sign-in could not be completed. Review the provider settings and try again."
+                "Provider connection could not be completed. Review the provider settings and try again."
             }
         };
         ActionCompletion {
@@ -908,33 +908,33 @@ fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> ActionCompletion 
     }
 }
 
-/// A saved session reads as signed in. The provider adapters renew access tokens on use,
+/// A saved session reads as connected. The provider adapters renew access tokens on use,
 /// so their expiry is not something the user acts on.
 fn status_presentation(status: ProfileStatus) -> String {
     match status {
         ProfileStatus::Checking => "Checking saved credentials…",
         ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession) => {
-            "No saved sign-in."
+            "Not connected."
         }
         ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. }) => {
-            "Signed in. Access is checked when a request runs."
+            "Connected. Access is checked when a request runs."
         }
         ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
             reason: CredentialLookupUnavailable::KeychainAccessDenied,
         }) => "Keychain access was denied. Allow Hull in Keychain Access, then Retry.",
         ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
             reason: CredentialLookupUnavailable::CredentialStateUnavailable,
-        }) => "Keychain couldn't read the saved sign-in. Retry.",
+        }) => "Keychain couldn't read the saved connection. Retry.",
         ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
             reason: CredentialUninspectable::InvalidRouteMetadata,
         }) => "Provider settings are invalid. Check this provider's settings.",
         ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
             reason: CredentialUninspectable::LocalMetadataUnavailable,
-        }) => "Local sign-in details are unavailable. Retry.",
+        }) => "Local connection details are unavailable. Retry.",
         ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
             reason: CredentialUninspectable::ProviderLookupUnavailable,
-        }) => "Provider sign-in could not be inspected. Retry.",
-        ProfileStatus::Unavailable => "Couldn't check sign-in status. Retry.",
+        }) => "Provider connection could not be inspected. Retry.",
+        ProfileStatus::Unavailable => "Couldn't check connection status. Retry.",
     }
     .to_owned()
 }

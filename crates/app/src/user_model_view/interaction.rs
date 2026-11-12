@@ -115,9 +115,7 @@ pub(super) fn update_disabled_reason(
     }
     match readiness {
         UpdateReadiness::Loading => Some("Wait for the model to finish loading before rebuilding."),
-        UpdateReadiness::MissingRoute => {
-            Some("Connect or sign in to a provider to rebuild your model.")
-        }
+        UpdateReadiness::MissingRoute => Some("Connect a provider to rebuild your model."),
         UpdateReadiness::Ready => None,
     }
 }

@@ -1,8 +1,7 @@
 use hull_core::{
     Actor, AttemptId, CommandId, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, RunId, RunStopReason, Scope, SeatId,
-    Timestamp,
+    DecisionRouteHop, DecisionState, DecisionUrgency, RunId, Scope, SeatId, Timestamp,
 };
 use hull_store::StopRunWithDecisionInput;
 
@@ -54,7 +53,6 @@ pub(super) fn max_turns(
         command_id,
         run,
         attempt,
-        reason: RunStopReason::MaxTurns,
         owner,
         decision,
     }
@@ -75,7 +73,6 @@ mod tests {
             owner,
         );
 
-        assert_eq!(input.reason, hull_core::RunStopReason::MaxTurns);
         assert_eq!(input.decision.urgency, hull_core::DecisionUrgency::Urgent);
         assert_eq!(input.decision.question_kind, DecisionQuestionKind::Choose);
         assert_eq!(input.decision.route[0].holder, hull_core::Actor::User);
