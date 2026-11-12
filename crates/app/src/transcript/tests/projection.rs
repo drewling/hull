@@ -126,7 +126,16 @@ fn relayed_seat_messages_show_their_sender_and_never_unsafe_text() {
         sender_display_label(&relayed("Le\u{202e}ad\n")).as_deref(),
         Some("Lead")
     );
-    assert_eq!(sender_display_label(&relayed("\u{202e}\n")), None);
+    assert_eq!(
+        sender_display_label(&relayed(
+            "\u{202e}\n\u{061c}\u{200e}\u{200f}\u{2066}\u{2069}"
+        )),
+        None
+    );
+    assert_eq!(
+        sender_display_label(&relayed("L\u{200f}e\u{2067}a\u{061c}d")).as_deref(),
+        Some("Lead")
+    );
     let long = sender_display_label(&relayed(&"x".repeat(200))).expect("a long label is kept");
     assert!(long.chars().count() <= 41, "long label is bounded: {long}");
 }
