@@ -2,7 +2,6 @@ mod bootstrap;
 mod project_events;
 pub(crate) use bootstrap::AnswerSubmissionError;
 pub(crate) use bootstrap::TodoPlanLoadState;
-pub(crate) use bootstrap::model_picker;
 pub(crate) use bootstrap::new_work;
 #[cfg(test)]
 pub(crate) use bootstrap::test_support;

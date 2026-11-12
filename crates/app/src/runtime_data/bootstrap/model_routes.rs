@@ -1,7 +1,7 @@
 use hull_core::{CommandId, SeatId, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelSelection, SeatModelSelectionView};
 
-use super::super::{ReadAdmission, RuntimeProjectData};
+use super::{ReadAdmission, RuntimeProjectData};
 
 impl RuntimeProjectData {
     pub(crate) async fn observe_seat_model_credentials(
