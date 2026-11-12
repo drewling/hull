@@ -518,6 +518,72 @@ fn drag_sidebar(window: &mut gpui::VisualTestContext, intermediate: f32, target:
 }
 
 #[gpui::test]
+fn hull_chat_escape_closes_narrow_overlay_from_toggle_focus(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(900.), px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(AppDestination::HullConversation, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let toggle = window.debug_bounds("sidebar-toggle").unwrap();
+    window.simulate_click(toggle.center(), Modifiers::default());
+    window.update(|window, cx| {
+        assert!(shell.read(cx).ui.roster.sidebar_overlay);
+        assert!(shell.read(cx).sidebar_toggle_focus.is_focused(window));
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        assert!(!shell.read(cx).ui.roster.sidebar_overlay);
+        assert!(shell.read(cx).sidebar_toggle_focus.is_focused(window));
+    });
+}
+
+#[gpui::test]
+fn hull_chat_escape_closes_narrow_overlay_from_sidebar_row_focus(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(900.), px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(AppDestination::HullConversation, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let toggle = window.debug_bounds("sidebar-toggle").unwrap();
+    window.simulate_click(toggle.center(), Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let mut row_focused = false;
+    for _ in 0..24 {
+        row_focused = window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            let shell = shell.read(cx);
+            shell.overlay_focus_handle.contains_focused(window, cx)
+                && !shell.overlay_focus_handle.is_focused(window)
+        });
+        if row_focused {
+            break;
+        }
+    }
+    assert!(row_focused, "a sidebar row owns focus inside the overlay");
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        assert!(!shell.read(cx).ui.roster.sidebar_overlay);
+        assert!(shell.read(cx).sidebar_toggle_focus.is_focused(window));
+    });
+}
+
+#[gpui::test]
 fn shortcut_hands_off_focus_from_narrow_overlay(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);

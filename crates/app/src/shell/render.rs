@@ -118,6 +118,16 @@ impl Render for AppShell {
                 cx.stop_propagation();
                 return;
             }
+            if this.ui.roster.sidebar_overlay
+                && !this.palette_is_open(cx)
+                && !event.is_held
+                && event.keystroke.key.eq_ignore_ascii_case("escape")
+            {
+                this.handle_roster_key_down(event, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
             let palette_shortcut = cx.try_global::<KeymapState>().is_some_and(|state| {
                 keymap::matches_state(event, ActionId::OpenCommandPalette, state)
             });
