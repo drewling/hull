@@ -147,6 +147,8 @@ pub struct Message {
     id: MessageId,
     role: Role,
     content: Vec<ContentBlock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sender_label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     covered_up_to: Option<MessageId>,
 }
@@ -158,8 +160,20 @@ impl Message {
             id,
             role,
             content,
+            sender_label: None,
             covered_up_to: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_sender_label(mut self, label: String) -> Self {
+        self.sender_label = Some(label);
+        self
+    }
+
+    #[must_use]
+    pub fn sender_label(&self) -> Option<&str> {
+        self.sender_label.as_deref()
     }
 
     #[must_use]
