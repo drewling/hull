@@ -78,6 +78,7 @@ impl AppShell {
             .unwrap_or_else(|| "selected folder".to_owned());
         self.portable_import_notice = None;
         self.project_notice = None;
+        let preserve_hull = self.destination == AppDestination::HullConversation;
         let task = cx.spawn(async move |this, cx| {
             let outcome = data.import_project_folder(root.clone()).await;
             // The view or window may already be closed.
@@ -86,14 +87,14 @@ impl AppShell {
                 match outcome {
                     PortableProjectFolderOutcome::NotDefined => {
                         let (project, name) = project_creation_from_root(&root);
-                        let selection = (project, name.clone());
+                        let selection = (project, name.clone(), preserve_hull);
                         shell.submit_project_command(
                             move |runtime| async move { runtime.create_project(CommandId::new(), project, name, root).await },
                             Some(selection), cx,
                         );
                     }
                     PortableProjectFolderOutcome::Imported(import) => {
-                        shell.switch_project(import.project, import.name.clone(), cx);
+                        shell.switch_project(import.project, import.name.clone(), preserve_hull, cx);
                         shell.request_project_list(cx);
                         shell.portable_import_notice = Some(PortableImportNotice {
                             message: if import.created {
@@ -150,14 +151,18 @@ impl AppShell {
         &mut self,
         project: ProjectId,
         name: String,
+        preserve_hull: bool,
         cx: &mut Context<Self>,
     ) {
+        let keep_hull = preserve_hull && self.destination == AppDestination::HullConversation;
         if self
             .runtime_data
             .as_ref()
             .is_some_and(|data| data.project() == project)
         {
-            self.set_destination(AppDestination::ProjectHome, cx);
+            if !keep_hull {
+                self.set_destination(AppDestination::ProjectHome, cx);
+            }
             self.selected_index = None;
             self.started_seat_to_select = None;
             self.seat_view_target = None;
@@ -168,7 +173,9 @@ impl AppShell {
         if let Some(data) = self.host_runtime_data() {
             self.reset_project_event_consumer();
             self.runtime_data = Some(data.for_project(project, name));
-            self.set_destination(AppDestination::ProjectHome, cx);
+            if !keep_hull {
+                self.set_destination(AppDestination::ProjectHome, cx);
+            }
             self.selected_index = None;
             self.started_seat_to_select = None;
             self.seat_view_target = None;
@@ -265,7 +272,7 @@ impl AppShell {
     pub(super) fn submit_project_command<F, Fut>(
         &mut self,
         operation: F,
-        select_created: Option<(ProjectId, String)>,
+        select_created: Option<(ProjectId, String, bool)>,
         cx: &mut Context<Self>,
     ) where
         F: FnOnce(hull_runtime::Runtime) -> Fut + 'static,
@@ -286,12 +293,16 @@ impl AppShell {
                 shell.project_command_task = None;
                 match result {
                     Ok(()) => {
-                        if let Some((project, name)) = select_created {
+                        if let Some((project, name, preserve_hull)) = select_created {
                             shell.reset_project_event_consumer();
                             if let Some(data) = shell.host_runtime_data() {
                                 shell.runtime_data = Some(data.for_project(project, name));
                             }
-                            shell.set_destination(AppDestination::ProjectHome, cx);
+                            if !preserve_hull
+                                || shell.destination != AppDestination::HullConversation
+                            {
+                                shell.set_destination(AppDestination::ProjectHome, cx);
+                            }
                             shell.selected_index = None;
                             shell.seat_view_target = None;
                             shell.request_project_entry_load(cx);
