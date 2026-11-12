@@ -287,6 +287,28 @@ impl AppShell {
                         shell.start_project_event_consumer(data, cursor, event_generation, cx);
                     }
                     shell.sync_seat_view(window, cx);
+                    if shell.pending_lead_chat == Some((selection.project(), shell.destination)) {
+                        shell.pending_lead_chat = None;
+                        if shell
+                            .runtime_data
+                            .as_ref()
+                            .is_none_or(|data| data.project() != selection.project())
+                        {
+                            return;
+                        }
+                        if shell.project_home.as_ref().is_some_and(|home| {
+                            matches!(
+                                home.lead_designation,
+                                crate::project_home::ProjectHomeSection::Loading
+                            )
+                        }) {
+                            shell.new_work_notice =
+                                Some("The project lead could not be loaded. Try again.".to_owned());
+                            cx.notify();
+                        } else {
+                            shell.open_lead_chat(window, cx);
+                        }
+                    }
                 })
                 .ok();
             })

@@ -19,7 +19,8 @@ impl AppShell {
     ) {
         match event {
             SidebarEvent::OpenProject { id, name } => {
-                self.switch_project(*id, name.clone(), false, cx)
+                self.switch_project(*id, name.clone(), false, cx);
+                self.focus_handle.focus(window, cx);
             }
             SidebarEvent::AddProject => self.create_project_from_picker(cx),
             SidebarEvent::RenameProject(id) => self.rename_project(*id, window, cx),

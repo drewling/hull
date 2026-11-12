@@ -234,6 +234,7 @@ impl SeatView {
         let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
+            routine_selected: self.schedule_selected,
             show_open_folder: self.showing_open_folder(cx),
             open_folder_error: self.open_folder_error.clone(),
             model: picker.map_or_else(Default::default, |picker| picker.label()),
@@ -263,7 +264,9 @@ impl SeatView {
                 .or_else(|| self.composer_error.clone())
                 .or(self.active_stop_error())
                 .or_else(|| picker.and_then(|picker| picker.error.clone())),
-            send_disabled_reason: if let Some(picker) = picker {
+            send_disabled_reason: if let Some(reason) = self.schedule_block_reason() {
+                Some(reason.to_owned())
+            } else if let Some(picker) = picker {
                 self.composer_send_disabled_reason(picker)
             } else if is_run_unknown {
                 Some(super::unknown_run_send_message(self.seat_name()))
@@ -300,11 +303,19 @@ impl SeatView {
     ) {
         match event {
             ComposerEvent::Send => self.send_message(cx),
+            ComposerEvent::RoutineIntent(selected) if self.project_lead == Some(true) => {
+                self.schedule_selected = *selected;
+                let text = self.editor.read(cx).value().to_string();
+                self.persist_draft(&text, cx);
+                cx.notify();
+            }
             ComposerEvent::OpenFolder => cx.emit(super::SeatViewEvent::OpenFolder),
             ComposerEvent::Retry => {
                 if let Some((failed, _)) = self.failed_sent_drafts.first() {
                     if self.editor.read(cx).value().is_empty() {
                         let text = failed.text.clone();
+                        self.schedule_selected = failed.schedule;
+                        self.persist_draft(&text, cx);
                         self.failed_sent_drafts.remove(0);
                         let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
                         self.editor

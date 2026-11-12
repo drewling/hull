@@ -235,6 +235,8 @@ impl RuntimeProjectData {
         &self,
         text: String,
         requested_seat: Option<SeatId>,
+        expected_lead: Option<SeatId>,
+        run: RunId,
     ) -> Result<(SeatId, SeatMessageResult), String> {
         let project = self.project;
         let context = self.project_runtime_context(project).await?;
@@ -299,6 +301,23 @@ impl RuntimeProjectData {
                 "The project lead is not available in this project. Keep this draft and retry."
                     .to_owned()
             })?;
+        let runtime = context.runtime.clone();
+        let current = self
+            .executor
+            .spawn(async move { runtime.project_lead_designation(project).await })
+            .await
+            .map_err(|_| "Hull stopped before the project lead could be checked.".to_owned())?
+            .map_err(|_| {
+                "The project lead could not be checked. Keep this draft and retry.".to_owned()
+            })?;
+        if current.state != hull_core::ProjectLeadState::Designated
+            || current.seat != Some(lead)
+            || expected_lead.is_some_and(|expected| expected != lead)
+        {
+            return Err(
+                "The project lead changed. Keep this draft and open the current lead chat.".into(),
+            );
+        }
         let target_guidance = routine_target_guidance(requested_seat);
         let instruction = format!(
             "The user selected Routine intent. Help them define a routine from their request. {target_guidance} \
@@ -311,7 +330,7 @@ impl RuntimeProjectData {
              If creation succeeded but its saved details could not be reloaded, say that and do not create another routine."
         );
         let result = self
-            .send_seat_message_with_instruction(seat, text, Some(instruction), RunId::new())
+            .send_seat_message_with_instruction(seat, text, Some(instruction), run)
             .await?;
         Ok((lead, result))
     }
