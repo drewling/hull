@@ -289,10 +289,9 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
         ));
     });
     let launch = scratch_launch(root.path(), &shell_path);
-    let (view, mut window) =
-        test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let (view, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
     crate::notification_test_support::wait_for_view(
-        &mut window,
+        window,
         &view,
         std::time::Duration::from_secs(5),
         |view, _| {
