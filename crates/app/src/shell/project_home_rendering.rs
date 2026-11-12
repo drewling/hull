@@ -573,6 +573,7 @@ fn project_home_sections(
             ProjectHomeCaptureState::Loading => {
                 sections = sections
                     .child(project_home_loading_section("Active work", 3, cx))
+                    .child(project_home_loading_section("Completed results", 3, cx))
                     .child(project_home_needs_you_loading_section(cx));
             }
             ProjectHomeCaptureState::Error => {

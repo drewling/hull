@@ -783,8 +783,24 @@ async fn retry_failed_completed_page(
         });
         window.draw(cx).clear(cx);
     });
+    let project = window.update(|_, cx| shell.read(cx).project_home.as_ref().unwrap().project);
+    let (started, release) = hold_request(project, RequestKind::Page);
     let retry = window.debug_bounds("retry-completed-results").unwrap();
     window.simulate_click(retry.center(), gpui::Modifiers::default());
+    receive_with_window(&started, || window.run_until_parked());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| {
+                    snapshot.role() == Some(gpui::Role::Status)
+                        && snapshot.label() == Some("Loading results…")
+                        && snapshot.focused() == Some(true)
+                })
+        );
+    });
+    release.send(()).unwrap();
     window.condition(shell, |shell, _| {
         shell.project_home.as_ref().is_some_and(|home| {
             home.completed_work_offset == offset
