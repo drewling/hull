@@ -42,16 +42,9 @@ pub(super) fn project_home_active_work(
                     .when_some(missions, ParentElement::child)
                     .into_any_element()
             };
-            let scopes_unavailable = snapshot.items.iter().any(|item| {
-                matches!(
-                    active_work_scope_label(item, model).as_str(),
-                    "Scope unknown" | "Scope unavailable" | "Scope not supported"
-                )
-            });
             active_work_section(
                 active_work_heading(snapshot.items.len(), false),
                 content,
-                scopes_unavailable,
                 cx,
             )
             .into_any_element()
@@ -167,23 +160,13 @@ fn project_home_active_work_rows(
 fn active_work_section(
     title: String,
     content: impl IntoElement,
-    scopes_unavailable: bool,
     cx: &gpui::App,
 ) -> impl IntoElement {
-    let theme = cx.hull_theme();
     let heading = h_flex()
         .w_full()
         .items_center()
         .justify_between()
-        .child(section_heading(title, None, cx))
-        .when(scopes_unavailable, |heading| {
-            heading.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Some details unavailable"),
-            )
-        });
+        .child(section_heading(title, None, cx));
     div()
         .flex()
         .flex_col()
@@ -197,7 +180,7 @@ fn active_work_heading(item_count: usize, _has_more: bool) -> String {
     format!("Active work · {item_count}")
 }
 
-fn project_home_active_work_row(
+pub(super) fn project_home_active_work_row(
     index: usize,
     item: &hull_runtime::ProjectActiveWorkItem,
     model: &ProjectHomeModel,
@@ -220,14 +203,57 @@ fn project_home_active_work_row(
     let meta = active_work_meta(&scope, &pending, &running);
     let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
     let last_seen_age = recorded_running_last_seen_age(item, model);
-    let status = active_work_status_label(
-        item,
-        recovery_issue,
-        status_unconfirmed,
-        last_seen_age.as_deref(),
-    );
+    let seat_statuses = match &model.seats {
+        ProjectHomeSection::Ready(seats) => seats
+            .iter()
+            .filter(|seat| {
+                item.observed_active_seat_ids
+                    .as_ref()
+                    .is_ok_and(|ids| ids.contains(&seat.view.seat))
+                    || item
+                        .recorded_running_seat_ids
+                        .as_ref()
+                        .is_ok_and(|ids| ids.contains(&seat.view.seat))
+                    || item
+                        .pending_obligations
+                        .as_ref()
+                        .is_ok_and(|pending| pending.owner_seat_ids.contains(&seat.view.seat))
+            })
+            .map(|seat| model.seat_status(seat))
+            .collect::<Vec<_>>(),
+        ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => Vec::new(),
+    };
+    use crate::project_home::ProjectSeatStatus;
+    let status = if seat_statuses.contains(&ProjectSeatStatus::Running) {
+        "Running".to_owned()
+    } else if recovery_issue.is_some() || status_unconfirmed {
+        active_work_status_label(
+            item,
+            recovery_issue,
+            status_unconfirmed,
+            last_seen_age.as_deref(),
+        )
+    } else if seat_statuses.contains(&ProjectSeatStatus::Waiting) {
+        "Waiting on you".to_owned()
+    } else if seat_statuses.contains(&ProjectSeatStatus::Queued) {
+        "Waiting to start".to_owned()
+    } else if seat_statuses.contains(&ProjectSeatStatus::Unknown) {
+        "Unknown".to_owned()
+    } else {
+        active_work_status_label(
+            item,
+            recovery_issue,
+            status_unconfirmed,
+            last_seen_age.as_deref(),
+        )
+    };
     let cancellation_declaration = cancellation_declaration_label(item.cancellation.as_ref());
-    let status_color = active_work_status_color(item, recovery_issue, status_unconfirmed, cx);
+    let status_color = match status.as_str() {
+        "Running" => theme.status_running,
+        "Waiting on you" | "Waiting to start" | "Paused" => theme.status_waiting,
+        "Unknown" => theme.text_muted,
+        _ => active_work_status_color(item, recovery_issue, status_unconfirmed, cx),
+    };
     let title = item.title.clone();
 
     h_flex()
@@ -414,7 +440,7 @@ fn active_work_status_label(
         &item.pending_obligations,
         Ok(pending) if pending.count > 0
     ) {
-        return "Pending".to_owned();
+        return "Waiting to start".to_owned();
     }
     "Unknown".to_owned()
 }
@@ -650,7 +676,7 @@ mod tests {
         );
         assert_eq!(
             active_work_status_label(&pending, None, false, None),
-            "Pending"
+            "Waiting to start"
         );
         assert_eq!(
             running_seats_label(&recorded_only, |seat_id| {

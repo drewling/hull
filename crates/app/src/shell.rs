@@ -31,8 +31,7 @@ use crate::{
 
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{
-    NEEDS_YOU_PREVIEW_COUNT, ProjectCostSummary, ProjectHomeModel, ProjectHomeRow,
-    ProjectHomeSection,
+    ProjectCostSummary, ProjectHomeModel, ProjectHomeRow, ProjectHomeSection,
 };
 
 mod away_events;
@@ -48,7 +47,7 @@ mod sidebar_events;
 #[cfg(test)]
 mod startup_tests;
 mod widgets;
-use crate::sidebar::{Sidebar, status_dot};
+use crate::sidebar::Sidebar;
 use helpers::{
     DetailLayout, ShellLayout, WideFocusTarget, consume_palette_enter_key_up, focus_narrow_detail,
     focus_roster_seat, move_narrow_focus_for_tab, project_creation_from_root,
