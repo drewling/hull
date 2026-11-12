@@ -65,6 +65,7 @@ mod project_lead_recovery;
 mod project_management;
 mod project_root_recovery;
 mod project_scope_slices;
+mod run_changes;
 use crate::new_work::NewWorkComposer;
 use crate::routines_view::RoutinesView;
 use crate::runtime_data::{
@@ -174,6 +175,7 @@ pub struct AppShell {
     mission_usage_refresh: crate::project_home::MissionUsageRefresh,
     project_root_recovery_task: Option<Task<()>>,
     project_event_task: Option<Task<()>>,
+    run_change_task: Option<Task<()>>,
     project_event_generation: u64,
     project_event_progress: project_events::ProjectEventProgress,
     capacity_wait_task: Option<Task<()>>,
@@ -262,6 +264,7 @@ impl AppShell {
             self.new_work_notice = Some(notice);
         }
         self.runtime_host = Some(host);
+        self.start_run_change_consumer(provider_data.clone(), cx);
         if let Some(view) = &self.settings_view {
             view.update(cx, |view, cx| {
                 view.set_runtime_state(Some(provider_data), false, cx)
@@ -459,6 +462,7 @@ impl AppShell {
             mission_usage_refresh: crate::project_home::MissionUsageRefresh::default(),
             project_root_recovery_task: None,
             project_event_task: None,
+            run_change_task: None,
             project_event_generation: 0,
             project_event_progress: project_events::ProjectEventProgress::default(),
             capacity_wait_task: None,

@@ -1,6 +1,6 @@
 use super::*;
 use gpui::SystemNotification;
-use hull_core::{DomainEvent, EventCursor, RunState};
+use hull_core::EventCursor;
 
 struct ProjectEventProjection<'a> {
     project: ProjectId,
@@ -124,20 +124,6 @@ fn project_event_decision_changes(
             _ => None,
         })
         .collect()
-}
-
-/// Usage is written while a run is in flight, so a run changing state is when totals settle.
-fn project_event_changes_mission_usage(
-    project: ProjectId,
-    events: &[hull_core::EventEnvelope],
-) -> bool {
-    events.iter().any(|envelope| {
-        envelope.scope.project() == Some(project)
-            && matches!(
-                envelope.event,
-                hull_core::DomainEvent::RunTransitioned { .. }
-            )
-    })
 }
 
 fn home_projection_covers_page(
@@ -383,7 +369,7 @@ impl AppShell {
                     break 'consumer;
                 }
                 cursor = page.next_cursor;
-                let cursor_saved = this.update(cx, |shell, shell_cx| {
+                let cursor_saved = this.update(cx, |shell, _| {
                     if shell.project_event_generation != generation
                         || shell
                             .runtime_data
@@ -393,7 +379,6 @@ impl AppShell {
                         return false;
                     }
                     shell.project_event_progress.acknowledge(cursor);
-                    shell.refresh_mission_usage_after_ack(project, &page.events, shell_cx);
                     true
                 });
                 if !matches!(cursor_saved, Ok(true)) {
@@ -470,23 +455,6 @@ impl AppShell {
             .ok();
         }));
         cx.notify();
-    }
-
-    fn refresh_mission_usage_after_ack(
-        &mut self,
-        project: ProjectId,
-        events: &[hull_core::EventEnvelope],
-        cx: &mut Context<Self>,
-    ) {
-        let Some(scope) = self.destination.scope() else {
-            return;
-        };
-        if scope.project() != project || scope.slice().is_some() {
-            return;
-        }
-        if scope.mission().is_some() && project_event_changes_mission_usage(project, events) {
-            self.refresh_selected_mission_usage(cx);
-        }
     }
 
     fn refresh_inbox_for_project_events(
@@ -569,21 +537,7 @@ impl AppShell {
                 view.refresh_model_selection(&page.events, cx);
             });
         }
-        if page.events.iter().any(|envelope| {
-            matches!(
-                &envelope.event,
-                DomainEvent::RunTransitioned {
-                    state: RunState::Completed | RunState::Cancelled | RunState::Failed,
-                    ..
-                }
-            )
-        }) && let Some(view) = &self.routines_view
-        {
-            view.update(cx, |view, cx| {
-                view.refresh_after_run_terminal_event(*project, cx);
-            });
-        }
-        self.apply_project_event_selected_seat(projection, *project, window, cx);
+        self.apply_project_event_selected_seat(projection, window, cx);
         cx.notify();
         true
     }
@@ -591,22 +545,13 @@ impl AppShell {
     fn apply_project_event_selected_seat(
         &mut self,
         projection: &ProjectEventProjection<'_>,
-        project: ProjectId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The run transitions and plan edits below go to the view, so it must match the selection first.
+        // Plan edits go to the view, so it must match the selection first.
         self.sync_seat_view(window, cx);
         if let (Some(target), Some(view)) = (self.seat_view_target, &self.seat_view) {
             view.update(cx, |view, cx| {
-                for envelope in &projection.page.events {
-                    if envelope.scope.project() == Some(project)
-                        && let hull_core::DomainEvent::RunTransitioned { run, state } =
-                            &envelope.event
-                    {
-                        view.apply_run_transition(target, *run, *state, cx);
-                    }
-                }
                 // The plan strip loads its own plan on target change; later edits arrive
                 // in the event itself.
                 let replaced = projection.page.events.iter().rev().find_map(|envelope| {
@@ -623,21 +568,6 @@ impl AppShell {
                     view.apply_todo_plan(target, Ok(plan), window, cx);
                 }
             });
-        }
-
-        // Any commit may be this seat's: a run that starts and finishes between two snapshots
-        // has no current run to match, and its entries must still replace "No transcript entries".
-        let selected_transcript_changed = projection.page.events.iter().any(|envelope| {
-            matches!(
-                &envelope.event,
-                hull_core::DomainEvent::TranscriptCommitted { .. }
-            )
-        });
-        if selected_transcript_changed
-            && let (Some(target), Some(view)) = (self.seat_view_target, self.seat_view.as_ref())
-            && target.project == Some(project)
-        {
-            view.update(cx, |view, cx| view.refresh_transcript_for(target, cx));
         }
     }
 
