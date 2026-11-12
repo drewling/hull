@@ -364,7 +364,7 @@ async fn create_file_project_and_task(
         .create_project(
             CommandId::new(),
             project,
-            "F5a2 acceptance project".into(),
+            "File tools project".into(),
             std::env::temp_dir(),
         )
         .await
