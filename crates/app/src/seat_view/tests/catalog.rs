@@ -66,7 +66,11 @@ fn catalog_fixture(
     )
 }
 
-fn click_catalog_candidate(window: &mut gpui::VisualTestContext, candidate: &str) {
+async fn click_catalog_candidate(
+    window: &mut gpui::VisualTestContext,
+    picker: &Entity<crate::model_picker::ModelPicker>,
+    candidate: &str,
+) {
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
@@ -74,7 +78,9 @@ fn click_catalog_candidate(window: &mut gpui::VisualTestContext, candidate: &str
         .debug_bounds("model-menu-trigger-button")
         .expect("model menu chip");
     window.simulate_click(chip.center(), Modifiers::default());
-    window.run_until_parked();
+    window
+        .condition(picker, |picker, _| picker.open && !picker.is_loading())
+        .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
@@ -143,7 +149,7 @@ async fn selecting_catalog_model_saves_it_for_the_seat(test_cx: &mut gpui::TestA
                     .any(|choice| choice.label == candidate && choice.disabled_reason.is_none())
         })
         .await;
-    click_catalog_candidate(window, candidate);
+    click_catalog_candidate(window, &picker, candidate).await;
     window
         .condition(&picker, |picker, _| picker.label() == candidate)
         .await;
