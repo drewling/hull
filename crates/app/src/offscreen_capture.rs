@@ -90,13 +90,9 @@ impl OffscreenCapture {
             project_open_busy: std::env::var("HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE")
                 .is_ok_and(|value| value == "1"),
             away: match std::env::var("HULL_AWAY_CAPTURE").as_deref() {
-                Ok("rows") => Some(away::Scenario::Rows),
                 Ok("loading") => Some(away::Scenario::Loading),
-                Ok("empty") => Some(away::Scenario::Empty),
-                Ok("none") => Some(away::Scenario::None),
                 Ok("failed") => Some(away::Scenario::Failed),
                 Ok("partial") => Some(away::Scenario::Partial),
-                Ok("long") => Some(away::Scenario::Long),
                 _ => None,
             },
             user_model_error: std::env::var_os("HULL_USER_MODEL_CAPTURE_ERROR")
