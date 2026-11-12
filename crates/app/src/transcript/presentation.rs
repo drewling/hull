@@ -299,15 +299,17 @@ impl TranscriptView {
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
-        let failed_runs: HashSet<_> = self
-            .loaded_runs
-            .iter()
-            .filter(|loaded| {
-                loaded.metadata.state == Some(hull_core::RunState::Failed)
-                    && Some(loaded.metadata.run) != self.live_failure
-            })
-            .map(|loaded| loaded.metadata.run)
-            .collect();
+        let terminal_notices: HashMap<_, _> = self.loaded_runs.iter().filter_map(|loaded| {
+            if Some(loaded.metadata.run) == self.live_failure {
+                return None;
+            }
+            let notice = match loaded.metadata.state {
+                Some(hull_core::RunState::Failed) => "Response failed.",
+                Some(hull_core::RunState::Interrupted) => "Response interrupted. An in-flight action may have completed; check the transcript before sending again.",
+                _ => return None,
+            };
+            Some((loaded.metadata.run, notice))
+        }).collect();
         let find_results = self.find.as_ref().map(|find| find.results.clone());
         let mut content = div()
             .flex_1()
@@ -376,19 +378,21 @@ impl TranscriptView {
                                     .any(|next| {
                                         transcript_message_for_display(next.message()).is_some()
                                     });
-                                if failed_runs.contains(&row.run) && last_visible {
+                                if let Some(notice) =
+                                    terminal_notices.get(&row.run).filter(|_| last_visible)
+                                {
                                     div()
                                         .child(rendered)
                                         .child(
                                             div()
                                                 .id(format!("run-failure-{}", row.run))
                                                 .role(gpui::Role::Status)
-                                                .aria_label("Response failed.")
+                                                .aria_label(*notice)
                                                 .text_size(px(crate::theme::META_SIZE))
                                                 .text_color(
                                                     render_context.cx.hull_theme().status_error,
                                                 )
-                                                .child("Response failed.")
+                                                .child(*notice)
                                                 .test_support(),
                                         )
                                         .into_any()
@@ -467,7 +471,35 @@ impl TranscriptView {
 }
 
 impl Render for TranscriptView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.history_load_state == TranscriptHistoryLoadState::Loaded
+            && self.older_run_load_state == OlderRunLoadState::Idle
+            && self.next_older_run_index < self.run_descriptors.len()
+            && !self
+                .loaded_runs
+                .iter()
+                .any(|run| run.page_load_state.is_loading())
+        {
+            cx.on_next_frame(window, |view, _, cx| {
+                let count = view.list.item_count();
+                let viewport = view.list.viewport_bounds();
+                let underfilled = count == 0
+                    || view
+                        .list
+                        .bounds_for_item(0)
+                        .zip(
+                            count
+                                .checked_sub(1)
+                                .and_then(|last| view.list.bounds_for_item(last)),
+                        )
+                        .is_some_and(|(first, last)| {
+                            first.top() >= viewport.top() && last.bottom() <= viewport.bottom()
+                        });
+                if underfilled {
+                    view.request_older_run(cx);
+                }
+            });
+        }
         let theme = cx.hull_theme();
         let weak = cx.entity().downgrade();
         div()

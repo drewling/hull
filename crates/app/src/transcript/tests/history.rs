@@ -79,12 +79,17 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     clippy::too_many_lines,
     reason = "this mounts and pages two durable runs"
 )]
-fn older_run_loads_before_newer_run(test_cx: &mut gpui::TestAppContext) {
+fn reopened_short_history_loads_three_runs_in_chronological_order(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("chronology.sqlite")).unwrap();
     let mut ids = Vec::new();
-    for text in ["older message", "newer message"] {
+    for (index, text) in ["older message", "middle message", "newer message"]
+        .into_iter()
+        .enumerate()
+    {
         let run = RunId::new();
         store
             .begin_run(&NewRun {
@@ -112,13 +117,19 @@ fn older_run_loads_before_newer_run(test_cx: &mut gpui::TestAppContext) {
             .finish_run(
                 CommandId::new(),
                 run,
-                hull_core::RunState::Failed,
+                if index == 1 {
+                    hull_core::RunState::Interrupted
+                } else {
+                    hull_core::RunState::Failed
+                },
                 SeatId::HULL_LEAD,
                 None,
             )
             .unwrap();
         ids.push(run);
     }
+    drop(store);
+    let store = Store::open(root.path().join("chronology.sqlite")).unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -143,15 +154,18 @@ fn older_run_loads_before_newer_run(test_cx: &mut gpui::TestAppContext) {
     });
     for _ in 0..10_000 {
         window.run_until_parked();
-        if window.update(|_, cx| view.read(cx).rows.iter().any(|row| row.run == ids[1])) {
+        if window.update(|_, cx| view.read(cx).rows.iter().any(|row| row.run == ids[2])) {
             break;
         }
         executor.block_on(async { tokio::task::yield_now().await });
     }
-    window.update(|_, cx| view.update(cx, |view, cx| view.request_older_run(cx)));
     for _ in 0..10_000 {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        });
         window.run_until_parked();
-        if window.update(|_, cx| view.read(cx).rows.len() == 2) {
+        if window.update(|_, cx| view.read(cx).rows.len() == 3) {
             break;
         }
         executor.block_on(async { tokio::task::yield_now().await });
@@ -159,6 +173,16 @@ fn older_run_loads_before_newer_run(test_cx: &mut gpui::TestAppContext) {
     window.update(|window, cx| {
         let actual: Vec<_> = view.read(cx).rows.iter().map(|row| row.run).collect();
         assert_eq!(actual, ids, "older messages precede newer messages");
+        let messages: Vec<_> = view
+            .read(cx)
+            .rows
+            .iter()
+            .map(|row| message_text(row.message()))
+            .collect();
+        assert_eq!(
+            messages,
+            ["older message", "middle message", "newer message"]
+        );
         window.draw(cx).clear(cx);
         let failures = gpui_kit::base::test_support::snapshots(window)
             .iter()
@@ -167,7 +191,138 @@ fn older_run_loads_before_newer_run(test_cx: &mut gpui::TestAppContext) {
                     .is_some_and(|label| label == "Response failed.")
             })
             .count();
-        assert_eq!(failures, 2, "each durable failed run remains visible");
+        assert_eq!(failures, 2, "failed runs remain visible");
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.contains("Response interrupted.")
+                        && label.contains("in-flight action may have completed"))),
+            "interrupted runs disclose unknown outcomes"
+        );
+    });
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "real persisted runs and scroll dispatch are one scenario"
+)]
+fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("scroll-history.sqlite");
+    let store = Store::open(&path).unwrap();
+    let mut ids = Vec::new();
+    for index in 0..3 {
+        let run = RunId::new();
+        store
+            .begin_run(&NewRun {
+                id: run,
+                target: RunTarget::Host,
+                seat: SeatId::HULL_LEAD,
+                route_id: "route".into(),
+                model: "model".into(),
+            })
+            .unwrap();
+        let text = if index == 2 {
+            "newer line\n".repeat(200)
+        } else {
+            format!("older {index}")
+        };
+        store
+            .append_transcript(
+                run,
+                AttemptId::FIRST,
+                Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text }],
+                ),
+            )
+            .unwrap();
+        store
+            .finish_run(
+                CommandId::new(),
+                run,
+                hull_core::RunState::Failed,
+                SeatId::HULL_LEAD,
+                None,
+            )
+            .unwrap();
+        ids.push(run);
+    }
+    drop(store);
+    let store = Store::open(path).unwrap();
+    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let project = ProjectId::new();
+    executor
+        .block_on(runtime.create_project(
+            CommandId::new(),
+            project,
+            "Test".into(),
+            root.path().to_owned(),
+        ))
+        .unwrap();
+    let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(move |_, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, cx)
+    });
+    for _ in 0..10_000 {
+        window.run_until_parked();
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        });
+        if window.update(|_, cx| view.read(cx).rows.iter().any(|row| row.run == ids[2])) {
+            break;
+        }
+        executor.block_on(async { tokio::task::yield_now().await });
+    }
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).loaded_runs.len(),
+            1,
+            "overflow must not load all history"
+        )
+    });
+    for expected in [2, 3] {
+        let position = window.update(|window, _| window.bounds().center());
+        let event = gpui::ScrollWheelEvent {
+            position,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 10_000.0)),
+            ..Default::default()
+        };
+        window.update(|window, cx| {
+            window.dispatch_event(gpui::InputEvent::to_platform_input(event), cx);
+        });
+        for _ in 0..10_000 {
+            window.run_until_parked();
+            window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx);
+            });
+            if window.update(|_, cx| {
+                view.read(cx).loaded_runs.len() >= expected && view.read(cx).rows.len() >= expected
+            }) {
+                break;
+            }
+            executor.block_on(async { tokio::task::yield_now().await });
+        }
+        window.update(|_, cx| assert_eq!(view.read(cx).loaded_runs.len(), expected));
+    }
+    window.update(|_, cx| {
+        let actual: Vec<_> = view.read(cx).rows.iter().map(|row| row.run).collect();
+        assert_eq!(actual, ids);
     });
 }
 

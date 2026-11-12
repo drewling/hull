@@ -115,7 +115,7 @@ pub(crate) struct SeatView {
     model_picker: Option<Entity<crate::runtime_data::model_picker::ModelPicker>>,
     composer_sending: bool,
     composer_send_generation: u64,
-    pending_sent_draft: Option<PendingSentDraft>,
+    pending_sent_drafts: Vec<PendingSentDraft>,
     failed_sent_draft: Option<PendingSentDraft>,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
     stop_error: Option<(SeatViewTarget, RunId, String)>,
@@ -349,7 +349,7 @@ impl SeatView {
             model_picker,
             composer_sending: false,
             composer_send_generation: 0,
-            pending_sent_draft: None,
+            pending_sent_drafts: Vec::new(),
             failed_sent_draft: None,
             stop_requested_for: None,
             stop_error: None,
@@ -418,7 +418,7 @@ impl SeatView {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
             }
             self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
-            self.pending_sent_draft = None;
+            self.pending_sent_drafts.clear();
             self.failed_sent_draft = None;
             self.target = target;
             self.message_task = None;
@@ -498,9 +498,9 @@ impl SeatView {
                         if let Some(admitted) = admitted
                             && this.stream_run != Some(admitted.run)
                             && !this
-                                .pending_sent_draft
-                                .as_ref()
-                                .is_some_and(|pending| pending.run == admitted.run)
+                                .pending_sent_drafts
+                                .iter()
+                                .any(|pending| pending.run == admitted.run)
                         {
                             match data.observe_admitted_run(admitted, provisional) {
                                 Ok(started) => this.attach_started_run(started, None, cx),
@@ -548,7 +548,7 @@ impl SeatView {
                     if this.update(cx, |view, cx| {
                         if event.project != view.target.project || event.owner != view.target.seat
                             || view.stream_run == Some(event.run)
-                            || view.pending_sent_draft.as_ref().is_some_and(|pending| pending.run == event.run)
+                            || view.pending_sent_drafts.iter().any(|pending| pending.run == event.run)
                         { return; }
                         let (_, next) = data.subscribe_run_streams();
                         let stream = std::mem::replace(&mut provisional, next);
@@ -622,15 +622,14 @@ impl SeatView {
         if self.target != target || state != RunState::Completed {
             return;
         }
-        let Some(pending) = self
-            .pending_sent_draft
-            .as_ref()
-            .filter(|pending| pending.target == target && pending.run == run)
-            .cloned()
+        let Some(index) = self
+            .pending_sent_drafts
+            .iter()
+            .position(|pending| pending.target == target && pending.run == run)
         else {
             return;
         };
-        self.pending_sent_draft = None;
+        let pending = self.pending_sent_drafts.remove(index);
         self.clear_submitted_draft(&pending, cx);
     }
 
@@ -684,6 +683,7 @@ impl SeatView {
         cx.spawn(async move |this, cx| {
             let result = completion.await;
             let succeeded = matches!(&result, Ok(Ok(RunState::Completed)));
+            let cancelled = matches!(&result, Ok(Ok(RunState::Cancelled)));
             let failure = presentation::turn_failure_message(&result);
             if let Ok(result) = result {
                 // A closed transcript no longer needs the completion.
@@ -696,17 +696,21 @@ impl SeatView {
                         this.stream_run = None;
                     }
                     if let Some(failure) = failure
-                        && this
-                            .pending_sent_draft
-                            .as_ref()
-                            .is_some_and(|pending| pending.run == run)
+                        && let Some(index) = this
+                            .pending_sent_drafts
+                            .iter()
+                            .position(|pending| pending.run == run)
                     {
-                        this.failed_sent_draft = this.pending_sent_draft.take();
+                        this.failed_sent_draft = Some(this.pending_sent_drafts.remove(index));
                         this.composer_error = Some(failure);
                         this.transcript.update(cx, |transcript, cx| {
                             transcript.live_failure = Some(run);
                             cx.notify();
                         });
+                    }
+                    if cancelled {
+                        this.pending_sent_drafts
+                            .retain(|pending| pending.run != run);
                     }
                     if succeeded {
                         if !this.active {
