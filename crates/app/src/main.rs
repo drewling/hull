@@ -18,6 +18,8 @@ mod keymap;
 mod launch;
 mod list_nav;
 mod notices;
+#[cfg(test)]
+mod notification_test_support;
 #[cfg(feature = "offscreen-capture")]
 mod offscreen_capture;
 mod palette;

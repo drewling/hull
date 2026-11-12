@@ -5,79 +5,31 @@ use super::{
 };
 use hull_core::{Recurrence, Timestamp};
 
-fn wait_for_routine_view_idle(
-    executor: &tokio::runtime::Runtime,
+async fn wait_for_routine_view_idle(
     window: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::RoutinesView>,
 ) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        executor.block_on(async {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        });
-        window.run_until_parked();
-        let idle = window.update(|_, cx| {
-            let view = view.read(cx);
-            !view.state.loading && !view.mutation_busy
-        });
-        if idle {
-            return;
-        }
-        let status = window.update(|_, cx| {
-                let view = view.read(cx);
-                format!(
-                    "loading={}, mutation_busy={}, pending_author={}, pending_command={}, rows={}, load_error={}",
-                    view.state.loading,
-                    view.mutation_busy,
-                    view.pending_author.is_some(),
-                    view.pending_command.is_some(),
-                    view.state.rows.len(),
-                    view.state.error,
-                )
-            });
-        assert!(
-            std::time::Instant::now() < deadline,
-            "routine view did not finish: {status}"
-        );
-    }
+    crate::notification_test_support::wait_for_view(
+        window,
+        view,
+        std::time::Duration::from_secs(5),
+        |view, _| !view.state.loading && !view.mutation_busy,
+    )
+    .await;
 }
 
-fn wait_for_routine_rows(
-    executor: &tokio::runtime::Runtime,
+async fn wait_for_routine_rows(
     window: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::RoutinesView>,
     expected_rows: usize,
     timeout: std::time::Duration,
-    page: &str,
 ) {
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        executor.block_on(async {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        });
-        window.run_until_parked();
-        let (settled, status) = window.update(|_, cx| {
-            let view = view.read(cx);
-            let settled = view.state.rows.len() == expected_rows
-                && !view.state.loading
-                && view.state.paging_state == RoutinePagingState::Idle;
-            let status = format!(
-                "rows={}, loading={}, paging={:?}, error={}",
-                view.state.rows.len(),
-                view.state.loading,
-                view.state.paging_state,
-                view.state.error,
-            );
-            (settled, status)
-        });
-        if settled {
-            return;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{page} routine rows did not settle: {status}"
-        );
-    }
+    crate::notification_test_support::wait_for_view(window, view, timeout, |view, _| {
+        view.state.rows.len() == expected_rows
+            && !view.state.loading
+            && view.state.paging_state == RoutinePagingState::Idle
+    })
+    .await;
 }
 
 #[test]
@@ -151,7 +103,7 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
     clippy::too_many_lines,
     reason = "Covers the real Runtime-backed routine list pagination path."
 )]
-fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppContext) {
+async fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppContext) {
     use std::collections::HashMap;
 
     use hull_core::CreateRoutineInput;
@@ -246,22 +198,20 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
     window.update(|window, cx| window.draw(cx).clear(cx));
 
     wait_for_routine_rows(
-        &executor,
         window,
         &view,
         crate::runtime_data::routines::ROUTINE_PAGE_SIZE,
         std::time::Duration::from_secs(90),
-        "initial page",
-    );
+    )
+    .await;
     window.update(|_, cx| view.update(cx, super::RoutinesView::load_more_routines));
     wait_for_routine_rows(
-        &executor,
         window,
         &view,
         crate::runtime_data::routines::ROUTINE_PAGE_SIZE + 1,
         std::time::Duration::from_secs(30),
-        "later page",
-    );
+    )
+    .await;
 }
 
 #[gpui::test]
@@ -269,7 +219,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
     clippy::too_many_lines,
     reason = "Exercises the first routine's mounted authoring and Store persistence path on a fresh Store."
 )]
-fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::TestAppContext) {
+async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::TestAppContext) {
     use std::collections::HashMap;
 
     use hull_core::{CommandId, ProjectId, SeatId};
@@ -326,7 +276,7 @@ fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::Test
         )
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
-    wait_for_routine_view_idle(&executor, window, &view);
+    wait_for_routine_view_idle(window, &view).await;
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -345,7 +295,7 @@ fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::Test
         });
     });
 
-    wait_for_routine_view_idle(&executor, window, &view);
+    wait_for_routine_view_idle(window, &view).await;
     window.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(view.state.rows.len(), 1);
@@ -361,7 +311,7 @@ fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::Test
     clippy::too_many_lines,
     reason = "Exercises the real mounted Routines edit conflict through refresh and draft review."
 )]
-fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
+async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
     use std::collections::HashMap;
 
     use hull_core::{
@@ -471,15 +421,13 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
         )
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
-    wait_for_routine_view_idle(&executor, window, &view);
+    wait_for_routine_view_idle(window, &view).await;
 
     let mut draft_definition = definition.clone();
     draft_definition.revision = RoutineRevision::FIRST.next().expect("next revision");
     draft_definition.work.outcome = "My unsaved draft".to_owned();
-    let routine_load_gate = std::sync::Arc::new((
-        std::sync::atomic::AtomicBool::new(false),
-        tokio::sync::Notify::new(),
-    ));
+    let routine_load_gate =
+        std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.routine_load_gate = Some(routine_load_gate.clone());
@@ -503,25 +451,23 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
             );
         });
     });
-    let gate_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !routine_load_gate
-        .0
-        .load(std::sync::atomic::Ordering::Acquire)
-    {
-        executor.block_on(async {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        });
-        window.run_until_parked();
-        assert!(
-            std::time::Instant::now() < gate_deadline,
-            "routine refresh did not reach the interleaving gate"
-        );
-    }
+    let timeout = window.executor().timer(std::time::Duration::from_secs(5));
+    assert!(
+        matches!(
+            futures_util::future::select(
+                Box::pin(routine_load_gate.0.notified()),
+                Box::pin(timeout)
+            )
+            .await,
+            futures_util::future::Either::Left(_)
+        ),
+        "routine refresh did not reach the interleaving gate"
+    );
     window.update(|window, cx| {
         view.update(cx, |view, cx| view.open_editor(None, window, cx));
     });
     routine_load_gate.1.notify_one();
-    wait_for_routine_view_idle(&executor, window, &view);
+    wait_for_routine_view_idle(window, &view).await;
     window.update(|window, cx| window.draw(cx).clear(cx));
 
     let refreshed = window.update(|_, cx| {
@@ -601,7 +547,7 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
     window.update(|_, cx| {
         view.update(cx, |view, cx| view.pause_or_resume(&stale_pause, cx));
     });
-    wait_for_routine_view_idle(&executor, window, &view);
+    wait_for_routine_view_idle(window, &view).await;
     let still_preserved = window.update(|_, cx| {
         let view = view.read(cx);
         (
