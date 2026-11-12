@@ -209,7 +209,12 @@ pub(super) fn complete_projection(
         })
         .unwrap_or(history.len());
     messages.extend(history[..current_history_start].iter().cloned());
-    messages.extend(request_messages.iter().cloned());
+    messages.extend(
+        request_messages
+            .iter()
+            .filter(|message| !history.iter().any(|prior| prior.id() == message.id()))
+            .cloned(),
+    );
     messages.extend(history[current_history_start..].iter().cloned());
     if let Some(nudge) = todo_nudge {
         messages.push(nudge.clone());

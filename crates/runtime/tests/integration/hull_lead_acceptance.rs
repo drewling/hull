@@ -216,7 +216,21 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .unwrap();
-    let task = delegated.task.unwrap();
+    let task = hull_core::TaskId::new();
+    assert_ne!(Some(task), delegated.task);
+    runtime
+        .create_work(hull_core::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: hull_core::Scope::of_project(project),
+            title: "Yes, summarize it.".into(),
+            outcome: "Yes, summarize it.".into(),
+            done_condition: "Summarize the work.".into(),
+            owner: lead,
+            source_revision: None,
+        })
+        .await
+        .unwrap();
     let reply = runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
