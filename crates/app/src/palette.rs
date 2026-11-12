@@ -298,7 +298,7 @@ impl Render for CommandPalette {
                 cx,
             ));
         if matches!(
-            effective_appearance(window.appearance()),
+            effective_appearance(window.appearance(), cx),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ) {
             panel = panel.shadow_lg();
