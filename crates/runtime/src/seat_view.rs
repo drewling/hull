@@ -1,6 +1,6 @@
 use hull_core::{
     CommandId, ContentBlock, EventCursor, Message, ProjectId, Role, RunId, RunState, SeatId,
-    SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor, TranscriptPage,
+    SeatTurnLimit, SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor, TranscriptPage,
 };
 use hull_store::EnsureNativeSeatInput as StoreEnsureNativeSeatInput;
 use std::collections::HashSet;
@@ -98,6 +98,48 @@ pub struct SeatTranscriptRun {
 }
 
 impl Runtime {
+    /// Sets the tool-round limit used for unattended work dispatched to this seat.
+    ///
+    /// A missing configuration leaves unattended work unlimited. Interactive user-to-seat messages
+    /// remain unlimited regardless of this setting. `SeatTurnLimit::Limited` opts this seat into a
+    /// tool-round cap, while `SeatTurnLimit::Unlimited` explicitly clears that cap.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::InvalidSeatTurnLimit`] for a zero-round limit, or
+    /// [`RuntimeError::StoreWorkerFailed`] if Runtime configuration is poisoned.
+    pub async fn set_seat_turn_limit(
+        &self,
+        seat: SeatId,
+        limit: SeatTurnLimit,
+    ) -> Result<(), RuntimeError> {
+        if matches!(limit, SeatTurnLimit::Limited(0)) {
+            return Err(RuntimeError::InvalidSeatTurnLimit);
+        }
+        self.store_call(move |store| store.set_seat_turn_limit(seat, limit))
+            .await
+    }
+
+    /// Clears a seat's explicit unattended turn limit so unattended work is unlimited again.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::Store`] if the seat is missing or persistence fails.
+    pub async fn clear_seat_turn_limit(&self, seat: SeatId) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.clear_seat_turn_limit(seat))
+            .await
+    }
+
+    /// Reads a seat's explicit unattended turn limit. `None` means unattended work is unlimited.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::Store`] if reading the setting fails.
+    pub async fn seat_turn_limit(
+        &self,
+        seat: SeatId,
+    ) -> Result<Option<SeatTurnLimit>, RuntimeError> {
+        self.store_call(move |store| store.seat_turn_limit(seat))
+            .await
+    }
+
     /// Persists a seat's current transcript position as the beginning of fresh provider context.
     ///
     /// # Errors
