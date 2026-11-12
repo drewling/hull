@@ -343,20 +343,45 @@ mod tests {
         let (_sidebar, window) = test_cx.add_window_view(|_, cx| {
             let mut sidebar = Sidebar::new(Vec::new());
             sidebar.set_props(SidebarProps {
-                project_name: String::new(), selected_project: None, active: Active::HullChat,
-                selected_seat: None, rail_index: 0, keyboard_navigation: false, narrow_detail_focus: false,
-                overlay: false, wide_focus: WideFocus::Other, roster_focus: cx.focus_handle(),
-                seats: SeatList::Ready(Vec::new()), no_seats: true, screen_loading: false,
-                root_issue: None, needs_you: None, inbox: InboxCountState::Ready(0), chat_unread: false,
-                away: AwayFooterState { status: AwayFooterStatus::Present, busy: false, briefing: AwayBriefingState::Hidden },
-                command_busy: false, notice: None, appearance: None, increase_contrast: false, switcher_active: false,
+                project_name: String::new(),
+                selected_project: None,
+                active: Active::HullChat,
+                selected_seat: None,
+                rail_index: 0,
+                keyboard_navigation: false,
+                narrow_detail_focus: false,
+                overlay: false,
+                wide_focus: WideFocus::Other,
+                roster_focus: cx.focus_handle(),
+                seats: SeatList::Ready(Vec::new()),
+                no_seats: true,
+                screen_loading: false,
+                root_issue: None,
+                needs_you: None,
+                inbox: InboxCountState::Ready(0),
+                chat_unread: false,
+                away: AwayFooterState {
+                    status: AwayFooterStatus::Present,
+                    busy: false,
+                    briefing: AwayBriefingState::Hidden,
+                },
+                command_busy: false,
+                notice: None,
+                appearance: None,
+                increase_contrast: false,
+                switcher_active: false,
             });
             sidebar
         });
         window.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            assert!(gpui_kit::base::test_support::snapshots(window).iter().any(|item| item.role() == Some(gpui::Role::Button) && item.label() == Some("Add project")));
+            assert!(
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.role() == Some(gpui::Role::Button)
+                        && item.label() == Some("Add project"))
+            );
         });
     }
 
