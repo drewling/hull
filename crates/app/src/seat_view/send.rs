@@ -1,7 +1,9 @@
 use gpui::Context;
 use hull_core::RunId;
 
-use super::{MAX_FAILED_DRAFTS, PendingSentDraft, SeatView, SeatViewTarget, unknown_run_blocks_send};
+use super::{
+    MAX_FAILED_DRAFTS, PendingSentDraft, SeatView, SeatViewTarget, unknown_run_blocks_send,
+};
 
 impl SeatView {
     pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
@@ -78,16 +80,27 @@ impl SeatView {
         });
     }
 
-    pub(super) fn record_failed_sent_draft(&mut self, run: RunId, failure: String, cx: &mut Context<Self>) {
-        let Some(index) = self.pending_sent_drafts.iter().position(|pending| pending.run == run) else {
+    pub(super) fn record_failed_sent_draft(
+        &mut self,
+        run: RunId,
+        failure: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .pending_sent_drafts
+            .iter()
+            .position(|pending| pending.run == run)
+        else {
             return;
         };
         let draft = self.pending_sent_drafts.remove(index);
         self.failed_sent_drafts.push((draft, failure));
-        self.failed_sent_drafts.sort_by_key(|(draft, _)| draft.send_generation);
+        self.failed_sent_drafts
+            .sort_by_key(|(draft, _)| draft.send_generation);
         if self.failed_sent_drafts.len() > MAX_FAILED_DRAFTS {
             self.failed_sent_drafts.remove(0);
-            self.composer_notice = Some("Earlier failed messages remain in the transcript.".to_owned());
+            self.composer_notice =
+                Some("Earlier failed messages remain in the transcript.".to_owned());
         }
         let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
         self.transcript.update(cx, |transcript, cx| {
