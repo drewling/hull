@@ -14,6 +14,43 @@ fn fixture(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
 }
 
 #[gpui::test]
+fn preserved_data_notice_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (shell, window) = test_cx.add_window_view(fixture);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.data_reset_notice = Some("Previous Hull data is preserved as backup.".to_owned());
+            shell.set_destination(AppDestination::ProjectHome, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    for _ in 0..32 {
+        window.simulate_keystrokes("tab");
+        let focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Dismiss") && item.focused() == Some(true))
+        });
+        if focused {
+            break;
+        }
+    }
+    window.update(|window, cx| {
+        assert!(shell.read(cx).data_reset_notice.is_some());
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Dismiss") && item.focused() == Some(true))
+        );
+    });
+    window.simulate_keystrokes("space");
+    window.update(|_, cx| assert!(shell.read(cx).data_reset_notice.is_none()));
+}
+
+#[gpui::test]
 async fn lead_chat_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
