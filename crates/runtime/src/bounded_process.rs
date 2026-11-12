@@ -251,6 +251,18 @@ pub(super) async fn run_bounded_process_with_output(
             output.set_exit_code(status.as_ref().and_then(std::process::ExitStatus::code));
         }
         if process_group_exists(process_group) {
+            if !signalable_process_group(process_group) {
+                if let Some(output) = task_output.as_ref() {
+                    output.set_cleanup_complete(false);
+                }
+                stdin_task.abort();
+                stdout_task.abort();
+                stderr_task.abort();
+                return ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: "process group could not be safely verified; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
+                };
+            }
             kill_group_best_effort(process_group, libc::SIGTERM);
             loop {
                 if !process_group_exists(process_group) {
@@ -433,9 +445,30 @@ pub(super) async fn terminate_process_group(
 }
 
 #[cfg(unix)]
+fn signalable_process_group(process_group: u32) -> bool {
+    let Ok(group) = i32::try_from(process_group) else {
+        return false;
+    };
+    // SAFETY: getpgrp and getpgid only query process-group membership.
+    if group <= 1 || group == unsafe { libc::getpgrp() } {
+        return false;
+    }
+    let actual = unsafe { libc::getpgid(group) };
+    actual == group
+        || (actual == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH))
+}
+
+#[cfg(unix)]
 pub(super) fn kill_group_best_effort(process_group: u32, signal: i32) {
-    // SAFETY: negative pid addresses only the process group created for this child.
-    if unsafe { libc::kill(-process_group.cast_signed(), signal) } != 0 {
+    if !signalable_process_group(process_group) {
+        tracing::warn!(process_group, "refusing to signal an unsafe process group");
+        return;
+    }
+    let Ok(group) = i32::try_from(process_group) else {
+        return;
+    };
+    // SAFETY: validated group is neither the application's group nor a nonpositive PID.
+    if unsafe { libc::kill(-group, signal) } != 0 {
         let error = std::io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::ESRCH) {
             tracing::warn!(process_group, signal, kind = ?error.kind(), "could not signal process group");
@@ -445,10 +478,39 @@ pub(super) fn kill_group_best_effort(process_group: u32, signal: i32) {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{ProcessRunConfig, run_bounded_process_with_output};
+    use super::{ProcessRunConfig, run_bounded_process_with_output, signalable_process_group};
     use hull_core::{ProjectId, RunContext, RunId, SeatId, TaskId, ToolOutcome};
     use std::{ffi::OsString, path::PathBuf, time::Duration};
     use tokio_util::sync::CancellationToken;
+
+    #[tokio::test]
+    async fn process_group_signals_reject_invalid_own_and_nonleader_groups() {
+        // SAFETY: getpgrp reads the calling process's group without signalling it.
+        let own_group = u32::try_from(unsafe { libc::getpgrp() }).unwrap();
+        assert!(!signalable_process_group(0));
+        assert!(!signalable_process_group(1));
+        assert!(!signalable_process_group(own_group));
+        assert!(!signalable_process_group(u32::MAX));
+        let mut child = tokio::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let child_id = child.id().unwrap();
+        assert!(
+            !signalable_process_group(child_id),
+            "a child in our group is not its own group leader"
+        );
+        child.kill().await.unwrap();
+        child.wait().await.unwrap();
+
+        use std::os::unix::process::CommandExt;
+        let mut command = tokio::process::Command::new("/bin/sleep");
+        command.arg("30").as_std_mut().process_group(0);
+        let mut leader = command.spawn().unwrap();
+        assert!(signalable_process_group(leader.id().unwrap()));
+        leader.kill().await.unwrap();
+        leader.wait().await.unwrap();
+    }
 
     #[tokio::test]
     async fn process_authority_never_crosses_host_or_project_scope() {
@@ -539,8 +601,15 @@ mod tests {
 
 #[cfg(unix)]
 pub(super) fn process_group_exists(process_group: u32) -> bool {
-    // SAFETY: signal zero probes existence without delivering a signal.
-    if unsafe { libc::kill(-process_group.cast_signed(), 0) } == 0 {
+    let Ok(group) = i32::try_from(process_group) else {
+        return false;
+    };
+    // SAFETY: getpgrp only reads the application's process group.
+    if group <= 1 || group == unsafe { libc::getpgrp() } {
+        return false;
+    }
+    // SAFETY: signal zero probes the validated group without delivering a signal.
+    if unsafe { libc::kill(-group, 0) } == 0 {
         return true;
     }
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
