@@ -1,6 +1,8 @@
 @AGENTS.md
 
 ## Lessons
+- A focusable gpui-component Button does not itself guarantee Enter or Space activation; test and wire keyboard activation for new controls.
+- Build and run with scratch HOME, but use the owner's HOME only for the signing command so macOS can find the existing development keychain.
 - When deleting a journal event, update count-based assertions as well as direct variant matches and keep the underlying behavior checks.
 - Stop a multi-command merge sequence on fetch failure; do not proceed using a locally available commit by accident.
 - Refresh project-home projections without resetting the view model or cancelling an in-flight user navigation load.

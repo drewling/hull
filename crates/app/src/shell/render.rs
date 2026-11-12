@@ -207,6 +207,16 @@ impl AppShell {
             .track_focus(&self.main_content_focus)
             .tab_group()
             .tab_stop(false);
+        if !(self.destination == AppDestination::ProjectHome
+            && self.snapshot.project_name.is_some())
+            && let Some(notice) = self.data_reset_notice.as_deref()
+        {
+            main_panel = main_panel.child(super::widgets::data_reset_strip(
+                notice,
+                &cx.entity().downgrade(),
+                cx,
+            ));
+        }
         if let Some(notice) = self.portable_import_notice.clone() {
             let dismiss = cx.entity().downgrade();
             let choose_folder = cx.entity().downgrade();
@@ -327,6 +337,7 @@ impl AppShell {
                 model: self.project_home.as_ref(),
                 fallback_project_name: self.snapshot.project_name.as_deref(),
                 completed_work_focus: &self.project_completed_work_focus,
+                data_reset_notice: self.data_reset_notice.as_deref(),
                 project_id: self
                     .runtime_data
                     .as_ref()

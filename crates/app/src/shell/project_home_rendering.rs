@@ -8,6 +8,7 @@ pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) fallback_project_name: Option<&'a str>,
     pub(super) project_id: Option<ProjectId>,
     pub(super) completed_work_focus: &'a gpui::FocusHandle,
+    pub(super) data_reset_notice: Option<&'a str>,
 }
 
 pub(super) fn project_home_view(
@@ -23,6 +24,7 @@ pub(super) fn project_home_view(
         fallback_project_name,
         project_id,
         completed_work_focus,
+        data_reset_notice,
     } = *input;
     let project_name = model
         .map(ProjectHomeModel::project_name)
@@ -49,6 +51,9 @@ pub(super) fn project_home_view(
             project_home_title_focus,
             cx,
         ));
+    if let Some(notice) = data_reset_notice {
+        content = content.child(super::widgets::data_reset_strip(notice, shell, cx));
+    }
     if let Some(model) = model {
         content = content
             .when(!model.mcp_failures.is_empty(), |content| {
