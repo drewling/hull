@@ -284,14 +284,14 @@ pub struct RunAdmitted {
     pub owner: SeatId,
 }
 
-/// A post-commit run or transcript invalidation. Re-read durable state after receiving it.
-/// A terminal state is sent only after generation finalization has finished.
+/// A run or transcript invalidation. Re-read durable state after receiving it.
+/// A terminal state is sent only after generation and shell cleanup have finished.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RunChange {
     pub project: Option<ProjectId>,
     pub owner: SeatId,
     pub run: RunId,
-    /// None means committed transcript content changed; Some is a committed run state.
+    /// None requests a reread and is not a finalization barrier; Some is a committed run state.
     pub state: Option<RunState>,
 }
 

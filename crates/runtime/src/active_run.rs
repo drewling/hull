@@ -65,6 +65,6 @@ impl Drop for ActiveRunGuard {
         if let Some(key) = removed_key {
             self.inner.notify_queued_seat_messages(key);
         }
-        self.inner.changed.notify_one();
+        self.inner.changed.notify_waiters();
     }
 }

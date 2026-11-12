@@ -39,7 +39,7 @@ impl Drop for CancelWaiterGuard {
         drop(active_runs);
         if let Some(key) = removed_key {
             self.inner.notify_queued_seat_messages(key);
-            self.inner.changed.notify_one();
+            self.inner.changed.notify_waiters();
         }
     }
 }
@@ -198,7 +198,10 @@ impl Runtime {
         {
             drop(finalization_guard);
             wait_for_provider_stop(&initial_active).await;
+            self.inner.shell_tasks.finish_run(run).await;
             self.wait_for_store_calls().await;
+            drop(_cancel_waiter);
+            self.wait_until_run_inactive(run).await?;
             drop(self.inner.run_changes.send(crate::RunChange {
                 project: initial_active.project,
                 owner: initial_active.owner,
@@ -232,7 +235,10 @@ impl Runtime {
         drop(finalization_guard);
         result?;
         wait_for_provider_stop(&active).await;
+        self.inner.shell_tasks.finish_run(run).await;
         self.wait_for_store_calls().await;
+        drop(_cancel_waiter);
+        self.wait_until_run_inactive(run).await?;
         drop(self.inner.run_changes.send(crate::RunChange {
             project: active.project,
             owner: active.owner,
@@ -245,12 +251,41 @@ impl Runtime {
 
     async fn cancel_persisted(&self, run: RunId, active: &ActiveRun) -> Result<(), RuntimeError> {
         let owner = active.owner;
-        self.store_call(move |store| store.finish_run(run, RunState::Cancelled, owner, None))
-            .await?;
+        let project = active.project;
+        let changes = self.inner.run_changes.clone();
+        self.store_call(move |store| {
+            store.finish_run(run, RunState::Cancelled, owner, None)?;
+            drop(changes.send(crate::RunChange {
+                project,
+                owner,
+                run,
+                state: None,
+            }));
+            Ok(())
+        })
+        .await?;
         active.cancellation_committed.store(true, Ordering::Release);
         active.terminal_persisted.store(true, Ordering::Release);
         active.cancellation.cancel();
         Ok(())
+    }
+
+    pub(super) async fn wait_until_run_inactive(&self, run: RunId) -> Result<(), RuntimeError> {
+        loop {
+            let changed = self.inner.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let active = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .contains_key(&run);
+            if !active {
+                return Ok(());
+            }
+            changed.await;
+        }
     }
 
     pub(super) fn begin_public_operation(&self) -> Result<RuntimeOperationGuard, RuntimeError> {

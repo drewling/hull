@@ -3,6 +3,22 @@ use crate::generation_payload;
 use hull_core::{CommandId, Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
 
+struct FinalizationNotification {
+    sender: tokio::sync::broadcast::Sender<crate::RunChange>,
+    change: crate::RunChange,
+    finalized: bool,
+}
+
+impl Drop for FinalizationNotification {
+    fn drop(&mut self) {
+        if !self.finalized {
+            self.change.state = None;
+        }
+        // A dropped or panicking caller still invalidates observers without claiming a barrier.
+        drop(self.sender.send(self.change));
+    }
+}
+
 impl Runtime {
     /// Generates a fresh turn using the seat's saved route selection, applying any pending target
     /// atomically with Store admission.
@@ -88,8 +104,22 @@ impl Runtime {
         input: generation_payload::GenerateInnerInput,
     ) -> Result<(), RuntimeError> {
         let run = input.run;
-        let result = Box::pin(self.generate_inner(input)).await;
+        let mut notification = FinalizationNotification {
+            sender: self.inner.run_changes.clone(),
+            change: crate::RunChange {
+                project: input.project(),
+                owner: input.owner,
+                run,
+                state: None,
+            },
+            finalized: false,
+        };
+        let result = Box::pin(self.generate_inner(input, &mut notification.change.state)).await;
         self.inner.shell_tasks.finish_run(run).await;
+        if notification.change.state.is_some() {
+            self.wait_until_run_inactive(run).await?;
+        }
+        notification.finalized = true;
         result
     }
 
