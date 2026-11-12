@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use hull_core::{
-    BriefingKind, DecisionId, DecisionState, DomainEvent, EventCursor, EventEnvelope,
-    QueueItemCloseReason, RunState, TaskId,
+    BriefingKind, DecisionId, DecisionState, DomainEvent, EventCursor, EventEnvelope, RunState,
+    TaskId,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -13,7 +13,8 @@ use crate::StoreError;
 
 pub(super) struct BriefingProjection {
     start: EventCursor,
-    blocked: BTreeMap<(TaskId, hull_core::QueueItemId), Candidate>,
+    blocked: BTreeMap<TaskId, Candidate>,
+    changed_tasks: HashSet<TaskId>,
     decisions: BTreeMap<DecisionId, Candidate>,
     terminal: BTreeMap<EventCursor, Candidate>,
 }
@@ -23,6 +24,7 @@ impl BriefingProjection {
         Self {
             start,
             blocked: BTreeMap::new(),
+            changed_tasks: HashSet::new(),
             decisions: BTreeMap::new(),
             terminal: BTreeMap::new(),
         }
@@ -41,24 +43,16 @@ impl BriefingProjection {
             .scope
             .project()
             .ok_or(StoreError::MalformedRecord)?;
-        let event_cursor = envelope.cursor;
         let event = envelope.event.clone();
         match &event {
-            DomainEvent::QueueItemClosed {
-                task,
-                item: queue_item,
-                reason: QueueItemCloseReason::Completed,
-                ..
-            } => {
-                let refs =
-                    load_work_evidence(transaction, project, *task, *queue_item, envelope.cursor)?;
-                let (title, intent, outcome) =
-                    work_briefing_context(transaction, project, *task, *queue_item)?;
+            DomainEvent::WorkOutcomeDeclared { task, .. } | DomainEvent::TaskCompleted { task } => {
+                self.changed_tasks.insert(*task);
+                let refs = load_work_evidence(transaction, project, *task)?;
+                let (title, intent, outcome) = work_briefing_context(transaction, project, *task)?;
                 let mut item = candidate(
                     envelope,
                     BriefingKind::WorkCompleted,
                     Some(*task),
-                    None,
                     None,
                     refs,
                 );
@@ -66,18 +60,18 @@ impl BriefingProjection {
                 item.detail = outcome.as_deref().map(briefing_text);
                 item.reason = intent.as_deref().map(briefing_text);
                 self.push_terminal(item);
-                self.blocked.remove(&(*task, *queue_item));
+                self.blocked.remove(task);
             }
-            DomainEvent::QueueItemClosed { task, item, .. }
-            | DomainEvent::ObligationUnblocked { task, item } => {
-                self.blocked.remove(&(*task, *item));
+            DomainEvent::TaskUnblocked { task } => {
+                self.changed_tasks.insert(*task);
+                self.blocked.remove(task);
             }
-            DomainEvent::ObligationBlocked { task, item, reason } => {
+            DomainEvent::TaskBlocked { task, reason } => {
+                self.changed_tasks.insert(*task);
                 let mut blocked = candidate(
                     envelope,
                     BriefingKind::Waiting,
                     Some(*task),
-                    None,
                     None,
                     Vec::new(),
                 );
@@ -85,7 +79,10 @@ impl BriefingProjection {
                     .as_deref()
                     .map(briefing_text);
                 blocked.reason = Some(briefing_text(reason));
-                self.blocked.insert((*task, *item), blocked);
+                self.blocked.insert(*task, blocked);
+            }
+            DomainEvent::WorkCancellationDeclared { task, .. } => {
+                self.changed_tasks.insert(*task);
             }
             DomainEvent::DecisionCreated { snapshot }
             | DomainEvent::DecisionRouteAdvanced { snapshot, .. } => {
@@ -99,14 +96,7 @@ impl BriefingProjection {
                         BriefingKind::Waiting,
                         request.origin.task,
                         Some(request.id),
-                        None,
-                        decision_evidence(
-                            transaction,
-                            project,
-                            request.id,
-                            event_cursor,
-                            &request.evidence,
-                        )?,
+                        decision_evidence(&request.evidence)?,
                     );
                     decision.summary = Some(briefing_text(&request.question));
                     decision.reason = (!request.blocked.summary.trim().is_empty())
@@ -125,14 +115,7 @@ impl BriefingProjection {
                     BriefingKind::DecisionAnswered,
                     request.origin.task,
                     Some(request.id),
-                    None,
-                    decision_evidence(
-                        transaction,
-                        project,
-                        request.id,
-                        event_cursor,
-                        &request.evidence,
-                    )?,
+                    decision_evidence(&request.evidence)?,
                 );
                 decision.summary = Some(briefing_text(&request.question));
                 decision.detail = answer_detail(snapshot, answer);
@@ -173,7 +156,8 @@ impl BriefingProjection {
                     .flatten()
                     .as_deref()
                     .map(briefing_text);
-                let mut activity = candidate(envelope, kind, task_id, None, Some(*run), Vec::new());
+                let mut activity = candidate(envelope, kind, task_id, None, Vec::new());
+                activity.run = Some(*run);
                 activity.summary = summary;
                 self.push_terminal(activity);
             }
@@ -182,7 +166,8 @@ impl BriefingProjection {
         Ok(())
     }
 
-    pub(super) fn finish(self) -> Vec<Candidate> {
+    pub(super) fn finish(self) -> (Vec<Candidate>, HashSet<TaskId>) {
+        let changed_tasks = self.changed_tasks;
         let mut candidates = self.terminal;
         candidates.extend(
             self.blocked
@@ -190,7 +175,7 @@ impl BriefingProjection {
                 .chain(self.decisions.into_values())
                 .map(|candidate| (candidate.envelope.cursor, candidate)),
         );
-        candidates.into_values().rev().collect()
+        (candidates.into_values().rev().collect(), changed_tasks)
     }
 
     fn push_terminal(&mut self, candidate: Candidate) {
@@ -221,16 +206,11 @@ fn work_briefing_context(
     transaction: &rusqlite::Transaction<'_>,
     project: hull_core::ProjectId,
     task: TaskId,
-    item: hull_core::QueueItemId,
 ) -> Result<WorkBriefingContext, StoreError> {
     transaction
         .query_row(
-            "SELECT t.title,i.outcome,o.result
-             FROM tasks t
-             LEFT JOIN work_intents i ON i.task_id=t.id
-             LEFT JOIN work_outcomes o ON o.task_id=t.id AND o.source_item_id=?2
-             WHERE t.id=?1 AND t.project_id=?3",
-            params![task.to_string(), item.to_string(), project.to_string()],
+            "SELECT title,outcome,outcome_result FROM tasks WHERE id=?1 AND project_id=?2",
+            params![task.to_string(), project.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()

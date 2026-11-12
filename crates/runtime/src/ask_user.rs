@@ -227,11 +227,11 @@ impl RuntimeTool for AskUserTool {
                 result = store_workers.call(
                     store,
                     move |store: Store| {
-                        let source_obligation = store
-                            .run_source_obligation(run, attempt, input.owner)
+                        let source_task = store
+                            .run_source_task(run, attempt, input.owner)
                             .map_err(RuntimeError::Store)?;
                         let mut input = input;
-                        input.request.origin.obligation = source_obligation;
+                        input.request.origin.task = source_task;
                         store
                             .create_decision_for_run(input)
                             .map_err(RuntimeError::Store)
@@ -376,7 +376,6 @@ fn build_decision_request(
         created_at,
         origin: DecisionOrigin {
             task: Some(task),
-            obligation: None,
             requester: seat,
         },
         route: vec![DecisionRouteHop {

@@ -1,7 +1,7 @@
 use crate::{
     ArtifactRef, AttemptId, AwayPolicyEvent, DecisionAnswer, DecisionRequest, EventCursor, EventId,
-    Message, ProjectId, ProjectRelativePath, QueueItemId, RoutineDefinition, RoutineId,
-    RoutineRevision, RunId, Scope, SeatId, TaskId, Timestamp, TodoPlan, UserModelChange,
+    Message, ProjectId, ProjectRelativePath, RoutineDefinition, RoutineId, RoutineRevision, RunId,
+    Scope, SeatId, TaskId, Timestamp, TodoPlan, UserModelChange,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -60,8 +60,6 @@ impl From<Scope> for JournalScope {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DecisionBlockerPin {
     pub task: TaskId,
-    pub item: QueueItemId,
-    pub queue_version: u64,
     pub owner: SeatId,
 }
 
@@ -89,9 +87,6 @@ pub enum DomainEvent {
     ProjectCreated {
         name: String,
         root: PathBuf,
-    },
-    PortableProjectDefinitionImported {
-        source_hash: crate::ContentHash,
     },
     ProjectRenamed {
         name: String,
@@ -160,61 +155,37 @@ pub enum DomainEvent {
         slice: crate::SliceId,
         name: String,
     },
-    WorkIntentRecorded {
-        task: crate::TaskId,
-        outcome: String,
-        done_condition: String,
-        source_revision: Option<crate::SourceRevision>,
-    },
     WorkExecutionInputPinned {
         task: crate::TaskId,
         revision: u64,
         artifact: ArtifactRef,
     },
-    ObligationBlocked {
+    TaskBlocked {
         task: crate::TaskId,
-        item: crate::QueueItemId,
         reason: String,
     },
-    ObligationUnblocked {
+    TaskUnblocked {
         task: crate::TaskId,
-        item: crate::QueueItemId,
-    },
-    WorkEvidenceAttached {
-        task: crate::TaskId,
-        item: crate::QueueItemId,
-        artifact: crate::ArtifactRef,
     },
     WorkOutcomeDeclared {
         task: TaskId,
-        item: QueueItemId,
         revision: u64,
         result: String,
         evidence: Vec<ArtifactRef>,
     },
     WorkCancellationDeclared {
         task: TaskId,
-        item: QueueItemId,
         run: RunId,
         attempt: AttemptId,
         revision: u64,
         reason: String,
         evidence: Vec<ArtifactRef>,
     },
-    WorkAccepted {
+    TaskCompleted {
         task: crate::TaskId,
-        revision: u64,
-        evidence: Vec<crate::ArtifactRef>,
     },
-    QueueItemCreated {
-        task: TaskId,
-        item: QueueItemId,
-        owner: SeatId,
-    },
-    QueueItemClosed {
-        task: TaskId,
-        item: QueueItemId,
-        reason: QueueItemCloseReason,
+    TaskAccepted {
+        task: crate::TaskId,
     },
     RunTransitioned {
         run: RunId,
@@ -368,13 +339,6 @@ mod journal_scope_tests {
         assert_eq!(decoded, event);
         assert_eq!(JournalScope::OwnerGlobal.project(), None);
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum QueueItemCloseReason {
-    Completed,
-    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

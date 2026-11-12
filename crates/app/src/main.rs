@@ -1,8 +1,6 @@
 mod about;
 mod assets;
 mod away;
-#[cfg(any(test, feature = "offscreen-capture"))]
-pub(crate) mod capture_fixtures;
 mod components;
 mod composer_pill;
 mod decisions;
@@ -14,6 +12,8 @@ mod focus_trap;
 mod format;
 mod hull_row;
 mod hull_spinner;
+mod hull_spinner_grid;
+mod hull_spinner_motion;
 mod keymap;
 mod launch;
 mod list_nav;
@@ -97,17 +97,12 @@ fn main() {
         .or_else(|| launch::owner_data_dir().ok());
     panic_log::install(panic_data_dir.as_deref());
     init_diagnostics();
-    // Fixture runs and scratch --data-dir runs (validated never to overlap owner data) are
-    // capture runs, so HULL_APPEARANCE can grade dark mode on the release binary.
-    #[cfg(any(test, feature = "offscreen-capture"))]
-    let capture_run = launch.fixture.is_some() || launch.data_dir.is_some();
-    #[cfg(not(any(test, feature = "offscreen-capture")))]
+    #[cfg(feature = "offscreen-capture")]
     let capture_run = launch.data_dir.is_some();
-    theme::set_capture_mode(capture_run);
     #[cfg(feature = "offscreen-capture")]
     let mut offscreen = match offscreen_capture::OffscreenCapture::from_env() {
         Ok(Some(_)) if !capture_run => {
-            eprintln!("offscreen capture needs --capture-fixture or a scratch --data-dir");
+            eprintln!("offscreen capture needs a scratch --data-dir");
             std::process::exit(2);
         }
         Ok(offscreen) => offscreen,
@@ -116,6 +111,21 @@ fn main() {
             std::process::exit(2);
         }
     };
+    #[cfg(debug_assertions)]
+    let appearance_overrides = theme::AppearanceOverrides {
+        appearance: match std::env::var("HULL_APPEARANCE").as_deref() {
+            Ok("dark") => Some(gpui::WindowAppearance::Dark),
+            Ok("light") => Some(gpui::WindowAppearance::Light),
+            _ => None,
+        },
+        increase_contrast: match std::env::var("HULL_INCREASE_CONTRAST").as_deref() {
+            Ok("1") => Some(true),
+            Ok("0") => Some(false),
+            _ => None,
+        },
+    };
+    #[cfg(not(debug_assertions))]
+    let appearance_overrides = theme::AppearanceOverrides::default();
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
@@ -124,9 +134,15 @@ fn main() {
             install_app_commands(cx);
             cx.set_global(QuitWarningState::default());
             cx.set_global(voice_preferences::VoicePreferences::default());
+            cx.set_global(appearance_overrides);
+            #[cfg(feature = "offscreen-capture")]
+            if let Some(capture) = &offscreen {
+                cx.set_global(capture.scenario.appearance);
+                cx.set_global(capture.scenario);
+            }
             theme::Theme::set_active(
-                theme::effective_appearance(cx.window_appearance()),
-                shell::current_increase_contrast(),
+                theme::effective_appearance(cx.window_appearance(), cx),
+                shell::current_increase_contrast(cx),
                 cx,
             );
             #[cfg_attr(
@@ -150,35 +166,8 @@ fn main() {
                 window_size = offscreen.size;
                 show = false;
             }
-            let bounds = Bounds::centered(None, window_size, cx);
-            let window_launch = launch.clone();
-            let window = match cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("Hull".into()),
-                        appears_transparent: true,
-                        traffic_light_position: Some(point(
-                            px(TITLEBAR_LIGHT_POSITION),
-                            px(TITLEBAR_LIGHT_POSITION),
-                        )),
-                    }),
-                    window_min_size: Some(size(px(760.), px(480.))),
-                    show,
-                    ..Default::default()
-                },
-                move |window, cx| {
-                    let shell = cx.new(|cx| AppShell::new(window, cx, window_launch));
-                    install_quit_guard(window, cx);
-                    shell
-                },
-            ) {
-                Ok(window) => window,
-                Err(error) => {
-                    tracing::error!(%error, "failed to open Hull window");
-                    cx.quit();
-                    return;
-                }
+            let Some(window) = open_main_window(launch.clone(), window_size, show, cx) else {
+                return;
             };
             #[cfg(feature = "offscreen-capture")]
             if let Some(offscreen) = offscreen.take() {
@@ -186,6 +175,43 @@ fn main() {
             }
             let _ = window;
         });
+}
+
+fn open_main_window(
+    launch: AppLaunch,
+    window_size: gpui::Size<gpui::Pixels>,
+    show: bool,
+    cx: &mut App,
+) -> Option<gpui::WindowHandle<AppShell>> {
+    let bounds = Bounds::centered(None, window_size, cx);
+    match cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Hull".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(
+                    px(TITLEBAR_LIGHT_POSITION),
+                    px(TITLEBAR_LIGHT_POSITION),
+                )),
+            }),
+            window_min_size: Some(size(px(760.), px(480.))),
+            show,
+            ..Default::default()
+        },
+        move |window, cx| {
+            let shell = cx.new(|cx| AppShell::new(window, cx, launch));
+            install_quit_guard(window, cx);
+            shell
+        },
+    ) {
+        Ok(window) => Some(window),
+        Err(error) => {
+            tracing::error!(%error, "failed to open Hull window");
+            cx.quit();
+            None
+        }
+    }
 }
 
 fn install_quit_guard(window: &mut Window, cx: &mut App) {

@@ -97,53 +97,38 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
         vec![known_running_seat],
     ));
 
-    let mut stale_seats = home_outcome(
-        selection,
-        snapshot(project, hull_core::EventCursor::new(31), Vec::new()),
-    );
-    stale_seats.active_work = Ok(active_work_with_seats(
-        project,
-        hull_core::EventCursor::new(11),
-        Ok(hull_runtime::ActiveWorkSeatFreshness {
-            cursor: hull_core::EventCursor::new(39),
-            observed_at: hull_core::Timestamp::now(),
-        }),
-        task,
-        "Renamed work",
-        Vec::new(),
-    ));
-
-    let mut unavailable_seats = home_outcome(
-        selection,
-        snapshot(project, hull_core::EventCursor::new(32), Vec::new()),
-    );
-    unavailable_seats.active_work = Ok(active_work_with_seats(
-        project,
-        hull_core::EventCursor::new(12),
-        Err(ViewError::Unavailable),
-        task,
-        "Earlier work title",
-        Vec::new(),
-    ));
-
-    let mut unknown_seats = home_outcome(
-        selection,
-        snapshot(project, hull_core::EventCursor::new(33), Vec::new()),
-    );
-    unknown_seats.active_work = Ok(active_work_with_seats(
-        project,
-        hull_core::EventCursor::new(13),
-        Err(ViewError::Unknown),
-        task,
-        "Newest work title",
-        Vec::new(),
-    ));
-
     let mut home = ProjectHomeModel::new(selection, "Project");
     assert!(home.apply_event_sections(&newest_work, true));
-    assert!(home.apply_event_sections(&stale_seats, true));
-    assert!(home.apply_event_sections(&unavailable_seats, true));
-    assert!(home.apply_event_sections(&unknown_seats, true));
+    for (cursor, freshness, title) in [
+        (
+            11,
+            Ok(hull_runtime::ActiveWorkSeatFreshness {
+                cursor: hull_core::EventCursor::new(39),
+                observed_at: hull_core::Timestamp::now(),
+            }),
+            "Renamed work",
+        ),
+        (12, Err(ViewError::Unavailable), "Earlier work title"),
+        (13, Err(ViewError::Unknown), "Newest work title"),
+    ] {
+        let mut outcome = home_outcome(
+            selection,
+            snapshot(
+                project,
+                hull_core::EventCursor::new(cursor + 20),
+                Vec::new(),
+            ),
+        );
+        outcome.active_work = Ok(active_work_with_seats(
+            project,
+            hull_core::EventCursor::new(cursor),
+            freshness,
+            task,
+            title,
+            Vec::new(),
+        ));
+        assert!(home.apply_event_sections(&outcome, true));
+    }
 
     let ProjectHomeSection::Ready(active_work) = &home.active_work else {
         panic!("active work remains available");
@@ -208,6 +193,7 @@ fn home_outcome(
             selection.project(),
             hull_core::EventCursor::ZERO,
         )),
+        completed_work: Ok(Vec::new()),
         lead_designation: Err(ProjectLoadError::Busy),
         needs_you: Err(ProjectLoadError::Busy),
         folder_issue: None,

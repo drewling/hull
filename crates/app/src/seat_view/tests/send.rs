@@ -674,7 +674,6 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
             project,
             task,
             "Active work".into(),
-            QueueItemId::new(),
             seat_id,
         ))
         .unwrap();

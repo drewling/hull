@@ -25,6 +25,7 @@ mod context_compaction_runtime;
 mod generation_routes;
 mod hooks_acceptance;
 mod messaging;
+mod portable_project_generation;
 mod project_file_tools;
 mod routine_cancellation;
 mod tool_effects;
@@ -497,7 +498,7 @@ async fn create_test_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
         .unwrap();
 }
 
-async fn create_project_and_task(
+pub(crate) async fn create_project_and_task(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
@@ -514,14 +515,7 @@ async fn create_project_and_task(
         .unwrap();
     create_test_seat(runtime, project, seat).await;
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "generate".into(),
-            QueueItemId::new(),
-            seat,
-        )
+        .create_task(CommandId::new(), project, task, "generate".into(), seat)
         .await
         .unwrap();
 }

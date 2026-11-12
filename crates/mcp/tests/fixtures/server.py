@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -107,6 +108,11 @@ def run_stdio():
     finally:
         with open(os.environ["MCP_EXIT_MARKER"], "w", encoding="utf-8"):
             pass
+        address = os.environ.get("MCP_EXIT_NOTIFY")
+        if address:
+            host, port = address.rsplit(":", 1)
+            with socket.create_connection((host, int(port)), timeout=5):
+                pass
 
 
 class Handler(BaseHTTPRequestHandler):

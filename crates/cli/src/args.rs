@@ -134,6 +134,12 @@ struct TurnLimitValue(Option<SeatTurnLimit>);
 
 #[derive(Subcommand)]
 enum WorkCommand {
+    /// Accept the result of completed work.
+    Accept {
+        task: String,
+        #[arg(long)]
+        project: Option<String>,
+    },
     /// Create work from a prompt.
     Create {
         #[arg(long)]
@@ -342,6 +348,7 @@ fn work_request(command: WorkCommand) -> Result<CliCommand, ParseError> {
                 prompt,
             }
         }
+        WorkCommand::Accept { task, project } => CliCommand::WorkAccept { task, project },
         WorkCommand::List { project } => CliCommand::WorkList { project },
         WorkCommand::Status { task, project } => CliCommand::WorkStatus { task, project },
     })

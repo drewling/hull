@@ -29,7 +29,7 @@ The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforc
 `hull-app` renders projections from `Runtime` and submits intent methods back. It holds no
 queue, retry policy or orchestration, and never names `hull_store` types. Selection, scroll and
 focus are presentation state and never wake a seat. View rules: [RUST.md#gpui](RUST.md#gpui).
-Screens and references: [design/ia.md](design/ia.md).
+Screens and references: [design/ia.md](design/ia.md). Hull keeps its branded spinner animated by default, static for reduced motion and increased contrast; use toolkit widgets elsewhere.
 
 ## Safety invariants
 

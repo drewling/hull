@@ -61,7 +61,7 @@ impl Store {
                      FROM tasks t
                      WHERE t.project_id=?1
                        AND (
-                         EXISTS(SELECT 1 FROM queue_items q WHERE q.task_id=t.id AND q.state='pending')
+                         (t.owner IS NOT NULL AND t.state='pending')
                          OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running')
                        )
                      ORDER BY
@@ -106,7 +106,7 @@ fn load_scope(
 ) -> Result<Option<Scope>, StoreError> {
     let row: Option<(Option<String>, Option<String>)> = transaction
         .query_row(
-            "SELECT mission_id,slice_id FROM work_intents WHERE project_id=?1 AND task_id=?2",
+            "SELECT mission_id,slice_id FROM tasks WHERE project_id=?1 AND id=?2 AND outcome IS NOT NULL",
             params![project.to_string(), task.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -126,12 +126,12 @@ fn load_pending_obligations(
     task: TaskId,
 ) -> Result<PendingWorkObligations, StoreError> {
     let count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM queue_items WHERE task_id=?1 AND state='pending'",
+        "SELECT COUNT(*) FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending'",
         [task.to_string()],
         |row| row.get(0),
     )?;
     let mut statement = transaction.prepare(
-        "SELECT DISTINCT owner FROM queue_items WHERE task_id=?1 AND state='pending' ORDER BY owner",
+        "SELECT owner FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending' ORDER BY owner",
     )?;
     let owner_rows = statement.query_map([task.to_string()], |row| row.get::<_, String>(0))?;
     let owner_seat_ids = owner_rows

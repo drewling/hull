@@ -132,7 +132,6 @@ async fn two_seat_project(
             title: "Coordinate".into(),
             outcome: "Bravo answers Alpha".into(),
             done_condition: "Alpha has the answer".into(),
-            first_obligation: QueueItemId::new(),
             owner: alpha,
             source_revision: None,
         })
@@ -223,7 +222,6 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                 title: "ping".into(),
                 outcome: "ping".into(),
                 done_condition: "Replied".into(),
-                first_obligation: QueueItemId::new(),
                 owner: bravo,
                 source_revision: None,
             }),

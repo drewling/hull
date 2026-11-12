@@ -1,8 +1,8 @@
 use hull_core::{
     Actor, BlockedWorkContext, CommandId, DecisionHopState, DecisionId, DecisionOption,
     DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, ProjectId, QueueItemId,
-    ReviewLink, Scope, SeatId, TaskId, Timestamp,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, ProjectId, ReviewLink,
+    Scope, SeatId, TaskId, Timestamp,
 };
 use hull_runtime::{DecisionReadContext, Runtime, RuntimeError};
 use hull_store::{
@@ -53,9 +53,9 @@ async fn create_project_and_seat_at_root(
         .unwrap();
 }
 
-fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, QueueItemId, SeatId) {
+fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, TaskId, SeatId) {
     let task = TaskId::new();
-    let item = QueueItemId::new();
+    let item = TaskId::new();
     store
         .create_work(CreateWorkInput {
             command_id: CommandId::new(),
@@ -64,7 +64,6 @@ fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, Queu
             title: "W3b blocked obligation".into(),
             outcome: "The routed decision is answered".into(),
             done_condition: "The obligation can continue".into(),
-            first_obligation: item,
             owner: seat,
             source_revision: None,
         })
@@ -76,7 +75,6 @@ fn decision_request(
     project: ProjectId,
     requester: SeatId,
     task: TaskId,
-    item: QueueItemId,
     created_at: Timestamp,
 ) -> DecisionRequest {
     DecisionRequest {
@@ -86,7 +84,6 @@ fn decision_request(
         created_at,
         origin: DecisionOrigin {
             task: Some(task),
-            obligation: Some(item),
             requester,
         },
         route: vec![
@@ -139,8 +136,8 @@ async fn create_and_route_to_user_with_review_links(
     created_at: Timestamp,
     review_links: Vec<ReviewLink>,
 ) -> (DecisionRequest, SeatId) {
-    let (task, item, owner) = create_work(store, project, requester);
-    let mut request = decision_request(project, requester, task, item, created_at);
+    let (task, _, owner) = create_work(store, project, requester);
+    let mut request = decision_request(project, requester, task, created_at);
     request.evidence = review_links
         .iter()
         .filter_map(|link| match link {
@@ -245,7 +242,7 @@ async fn assert_review_url_activation(
 }
 
 #[tokio::test]
-async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_water() {
+async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("w3b.sqlite3");
     let (runtime, store) = make_runtime(&directory, &database);
@@ -293,11 +290,10 @@ async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_wate
         .unwrap();
     assert_eq!(first_page.decisions.len(), 1);
     assert_eq!(first_page.decisions[0].request.id, first.id);
-    let cursor = first_page
-        .next
+    let after_id = first_page
+        .next_after_id
         .expect("second authorized decision has a next page");
 
-    // A new decision after page one must not enter this existing cursor chain.
     let third_time = at(3);
     let (third, _) = Box::pin(create_and_route_to_user(
         &store, project, requester, third_time,
@@ -307,41 +303,25 @@ async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_wate
         .decision_inbox_page(
             &context,
             hull_store::DecisionInboxFilter::WaitingOnYou,
-            Some(cursor.clone()),
+            Some(after_id),
             10,
         )
         .await
         .unwrap();
-    assert_eq!(second_page.high_water, first_page.high_water);
     assert_eq!(
         second_page
             .decisions
             .iter()
             .map(|snapshot| snapshot.request.id)
             .collect::<Vec<_>>(),
-        vec![second.id]
+        vec![second.id, third.id]
     );
     assert!(
         !second_page
             .decisions
             .iter()
-            .any(|snapshot| snapshot.request.id == third.id || snapshot.request.id == foreign.id)
+            .any(|snapshot| snapshot.request.id == foreign.id)
     );
-
-    // Notification DTO serialization is a metadata-only projection, not decision content.
-    let notifications = runtime
-        .decision_outbox_page(&context, None, 100)
-        .await
-        .unwrap();
-    assert!(
-        notifications
-            .notifications
-            .iter()
-            .any(|notice| notice.decision == first.id)
-    );
-    let serialized = serde_json::to_string(&notifications.notifications).unwrap();
-    assert!(!serialized.contains("Which safe option should be used?"));
-    assert!(!serialized.contains("keep"));
 
     assert!(matches!(
         runtime

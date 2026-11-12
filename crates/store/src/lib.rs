@@ -4,9 +4,9 @@ pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentHash, DomainEvent, EventCursor, EventEnvelope,
-    Message, MissionId, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId,
-    RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
-    SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, WakeId,
+    Message, MissionId, ProjectId, ProjectRelativePath, RunContext, RunId, RunState, Scope, SeatId,
+    SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId,
+    Timestamp, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 pub use seat_context::ChatHistory;
@@ -24,6 +24,7 @@ mod generation_admission;
 mod pending_messages;
 mod persistence;
 mod project_active_work;
+mod project_completed_work;
 mod project_definition;
 mod project_lead;
 mod project_lead_work;
@@ -55,9 +56,7 @@ mod work_snapshot;
 mod work_validation;
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, CreateDecisionInput,
-    DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
-    DecisionInboxFilter, DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
-    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DecisionRecord,
+    DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionRecord,
     InterruptedRunDecisionLink, StopRunWithDecisionInput,
 };
 pub(crate) use events::{append_event, append_event_with_scope, current_cursor};
@@ -69,10 +68,11 @@ pub use pending_messages::PendingMessage;
 pub use project_active_work::{
     PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
 };
+pub use project_completed_work::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
     ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, PortableDefinitionEntity,
-    PortableProjectDefinitionSources, PortableSourceReference, ProjectDefinitionImportOutcome,
+    PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
 pub use project_lead_work::CreateProjectLeadWorkInput;
@@ -84,14 +84,12 @@ pub use project_mutation::{
 };
 pub use runs::NewRun;
 pub(crate) use runs::{
-    RUN_COLUMNS, append_run_event, is_queue_less_execution_task, load_run, load_run_context,
-    parse_run, raw_run, validate_run_attempt_owner, validate_run_owner,
+    RUN_COLUMNS, append_run_event, load_run, load_run_context, parse_run, raw_run,
+    validate_run_attempt_owner, validate_run_owner,
 };
 pub(crate) use work_validation::{
-    increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
-    validate_evidence_obligation, validate_scope_parents, validate_seat_membership,
-    validate_unblocked_pending_obligation, validate_work_not_cancelled, validate_work_revision,
-    work_scope,
+    increment_work_revision, parse_task_state, validate_evidence_obligation,
+    validate_scope_parents, validate_seat_membership, validate_work_not_cancelled, work_scope,
 };
 // Stable read DTOs for the project mission and slice tree.
 pub use project_tree::{ProjectMission, ProjectMissionSnapshot, ProjectSlice};
@@ -99,8 +97,8 @@ use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor,
-    ProjectSeatPage, QueueItemState, SeatRecord, WorkAcceptanceRecord, WorkCancellationRecord,
-    WorkEvidenceRecord, WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
+    ProjectSeatPage, SeatRecord, TaskState, WorkCancellationRecord, WorkEvidenceRecord,
+    WorkOutcomeRecord, WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -125,12 +123,14 @@ pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
-pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
+pub use work_outcome::{
+    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES,
+};
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 81;
+pub const CURRENT_SCHEMA_VERSION: i64 = 84;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -223,12 +223,12 @@ pub enum StoreError {
     MissionNotFound,
     #[error("slice does not belong to the requested mission and project")]
     SliceNotFound,
-    #[error("task does not have a W2a work intent")]
+    #[error("task does not contain active work")]
     WorkNotFound,
     #[error("task has no executable work input")]
     WorkExecutionInputNotFound,
-    #[error("work execution input is not authorized for this actor")]
-    WorkExecutionInputNotAuthorized,
+    #[error("work action is not authorized for this actor")]
+    WorkNotAuthorized,
     #[error("work execution input is invalid for the requested project")]
     InvalidWorkExecutionInput,
     #[error("work outcome needs bounded nonblank text and valid evidence")]
@@ -237,14 +237,10 @@ pub enum StoreError {
     WorkAlreadyCancelled,
     #[error("work execution input pin changed before admission")]
     WorkExecutionInputChanged,
-    #[error("work obligation does not belong to the task")]
-    WorkObligationNotFound,
     #[error("work obligation is blocked")]
     WorkBlocked,
     #[error("work evidence does not match an attached artifact")]
     WorkEvidenceMismatch,
-    #[error("work has already been accepted or its intent is immutable")]
-    WorkAlreadyAccepted,
     #[error("work obligation chain is not complete")]
     WorkIncomplete,
     #[error("transcript cursor is not valid for this project and run")]
@@ -253,11 +249,9 @@ pub enum StoreError {
     TranscriptGap,
     #[error("task does not exist")]
     TaskNotFound,
-    #[error("queue item does not exist")]
-    QueueItemNotFound,
-    #[error("queue item is not active")]
-    QueueItemNotActive,
-    #[error("queue item owner does not match the command")]
+    #[error("task is not active")]
+    TaskNotActive,
+    #[error("task owner does not match the command")]
     WrongOwner,
     #[error("owner fence is stale or expired")]
     StaleFence,
@@ -392,18 +386,11 @@ pub struct CommitReceipt {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct QueueItemSnapshot {
-    pub id: QueueItemId,
-    pub task: TaskId,
-    pub owner: SeatId,
-    pub state: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TaskSnapshot {
     pub id: TaskId,
     pub title: String,
-    pub queue_items: Vec<QueueItemSnapshot>,
+    pub owner: Option<SeatId>,
+    pub state: TaskState,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -442,7 +429,7 @@ pub struct RunRecord {
     pub route_id: String,
     pub model: String,
     pub error: Option<String>,
-    pub source_queue_item_id: Option<QueueItemId>,
+    pub source_task_id: Option<TaskId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

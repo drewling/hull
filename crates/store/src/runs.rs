@@ -1,11 +1,10 @@
 use super::{
     CommitReceipt, InterruptedRunDecisionLink, RunRecord, Store, StoreError,
     append_event_with_scope, parse_id, routine, timestamp_text,
-    validate_unblocked_pending_obligation,
 };
 use hull_core::{
-    Actor, AttemptId, CommandId, DomainEvent, EventCursor, JournalScope, ProjectId, QueueItemId,
-    RunContext, RunId, RunState, RunTarget, Scope, SeatId, TaskId, Timestamp,
+    Actor, AttemptId, CommandId, DomainEvent, EventCursor, JournalScope, ProjectId, RunContext,
+    RunId, RunState, RunTarget, Scope, SeatId, TaskId, Timestamp,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -22,7 +21,7 @@ pub struct NewRun {
 }
 
 pub(crate) const RUN_COLUMNS: &str =
-    "id,project_id,task_id,seat_id,state,attempt,route_id,model,error,source_queue_item_id";
+    "id,project_id,task_id,seat_id,state,attempt,route_id,model,error,source_task_id";
 
 type RawRun = (
     String,
@@ -76,7 +75,7 @@ pub(crate) fn parse_run(raw: RawRun) -> Result<RunRecord, StoreError> {
         route_id,
         model,
         error,
-        source_queue_item_id: source.as_deref().map(parse_id).transpose()?,
+        source_task_id: source.as_deref().map(parse_id).transpose()?,
     })
 }
 
@@ -149,14 +148,14 @@ fn start_occurrence(transaction: &Transaction<'_>, context: &RunContext) -> Resu
     Ok(())
 }
 
-/// Inserts a running run and its first transition event. Project runs need an owned task with a
-/// valid queue obligation; Host runs belong to the Hull lead alone.
+/// Inserts a running run and its first transition event. Project runs need an owned task; Host
+/// runs belong to the Hull lead alone.
 pub(crate) fn begin_run_in_transaction(
     transaction: &Transaction<'_>,
     command_id: CommandId,
     new: &NewRun,
 ) -> Result<(RunContext, EventCursor), StoreError> {
-    let (project_text, task_text, source_queue_item) = match new.target {
+    let (project_text, task_text, source_task) = match new.target {
         RunTarget::Project { project, task } => {
             let task_project: Option<String> = transaction
                 .query_row(
@@ -169,7 +168,7 @@ pub(crate) fn begin_run_in_transaction(
             if parse_id::<ProjectId>(&task_project)? != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            let source = execution_source_queue_item_id(transaction, task, new.seat)?;
+            let source = execution_source_task_id(transaction, task, new.seat)?;
             (Some(project.to_string()), Some(task.to_string()), source)
         }
         RunTarget::Host => {
@@ -180,7 +179,7 @@ pub(crate) fn begin_run_in_transaction(
         }
     };
     transaction.execute(
-        "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at,source_queue_item_id)
+        "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at,source_task_id)
          VALUES(?1,?2,?3,?4,'running',?5,?6,?7,?8)",
         params![
             new.id.to_string(),
@@ -190,7 +189,7 @@ pub(crate) fn begin_run_in_transaction(
             new.route_id,
             new.model,
             timestamp_text(Timestamp::now()),
-            source_queue_item.map(|item| item.to_string()),
+            source_task.map(|item| item.to_string()),
         ],
     )
     .map_err(run_conflict)?;
@@ -290,21 +289,21 @@ impl Store {
         })
     }
 
-    /// Returns the queue item this run was admitted for, if it has one.
+    /// Returns the task this run was admitted for, if it has one.
     ///
     /// # Errors
     ///
     /// Returns a typed store error if the run, attempt or owner is not current.
-    pub fn run_source_obligation(
+    pub fn run_source_task(
         &self,
         run: RunId,
         attempt: AttemptId,
         owner: SeatId,
-    ) -> Result<Option<QueueItemId>, StoreError> {
+    ) -> Result<Option<TaskId>, StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_run_attempt_owner(&transaction, run, attempt, owner)?;
-            Ok(load_run(&transaction, run)?.source_queue_item_id)
+            Ok(load_run(&transaction, run)?.source_task_id)
         })
     }
 }
@@ -320,7 +319,7 @@ pub(crate) fn validate_run_project(
     }
 }
 
-/// State, owner and queue lineage checks shared by every live-run authority check.
+/// State, owner and task lineage checks shared by every live-run authority check.
 fn validate_live_run(
     transaction: &Transaction<'_>,
     record: &RunRecord,
@@ -335,7 +334,7 @@ fn validate_live_run(
     let Some(task) = record.context.task() else {
         return Ok(());
     };
-    let source = record.source_queue_item_id.map(|item| item.to_string());
+    let source = record.source_task_id.map(|item| item.to_string());
     validate_source_lineage(transaction, task, source.as_deref(), owner)
 }
 
@@ -385,7 +384,7 @@ fn validate_run_terminal_owner(
         return Err(StoreError::WrongOwner);
     }
     if let Some(task) = record.context.task() {
-        let source = record.source_queue_item_id.map(|item| item.to_string());
+        let source = record.source_task_id.map(|item| item.to_string());
         match validate_source_lineage(transaction, task, source.as_deref(), owner) {
             Err(StoreError::WrongOwner) => {
                 let closed = match source.as_deref() {
@@ -404,60 +403,45 @@ fn validate_run_terminal_owner(
     Ok(record.context)
 }
 
-pub(crate) fn is_queue_less_execution_task(
-    transaction: &Transaction<'_>,
-    task: TaskId,
-) -> Result<bool, StoreError> {
-    transaction
-        .query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM work_execution_inputs AS inputs
-                WHERE inputs.task_id=?1
-                  AND NOT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1)
-                  AND NOT EXISTS(SELECT 1 FROM work_intents WHERE task_id=?1)
-            )",
-            [task.to_string()],
-            |row| row.get(0),
-        )
-        .map_err(StoreError::from)
-}
-
-pub(crate) fn execution_source_queue_item_id(
+pub(crate) fn execution_source_task_id(
     transaction: &Transaction<'_>,
     task: TaskId,
     owner: SeatId,
-) -> Result<Option<QueueItemId>, StoreError> {
-    if is_queue_less_execution_task(transaction, task)? {
-        return Ok(None);
+) -> Result<Option<TaskId>, StoreError> {
+    let row: Option<(String, String, Option<String>)> = transaction
+        .query_row(
+            "SELECT owner,state,blocked_reason FROM tasks WHERE id=?1",
+            [task.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((task_owner, state, blocked_reason)) = row else {
+        return Err(StoreError::TaskNotFound);
+    };
+    if parse_id::<SeatId>(&task_owner)? != owner {
+        return Err(StoreError::WrongOwner);
     }
-    validate_unblocked_pending_obligation(transaction, task, owner)?;
-    let item: String = transaction.query_row(
-        "SELECT id FROM queue_items WHERE task_id=?1 AND owner=?2 AND state='pending'",
-        params![task.to_string(), owner.to_string()],
-        |row| row.get(0),
-    )?;
-    parse_id(&item).map(Some)
+    match state.as_str() {
+        "pending" if blocked_reason.is_some() => Err(StoreError::WorkBlocked),
+        "pending" => Ok(Some(task)),
+        "completed" | "cancelled" => Ok(None),
+        _ => Err(StoreError::MalformedRecord),
+    }
 }
 
 fn completed_outcome_matches_source(
     transaction: &Transaction<'_>,
     task: TaskId,
-    source_item: &str,
+    source_task: &str,
     owner: SeatId,
 ) -> Result<bool, StoreError> {
     let outcome_actor = serde_json::to_string(&hull_core::Actor::Seat(owner))?;
     transaction
         .query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM work_outcomes o
-                JOIN queue_items q ON q.id=o.source_item_id AND q.task_id=o.task_id
-                WHERE o.task_id=?1 AND o.source_item_id=?2 AND o.actor_json=?3
-                  AND q.owner=?4 AND q.state='completed'
-                  AND length(trim(o.result))>0
-            )",
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND outcome_source_task_id=?2 AND outcome_actor_json=?3 AND owner=?4 AND state='completed' AND length(trim(outcome_result))>0)",
             params![
                 task.to_string(),
-                source_item,
+                source_task,
                 outcome_actor,
                 owner.to_string(),
             ],
@@ -469,26 +453,21 @@ fn completed_outcome_matches_source(
 fn validate_source_lineage(
     transaction: &Transaction<'_>,
     task: TaskId,
-    source_item: Option<&str>,
+    source_task: Option<&str>,
     owner: SeatId,
 ) -> Result<(), StoreError> {
-    let current_item: Option<(String, String)> = transaction
+    let current_task: Option<(String, String)> = transaction
         .query_row(
-            "SELECT id,owner FROM queue_items WHERE task_id=?1 AND state='pending'",
-            [task.to_string()],
+            "SELECT id,state FROM tasks WHERE id=?1 AND owner=?2",
+            params![task.to_string(), owner.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let matches_source = match source_item {
-        Some(source_item) => current_item.as_ref().is_some_and(|(id, current_owner)| {
-            id == source_item && current_owner == &owner.to_string()
-        }),
-        None => {
-            (current_item.is_none() && is_queue_less_execution_task(transaction, task)?)
-                || current_item
-                    .as_ref()
-                    .is_some_and(|(_, current_owner)| current_owner == &owner.to_string())
-        }
+    let matches_source = match source_task {
+        Some(source_task) => current_task
+            .as_ref()
+            .is_some_and(|(id, state)| id == source_task && state == "pending"),
+        None => current_task.is_some(),
     };
     if matches_source {
         Ok(())

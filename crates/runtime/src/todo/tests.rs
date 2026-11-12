@@ -411,7 +411,6 @@ async fn create_todo_work(runtime: &Runtime, project: ProjectId, seat: SeatId, t
             project,
             task,
             "Exercise todo tool".into(),
-            hull_core::QueueItemId::new(),
             seat,
         )
         .await

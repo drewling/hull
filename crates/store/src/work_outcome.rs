@@ -1,23 +1,21 @@
 mod cancellation;
 
 use super::{
-    Actor, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId, QueueItemId,
-    RunId, SeatId, Store, StoreError, TaskId, Timestamp, append_event, increment_work_revision,
-    parse_id, timestamp_text, validate_evidence_obligation, validate_run_attempt_owner,
-    validate_work_not_cancelled, validate_work_revision, work_scope,
+    Actor, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId, RunId, SeatId,
+    Store, StoreError, TaskId, Timestamp, append_event, increment_work_revision, parse_id,
+    timestamp_text, validate_evidence_obligation, validate_run_attempt_owner,
+    validate_work_not_cancelled, work_scope,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 pub const MAX_WORK_OUTCOME_BYTES: usize = 8 * 1024;
 pub const MAX_WORK_OUTCOME_EVIDENCE_REFS: usize = 32;
-const MAX_WORK_OUTCOME_PAYLOAD_BYTES: usize = 64 * 1024;
+pub const MAX_WORK_OUTCOME_PAYLOAD_BYTES: usize = 64 * 1024;
 
 struct WorkOutcomeDeclaration {
     task: TaskId,
-    item: QueueItemId,
     run: RunId,
     attempt: AttemptId,
-    expected_work_revision: u64,
     owner: SeatId,
     result: String,
     evidence: Vec<ArtifactRef>,
@@ -43,14 +41,14 @@ fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreEr
 }
 
 impl Store {
-    /// Declares a work-level result while atomically closing its final assigned obligation.
+    /// Declares a work-level result while completing its task.
     ///
-    /// Selected references must already be attached to this exact obligation. Runtime is
+    /// Runtime is
     /// responsible for verifying referenced bytes and hashes before calling this Store boundary.
     ///
     /// # Errors
     ///
-    /// Returns an error when the run, attempt, owner, revision, final obligation, evidence,
+    /// Returns an error when the run, attempt, owner, task, evidence,
     /// or result is invalid, or when persistence fails.
     #[expect(
         clippy::too_many_arguments,
@@ -60,10 +58,8 @@ impl Store {
         &self,
         _command_id: CommandId,
         task: TaskId,
-        item: QueueItemId,
         run: RunId,
         attempt: AttemptId,
-        expected_work_revision: u64,
         owner: SeatId,
         result: String,
         evidence: Vec<ArtifactRef>,
@@ -71,10 +67,8 @@ impl Store {
         validate_result(&result, &evidence)?;
         let declaration = WorkOutcomeDeclaration {
             task,
-            item,
             run,
             attempt,
-            expected_work_revision,
             owner,
             result,
             evidence,
@@ -97,11 +91,6 @@ fn validate_declaration(
     declaration: &WorkOutcomeDeclaration,
     project: ProjectId,
 ) -> Result<(), StoreError> {
-    validate_work_revision(
-        transaction,
-        declaration.task,
-        declaration.expected_work_revision,
-    )?;
     validate_work_not_cancelled(transaction, declaration.task)?;
     let run_project = validate_run_attempt_owner(
         transaction,
@@ -112,31 +101,26 @@ fn validate_declaration(
     if project != run_project {
         return Err(StoreError::ProjectNotFound);
     }
-    validate_evidence_obligation(
-        transaction,
-        declaration.task,
-        declaration.item,
-        declaration.owner,
-    )?;
+    validate_evidence_obligation(transaction, declaration.task, declaration.owner)?;
     let source: Option<(String, String, i64, String)> = transaction
         .query_row(
-            "SELECT task_id,source_queue_item_id,attempt,state FROM runs WHERE id=?1",
+            "SELECT task_id,source_task_id,attempt,state FROM runs WHERE id=?1",
             [declaration.run.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((source_task, source_item, current_attempt, run_state)) = source else {
+    let Some((source_task, source_task_id, current_attempt, run_state)) = source else {
         return Err(StoreError::RunNotFound);
     };
     if parse_id::<TaskId>(&source_task)? != declaration.task
-        || source_item != declaration.item.to_string()
+        || source_task_id != declaration.task.to_string()
         || current_attempt != i64::from(declaration.attempt.get())
         || run_state != "running"
     {
         return Err(StoreError::WrongOwner);
     }
     let pending_count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM queue_items WHERE task_id=?1 AND state='pending'",
+        "SELECT COUNT(*) FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending'",
         [declaration.task.to_string()],
         |row| row.get(0),
     )?;
@@ -144,24 +128,19 @@ fn validate_declaration(
         return Err(StoreError::WorkIncomplete);
     }
     let already_declared: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM work_outcomes WHERE task_id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND outcome_revision IS NOT NULL)",
         [declaration.task.to_string()],
         |row| row.get(0),
     )?;
     if already_declared {
         return Err(StoreError::InvalidTransition);
     }
-    for reference in &declaration.evidence {
-        let encoded = serde_json::to_string(reference)?;
-        let attached: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM work_evidence WHERE task_id=?1 AND item_id=?2 AND json(artifact_json)=json(?3))",
-            params![declaration.task.to_string(), declaration.item.to_string(), encoded],
-            |row| row.get(0),
-        )?;
-        if !attached {
-            return Err(StoreError::WorkEvidenceMismatch);
-        }
-    }
+    crate::work_validation::persist_work_evidence(
+        transaction,
+        declaration.task,
+        declaration.owner,
+        &declaration.evidence,
+    )?;
     Ok(())
 }
 
@@ -170,17 +149,13 @@ fn persist_declaration(
     declaration: WorkOutcomeDeclaration,
     scope: &hull_core::Scope,
 ) -> Result<CommitReceipt, StoreError> {
-    let revision = increment_work_revision(
-        transaction,
-        declaration.task,
-        declaration.expected_work_revision,
-    )?;
+    let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
-    transaction.execute(
-        "INSERT INTO work_outcomes(task_id,source_item_id,revision,result,actor_json,declared_at,evidence_json) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+    let changed = transaction.execute(
+        "UPDATE tasks SET outcome_revision=?3,outcome_source_task_id=?1,outcome_result=?4,outcome_actor_json=?5,outcome_declared_at=?6,outcome_evidence_json=?7,state='completed' WHERE id=?1 AND owner=?2 AND state='pending' AND blocked_reason IS NULL",
         params![
             declaration.task.to_string(),
-            declaration.item.to_string(),
+            declaration.owner.to_string(),
             i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             declaration.result,
             serde_json::to_string(&Actor::Seat(declaration.owner))?,
@@ -188,41 +163,22 @@ fn persist_declaration(
             serde_json::to_string(&declaration.evidence)?,
         ],
     )?;
-    let changed = transaction.execute(
-        "UPDATE queue_items SET state='completed',version=version+1 WHERE id=?1 AND task_id=?2 AND owner=?3 AND state='pending' AND blocked_reason IS NULL",
-        params![
-            declaration.item.to_string(),
-            declaration.task.to_string(),
-            declaration.owner.to_string()
-        ],
-    )?;
     if changed != 1 {
-        return Err(StoreError::QueueItemNotActive);
+        return Err(StoreError::TaskNotActive);
     }
-    append_event(
+    let cursor = append_event(
         transaction,
         scope,
         Actor::Seat(declaration.owner),
         DomainEvent::WorkOutcomeDeclared {
             task: declaration.task,
-            item: declaration.item,
             revision,
             result: declaration.result,
             evidence: declaration.evidence,
         },
     )?;
-    let close_cursor = append_event(
-        transaction,
-        scope,
-        Actor::Seat(declaration.owner),
-        DomainEvent::QueueItemClosed {
-            task: declaration.task,
-            item: declaration.item,
-            reason: hull_core::QueueItemCloseReason::Completed,
-        },
-    )?;
     let receipt = CommitReceipt {
-        last_cursor: Some(close_cursor),
+        last_cursor: Some(cursor),
     };
     Ok(receipt)
 }

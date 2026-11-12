@@ -27,7 +27,6 @@ fn scheduled_nominal_key_creates_one_atomic_run_and_returns_existing_occurrence(
         },
         disposition: OccurrenceDisposition::Pending,
         task: Some(TaskId::new()),
-        obligation: Some(QueueItemId::new()),
         wake: Some(WakeId::new()),
         run: None,
         created_at: scheduled_at,
@@ -68,7 +67,6 @@ fn scheduled_nominal_key_creates_one_atomic_run_and_returns_existing_occurrence(
     competing.command_id = CommandId::new();
     competing.occurrence.id = OccurrenceId::new();
     competing.occurrence.task = Some(TaskId::new());
-    competing.occurrence.obligation = Some(QueueItemId::new());
     competing.occurrence.wake = Some(WakeId::new());
     let competing_admission = fixture.admit_scheduled(competing).unwrap();
     assert_eq!(competing_admission, committed);
@@ -117,7 +115,6 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
             },
             disposition: OccurrenceDisposition::Pending,
             task: Some(TaskId::new()),
-            obligation: Some(QueueItemId::new()),
             wake: Some(WakeId::new()),
             run: None,
             created_at: scheduled_at,
@@ -137,7 +134,6 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
         }
     );
     assert!(held.task.is_none());
-    assert!(held.obligation.is_none());
     assert!(held.wake.is_none());
     assert_eq!(
         persisted_count(
@@ -247,7 +243,6 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
                 routine: fixture.input.routine,
                 occurrence: stored_run_now.id,
                 task: stored_run_now.task.unwrap(),
-                obligation: stored_run_now.obligation.unwrap(),
                 run,
                 state: if run_state == RunState::Completed {
                     RoutineLastRunState::Ok

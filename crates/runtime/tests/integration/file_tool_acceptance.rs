@@ -1,6 +1,5 @@
 use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId, Scope,
-    SeatId, TaskId,
+    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -234,7 +233,6 @@ async fn create_file_project_and_task(
             project,
             task,
             "exercise public project file write".into(),
-            QueueItemId::new(),
             owner,
         )
         .await

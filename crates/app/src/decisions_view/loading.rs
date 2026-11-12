@@ -26,7 +26,7 @@ impl DecisionsView {
             self.reconcile_decision(&snapshot, cx);
         }
         self.confirmation = None;
-        let cursor = self.state.next.clone().filter(|_| append);
+        let cursor = if append { self.state.next } else { None };
         let request = self.state.begin_load(self.state.filter);
         let filter = self.state.filter;
         let project_scope = self.project_scope;

@@ -49,7 +49,6 @@ impl Store {
                     .any(|hop| hop.state != DecisionHopState::Waiting)
                 || request.question_kind != DecisionQuestionKind::Choose
                 || request.origin.task.is_some()
-                || request.origin.obligation.is_some()
                 || request.origin.requester != input.owner
                 || request.scope.project() != project
                 || !request.blocked.items.is_empty()
@@ -61,7 +60,7 @@ impl Store {
                 return Err(StoreError::InvalidDecisionState);
             }
             let decision_exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM decision_snapshots WHERE decision_id=?1)",
+                "SELECT EXISTS(SELECT 1 FROM decisions WHERE decision_id=?1)",
                 [request.id.to_string()],
                 |row| row.get(0),
             )?;
@@ -339,12 +338,10 @@ impl Store {
             if resolves_block {
                 let pin = snapshot.blocker_pin.ok_or(StoreError::DecisionBlockerChanged)?;
                 let changed = transaction.execute(
-                    "UPDATE queue_items SET blocked_reason=NULL,blocked_event_cursor=NULL,version=version+1
-                     WHERE id=?1 AND task_id=?2 AND state='pending' AND blocked_reason IS NOT NULL AND version=?3 AND owner=?4",
+                    "UPDATE tasks SET blocked_reason=NULL
+                     WHERE id=?1 AND state='pending' AND blocked_reason IS NOT NULL AND owner=?2",
                     params![
-                        pin.item.to_string(), pin.task.to_string(),
-                        i64::try_from(pin.queue_version).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                        pin.owner.to_string(),
+                        pin.task.to_string(), pin.owner.to_string(),
                     ],
                 )?;
                 if changed != 1 {
@@ -355,7 +352,7 @@ impl Store {
                     &transaction,
                     &scope,
                     answer.actor,
-                    DomainEvent::ObligationUnblocked { task: pin.task, item: pin.item },
+                    DomainEvent::TaskUnblocked { task: pin.task },
                 )?;
             }
             if let Some(wake) = input.continuation_wake {

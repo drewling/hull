@@ -3,8 +3,8 @@ use hull_core::{
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
     DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, LearningControls, ModelScope,
-    ModelSourceId, ModelStateRevision, ProjectId, QueueItemId, RunId, Scope, SeatId, TaskId,
-    Timestamp, UserModelId, UserModelRevisionId,
+    ModelSourceId, ModelStateRevision, ProjectId, RunId, Scope, SeatId, TaskId, Timestamp,
+    UserModelId, UserModelRevisionId,
 };
 use hull_providers::{ProviderEffort, ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -71,7 +71,6 @@ async fn create_rewrite_task(
             project,
             task,
             "Rebuild the user model".into(),
-            QueueItemId::new(),
             owner,
         )
         .await
@@ -92,7 +91,6 @@ fn rewrite_decision(
         created_at,
         origin: DecisionOrigin {
             task: None,
-            obligation: None,
             requester: owner,
         },
         route: vec![

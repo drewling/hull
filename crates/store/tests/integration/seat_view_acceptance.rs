@@ -1,6 +1,6 @@
 use hull_core::{
     AttemptId, CommandId, ContentBlock, EventCursor, Message, MessageId, MissionId, ProjectId,
-    QueueItemId, ResponseUsage, Role, RunId, SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy,
+    ResponseUsage, Role, RunId, SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy,
     UsageSubject, ViewError,
 };
 use hull_store::{Store, StoreError};
@@ -25,14 +25,7 @@ fn create_roster(store: &Store, project: ProjectId, seats: &[SeatId]) {
 fn start_usage_attempt(store: &Store, project: ProjectId, seat: SeatId) -> (RunId, AttemptId) {
     let task = TaskId::new();
     store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Usage projection",
-            QueueItemId::new(),
-            seat,
-        )
+        .create_task(CommandId::new(), project, task, "Usage projection", seat)
         .unwrap();
     let run = RunId::new();
     store
@@ -97,14 +90,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
 
 fn begin_seat_run(store: &Store, project: ProjectId, seat: SeatId) -> Result<RunId, StoreError> {
     let task = TaskId::new();
-    store.create_task(
-        CommandId::new(),
-        project,
-        task,
-        "Execution state",
-        QueueItemId::new(),
-        seat,
-    )?;
+    store.create_task(CommandId::new(), project, task, "Execution state", seat)?;
     let run = RunId::new();
     store.begin_run(&hull_store::NewRun {
         id: run,
@@ -185,24 +171,13 @@ fn usage_totals_sum_by_seat_and_mission_and_keep_unpriced_responses_visible() {
     let (first_mission, second_mission) = (MissionId::new(), MissionId::new());
     let first_run = start_usage_attempt(&store, project, first);
     let second_run = start_usage_attempt(&store, project, second);
-    record_response(
-        &store,
-        (project, first, first_mission),
-        first_run,
-        (1, Some(100)),
-    );
-    record_response(
-        &store,
-        (project, first, first_mission),
-        first_run,
-        (2, None),
-    );
-    record_response(
-        &store,
-        (project, second, second_mission),
-        second_run,
-        (4, Some(50)),
-    );
+    for (seat, mission, run, usage) in [
+        (first, first_mission, first_run, (1, Some(100))),
+        (first, first_mission, first_run, (2, None)),
+        (second, second_mission, second_run, (4, Some(50))),
+    ] {
+        record_response(&store, (project, seat, mission), run, usage);
+    }
 
     let seats = store.usage_totals(project, UsageBy::Seat).unwrap();
     let seat_totals = |seat| {

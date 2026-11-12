@@ -1,9 +1,8 @@
 use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
-    ArtifactRef, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, QueueItemId,
-    SeatId, TaskId,
+    ArtifactRef, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, SeatId, TaskId,
 };
-use hull_store::{CommitReceipt, WorkSnapshot};
+use hull_store::{CommitReceipt, MAX_WORK_OUTCOME_EVIDENCE_REFS, StoreError, WorkSnapshot};
 use std::{
     fs::{self, File},
     io::Read,
@@ -13,7 +12,21 @@ use std::{
 pub(super) const WORK_SNAPSHOT_LIMIT: usize = 500;
 
 impl Runtime {
-    /// Creates a work item and its first obligation.
+    /// Records the user's explicit acceptance of a completed task.
+    ///
+    /// # Errors
+    /// Returns an error when the Runtime is shutting down or the task cannot be accepted.
+    pub async fn accept_task(
+        &self,
+        task: TaskId,
+        actor: hull_core::Actor,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.accept_task(task, actor))
+            .await
+    }
+
+    /// Creates a work item.
     ///
     /// # Errors
     /// Returns an error if the runtime is shutting down or the store rejects the work.
@@ -28,7 +41,7 @@ impl Runtime {
         Ok(())
     }
 
-    /// Reads the durable work intent, obligation chain, evidence, and acceptance from one Store snapshot.
+    /// Reads task intent, evidence, and outcome from one Store snapshot.
     ///
     /// # Errors
     ///
@@ -126,35 +139,21 @@ impl Runtime {
             .await
     }
 
-    /// Completes a work obligation with verified evidence.
+    /// Completes a task with verified evidence.
     ///
     /// # Errors
-    /// Returns an error if the evidence or work revision is invalid.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Completion requires the existing work and evidence pins"
-    )]
+    /// Returns an error if the evidence or task is invalid.
     pub async fn complete_work_with_evidence(
         &self,
         command_id: CommandId,
         project_hint: ProjectId,
         task: TaskId,
-        item: QueueItemId,
-        expected_work_revision: u64,
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.complete_work_with_evidence_inner(
-            command_id,
-            project_hint,
-            task,
-            item,
-            expected_work_revision,
-            owner,
-            evidence,
-        )
-        .await?;
+        self.complete_work_with_evidence_inner(command_id, project_hint, task, owner, evidence)
+            .await?;
         self.inner.routine_scheduler_changed.notify_one();
         Ok(())
     }
@@ -168,22 +167,16 @@ impl Runtime {
         command_id: CommandId,
         project_hint: ProjectId,
         task: TaskId,
-        item: QueueItemId,
-        expected_work_revision: u64,
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, RuntimeError> {
+        if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS {
+            return Err(StoreError::LimitExceeded.into());
+        }
         self.verify_work_artifacts(project_hint, task, evidence.clone())
             .await?;
         self.store_call(move |store| {
-            store.complete_work_with_evidence(
-                command_id,
-                task,
-                item,
-                expected_work_revision,
-                owner,
-                evidence,
-            )
+            store.complete_work_with_evidence(command_id, task, owner, evidence)
         })
         .await
     }

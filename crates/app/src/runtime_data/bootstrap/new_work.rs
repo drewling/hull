@@ -1144,19 +1144,9 @@ mod tests {
         });
     }
 
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn simulated_dictate_shortcut_does_not_dispatch_new_work_capture() {
-        crate::voice_controls::run_capture_fixture_child(
-            "runtime_data::bootstrap::new_work::tests::simulated_dictate_shortcut_child",
-            "ready",
-        );
-    }
-
     #[gpui::test]
-    #[ignore = "subprocess helper isolates the process-global voice preview fixture"]
-    #[cfg(target_os = "macos")]
-    fn simulated_dictate_shortcut_child(test_cx: &mut gpui::TestAppContext) {
+    #[cfg(feature = "offscreen-capture")]
+    fn simulated_dictate_shortcut_does_not_start_microphone(test_cx: &mut gpui::TestAppContext) {
         use hull_runtime::{Runtime, Store};
 
         test_cx.executor().allow_parking();
@@ -1166,6 +1156,12 @@ mod tests {
             cx.set_global(crate::voice_preferences::VoicePreferences {
                 hold_to_talk: false,
             });
+        });
+        test_cx.update(|cx| {
+            cx.set_global(crate::offscreen_capture::CaptureScenario {
+                voice: Some(crate::voice_controls::VoiceControlState::Ready),
+                ..Default::default()
+            })
         });
         let root = tempfile::tempdir().expect("voice keyboard test directory");
         let executor = tokio::runtime::Builder::new_multi_thread()
