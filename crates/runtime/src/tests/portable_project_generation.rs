@@ -28,28 +28,7 @@ async fn dynamic_seat_runs_in_large_team_without_manifest_while_imported_seat_ke
         .unwrap()
         .unwrap();
     let added = SeatId::new();
-    runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            added,
-            "Lead".into(),
-            "worker".into(),
-        )
-        .await
-        .unwrap();
-    for index in 0..499 {
-        runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                SeatId::new(),
-                format!("Teammate {index}"),
-                "worker".into(),
-            )
-            .await
-            .unwrap();
-    }
+    add_large_team(&runtime, project, added).await;
     std::fs::remove_file(project_root.path().join(".hull/project.json")).unwrap();
     std::fs::write(
         project_root.path().join("roles/lead.md"),
@@ -81,9 +60,44 @@ async fn dynamic_seat_runs_in_large_team_without_manifest_while_imported_seat_ke
     )
     .await;
     assert!(result.is_ok(), "{result:?}");
+    assert_imported_source_unavailable(&runtime, project, lead, project_root.path()).await;
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+async fn add_large_team(runtime: &Runtime, project: ProjectId, added: SeatId) {
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            added,
+            "Lead".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    for index in 0..499 {
+        runtime
+            .create_seat(
+                CommandId::new(),
+                project,
+                SeatId::new(),
+                format!("Teammate {index}"),
+                "worker".into(),
+            )
+            .await
+            .unwrap();
+    }
+}
+
+async fn assert_imported_source_unavailable(
+    runtime: &Runtime,
+    project: ProjectId,
+    lead: SeatId,
+    project_root: &std::path::Path,
+) {
     for source_state in ["changed", "missing"] {
         if source_state == "missing" {
-            std::fs::remove_file(project_root.path().join("roles/lead.md")).unwrap();
+            std::fs::remove_file(project_root.join("roles/lead.md")).unwrap();
         }
         let task = TaskId::new();
         runtime
@@ -98,7 +112,7 @@ async fn dynamic_seat_runs_in_large_team_without_manifest_while_imported_seat_ke
             .await
             .unwrap();
         let result = generate_command(
-            &runtime,
+            runtime,
             CommandId::new(),
             RunId::new(),
             task,
@@ -114,5 +128,4 @@ async fn dynamic_seat_runs_in_large_team_without_manifest_while_imported_seat_ke
             Err(RuntimeError::ContextSourceUnavailable)
         ));
     }
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
