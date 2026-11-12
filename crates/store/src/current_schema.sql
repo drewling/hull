@@ -7,6 +7,7 @@ CREATE TABLE decisions(
     current_holder_json TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
     answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
+    override_reasons_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(override_reasons_json) AND json_type(override_reasons_json)='array'),
     snapshot_json TEXT NOT NULL
 );
 CREATE TABLE events(

@@ -23,10 +23,6 @@ impl BriefingProjection {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "This cursor-ordered dispatcher folds events used to build one briefing snapshot."
-    )]
     pub(super) fn push(
         &mut self,
         transaction: &rusqlite::Transaction<'_>,

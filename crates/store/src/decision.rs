@@ -169,7 +169,7 @@ fn append_decision_activity(
     snapshot: &DecisionSnapshot,
     actor: Actor,
     action: DecisionActivity<'_>,
-) -> Result<(), StoreError> {
+) -> Result<i64, StoreError> {
     let seat = match actor {
         Actor::Seat(seat) => Some(seat.to_string()),
         Actor::User | Actor::System => None,
@@ -186,7 +186,7 @@ fn append_decision_activity(
         "INSERT INTO activity(at,project_id,seat_id,kind,ref_id,summary_json) VALUES(?1,?2,?3,?4,?5,?6)",
         params![crate::timestamp_text(hull_core::Timestamp::now()), snapshot.request.scope.project().to_string(), seat, kind, snapshot.request.id.to_string(), summary],
     )?;
-    Ok(())
+    Ok(transaction.last_insert_rowid())
 }
 
 fn save_snapshot(
@@ -239,14 +239,14 @@ fn load_decision_record(
     project: ProjectId,
     decision: DecisionId,
 ) -> Result<DecisionRecord, StoreError> {
-    let row: Option<(String, Option<String>)> = transaction
+    let row: Option<(String, Option<String>, String)> = transaction
         .query_row(
-            "SELECT snapshot_json,answer_command_json FROM decisions WHERE project_id=?1 AND decision_id=?2",
+            "SELECT snapshot_json,answer_command_json,override_reasons_json FROM decisions WHERE project_id=?1 AND decision_id=?2",
             params![project.to_string(), decision.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((json, answer)) = row else {
+    let Some((json, answer, overrides)) = row else {
         return Err(StoreError::DecisionNotFound);
     };
     Ok(DecisionRecord {
@@ -256,6 +256,7 @@ fn load_decision_record(
                 serde_json::from_str::<AnswerDecisionInput>(&json).map(|input| input.answer)
             })
             .transpose()?,
+        overrides: serde_json::from_str(&overrides)?,
     })
 }
 
