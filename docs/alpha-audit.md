@@ -320,12 +320,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `gpui_component::diff::{DiffState, Diff}`, collapsed by default inside the `tool_calls.rs` row, with a patch synthesised for edit. About 80 LOC.
 - Depends on: P2-46.
 
-**P3-05 Role naming and seat header**, high, fix, S
-- Merges: UX-06, UX-13.
-- Evidence: `header_role` maps operator to "Project lead" (`seat_view/presentation.rs:24-27`, test `:544`). The fixture project is named "Hull" (`capture_fixtures.rs:33,133`), so the hero shows "Hull" three times. The header can read "Designer" over "Designer" (`:159-170`).
-- How: operator shows as "Operator". Rename the fixture project. Drop the duplicate workspace label. When there is no task, the title is the display name and the role is omitted if it matches. Show model and cost only when known. Put the 5 user-facing nouns in ia.md.
-- Depends on: none.
-
 **P3-07 New work: drop the seat and model pickers**, high, simplify, M
 - Merges: UX-07.
 - Evidence: the modal shows project, "Seat · Auto", "No model", Run now/Schedule, Dictate and Send, plus "model route is unavailable". It is about 3K LOC. AGENTS.md:13 says agents manage the team.
@@ -344,11 +338,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: one "Learn from my answers" switch (default per Q7). Use follows away mode. One global profile with per-belief Correct and Forget. Move it under Settings. About 1.5K LOC.
 - Depends on: P2-12.
 
-**P3-10 Plain words in user copy**, high, fix, S
-- Merges: UX-12.
-- Evidence: 53 literals contain "route" (`new_work.rs:64,67,75,287,802`, `decisions.rs:331`). Also "Some scopes unavailable" and "queued request" (`project_active_work_rendering.rs:112,441`), "status unknown" (`project_home.rs:202`) and "Runtime driver/executor" (`runtime_host.rs:74,142`).
-- How: fix them by hand ("model", "Waiting to start", "Hull couldn't start its agents" with expandable details). Add a test that scans literals in a curated list of view files against an allowlist.
-- Depends on: P2-47.
+**P3-10 Plain words in user copy**, medium, fix, S
+- Evidence: route, driver and executor wording is replaced on the provider, New Work, Project home and seat screens; the routine "Queued" label (`routines_view/presentation/labels.rs`) and the runtime start failure still show internal wording.
+- How: "Hull couldn't start its agents" with an expandable details row (`runtime_host.rs`).
 
 **P3-11 Project home: consistent status and less duplication**, medium, fix, M
 - Merges: UX-21, UX-M6.
@@ -367,6 +359,14 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: GOAL 11 asks for configurable idle shutdown. Seats have no per-seat process after turn end; the active run is released immediately. `SeatView.last_activity` derives from UUIDv7 run start as a best-effort display value and is not lifecycle authority.
 - How: keep this open until there is a real per-seat resource to release, such as a per-seat provider or MCP session, or the owner rules that turn-end release meets GOAL 11. Do not add a setting that cannot shut anything down.
 - Depends on: owner ruling or a real per-seat resource.
+
+**P3-15 Window chrome and sidebar: nothing bisects the traffic lights, visible collapse and resize**, high, fix, S
+- Evidence: at the 760 minimum the 48px rail divider crosses the yellow traffic light and header controls sit on a second row under a 27px strip (`main.rs` `traffic_light_position`, `theme.rs` `SIDEBAR_RAIL_WIDTH`). The sidebar collapses only through the palette (Cmd-backslash) or by narrowing, with no visible control and no drag resize.
+- How: one title-bar row holds the lights, sidebar toggle, project switcher and actions, dividers start below it, and a drag handle with min and max width is remembered across restarts (`title_bar` and `sidebar` from gpui-component if they fit, P2-46). Accept: at 760 and 1280 no divider crosses a light, collapse, expand and resize work by mouse and Cmd-backslash, checked natively in light and dark.
+
+**P3-16 Model picker lists what the connected provider offers**, high, fix, M
+- Evidence: the seat picker is Auto plus one entry per route in `provider-routes.json` (`model_picker/choices.rs`), and the default file seeds one model per provider, so a signed-in user sees two.
+- How: list each connected provider's models (`providers/src/catalog.rs` plus its list endpoint when it has one); picking one not in the file adds it. Per-seat model stays the one manual team control (DECISIONS; not the P3-07 New Work picker). Accept: the seat menu lists the provider's models, a pick applies at the next turn and survives restart.
 
 ### Phase 4: release hardening
 

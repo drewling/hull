@@ -181,7 +181,7 @@ fn active_work_section(
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child("Some scopes unavailable"),
+                    .child("Some details unavailable"),
             )
         });
     div()
@@ -296,7 +296,7 @@ fn project_home_active_work_row(
 /// Line 2 of an Active work row. Segments with nothing to say are dropped, so unknown scope or
 /// missing assigned-seat names never show as filler text.
 fn active_work_meta(scope: &str, pending: &str, running: &str) -> String {
-    const EMPTY: [&str; 3] = ["Scope unknown", "Scope unavailable", "Nothing queued"];
+    const EMPTY: [&str; 3] = ["Scope unknown", "Scope unavailable", "Nothing waiting"];
     [scope, pending, running]
         .into_iter()
         .filter(|segment| !segment.is_empty() && !EMPTY.contains(segment))
@@ -362,16 +362,13 @@ fn active_work_scope_label(
                     .find(|slice| slice.id == slice_id)
                     .map(|slice| format!("{} · {}", mission.name, slice.name))
             })
-            .unwrap_or_else(|| "Slice scope recorded".to_owned()),
+            .unwrap_or_else(|| "Slice".to_owned()),
         (Some(mission_id), None) => missions
             .missions
             .iter()
             .find(|mission| mission.id == mission_id)
-            .map_or_else(
-                || "Mission scope recorded".to_owned(),
-                |mission| mission.name.clone(),
-            ),
-        (None, None) => "Project scope".to_owned(),
+            .map_or_else(|| "Mission".to_owned(), |mission| mission.name.clone()),
+        (None, None) => "Project".to_owned(),
         (None, Some(_)) => "Scope unknown".to_owned(),
     }
 }
@@ -493,9 +490,9 @@ fn recorded_running_last_seen_age(
 
 fn scope_kind_label(scope: &hull_core::Scope) -> String {
     match (scope.mission(), scope.slice()) {
-        (Some(_), Some(_)) => "Slice scope recorded".to_owned(),
-        (Some(_), None) => "Mission scope recorded".to_owned(),
-        (None, None) => "Project scope".to_owned(),
+        (Some(_), Some(_)) => "Slice".to_owned(),
+        (Some(_), None) => "Mission".to_owned(),
+        (None, None) => "Project".to_owned(),
         (None, Some(_)) => "Scope unknown".to_owned(),
     }
 }
@@ -504,19 +501,11 @@ fn pending_obligations_label(
     availability: &Result<hull_runtime::PendingWorkObligations, hull_core::ViewError>,
 ) -> String {
     match availability {
-        Ok(pending) if pending.count == 0 => "Nothing queued".to_owned(),
-        Ok(pending) => format!(
-            "{} {}",
-            pending.count,
-            if pending.count == 1 {
-                "queued request"
-            } else {
-                "queued requests"
-            }
-        ),
-        Err(hull_core::ViewError::Unknown) => "Queue unknown".to_owned(),
-        Err(hull_core::ViewError::Unavailable) => "Queue unavailable".to_owned(),
-        Err(hull_core::ViewError::Unsupported) => "Queue not supported".to_owned(),
+        Ok(pending) if pending.count == 0 => "Nothing waiting".to_owned(),
+        Ok(pending) => format!("{} waiting to start", pending.count),
+        Err(hull_core::ViewError::Unknown) => "Waiting work unknown".to_owned(),
+        Err(hull_core::ViewError::Unavailable) => "Waiting work unavailable".to_owned(),
+        Err(hull_core::ViewError::Unsupported) => "Waiting work not supported".to_owned(),
     }
 }
 
@@ -591,10 +580,10 @@ mod tests {
     #[test]
     fn active_work_meta_drops_segments_with_nothing_to_say() {
         assert_eq!(
-            active_work_meta("Scope unavailable", "1 queued request", ""),
-            "1 queued request"
+            active_work_meta("Scope unavailable", "1 waiting to start", ""),
+            "1 waiting to start"
         );
-        assert_eq!(active_work_meta("Scope unknown", "Nothing queued", ""), "");
+        assert_eq!(active_work_meta("Scope unknown", "Nothing waiting", ""), "");
     }
 
     use crate::runtime_data::ProjectRecoveryIssue;
@@ -726,7 +715,7 @@ mod tests {
         assert_eq!(
             active_work_meta(
                 "Scope unknown",
-                "Nothing queued",
+                "Nothing waiting",
                 &running_seats_label(&item, |_| None)
             ),
             ""
@@ -802,7 +791,7 @@ mod tests {
         );
         assert_eq!(
             pending_obligations_label(&item.pending_obligations),
-            "1 queued request"
+            "1 waiting to start"
         );
         assert_eq!(
             running_seats_label(&item, |seat_id| {

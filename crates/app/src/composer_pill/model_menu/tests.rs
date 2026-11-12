@@ -153,7 +153,7 @@ fn model_chip_loading_and_unavailable_states_preserve_sign_in_accessibility(
     window.update(|_, cx| {
         view.update(cx, |this, cx| {
             this.props.model_chip_state = ModelChipState::Unavailable;
-            this.props.model_status = Some("No default provider route is configured.".to_owned());
+            this.props.model_status = Some("No default model is set up.".to_owned());
             cx.notify();
         });
     });

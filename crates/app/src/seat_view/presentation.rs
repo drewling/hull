@@ -43,14 +43,20 @@ pub(super) fn turn_failure_message(
     }
 }
 
-fn header_role(role: &str) -> String {
-    if role.eq_ignore_ascii_case("operator") || role.eq_ignore_ascii_case("lead") {
-        return "Project lead".to_owned();
-    }
-    let mut characters = role.chars();
-    characters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(characters).collect()
-    })
+/// The role line of a seat header, or nothing when the title already says it ("Designer" over
+/// "Designer").
+fn header_role(role: &str, title: &str) -> Option<String> {
+    let role = if role.eq_ignore_ascii_case("operator") {
+        "Operator".to_owned()
+    } else if role.eq_ignore_ascii_case("lead") {
+        "Project lead".to_owned()
+    } else {
+        let mut characters = role.chars();
+        characters.next().map_or_else(String::new, |first| {
+            first.to_uppercase().chain(characters).collect()
+        })
+    };
+    (!role.eq_ignore_ascii_case(title)).then_some(role)
 }
 
 impl SeatView {
@@ -125,7 +131,9 @@ impl SeatView {
             _ => seat.display_name.clone(),
         };
         let metadata = [
-            self.role.as_deref().map(header_role),
+            self.role
+                .as_deref()
+                .and_then(|role| header_role(role, &title)),
             model_label(seat).map(str::to_owned),
             crate::format::usage_label(&seat.usage),
         ]
@@ -533,9 +541,20 @@ mod tests {
     use super::header_role;
 
     #[test]
-    fn seat_header_capitalizes_roles_and_keeps_the_project_lead_name() {
-        assert_eq!(header_role("designer"), "Designer");
-        assert_eq!(header_role("operator"), "Project lead");
-        assert_eq!(header_role("Project Lead"), "Project Lead");
+    fn seat_header_names_roles_and_drops_one_the_title_repeats() {
+        assert_eq!(
+            header_role("designer", "Plan the launch").as_deref(),
+            Some("Designer")
+        );
+        assert_eq!(
+            header_role("operator", "Operator tasks").as_deref(),
+            Some("Operator")
+        );
+        assert_eq!(
+            header_role("lead", "Atlas").as_deref(),
+            Some("Project lead")
+        );
+        assert_eq!(header_role("designer", "Designer"), None);
+        assert_eq!(header_role("lead", "project lead"), None);
     }
 }
