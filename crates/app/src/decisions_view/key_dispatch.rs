@@ -98,13 +98,17 @@ impl DecisionsView {
             }
             InboxKeyAction::CloseDetail => {
                 self.close_detail(window, cx);
+                if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
+                    self.focus_visible_row(window, cx);
+                }
                 cx.notify();
                 window.prevent_default();
                 true
             }
             InboxKeyAction::MoveSelection(direction) => {
                 if let Some(id) = self.state.move_selection(direction) {
-                    self.select(id, window, cx);
+                    self.reveal_selected_row.set(true);
+                    self.select(id, self.inbox_detail_is_visible(window), window, cx);
                 }
                 window.prevent_default();
                 true

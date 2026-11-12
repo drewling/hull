@@ -22,6 +22,8 @@ fn scoped_inbox_queries_use_only_the_authorized_project() {
 }
 
 mod approval;
+mod handling;
 mod inline;
 mod keys;
 mod refresh;
+mod scroll;

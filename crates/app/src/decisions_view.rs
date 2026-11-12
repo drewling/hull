@@ -23,7 +23,9 @@ use keyboard::{InboxKeyContext, inbox_key_action, voice_capture_blocks_key};
 #[cfg(test)]
 mod tests;
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
+    rc::Rc,
     time::{Duration, Instant},
 };
 use tokio::sync::oneshot;
@@ -58,7 +60,7 @@ use crate::{
 };
 
 actions!(hull_inbox, [ShowInbox]);
-const INBOX_FILTER_ORDER: [&str; 3] = ["Waiting on you", "Elsewhere", "Answered"];
+const INBOX_FILTER_ORDER: [&str; 2] = ["Waiting on you", "Answered"];
 
 fn inbox_button_tooltip(mut button: Button, label: String) -> Button {
     gpui::InteractiveElement::interactivity(&mut button).tooltip(move |window, cx| {
@@ -95,6 +97,8 @@ pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
     detail_focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
+    list_scroll: gpui::ScrollHandle,
+    reveal_selected_row: Rc<Cell<bool>>,
     choice_focus_handle: FocusHandle,
     voice_focus_handle: FocusHandle,
     voice_stop_focus_handle: FocusHandle,
@@ -132,6 +136,7 @@ pub(crate) struct DecisionsView {
     _window_bounds: Option<Subscription>,
     window_handle: gpui::AnyWindowHandle,
     load_task: Option<Task<()>>,
+    handling_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
     _clock: Option<Task<()>>,
 }
@@ -196,6 +201,7 @@ impl DecisionsView {
         }
 
         self.scope_reload_after_answer_pending |= self.state.answer_in_flight;
+        self.handling_task = None;
         self.project_scope = project_scope;
         self.focus_first_row_pending = true;
         self.close_detail(window, cx);
@@ -327,6 +333,8 @@ impl DecisionsView {
             choice_selection: None,
             choice_focus: None,
             focus_first_row_pending: false,
+            list_scroll: gpui::ScrollHandle::new(),
+            reveal_selected_row: Rc::new(Cell::new(false)),
             state: InboxState::default(),
             dictation: cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx)),
             data,
@@ -354,6 +362,7 @@ impl DecisionsView {
             _window_bounds: None,
             window_handle: window.window_handle(),
             load_task: None,
+            handling_task: None,
             answer_task: None,
             _clock: None,
         };
@@ -388,6 +397,15 @@ impl DecisionsView {
     }
 
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.handling_expanded = false;
+        if self
+            .state
+            .handling_rows
+            .iter()
+            .any(|row| Some(row.request.id) == self.state.selected)
+        {
+            self.state.select(None);
+        }
         self.focus_first_row_pending = true;
         self.focus_handle.focus(window, cx);
         if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
@@ -395,7 +413,12 @@ impl DecisionsView {
         }
         if self.state.selected().is_none() {
             if let Some(id) = first_visible_decision_id(&self.state) {
-                self.select(id, window, cx);
+                self.select(
+                    id,
+                    window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT),
+                    window,
+                    cx,
+                );
             } else {
                 self.focus_handle.focus(window, cx);
             }
@@ -530,7 +553,13 @@ impl DecisionsView {
         self.choose(option.id, payload, false, window, cx);
     }
 
-    fn select(&mut self, id: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
+    fn select(
+        &mut self,
+        id: DecisionId,
+        open_detail: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.state.select(Some(id)) {
             self.invalidate_review_link_activation();
             self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
@@ -539,9 +568,18 @@ impl DecisionsView {
             self.direct_decision_loading = None;
             self.sync_answer_editor(window, cx);
             self.choice_selection = None;
-            self.detail_open = true;
+            self.detail_open = open_detail;
             self.sync_detail_visibility(window, cx);
-            focus_inbox_after_selection(window.bounds().size.width, &self.focus_handle, window, cx);
+            if open_detail {
+                focus_inbox_after_selection(
+                    window.bounds().size.width,
+                    &self.focus_handle,
+                    window,
+                    cx,
+                );
+            } else {
+                self.row_focus_handle.focus(window, cx);
+            }
             self.confirmation = None;
             self.refresh_history(cx);
             cx.notify();
@@ -611,6 +649,19 @@ impl DecisionsView {
         self.review_link_notice = None;
     }
 
+    fn focus_visible_row(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .state
+            .visible_rows()
+            .any(|row| Some(row.request.id) == self.state.selected)
+        {
+            self.reveal_selected_row.set(true);
+            self.row_focus_handle.focus(window, cx);
+        } else {
+            self.focus_handle.focus(window, cx);
+        }
+    }
+
     fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.detail_open = false;
         self.invalidate_review_link_activation();
@@ -622,15 +673,7 @@ impl DecisionsView {
         if self.detail_visible && !detail_visible {
             self.invalidate_review_link_activation();
             if self.detail_focus_handle.contains_focused(window, cx) {
-                if self
-                    .state
-                    .visible_rows()
-                    .any(|row| Some(row.request.id) == self.state.selected)
-                {
-                    self.row_focus_handle.focus(window, cx);
-                } else {
-                    self.focus_handle.focus(window, cx);
-                }
+                self.focus_visible_row(window, cx);
             }
         }
         if self.detail_visible != detail_visible {

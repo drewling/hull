@@ -37,6 +37,12 @@ pub(crate) enum InboxCountState {
 pub(crate) struct InboxState {
     pub filter: DecisionInboxFilter,
     pub rows: Vec<DecisionSnapshot>,
+    pub handling_rows: Vec<DecisionSnapshot>,
+    pub handling_count: Option<usize>,
+    pub handling_next: Option<DecisionId>,
+    pub handling_expanded: bool,
+    pub handling_error: bool,
+    pub handling_loading: bool,
     pub selected: Option<DecisionId>,
     direct_detail_id: Option<DecisionId>,
     direct_detail: Option<DecisionSnapshot>,
@@ -68,6 +74,12 @@ impl Default for InboxState {
         Self {
             filter: DecisionInboxFilter::WaitingOnYou,
             rows: vec![],
+            handling_rows: vec![],
+            handling_count: None,
+            handling_next: None,
+            handling_expanded: false,
+            handling_error: false,
+            handling_loading: false,
             selected: None,
             direct_detail_id: None,
             direct_detail: None,
@@ -113,6 +125,12 @@ impl InboxState {
             }
         }
         self.rows.clear();
+        self.handling_rows.clear();
+        self.handling_count = None;
+        self.handling_next = None;
+        self.handling_expanded = false;
+        self.handling_error = false;
+        self.handling_loading = false;
         self.selected = None;
         self.direct_detail_id = None;
         self.direct_detail = None;
@@ -152,7 +170,12 @@ impl InboxState {
     fn select_internal(&mut self, selected: Option<DecisionId>, clear_confirmation: bool) -> bool {
         if self.answer_in_flight
             || selected.is_some_and(|id| {
-                self.direct_detail_id != Some(id) && !self.rows.iter().any(|r| r.request.id == id)
+                self.direct_detail_id != Some(id)
+                    && !self
+                        .rows
+                        .iter()
+                        .chain(&self.handling_rows)
+                        .any(|r| r.request.id == id)
             })
         {
             return false;
@@ -234,6 +257,7 @@ impl InboxState {
                 if !self
                     .rows
                     .iter()
+                    .chain(&self.handling_rows)
                     .any(|r| Some(r.request.id) == self.selected)
                     && !self.selected_is_direct_detail()
                 {
@@ -278,6 +302,7 @@ impl InboxState {
         }
         self.rows
             .iter()
+            .chain(&self.handling_rows)
             .find(|r| Some(r.request.id) == self.selected)
     }
     pub fn direct_detail_id(&self) -> Option<DecisionId> {
@@ -324,9 +349,12 @@ impl InboxState {
         true
     }
     pub fn visible_rows(&self) -> impl Iterator<Item = &DecisionSnapshot> {
-        self.ordered_visible_ids()
-            .into_iter()
-            .filter_map(|id| self.rows.iter().find(|row| row.request.id == id))
+        self.ordered_visible_ids().into_iter().filter_map(|id| {
+            self.rows
+                .iter()
+                .chain(&self.handling_rows)
+                .find(|row| row.request.id == id)
+        })
     }
     fn ordered_visible_ids(&self) -> Vec<DecisionId> {
         let mut groups = self
@@ -357,13 +385,21 @@ impl InboxState {
                 .cmp(&right.to_lowercase())
                 .then_with(|| left_id.cmp(right_id))
         });
-        groups
+        let mut visible: Vec<_> = groups
             .into_iter()
             .flat_map(|(_, _, decisions)| decisions)
-            .collect()
+            .collect();
+        if self.handling_expanded && self.filter == DecisionInboxFilter::WaitingOnYou {
+            visible.extend(self.handling_rows.iter().map(|row| row.request.id));
+        }
+        visible
     }
     pub fn can_answer(&self) -> bool {
         self.status == InboxStatus::Ready
+            && !self
+                .handling_rows
+                .iter()
+                .any(|row| Some(row.request.id) == self.selected)
             && self.pending_answer.is_none()
             && self
                 .reconciling
