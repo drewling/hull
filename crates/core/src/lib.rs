@@ -26,7 +26,9 @@ pub use away::{
     AwayPolicyRevision, BriefingItem, BriefingKind, PresenceMode, SetPresenceInput,
 };
 pub use context::{RunContext, RunTarget};
-pub use decision_history::{DecisionActivity, DecisionActivityKind, DecisionHistoryPage};
+pub use decision_history::{
+    DecisionActivity, DecisionActivityKind, DecisionHistoryPage, DecisionRecord,
+};
 pub use events::{
     Actor, DecisionBlockerPin, DecisionSnapshot, DomainEvent, EventEnvelope, JournalScope, RunState,
 };
