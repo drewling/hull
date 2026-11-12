@@ -6,11 +6,9 @@ use super::{
     RuntimeProjectData,
 };
 use hull_core::{ProjectId, SeatViewSnapshot, Timestamp};
-use hull_runtime::ProjectRoster;
+use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRoster};
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
-use hull_runtime::{
-    ProjectActiveWorkSnapshot, ProjectLeadDesignation, ProjectMissionSnapshot, WorkSnapshot,
-};
+use hull_runtime::{ProjectActiveWorkSnapshot, WorkSnapshot};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -587,7 +585,7 @@ mod tests {
         let revoked = block_on_without_tokio(data.load_project_home(selection));
         assert_eq!(
             revoked.lead_designation.unwrap().state,
-            hull_runtime::ProjectLeadState::Revoked
+            hull_core::ProjectLeadState::Revoked
         );
 
         let provision = block_on_without_tokio(data.restore_default_project_lead())

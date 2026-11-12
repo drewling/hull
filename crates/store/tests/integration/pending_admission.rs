@@ -164,7 +164,7 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     }
 
     store
-        .rename_seat(hull_store::RenameSeatInput {
+        .rename_seat(hull_core::RenameSeatInput {
             command_id: CommandId::new(),
             project,
             seat: sender,
@@ -197,7 +197,7 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         vec![pending.clone()]
     );
     store
-        .rename_seat(hull_store::RenameSeatInput {
+        .rename_seat(hull_core::RenameSeatInput {
             command_id: CommandId::new(),
             project,
             seat: sender,

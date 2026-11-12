@@ -1,9 +1,10 @@
 use gpui::{Context, EventEmitter, Task};
+use hull_core::ProjectListItem;
 use hull_core::{
     AwayInterval, AwayIntervalId, AwayPolicy, BriefingItem, DecisionId, EventCursor, PresenceMode,
     ProjectId,
 };
-use hull_runtime::{DecisionReadContext, ProjectListItem};
+use hull_runtime::DecisionReadContext;
 
 use crate::runtime_data::RuntimeHostData;
 use footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};

@@ -16,8 +16,8 @@ use hull_core::{
     DecisionId, DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot,
     UsageTotals, ViewError,
 };
-use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot, ProjectLeadDesignation};
-use hull_runtime::{PodRecord, ProjectMissionSnapshot, ProjectRecord};
+use hull_core::{PodRecord, ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRecord};
+use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -636,7 +636,7 @@ impl ProjectHomeModel {
 
     fn apply_roster_projection(
         &mut self,
-        roster: Result<hull_runtime::ProjectRoster, ProjectLoadError>,
+        roster: Result<hull_core::ProjectRoster, ProjectLoadError>,
         apply_metadata: bool,
         metadata_cursor: Option<hull_core::EventCursor>,
     ) -> SeatRosterContext {

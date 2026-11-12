@@ -1,9 +1,10 @@
 use crate::{Runtime, RuntimeError};
+use hull_core::ProjectRecord;
 use hull_core::{
     ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role, SeatId,
     SourceRevision,
 };
-use hull_store::{PortableDefinitionEntity, ProjectRecord};
+use hull_store::PortableDefinitionEntity;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 

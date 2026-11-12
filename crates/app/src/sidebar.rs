@@ -18,7 +18,7 @@ use gpui::{
 };
 use gpui_component::menu::PopupMenu;
 use hull_core::ProjectId;
-use hull_runtime::ProjectListItem;
+use hull_core::ProjectListItem;
 
 use crate::away::footer::{AwayFooterLayout, AwayFooterState};
 use crate::decisions::InboxCountState;
