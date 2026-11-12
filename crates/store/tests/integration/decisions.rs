@@ -244,6 +244,7 @@ fn evidence_capacity_retains_recent_user_overrides() {
 #[test]
 fn large_overrides_stay_bounded_without_blocking_decision_routes() {
     let (_directory, store, project, requester, task, item, owner) = setup();
+    let mut last = None;
     for _ in 0..24 {
         let question = request(project, requester, task, item);
         let decision = question.id;
@@ -265,7 +266,12 @@ fn large_overrides_stay_bounded_without_blocking_decision_routes() {
                 user_override_reason: Some("é".repeat(4000)),
             })
             .unwrap();
+        last = Some(decision);
     }
+    let record = store
+        .get_decision(Actor::User, &[project], project, last.unwrap())
+        .unwrap();
+    assert_eq!(record.overrides[0].reason, "é".repeat(4000));
     let profile = store.user_profile().unwrap();
     assert!(!profile.evidence.is_empty());
     assert!(profile.evidence.len() < 24);
