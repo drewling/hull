@@ -690,7 +690,7 @@ impl TranscriptView {
                             provisional_activity.as_ref(),
                             target,
                             run,
-                            event,
+                            &event,
                         ),
                         Err(broadcast::error::RecvError::Lagged(_)) => {
                             this.update(cx, |this, cx| {
@@ -722,7 +722,7 @@ impl TranscriptView {
         loop {
             match provisional.try_recv() {
                 Ok(event) => {
-                    Self::apply_stream_event(this, cx, provisional_activity, target, run, event)
+                    Self::apply_stream_event(this, cx, provisional_activity, target, run, &event)
                 }
                 Err(broadcast::error::TryRecvError::Lagged(_)) => {
                     this.update(cx, |this, cx| {
@@ -750,7 +750,7 @@ impl TranscriptView {
         >,
         target: SeatViewTarget,
         run: RunId,
-        event: hull_runtime::ProvisionalOutput,
+        event: &hull_runtime::ProvisionalOutput,
     ) {
         let activity_attempt = provisional_activity.and_then(|activity| {
             if activity.is_closed() {
@@ -767,7 +767,7 @@ impl TranscriptView {
                 run,
                 event_run_matches,
                 activity_attempt,
-                &event,
+                event,
                 cx,
             );
         })
