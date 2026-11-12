@@ -442,6 +442,7 @@ impl TranscriptView {
                                             row,
                                             &tool_pairs,
                                             &question_answers,
+                                            render_context.cx,
                                         ))
                                         .into_any()
                                 },
