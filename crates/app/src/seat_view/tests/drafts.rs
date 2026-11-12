@@ -572,7 +572,11 @@ fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
         reopened.update(cx, |view, cx| {
             assert_eq!(view.editor.read(cx).value().as_str(), "Run this tomorrow");
             assert!(view.schedule_selected);
-            assert!(view.schedule_block_reason().unwrap().contains("Checking"));
+            assert!(
+                view.schedule_block_reason()
+                    .unwrap()
+                    .contains("Can't confirm")
+            );
             view.set_project_lead(Some(false), cx);
             assert!(
                 view.schedule_block_reason()
