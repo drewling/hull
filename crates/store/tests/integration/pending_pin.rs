@@ -1,0 +1,203 @@
+use super::*;
+use hull_core::{
+    Actor, ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, Message, MessageId,
+    ProjectRelativePath, Role, RunId, RunTarget, TaskId, Timestamp, WorkExecutionInputV1,
+};
+use hull_store::{GenerateAdmissionOptions, NewRun, PendingMessage, StoreError};
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The test follows rollback, rename, and repin behavior for pending messages."
+)]
+fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    let sender = SeatId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    store
+        .create_project(CommandId::new(), project, "Pending", directory.path())
+        .unwrap();
+    for (id, name) in [(sender, "Sender"), (seat, "Recipient")] {
+        store
+            .create_seat(CommandId::new(), project, id, name, "worker")
+            .unwrap();
+    }
+    let pending = PendingMessage {
+        id: MessageId::new(),
+        seat,
+        work: Some((project, task)),
+        from_seat: sender,
+        text: "do work".into(),
+        created_at: Timestamp::now(),
+    };
+    let work = CreateWorkInput {
+        command_id: CommandId::new(),
+        task,
+        scope: Scope::of_project(project),
+        title: "do work".into(),
+        outcome: "do work".into(),
+        done_condition: "Done".into(),
+        owner: seat,
+        source_revision: None,
+    };
+    let initial = Message::new(
+        pending.id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Message from Sender (a teammate on this project):\n\ndo work".into(),
+        }],
+    );
+    let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
+        version: 1,
+        messages: vec![initial.clone()],
+    })
+    .unwrap();
+    let artifact = ArtifactRef {
+        path: ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
+            .unwrap(),
+        content_hash: ContentHash::sha256(&bytes),
+        media_type: Some("application/json".into()),
+    };
+    let invalid = ArtifactRef {
+        path: ProjectRelativePath::new(format!(
+            "{}/work-execution-inputs/{task}.json",
+            ProjectId::new()
+        ))
+        .unwrap(),
+        ..artifact.clone()
+    };
+    assert!(
+        store
+            .insert_pending_message(&pending, Some(&work), Some(&invalid))
+            .is_err()
+    );
+    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
+    assert!(store.work_snapshot(project, task, 1).is_err());
+    let altered = ArtifactRef {
+        content_hash: ContentHash::sha256(b"different"),
+        ..artifact.clone()
+    };
+    assert!(
+        store
+            .insert_pending_message(&pending, Some(&work), Some(&altered))
+            .is_err()
+    );
+    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
+    assert!(store.work_snapshot(project, task, 1).is_err());
+    store
+        .insert_pending_message(&pending, Some(&work), Some(&artifact))
+        .unwrap();
+    assert_eq!(
+        store.task_execution_input(project, task).unwrap(),
+        Some(artifact.clone())
+    );
+    let run = NewRun {
+        id: RunId::new(),
+        target: RunTarget::Project { project, task },
+        seat,
+        route_id: "route".into(),
+        model: "model".into(),
+    };
+    let admission = || {
+        store.admit_generate(
+            CommandId::new(),
+            &run,
+            GenerateAdmissionOptions {
+                initial_user_turn: Some(&initial),
+                pending_message: Some(&pending),
+                ..Default::default()
+            },
+        )
+    };
+    store
+        .rename_seat(hull_core::RenameSeatInput {
+            command_id: CommandId::new(),
+            project,
+            seat: sender,
+            name: "Renamed".into(),
+            actor: Actor::User,
+        })
+        .unwrap();
+    admission().unwrap();
+    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
+    assert_eq!(
+        store.transcripts_for_run(run.id).unwrap()[0].message,
+        initial
+    );
+    let other_task = TaskId::new();
+    let other_pending = PendingMessage {
+        id: MessageId::new(),
+        work: Some((project, other_task)),
+        ..pending
+    };
+    let other_work = CreateWorkInput {
+        task: other_task,
+        ..work
+    };
+    let other_initial = Message::new(
+        other_pending.id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Message from Renamed (a teammate on this project):\n\ndo work".into(),
+        }],
+    );
+    let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
+        version: 1,
+        messages: vec![other_initial.clone()],
+    })
+    .unwrap();
+    let other_artifact = ArtifactRef {
+        path: ProjectRelativePath::new(format!(
+            "{project}/work-execution-inputs/{other_task}.json"
+        ))
+        .unwrap(),
+        content_hash: ContentHash::sha256(&bytes),
+        media_type: Some("application/json".into()),
+    };
+    store
+        .insert_pending_message(&other_pending, Some(&other_work), Some(&other_artifact))
+        .unwrap();
+    let other_run = NewRun {
+        id: RunId::new(),
+        target: RunTarget::Project {
+            project,
+            task: other_task,
+        },
+        ..run
+    };
+    store
+        .set_work_execution_input(
+            CommandId::new(),
+            project,
+            other_task,
+            Actor::User,
+            1,
+            other_artifact,
+        )
+        .unwrap();
+    assert!(matches!(
+        store.admit_generate(
+            CommandId::new(),
+            &other_run,
+            GenerateAdmissionOptions {
+                initial_user_turn: Some(&other_initial),
+                pending_message: Some(&other_pending),
+                ..Default::default()
+            }
+        ),
+        Err(StoreError::WorkExecutionInputChanged)
+    ));
+    assert_eq!(
+        store.pending_messages(Some(project)).unwrap(),
+        vec![other_pending]
+    );
+    assert!(
+        store
+            .run_record(Some(project), other_run.id)
+            .unwrap()
+            .is_none()
+    );
+}

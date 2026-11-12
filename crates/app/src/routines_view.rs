@@ -23,6 +23,7 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
     tooltip::Tooltip,
 };
+use hull_core::WorkSnapshot;
 use hull_core::{
     CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence,
@@ -33,7 +34,6 @@ use hull_core::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RunRoutineNowInput,
     SetRoutinePausedInput,
 };
-use hull_runtime::WorkSnapshot;
 
 use crate::components::{empty_state, error_state, loading_state};
 use crate::runtime_data::ProjectLoadError;
@@ -95,7 +95,7 @@ pub(crate) struct RoutinesView {
     weekly: Option<bool>,
     frequency_change: FrequencyChange,
     #[cfg(test)]
-    routine_load_gate: Option<std::sync::Arc<(std::sync::atomic::AtomicBool, tokio::sync::Notify)>>,
+    routine_load_gate: Option<std::sync::Arc<(tokio::sync::Notify, tokio::sync::Notify)>>,
 }
 
 #[derive(Clone, Copy)]

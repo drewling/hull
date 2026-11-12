@@ -50,16 +50,13 @@ fn started_work(
     }
 }
 
-pub(super) fn work_input(
-    draft: &WorkDraft,
-    owner: SeatId,
-) -> Option<hull_runtime::CreateWorkInput> {
+pub(super) fn work_input(draft: &WorkDraft, owner: SeatId) -> Option<hull_core::CreateWorkInput> {
     let project = draft.project?;
     let ask = draft.ask.trim();
     if ask.is_empty() {
         return None;
     }
-    Some(hull_runtime::CreateWorkInput {
+    Some(hull_core::CreateWorkInput {
         command_id: CommandId::new(),
         task: TaskId::new(),
         scope: hull_core::Scope::new(project, None, None).ok()?,
@@ -514,7 +511,7 @@ mod tests {
             }],
         );
         let plan = crate::runtime_data::WorkStartPlan {
-            create: hull_runtime::CreateWorkInput {
+            create: hull_core::CreateWorkInput {
                 command_id: CommandId::new(),
                 task,
                 scope: hull_core::Scope::new(ProjectId::new(), None, None)

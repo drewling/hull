@@ -169,7 +169,7 @@ async fn completion_fixture(
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .create_work(hull_store::CreateWorkInput {
+        .create_work(hull_core::CreateWorkInput {
             command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
@@ -231,7 +231,7 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .create_work(hull_store::CreateWorkInput {
+        .create_work(hull_core::CreateWorkInput {
             command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
@@ -267,7 +267,7 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
     assert_eq!(cancellation.evidence, vec![evidence.clone()]);
     assert_eq!(snapshot.evidence[0].artifact, evidence);
     assert!(snapshot.completion.is_none());
-    assert_eq!(snapshot.state, hull_store::TaskState::Pending);
+    assert_eq!(snapshot.state, hull_core::TaskState::Pending);
     assert_eq!(
         runtime
             .run_record(Some(project), run)
@@ -283,7 +283,7 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let reopened = store.work_snapshot(project, task, 16).unwrap();
     assert_eq!(reopened.cancellation, Some(cancellation));
-    assert_eq!(reopened.state, hull_store::TaskState::Pending);
+    assert_eq!(reopened.state, hull_core::TaskState::Pending);
 }
 
 #[tokio::test]
@@ -384,7 +384,7 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
         })
         .unwrap();
     let task = TaskId::new();
-    let work = hull_store::CreateWorkInput {
+    let work = hull_core::CreateWorkInput {
         command_id: CommandId::new(),
         task,
         scope: Scope::new(project, None, None).unwrap(),
@@ -395,7 +395,7 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
         source_revision: None,
     };
     store
-        .create_project_lead_work(&hull_store::CreateProjectLeadWorkInput {
+        .create_project_lead_work(&hull_core::CreateProjectLeadWorkInput {
             work,
             execution_input: ArtifactRef {
                 path: ProjectRelativePath::new(format!(
@@ -541,7 +541,7 @@ async fn accept_completed_task(
 ) -> hull_core::Timestamp {
     let completed = runtime.work_snapshot(project, task, 16).await.unwrap();
     assert_eq!(completed.accepted_at, None);
-    assert_eq!(completed.state, hull_store::TaskState::Completed);
+    assert_eq!(completed.state, hull_core::TaskState::Completed);
     let home_results = runtime
         .project_completed_work(project, hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE, 0)
         .await

@@ -1,12 +1,13 @@
+use hull_core::CreateWorkInput;
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
     RunId, Scope, SeatId, SourceRevision, TaskId,
 };
+use hull_runtime::Store;
 use hull_runtime::testing::{ScriptedProvider, text_turn};
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
 };
-use hull_runtime::{CreateWorkInput, Store};
 use hull_runtime::{CredentialRef, ProviderId, Route, RouteId};
 use std::{
     future::Future,
@@ -221,6 +222,6 @@ pub(crate) fn block_on_without_tokio<F: Future>(future: F) -> F::Output {
             Instant::now() < deadline,
             "Runtime bridge did not wake the GPUI-side task"
         );
-        thread::park_timeout(Duration::from_millis(50));
+        thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
     }
 }

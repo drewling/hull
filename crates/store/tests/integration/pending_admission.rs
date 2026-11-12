@@ -1,8 +1,9 @@
 use super::*;
+use hull_core::CreateWorkInput;
 use hull_core::{
     ContentBlock, Message, MessageId, Role, RunId, RunState, RunTarget, TaskId, Timestamp,
 };
-use hull_store::{CreateWorkInput, GenerateAdmissionOptions, NewRun, PendingMessage};
+use hull_store::{GenerateAdmissionOptions, NewRun, PendingMessage};
 use std::sync::{Arc, Barrier};
 
 #[test]
@@ -43,7 +44,9 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         owner,
         source_revision: None,
     };
-    store.insert_pending_message(&pending, Some(&work)).unwrap();
+    store
+        .insert_pending_message(&pending, Some(&work), None)
+        .unwrap();
     let initial = Message::new(
         pending.id,
         Role::User,
@@ -378,7 +381,7 @@ fn host_pending_message_is_consumed_only_by_its_host_run() {
         text: "host reply".into(),
         created_at: Timestamp::now(),
     };
-    store.insert_pending_message(&pending, None).unwrap();
+    store.insert_pending_message(&pending, None, None).unwrap();
     let initial = Message::new(
         pending.id,
         Role::User,

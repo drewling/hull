@@ -4,6 +4,7 @@
 //! semaphore so `SQLite` never blocks an async executor thread. Provider output is provisional
 //! until its artifact and transcript reference are committed.
 
+mod active_run;
 mod ask_user;
 pub mod auth;
 mod bounded_process;
@@ -153,13 +154,11 @@ mod wake_runtime;
 
 pub use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CommitReceipt, CorrectUserModelEvidenceInput,
-    CreateDecisionInput, CreateProjectLeadWorkInput, CreateWorkInput, DecisionHistoryPage,
-    DecisionInboxFilter, DecisionInboxPage, DueWakePage, EventPage, EvidenceEpisodePage,
-    EvidencePageCursor, MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage,
-    ModelSourcePageCursor, NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE, PendingWorkObligations,
-    ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadProvision,
-    RemoveModelSourceInput, ReplaceSeatTodoPlanInput, Store, StoreError, TaskState,
-    UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
+    CreateDecisionInput, DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DueWakePage,
+    EventPage, EvidenceEpisodePage, EvidencePageCursor, MAX_DUE_WAKE_PAGE_SIZE,
+    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor, NewRun,
+    PROJECT_COMPLETED_WORK_PAGE_SIZE, ProjectLeadProvision, RemoveModelSourceInput,
+    ReplaceSeatTodoPlanInput, Store, StoreError, UserModelSnapshot, WakeFailure, WakeIntent,
 };
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
@@ -170,6 +169,7 @@ pub use tools::{
 pub use wake_backoff::WakeRetryDecision;
 pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
 
+use active_run::{ActiveRun, ActiveRunGuard, RunReservation};
 #[cfg(test)]
 use hull_core::Scope;
 use hull_core::{
@@ -181,6 +181,10 @@ use hull_core::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectListPage, ProjectMissionSnapshot,
     ProjectRoster, ProjectSeatCursor, ProjectSeatPage, RenamePodInput, RenameSeatInput, SeatRecord,
     SetSeatPodInput,
+};
+use hull_core::{
+    CreateWorkInput, PendingWorkObligations, ProjectActiveWorkPage, WorkCancellationRecord,
+    WorkSnapshot,
 };
 use hull_mcp::{McpError, McpSession};
 use hull_providers::{ProviderRateLimitWindow, calculate_usage_cost};
@@ -195,7 +199,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize},
     },
 };
 use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
@@ -275,21 +279,6 @@ pub struct ProviderRegistration {
     pub adapter: Arc<dyn Provider>,
 }
 
-#[derive(Clone)]
-struct ActiveRun {
-    cancellation: CancellationToken,
-    owner: SeatId,
-    project: Option<ProjectId>,
-    cancellation_committed: Arc<AtomicBool>,
-    cancellation_receipt: Arc<Mutex<Option<CommitReceipt>>>,
-    terminal_persisted: Arc<AtomicBool>,
-    provider_stopped: Arc<AtomicBool>,
-    provider_stopped_notify: Arc<Notify>,
-    generation_finished: Arc<AtomicBool>,
-    cancel_waiters: Arc<AtomicUsize>,
-    finalization: Arc<AsyncMutex<()>>,
-}
-
 struct QueuedSeatMessage {
     input: DeliverSeatMessageInput,
     use_seat_model_selection: bool,
@@ -304,59 +293,10 @@ struct QueuedSeatMessages {
     changed: Arc<Notify>,
 }
 
-struct RunReservation {
-    inner: Arc<RuntimeInner>,
-    run: RunId,
-}
-
-impl Drop for RunReservation {
-    fn drop(&mut self) {
-        if let Ok(mut reservations) = self.inner.reservations.lock() {
-            reservations.remove(&self.run);
-        }
-        self.inner.changed.notify_waiters();
-    }
-}
-
-struct ActiveRunGuard {
-    inner: Arc<RuntimeInner>,
-    run: RunId,
-    provider_stopped: Arc<AtomicBool>,
-    provider_stopped_notify: Arc<Notify>,
-    generation_finished: Arc<AtomicBool>,
-    cancel_waiters: Arc<AtomicUsize>,
-    finalization: Arc<AsyncMutex<()>>,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ToolDispatchMode {
     Enabled,
     Disabled,
-}
-
-impl Drop for ActiveRunGuard {
-    fn drop(&mut self) {
-        self.provider_stopped.store(true, Ordering::Release);
-        self.provider_stopped_notify.notify_waiters();
-        self.generation_finished.store(true, Ordering::Release);
-        let removed_key = if self.cancel_waiters.load(Ordering::Acquire) == 0 {
-            self.inner.active.lock().ok().and_then(|mut active| {
-                let same_run = active
-                    .get(&self.run)
-                    .is_some_and(|active| Arc::ptr_eq(&active.finalization, &self.finalization));
-                same_run
-                    .then(|| active.remove(&self.run))
-                    .flatten()
-                    .map(|active| (active.project, active.owner))
-            })
-        } else {
-            None
-        };
-        if let Some(key) = removed_key {
-            self.inner.notify_queued_seat_messages(key);
-        }
-        self.inner.changed.notify_one();
-    }
 }
 
 type SeatKey = (Option<ProjectId>, SeatId);

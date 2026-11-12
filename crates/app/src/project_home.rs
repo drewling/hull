@@ -168,7 +168,7 @@ pub(crate) struct ProjectHomeModel {
     pub pods: ProjectHomeSection<Vec<PodRecord>>,
     pub mission_tree: ProjectHomeSection<ProjectMissionSnapshot>,
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
-    pub completed_work: ProjectHomeSection<Vec<hull_runtime::WorkSnapshot>>,
+    pub completed_work: ProjectHomeSection<Vec<hull_core::WorkSnapshot>>,
     pub completed_work_offset: usize,
     pub accepting_work: Option<hull_core::TaskId>,
     pub acceptance_error: Option<String>,
@@ -387,6 +387,19 @@ impl ProjectHomeModel {
                 .and_then(|candidate| candidate.role.as_deref()),
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         }
+    }
+
+    /// The role line for a seat's header. The designated project lead reads "Project lead"
+    /// whatever role string it was created with; every other seat shows its own role.
+    pub(crate) fn header_role_for_seat(&self, project: ProjectId, seat: SeatId) -> Option<String> {
+        if self.project == project
+            && let ProjectHomeSection::Ready(designation) = &self.lead_designation
+            && designation.state == hull_core::ProjectLeadState::Designated
+            && designation.seat == Some(seat)
+        {
+            return Some("Project lead".to_owned());
+        }
+        self.role_for_seat(project, seat).map(str::to_owned)
     }
 
     pub(crate) fn record_restored_lead(

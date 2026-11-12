@@ -3,11 +3,12 @@ use super::{
     MAX_ACTIVE_READS, ProjectLoadError, ProjectSelection, ReadAdmission,
     expand_registered_prompt_command, is_prompt_command, message_blocks, routine_target_guidance,
 };
+use hull_core::CreateWorkInput;
 use hull_core::{
     CommandId, ContentBlock, EventCursor, LearningControls, ModelScope, ModelStateRevision,
     ProjectId, RunId, RunState, Scope, SeatId, TaskId, UserModelId,
 };
-use hull_runtime::{CreateWorkInput, ManualAnswerLearningStatus, ShutdownMode};
+use hull_runtime::{ManualAnswerLearningStatus, ShutdownMode};
 use std::{
     fs,
     future::Future,

@@ -2,19 +2,8 @@ use super::{
     CommitReceipt, CreateWorkInput, DomainEvent, ProjectId, RunId, Store, StoreError, append_event,
     project_lead, validate_run_owner, validate_scope_parents, validate_seat_membership,
 };
-use hull_core::{ArtifactRef, SeatId, WakeId};
+use hull_core::{ArtifactRef, CreateProjectLeadWorkInput, SeatId, WakeId};
 use rusqlite::{Transaction, TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
-
-/// A lead-authored task whose intent and initial wake are committed together.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CreateProjectLeadWorkInput {
-    pub work: CreateWorkInput,
-    pub execution_input: ArtifactRef,
-    pub run: RunId,
-    pub owner: SeatId,
-    pub wake: WakeId,
-}
 
 impl Store {
     /// Creates lead-delegated work and pins its authored input in one transaction.

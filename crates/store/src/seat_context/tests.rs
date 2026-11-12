@@ -136,7 +136,7 @@ fn chat_history_returns_input_and_messages_until_context_is_cleared() {
     let fixture = source_fixture(true);
     let history = fixture
         .store
-        .completed_chat_history(fixture.project, fixture.seat, None)
+        .completed_chat_history(fixture.project, fixture.seat)
         .unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].0.as_ref(), Some(&fixture.input));
@@ -153,7 +153,7 @@ fn chat_history_returns_input_and_messages_until_context_is_cleared() {
         .unwrap();
     let cleared = fixture
         .store
-        .completed_chat_history(fixture.project, fixture.seat, None)
+        .completed_chat_history(fixture.project, fixture.seat)
         .unwrap();
     assert!(
         cleared

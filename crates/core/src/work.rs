@@ -1,0 +1,114 @@
+use crate::{
+    Actor, ArtifactRef, AttemptId, CommandId, EventCursor, ProjectId, RunId, Scope, SeatId,
+    SourceRevision, TaskId, Timestamp, ViewError, WakeId, WorkExecutionInputPin,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CreateWorkInput {
+    pub command_id: CommandId,
+    pub task: TaskId,
+    pub scope: Scope,
+    pub title: String,
+    pub outcome: String,
+    pub done_condition: String,
+    pub owner: SeatId,
+    pub source_revision: Option<SourceRevision>,
+}
+
+/// A lead-authored task whose intent and initial wake are committed together.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CreateProjectLeadWorkInput {
+    pub work: CreateWorkInput,
+    pub execution_input: ArtifactRef,
+    pub run: RunId,
+    pub owner: SeatId,
+    pub wake: WakeId,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskState {
+    Pending,
+    Completed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkEvidenceRecord {
+    pub task: TaskId,
+    pub artifact: ArtifactRef,
+    pub actor: Actor,
+    pub attached_at: Timestamp,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkOutcomeRecord {
+    pub revision: u64,
+    pub result: String,
+    pub actor: Actor,
+    pub declared_at: Timestamp,
+    pub source_task: TaskId,
+    pub evidence: Vec<ArtifactRef>,
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkCancellationRecord {
+    pub revision: u64,
+    pub reason: String,
+    pub actor: Actor,
+    pub declared_at: Timestamp,
+    pub source_task: TaskId,
+    pub source_run: RunId,
+    pub source_attempt: AttemptId,
+    pub evidence: Vec<ArtifactRef>,
+    /// Whether this persisted declaration still governs the work. Evidence attachment may advance
+    /// the work revision without superseding cancellation.
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkSnapshot {
+    pub task: TaskId,
+    pub scope: Scope,
+    pub title: String,
+    pub accepted_at: Option<Timestamp>,
+    pub outcome: Option<String>,
+    pub done_condition: Option<String>,
+    pub execution_input: Option<WorkExecutionInputPin>,
+    pub owner: SeatId,
+    pub state: TaskState,
+    pub blocked_reason: Option<String>,
+    pub evidence: Vec<WorkEvidenceRecord>,
+    pub completion: Option<WorkOutcomeRecord>,
+    pub cancellation: Option<WorkCancellationRecord>,
+    pub cursor: EventCursor,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PendingWorkObligations {
+    pub count: usize,
+    pub owner_seat_ids: Vec<SeatId>,
+}
+
+/// Task metadata and pending-obligation facts from one coherent Store read.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectActiveWorkCandidate {
+    pub task: TaskId,
+    pub title: String,
+    /// Absent when the task has no persisted `WorkSnapshot` intent. Do not infer project-only scope.
+    pub scope: Option<Scope>,
+    /// Persisted cancellation declaration read with the rest of this page.
+    pub cancellation: Option<WorkCancellationRecord>,
+    pub pending_obligations: Result<PendingWorkObligations, ViewError>,
+}
+
+/// Complete candidate set and durable work cursor from the same SQLite read transaction.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectActiveWorkPage {
+    pub project: ProjectId,
+    pub items: Vec<ProjectActiveWorkCandidate>,
+    pub has_more: bool,
+    pub work_cursor: EventCursor,
+}

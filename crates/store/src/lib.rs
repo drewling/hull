@@ -63,11 +63,11 @@ pub(crate) use events::{append_event, append_event_with_scope, current_cursor};
 pub use generation_admission::{
     GenerateAdmission, GenerateAdmissionOptions, WakeGenerateAdmission,
 };
+use hull_core::{
+    CreateWorkInput, TaskState, WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot,
+};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use pending_messages::PendingMessage;
-pub use project_active_work::{
-    PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
-};
 pub use project_completed_work::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
@@ -75,7 +75,6 @@ pub use project_definition::{
     PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::ProjectLeadProvision;
-pub use project_lead_work::CreateProjectLeadWorkInput;
 pub use project_list_events::MAX_PROJECT_LIST_CHANGE_PAGE_SIZE;
 pub use project_mutation::{
     ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
@@ -83,10 +82,6 @@ pub use project_mutation::{
     atomic_replace_project_file,
 };
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
-pub use project_work::{
-    CreateWorkInput, TaskState, WorkCancellationRecord, WorkEvidenceRecord, WorkOutcomeRecord,
-    WorkSnapshot,
-};
 pub use runs::NewRun;
 pub(crate) use runs::{
     RUN_COLUMNS, append_run_event, load_run, load_run_context, parse_run, raw_run,
