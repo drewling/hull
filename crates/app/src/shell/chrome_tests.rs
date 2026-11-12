@@ -391,6 +391,44 @@ fn shortcut_hands_off_focus_from_the_project_switcher(cx: &mut gpui::TestAppCont
     });
 }
 
+fn project_switcher_bounds(
+    window: &mut gpui::VisualTestContext,
+) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter(|snapshot| {
+                snapshot
+                    .label()
+                    .is_some_and(|label| label.starts_with("Project switcher"))
+            })
+            .map(|snapshot| snapshot.bounds())
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let (_shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(760.), px(800.)));
+    let switchers = project_switcher_bounds(window);
+    assert_eq!(
+        switchers.len(),
+        1,
+        "switcher must not be duplicated in the rail"
+    );
+    assert!(f32::from(switchers[0].origin.y) < crate::theme::TITLEBAR_HEIGHT);
+    assert_eq!(
+        f32::from(switchers[0].size.width),
+        crate::theme::SIDEBAR_RAIL_WIDTH
+    );
+}
+
 #[gpui::test]
 fn narrow_sidebar_toggle_opens_overlay_and_escape_closes_it(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {

@@ -10,7 +10,7 @@ fn default_route_presentation_reports_missing_auth_metadata() {
     let presentation = fixture.data.default_route_presentation();
     assert_eq!(
         presentation.disabled_reason.as_deref(),
-        Some("Sign in to OpenAI to start work.")
+        Some("Connect OpenAI to start work.")
     );
     fixture
         .executor
@@ -45,7 +45,7 @@ fn missing_route_credentials_reject_start_before_creating_a_seat() {
     );
     assert!(matches!(
         result,
-        Err(error) if error == "Sign in to OpenAI to start work."
+        Err(error) if error == "Connect OpenAI to start work."
     ));
 
     let snapshot = fixture

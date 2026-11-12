@@ -269,7 +269,7 @@ impl NewWorkComposer {
         (!draft.routine_intent && self.has_authoritatively_empty_roster())
             .then(|| self.data.default_route_presentation().disabled_reason)
             .flatten()
-            .map(|_| "Check provider sign-in and model settings")
+            .map(|_| "Check provider connection and model settings")
     }
 
     pub(crate) fn start_from_palette(&mut self, cx: &mut Context<Self>) {
@@ -703,7 +703,7 @@ mod tests {
         );
         assert_eq!(
             window.update(|_, cx| composer.read(cx).palette_start_reason()),
-            Some("Check provider sign-in and model settings")
+            Some("Check provider connection and model settings")
         );
 
         window.update(|_window, cx| {

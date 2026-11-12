@@ -782,12 +782,7 @@ impl SeatView {
         cx.notify();
     }
 
-    fn run_provider_recovery_action(
-        &mut self,
-        action: provider_recovery::Action,
-        restore_focus: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn run_provider_settings_refresh(&mut self, restore_focus: bool, cx: &mut Context<Self>) {
         if self.provider_recovery_busy {
             return;
         }
@@ -795,76 +790,25 @@ impl SeatView {
         let data = self.data.clone();
         let window_handle = self.window_handle;
         let editor = self.editor.clone();
-        let provider_name = action.provider_name();
-        let previously_blocked = self
-            .provider_recovery
-            .as_ref()
-            .is_some_and(|recovery| recovery.blocks_send);
         self.provider_recovery_busy = true;
         self.provider_recovery = Some(provider_recovery::Feedback {
-            message: match &action {
-                provider_recovery::Action::OpenSettings => "Open Settings to continue.".to_owned(),
-                provider_recovery::Action::Connect { .. } => {
-                    format!("Connecting to {provider_name}…")
-                }
-                provider_recovery::Action::UseRoute { .. } => {
-                    format!("Selecting {provider_name} for new work…")
-                }
-                provider_recovery::Action::Refresh { .. } => {
-                    "Refreshing provider settings…".to_owned()
-                }
-            },
+            message: "Refreshing provider settings…".to_owned(),
             action_label: String::new(),
-            actions: vec![action.clone()],
+            actions: Vec::new(),
             blocks_send: true,
         });
         self.provider_recovery_task = Some(cx.spawn(async move |this, cx| {
-            let result = provider_recovery::perform_action(data.clone(), action.clone()).await;
-            let keep_send_blocked = previously_blocked
-                && matches!(
-                    &result,
-                    provider_recovery::OperationResult::Connected(Ok(
-                        hull_runtime::ProviderConnectOutcome::ConnectedButNotSelected { .. }
-                    ))
-                );
+            let result = provider_recovery::refresh_provider_settings(data.clone()).await;
             let updated = this.update(cx, |this, cx| {
                 if this.target != target {
                     return false;
                 }
                 this.provider_recovery_busy = false;
-                let options = data.provider_connection_options().unwrap_or_default();
-                let mut recovery = match result {
-                    provider_recovery::OperationResult::OpenSettings => {
-                        provider_recovery::load(&data)
-                    }
-                    provider_recovery::OperationResult::Connected(Ok(outcome)) => Some(
-                        provider_recovery::connect_outcome(outcome, &options, provider_name),
-                    ),
-                    provider_recovery::OperationResult::Selected(Ok(outcome)) => {
-                        Some(provider_recovery::selection_outcome(
-                            outcome,
-                            &options,
-                            provider_name,
-                            &data.provider_recovery_status(),
-                        ))
-                    }
-                    provider_recovery::OperationResult::Refreshed(Ok(())) => {
-                        provider_recovery::load(&data)
-                    }
-                    provider_recovery::OperationResult::Connected(Err(error))
-                    | provider_recovery::OperationResult::Selected(Err(error))
-                    | provider_recovery::OperationResult::Refreshed(Err(error)) => {
-                        Some(provider_recovery::operation_error(error, action.clone()))
-                    }
-                };
-                if keep_send_blocked && let Some(recovery) = recovery.as_mut() {
-                    recovery.blocks_send = true;
-                }
-                this.provider_recovery = recovery;
-                if this.provider_recovery.is_none() {
-                    this.provider_recovery =
-                        Some(provider_recovery::success_feedback(&action, provider_name));
-                }
+                this.provider_recovery = Some(match result {
+                    Ok(()) => provider_recovery::load(&data)
+                        .unwrap_or_else(provider_recovery::refresh_success_feedback),
+                    Err(error) => provider_recovery::operation_error(error),
+                });
                 cx.notify();
                 true
             });
