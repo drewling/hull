@@ -166,7 +166,7 @@ async fn create_project_and_task(runtime: &Runtime, project: ProjectId) -> (Task
         .create_project(
             CommandId::new(),
             project,
-            "F5a3 public acceptance".into(),
+            "MCP stdio public tools".into(),
             std::env::temp_dir(),
         )
         .await

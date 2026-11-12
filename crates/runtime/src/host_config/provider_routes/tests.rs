@@ -6,6 +6,8 @@ use hull_core::{CommandId, ProjectId};
 use hull_providers::ProviderEffort;
 use std::{fs, time::Duration};
 
+mod openrouter_tool_dispatch;
+
 async fn environment(root: &std::path::Path) -> crate::ShellEnvironment {
     crate::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),

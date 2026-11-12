@@ -2,7 +2,7 @@ mod away;
 mod compact;
 mod decisions;
 mod loop_stop_retry;
-pub(crate) mod model_picker;
+mod model_routes;
 pub(crate) mod new_work;
 mod portable_project;
 mod project_contexts;
@@ -127,13 +127,6 @@ impl std::ops::Deref for RuntimeProjectData {
     }
 }
 
-#[cfg(test)]
-impl std::ops::DerefMut for RuntimeProjectData {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.host
-    }
-}
-
 mod project_event_subscription;
 mod project_load;
 mod prompt_commands;
@@ -146,51 +139,6 @@ use prompt_commands::{expand_registered_prompt_command, is_prompt_command, messa
 use provider_routes::ResolvedStartRoute;
 
 impl RuntimeProjectData {
-    #[cfg(test)]
-    pub(crate) fn for_test(
-        runtime: Runtime,
-        executor: Handle,
-        project: ProjectId,
-        project_name: impl Into<String>,
-    ) -> Self {
-        Self {
-            host: RuntimeHostData::for_test(
-                runtime,
-                executor,
-                project,
-                HostProviderRouteSettings::default(),
-            ),
-            project,
-            project_name: project_name.into(),
-            root_recovery_test_gate: Arc::new(Mutex::new(None)),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn for_test_with_data_dir(
-        runtime: Runtime,
-        executor: Handle,
-        project: ProjectId,
-        project_name: impl Into<String>,
-        data_dir: PathBuf,
-    ) -> Self {
-        let route_settings = HostProviderRouteSettings::default();
-        let mut host =
-            RuntimeHostData::for_test(runtime.clone(), executor, project, route_settings.clone());
-        host.project_contexts = Arc::new(ProjectRuntimeContexts::new(
-            data_dir,
-            Some(project),
-            runtime,
-            route_settings,
-        ));
-        Self {
-            host,
-            project,
-            project_name: project_name.into(),
-            root_recovery_test_gate: Arc::new(Mutex::new(None)),
-        }
-    }
-
     pub fn project(&self) -> ProjectId {
         self.project
     }
@@ -211,32 +159,6 @@ impl RuntimeHostData {
 
     pub(crate) fn executor(&self) -> Handle {
         self.executor.clone()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn for_test(
-        runtime: Runtime,
-        executor: Handle,
-        project: ProjectId,
-        route_settings: HostProviderRouteSettings,
-    ) -> Self {
-        Self {
-            project_contexts: Arc::new(ProjectRuntimeContexts::for_test(
-                project,
-                runtime.clone(),
-                route_settings.clone(),
-            )),
-            runtime,
-            executor,
-            route_settings,
-            event_page_wait_started: Arc::new(Mutex::new(None)),
-            event_subscribed_cursor: Arc::new(Mutex::new(None)),
-            fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            event_projection_barrier: Arc::new(Mutex::new(None)),
-            event_apply_result: Arc::new(Mutex::new(None)),
-            tracker: Arc::new(ReadTracker::new()),
-            user_root: None,
-        }
     }
 }
 
@@ -891,6 +813,3 @@ fn map_join_error(error: JoinError) -> ProjectLoadError {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod app_tool_flow;

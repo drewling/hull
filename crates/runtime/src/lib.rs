@@ -393,8 +393,6 @@ struct RuntimeInner {
     active_public_operations: AtomicUsize,
     admission_gate: Mutex<()>,
     shell_tasks: Arc<shell::ShellTasks>,
-    #[cfg(test)]
-    wake_before_admission_hook: Mutex<Option<WakeBeforeAdmissionHook>>,
 }
 
 impl RuntimeInner {
@@ -406,10 +404,6 @@ impl RuntimeInner {
         }
     }
 }
-
-#[cfg(test)]
-type WakeBeforeAdmissionHook =
-    Box<dyn FnOnce(ProjectId, SeatId) -> futures_util::future::BoxFuture<'static, ()> + Send>;
 
 #[derive(Clone, Default)]
 pub(crate) struct RouteRegistry {

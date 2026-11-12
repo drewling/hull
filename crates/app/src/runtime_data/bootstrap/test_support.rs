@@ -1,5 +1,13 @@
-use super::RuntimeProjectData;
-use hull_runtime::{AnswerDecisionInput, Runtime, Store};
+use super::{
+    EventCursor, ProjectRuntimeContexts, ReadTracker, RuntimeHostData, RuntimeProjectData,
+};
+use hull_core::ProjectId;
+use hull_runtime::{AnswerDecisionInput, HostProviderRouteSettings, Runtime, Store};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, mpsc},
+};
+use tokio::runtime::Handle;
 
 fn controlled_shell() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
     use std::os::unix::fs::PermissionsExt;
@@ -118,4 +126,131 @@ pub(crate) fn decision_runtime_fixture() -> (
         "Test project",
     );
     (root, store, runtime, executor, data)
+}
+
+impl std::ops::DerefMut for RuntimeProjectData {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.host
+    }
+}
+
+impl RuntimeProjectData {
+    pub(crate) fn for_test(
+        runtime: Runtime,
+        executor: Handle,
+        project: ProjectId,
+        project_name: impl Into<String>,
+    ) -> Self {
+        Self {
+            host: RuntimeHostData::for_test(
+                runtime,
+                executor,
+                project,
+                HostProviderRouteSettings::default(),
+            ),
+            project,
+            project_name: project_name.into(),
+            root_recovery_test_gate: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub(crate) fn for_test_with_data_dir(
+        runtime: Runtime,
+        executor: Handle,
+        project: ProjectId,
+        project_name: impl Into<String>,
+        data_dir: PathBuf,
+    ) -> Self {
+        let route_settings = HostProviderRouteSettings::default();
+        let mut host =
+            RuntimeHostData::for_test(runtime.clone(), executor, project, route_settings.clone());
+        host.project_contexts = Arc::new(ProjectRuntimeContexts::new(
+            data_dir,
+            Some(project),
+            runtime,
+            route_settings,
+        ));
+        Self {
+            host,
+            project,
+            project_name: project_name.into(),
+            root_recovery_test_gate: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub(crate) fn signal_event_page_wait_for_test(&mut self, sender: mpsc::Sender<()>) {
+        *self
+            .event_page_wait_started
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+    }
+
+    pub(crate) fn observe_event_subscriptions_for_test(&self, sender: mpsc::Sender<EventCursor>) {
+        *self
+            .event_subscribed_cursor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+    }
+
+    pub(crate) fn fail_next_event_page_for_test(&self) {
+        self.fail_next_event_page
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(crate) async fn wait_event_projection_barrier_for_test(&self) {
+        let barrier = self
+            .event_projection_barrier
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some((started, release)) = barrier {
+            let _test_result = started.send(());
+            release.notified().await;
+        }
+    }
+
+    pub(crate) fn observe_event_apply_for_test(&self, sender: mpsc::Sender<bool>) {
+        *self
+            .event_apply_result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+    }
+
+    pub(crate) fn report_event_apply_for_test(&self, applied: bool) {
+        if let Some(observer) = self
+            .event_apply_result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            let _test_result = observer.send(applied);
+        }
+    }
+}
+
+impl RuntimeHostData {
+    pub(crate) fn for_test(
+        runtime: Runtime,
+        executor: Handle,
+        project: ProjectId,
+        route_settings: HostProviderRouteSettings,
+    ) -> Self {
+        Self {
+            project_contexts: Arc::new(ProjectRuntimeContexts::for_test(
+                project,
+                runtime.clone(),
+                route_settings.clone(),
+            )),
+            runtime,
+            executor,
+            route_settings,
+            event_page_wait_started: Arc::new(Mutex::new(None)),
+            event_subscribed_cursor: Arc::new(Mutex::new(None)),
+            fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            event_projection_barrier: Arc::new(Mutex::new(None)),
+            event_apply_result: Arc::new(Mutex::new(None)),
+            tracker: Arc::new(ReadTracker::new()),
+            user_root: None,
+        }
+    }
 }
