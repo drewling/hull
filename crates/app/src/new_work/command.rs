@@ -78,7 +78,7 @@ pub(super) fn work_start_plan(
     Some(crate::runtime_data::WorkStartPlan {
         create,
         seat_request_id: CommandId::new(),
-        explicit_seat: draft.seat,
+        explicit_seat: None,
         authored_message: Message::new(
             MessageId::new(),
             Role::User,
@@ -156,15 +156,6 @@ impl NewWorkComposer {
             cx.notify();
             return;
         }
-        let picker = self.model_picker.read(cx);
-        if let Some(reason) = picker
-            .submission_blocker()
-            .or_else(|| picker.first_load_blocker())
-        {
-            self.status.error = Some(reason.to_owned());
-            cx.notify();
-            return;
-        }
         self.submit_attempted = true;
         let Some(project) = self.status.selected_project else {
             self.status.error = Some("Choose a project before starting work.".to_owned());
@@ -183,25 +174,17 @@ impl NewWorkComposer {
             return;
         }
         if draft.routine_intent {
-            self.submit_routine_intent(project, draft.ask, draft.seat, cx);
+            self.submit_routine_intent(project, draft.ask, cx);
             return;
         }
-        let explicit_seat_selected = draft
-            .seat
-            .is_some_and(|seat| self.status.seats.iter().any(|item| item.seat == seat));
-        if let Some(reason) = super::unavailable_model_send_blocker(
-            picker.chip_state(),
-            false,
-            explicit_seat_selected,
-        ) {
-            self.status.error = Some(reason.to_owned());
-            cx.notify();
-            return;
-        }
-        if self.has_authoritatively_empty_roster()
-            && let Some(reason) = self.data.default_route_presentation().disabled_reason
+        if self.status.roster_authority == RosterAuthority::Authoritative
+            && self
+                .data
+                .default_route_presentation()
+                .disabled_reason
+                .is_some()
         {
-            self.status.error = Some(reason);
+            self.status.error = self.presentation().send_disabled_reason;
             cx.notify();
             return;
         }
@@ -222,13 +205,7 @@ impl NewWorkComposer {
         self.submit(plan, cx);
     }
 
-    fn submit_routine_intent(
-        &mut self,
-        project: ProjectId,
-        ask: String,
-        requested_seat: Option<SeatId>,
-        cx: &mut Context<Self>,
-    ) {
+    fn submit_routine_intent(&mut self, project: ProjectId, ask: String, cx: &mut Context<Self>) {
         self.status.submitting = true;
         self.status.error = None;
         self.status.progress = Some("Sending to the project lead…".to_owned());
@@ -245,7 +222,7 @@ impl NewWorkComposer {
         let window_handle = self.window_handle;
         cx.spawn(async move |this, cx| {
             let result = data
-                .send_routine_intent_to_lead(ask.clone(), requested_seat)
+                .send_routine_intent_to_lead(ask.clone(), None)
                 .await;
             // The view or window may already be closed.
             cx.update_window(window_handle, |_, window, app| {

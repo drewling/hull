@@ -252,17 +252,6 @@ impl Composer {
                     window,
                     cx,
                 ))
-            })
-            .when_some(self.status.seat.clone(), |this, seat| {
-                this.child(div().flex_shrink_0().child(Self::chip(
-                    id("seat"),
-                    &seat,
-                    IconName::User,
-                    &Self::emit(cx, ComposerEvent::Seat),
-                    &self.focus.seat,
-                    window,
-                    cx,
-                )))
             });
         if self.config.show_model_chip {
             selectors = selectors.child(self.model_chip(window, cx));
@@ -467,11 +456,7 @@ impl Composer {
                     .px(px(spacing::SM))
                     .border_1()
                     .border_color(theme.border)
-                    .text_color(if theme.dark {
-                        theme.text_muted
-                    } else {
-                        theme.on_accent
-                    })
+                    .text_color(theme.text_muted)
                     .tab_stop(false)
                     .disabled(!interactive)
                     .on_click(move |event, window, cx| click_handler(event, window, cx))
