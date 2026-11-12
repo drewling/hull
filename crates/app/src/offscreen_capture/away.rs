@@ -3,13 +3,9 @@ use gpui::{App, BorrowAppContext as _};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scenario {
-    Rows,
     Loading,
-    Empty,
-    None,
     Failed,
     Partial,
-    Long,
 }
 
 pub(crate) fn initialize(view: &mut AwayView, cx: &mut App) -> bool {
