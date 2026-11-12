@@ -185,9 +185,25 @@ impl DecisionsView {
 
     fn render_list_status(&self, mut list: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        let message = self.list_load_message();
+        #[cfg(feature = "offscreen-capture")]
+        let forced_stale = std::env::var_os("HULL_INBOX_CAPTURE_STALE").is_some();
+        #[cfg(not(feature = "offscreen-capture"))]
+        let forced_stale = false;
+        let stale = !self.state.rows.is_empty()
+            && (self.state.status == InboxStatus::Failed || forced_stale);
+        let message = if forced_stale && stale {
+            Some("Could not refresh Inbox. Showing your last loaded items.")
+        } else {
+            self.list_load_message()
+        };
         if let Some(message) = message {
-            if self.state.status == InboxStatus::Failed && !self.state.rows.is_empty() {
+            if stale {
+                let tooltip = inbox_shortcut_label(
+                    cx.try_global::<crate::keymap::KeymapState>(),
+                    crate::keymap::ActionId::RetryInbox,
+                    "R",
+                    "Retry",
+                );
                 return list.child(
                     div()
                         .px_3()
@@ -198,13 +214,14 @@ impl DecisionsView {
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
                         .child(message)
-                        .child(
+                        .child(inbox_button_tooltip(
                             Button::new("retry-inbox-refresh")
                                 .label("Retry")
                                 .small()
                                 .ghost()
                                 .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
-                        ),
+                            tooltip,
+                        )),
                 );
             }
             list = list.child(error_state(

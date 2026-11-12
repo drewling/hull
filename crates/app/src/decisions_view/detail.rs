@@ -6,7 +6,6 @@ use crate::theme::{
     STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName};
 
 mod list;
@@ -266,19 +265,20 @@ impl DecisionsView {
             } else {
                 "Retry"
             };
-            row.child(
+            let tooltip = inbox_shortcut_label(
+                cx.try_global::<crate::keymap::KeymapState>(),
+                crate::keymap::ActionId::RetryInbox,
+                "R",
+                "Retry",
+            );
+            row.child(inbox_button_tooltip(
                 Button::new("retry-inbox-inline")
                     .label(retry_label)
-                    .tooltip(inbox_shortcut_label(
-                        cx.try_global::<crate::keymap::KeymapState>(),
-                        crate::keymap::ActionId::RetryInbox,
-                        "R",
-                        "Retry",
-                    ))
                     .small()
                     .disabled(self.state.answer_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
-            )
+                tooltip,
+            ))
         } else {
             row
         }
@@ -488,6 +488,12 @@ impl DecisionsView {
             format!("{answer_action_tooltip}\nChoose an answer first")
         };
         let answer_disabled = !can_answer || self.state.answer_in_flight;
+        let snooze_tooltip = inbox_shortcut_label(
+            cx.try_global::<crate::keymap::KeymapState>(),
+            crate::keymap::ActionId::SnoozeInbox,
+            "H",
+            "Snooze",
+        );
         let footer_content = div()
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
@@ -499,21 +505,16 @@ impl DecisionsView {
             .justify_between()
             .gap_3()
             .when(!self.inline, |footer| {
-                footer.child(
+                footer.child(inbox_button_tooltip(
                     Button::new("snooze-decision-footer")
                         .label("Snooze")
-                        .tooltip(inbox_shortcut_label(
-                            cx.try_global::<crate::keymap::KeymapState>(),
-                            crate::keymap::ActionId::SnoozeInbox,
-                            "H",
-                            "Snooze",
-                        ))
                         .small()
                         .disabled(self.state.answer_in_flight)
                         .on_click(
                             cx.listener(|this, _, window, cx| this.snooze_selected(window, cx)),
                         ),
-                )
+                    snooze_tooltip,
+                ))
             })
             .child(
                 div()
@@ -523,24 +524,18 @@ impl DecisionsView {
                     .when(self.state.can_answer(), |actions| {
                         actions.child(self.render_answer_voice_controls(window, cx))
                     })
-                    .child(
-                        div()
-                            .id("answer-decision-tooltip")
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(answer_tooltip.clone()).build(window, cx)
-                            })
-                            .child(
-                                Button::new("answer-decision-footer")
-                                    .debug_selector(|| "answer-decision-footer".to_owned())
-                                    .label("Answer")
-                                    .small()
-                                    .primary()
-                                    .disabled(answer_disabled)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.answer_footer(window, cx)
-                                    })),
+                    .child(inbox_button_tooltip(
+                        Button::new("answer-decision-footer")
+                            .debug_selector(|| "answer-decision-footer".to_owned())
+                            .label("Answer")
+                            .small()
+                            .primary()
+                            .disabled(answer_disabled)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.answer_footer(window, cx)),
                             ),
-                    ),
+                        answer_tooltip,
+                    )),
             );
         div()
             .w_full()
@@ -627,13 +622,20 @@ impl DecisionsView {
             || self.notices.error.is_some()
             || (self.can_retry_selected() && !self.state.can_retry_answer())
         {
-            content = content.child(
+            let tooltip = inbox_shortcut_label(
+                cx.try_global::<crate::keymap::KeymapState>(),
+                crate::keymap::ActionId::RetryInbox,
+                "R",
+                "Retry",
+            );
+            content = content.child(inbox_button_tooltip(
                 Button::new("retry-inbox")
                     .label("Retry")
                     .small()
                     .disabled(self.state.answer_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
-            );
+                tooltip,
+            ));
         }
         content
     }
@@ -665,7 +667,7 @@ fn inbox_shortcut_label(
         Some(state) => crate::keymap::display_state_chord(action, state),
         None => Some(fallback.to_owned()),
     };
-    chord.map_or_else(|| label.to_owned(), |chord| format!("{label} · {chord}"))
+    chord.map_or_else(|| label.to_owned(), |chord| format!("{label} ({chord})"))
 }
 
 pub(super) fn handle_choice_key(
@@ -798,11 +800,11 @@ mod inbox_shortcut_hint_tests {
             .expect("custom Answer binding is displayed");
         assert_eq!(
             inbox_shortcut_label(Some(&keymap), ActionId::AnswerInbox, "⌘↵", "Answer"),
-            format!("Answer · {answer_chord}")
+            format!("Answer ({answer_chord})")
         );
         assert_eq!(
             inbox_shortcut_label(None, ActionId::AnswerInbox, "⌘↵", "Answer"),
-            "Answer · ⌘↵"
+            "Answer (⌘↵)"
         );
         keymap
             .set(ActionId::AnswerInbox, None)

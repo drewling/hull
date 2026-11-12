@@ -62,7 +62,7 @@ impl DecisionsView {
             window.prevent_default();
             return true;
         }
-        let route = self.inbox_key_route_at_focus(named_action, focus, event, &key);
+        let route = self.inbox_key_route_at_focus(named_action, focus, event, window);
         match route {
             InboxKeyRoute::AnswerManual => {
                 self.answer_manual_draft(window, cx);
