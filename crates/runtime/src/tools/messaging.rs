@@ -13,7 +13,7 @@ use serde::Deserialize;
 use tokio::sync::broadcast;
 
 #[derive(Debug, PartialEq, Eq)]
-enum SendMessageFailure {
+pub(crate) enum SendMessageFailure {
     BeforePersistence,
     PersistenceUnknown,
 }
@@ -82,6 +82,9 @@ pub(crate) async fn send_message(
         return tool_error("invalid_message", "`text` must not be empty.");
     }
     let project = context.run.project();
+    if context.run.owner == SeatId::HULL_LEAD && arguments.to.trim().eq_ignore_ascii_case("hull") {
+        return tool_error("unknown_recipient", "Hull cannot send itself a message.");
+    }
     match runtime
         .send_seat_message(project, context.run.owner, &arguments.to, arguments.text)
         .await
@@ -135,7 +138,7 @@ impl Runtime {
     /// Saves a message for the seat named `to` and starts its delivery in the background.
     /// Returns `None` when `to` is not exactly one seat the sender can reach: a seat in the
     /// sender's project (or "hull"), or, for the Hull lead, a project's lead.
-    async fn send_seat_message(
+    pub(crate) async fn send_seat_message(
         &self,
         project: Option<ProjectId>,
         from_seat: SeatId,
@@ -143,9 +146,7 @@ impl Runtime {
         text: String,
     ) -> Result<Option<(SeatId, Option<TaskId>)>, SendMessageFailure> {
         let recipient = match project {
-            _ if to.trim().eq_ignore_ascii_case("hull") && from_seat != SeatId::HULL_LEAD => {
-                Some((None, SeatId::HULL_LEAD))
-            }
+            _ if to.trim().eq_ignore_ascii_case("hull") => Some((None, SeatId::HULL_LEAD)),
             Some(project) => {
                 let seats = self.seat_view_snapshot(project, 500).await?.seats;
                 let mut matches = seats
