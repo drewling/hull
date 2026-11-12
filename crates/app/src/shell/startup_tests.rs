@@ -39,6 +39,56 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
     window
         .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
         .await;
+    verify_provider_controls(window, &chat);
+    window.simulate_keystrokes("escape");
+    window.simulate_keystrokes("tab");
+    window.simulate_keystrokes("enter");
+    assert!(window.did_prompt_for_paths());
+    window.simulate_path_prompt_response(|_| None);
+    window
+        .condition(&shell, |shell, _| shell.project_picker_task.is_none())
+        .await;
+    assert_composer_focused(window, "focus returns to Hull composer after cancelling");
+    window.simulate_keystrokes("shift-tab");
+    window.simulate_keystrokes("enter");
+    assert!(window.did_prompt_for_paths());
+    window.simulate_path_prompt_response(move |options| {
+        assert!(options.directories && !options.files);
+        Some(vec![folder])
+    });
+    window
+        .condition(&shell, |shell, _| shell.project_picker_task.is_none())
+        .await;
+    assert_composer_focused(
+        window,
+        "focus returns to Hull composer after the picker closes",
+    );
+    window
+        .condition(&shell, |shell, cx| {
+            !shell.sidebar.read(cx).projects().is_empty() && shell.project_command_task.is_none()
+        })
+        .await;
+    assert_first_project_in_hull(window, &shell);
+    window
+        .condition(&chat, |chat, cx| !chat.showing_open_folder(cx))
+        .await;
+}
+
+fn assert_first_project_in_hull(
+    window: &mut gpui::VisualTestContext,
+    shell: &gpui::Entity<AppShell>,
+) {
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.destination, super::AppDestination::HullConversation);
+        assert_eq!(shell.sidebar.read(cx).projects().len(), 1);
+    });
+}
+
+fn verify_provider_controls(
+    window: &mut gpui::VisualTestContext,
+    chat: &gpui::Entity<crate::seat_view::SeatView>,
+) {
     let provider_button = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -77,6 +127,13 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
             "provider menu opens on click"
         );
     });
+    verify_provider_keyboard(window, chat);
+}
+
+fn verify_provider_keyboard(
+    window: &mut gpui::VisualTestContext,
+    chat: &gpui::Entity<crate::seat_view::SeatView>,
+) {
     window.simulate_keystrokes("escape");
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_keystrokes("shift-tab");
@@ -108,61 +165,21 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
             "provider menu should open with keyboard: {labels:?}"
         );
     });
-    window.simulate_keystrokes("escape");
-    window.simulate_keystrokes("tab");
-    window.simulate_keystrokes("enter");
-    assert!(window.did_prompt_for_paths());
-    window.simulate_path_prompt_response(|_| None);
-    window
-        .condition(&shell, |shell, _| shell.project_picker_task.is_none())
-        .await;
+}
+
+fn assert_composer_focused(window: &mut gpui::VisualTestContext, message: &str) {
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let focused = gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|s| s.label().is_some_and(|label| label == "Message Hull"))
-            .and_then(|s| s.focused());
-        assert_eq!(
-            focused,
-            Some(true),
-            "focus returns to Hull composer after cancelling"
-        );
+            .find(|snapshot| {
+                snapshot
+                    .label()
+                    .is_some_and(|label| label == "Message Hull")
+            })
+            .and_then(|snapshot| snapshot.focused());
+        assert_eq!(focused, Some(true), "{message}");
     });
-    window.simulate_keystrokes("shift-tab");
-    window.simulate_keystrokes("enter");
-    assert!(window.did_prompt_for_paths());
-    window.simulate_path_prompt_response(move |options| {
-        assert!(options.directories && !options.files);
-        Some(vec![folder])
-    });
-    window
-        .condition(&shell, |shell, _| shell.project_picker_task.is_none())
-        .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let focused = gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|s| s.label().is_some_and(|label| label == "Message Hull"))
-            .and_then(|s| s.focused());
-        assert_eq!(
-            focused,
-            Some(true),
-            "focus returns to Hull composer after the picker closes"
-        );
-    });
-    window
-        .condition(&shell, |shell, cx| {
-            !shell.sidebar.read(cx).projects().is_empty() && shell.project_command_task.is_none()
-        })
-        .await;
-    window.update(|_, cx| {
-        let shell = shell.read(cx);
-        assert_eq!(shell.destination, super::AppDestination::HullConversation);
-        assert_eq!(shell.sidebar.read(cx).projects().len(), 1);
-    });
-    window
-        .condition(&chat, |chat, cx| !chat.showing_open_folder(cx))
-        .await;
 }
 
 fn scratch_launch(root: &Path, shell: &Path) -> crate::launch::AppLaunch {
