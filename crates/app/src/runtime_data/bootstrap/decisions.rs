@@ -91,6 +91,40 @@ impl RuntimeHostData {
             .and_then(|result| result.map_err(ProjectLoadError::from))
     }
 
+    pub async fn load_handling_inbox(
+        &self,
+        projects: Vec<ProjectId>,
+        previously_loaded: usize,
+    ) -> Result<(usize, DecisionInboxPage), ProjectLoadError> {
+        let mut retained = DecisionInboxPage {
+            decisions: Vec::new(),
+            next_after_id: None,
+        };
+        let mut cursor = None;
+        let mut count = 0usize;
+        let retain_limit = previously_loaded.max(100);
+        loop {
+            let page = self
+                .load_inbox(
+                    CommandId::new(),
+                    projects.clone(),
+                    DecisionInboxFilter::InProgressElsewhere,
+                    cursor,
+                )
+                .await
+                .result?;
+            count = count.saturating_add(page.decisions.len());
+            cursor = page.next_after_id;
+            if retained.decisions.len() < retain_limit {
+                retained.next_after_id = cursor;
+                retained.decisions.extend(page.decisions);
+            }
+            if cursor.is_none() {
+                return Ok((count, retained));
+            }
+        }
+    }
+
     pub async fn load_inbox(
         &self,
         request: CommandId,
@@ -475,6 +509,64 @@ pub(super) mod tests {
             .len(),
             0
         );
+        drop(data);
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+    }
+
+    #[test]
+    fn handling_count_is_exact_beyond_the_first_bounded_page() {
+        use hull_core::{Actor, CommandId, Scope, SeatId};
+        use hull_runtime::CreateDecisionInput;
+
+        let (_root, store, runtime, executor, data) =
+            super::super::test_support::decision_runtime_fixture();
+        let project = data.project();
+        let seat = SeatId::new();
+        executor
+            .block_on(runtime.create_seat(
+                CommandId::new(),
+                project,
+                seat,
+                "Worker".into(),
+                "worker".into(),
+            ))
+            .unwrap();
+        for _ in 0..101 {
+            let (mut snapshot, _) = crate::decisions::test_support::fixture();
+            snapshot.request.scope = Scope::of_project(project);
+            snapshot.request.origin.requester = seat;
+            snapshot.request.route[0].holder = Actor::Seat(seat);
+            store
+                .create_decision(CreateDecisionInput {
+                    command_id: CommandId::new(),
+                    actor: Actor::Seat(seat),
+                    owner: seat,
+                    request: snapshot.request,
+                })
+                .unwrap();
+        }
+        let (count, first) =
+            block_on_without_tokio(data.load_handling_inbox(vec![project], 0)).unwrap();
+        assert_eq!(count, 101);
+        assert_eq!(first.decisions.len(), 100);
+        let cursor = first.next_after_id.expect("first page has more");
+        let next = block_on_without_tokio(data.load_inbox(
+            CommandId::new(),
+            vec![project],
+            DecisionInboxFilter::InProgressElsewhere,
+            Some(cursor),
+        ))
+        .result
+        .unwrap();
+        assert_eq!(next.decisions.len(), 1);
+        assert!(next.next_after_id.is_none());
+        let (count, retained) =
+            block_on_without_tokio(data.load_handling_inbox(vec![project], 101)).unwrap();
+        assert_eq!(count, 101);
+        assert_eq!(retained.decisions.len(), 101);
+        assert!(retained.next_after_id.is_none());
         drop(data);
         executor
             .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))

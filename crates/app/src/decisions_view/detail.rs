@@ -295,6 +295,15 @@ impl DecisionsView {
         let mut content = content;
         if self.state.can_answer() {
             content = self.render_answer_entry(content, snapshot, window, cx);
+        } else if self
+            .state
+            .handling_rows
+            .iter()
+            .any(|row| row.request.id == snapshot.request.id)
+        {
+            for (_, _, label) in answer_choices(&snapshot.request, "") {
+                content = content.child(div().text_color(cx.hull_theme().text_muted).child(label));
+            }
         }
         if let Some(input) = self.confirmation.clone() {
             content = self.render_confirmation(content, input, window, cx);

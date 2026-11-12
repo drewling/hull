@@ -30,6 +30,47 @@ impl DecisionsView {
         }
     }
 
+    pub(super) fn load_more_handling(&mut self, cx: &mut Context<Self>) {
+        let Some(cursor) = self.state.handling_next else {
+            return;
+        };
+        if self.state.handling_loading {
+            return;
+        }
+        let projects = inbox_query_project_ids(&self.state.authorized_projects, self.project_scope);
+        let data = self.data.clone();
+        let scope = self.project_scope;
+        self.state.handling_loading = true;
+        self.handling_task = Some(cx.spawn(async move |this, cx| {
+            let result = data
+                .load_inbox(
+                    CommandId::new(),
+                    projects,
+                    hull_runtime::DecisionInboxFilter::InProgressElsewhere,
+                    Some(cursor),
+                )
+                .await
+                .result;
+            this.update(cx, |this, cx| {
+                if this.project_scope != scope || this.state.handling_next != Some(cursor) {
+                    return;
+                }
+                this.state.handling_loading = false;
+                match result {
+                    Ok(page) => {
+                        this.state.handling_rows.extend(page.decisions);
+                        this.state.handling_next = page.next_after_id;
+                        this.state.handling_error = false;
+                    }
+                    Err(_) => this.state.handling_error = true,
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
     pub(super) fn reload(&mut self, append: bool, cx: &mut Context<Self>) {
         self.reload_with_completion(append, None, cx);
     }
@@ -46,6 +87,8 @@ impl DecisionsView {
             self.reconcile_decision(&snapshot, cx);
         }
         self.confirmation = None;
+        self.handling_task = None;
+        self.state.handling_loading = false;
         let cursor = if append { self.state.next } else { None };
         let request = self.state.begin_load(self.state.filter);
         let filter = self.state.filter;
@@ -53,6 +96,7 @@ impl DecisionsView {
         let data = self.data.clone();
         let window_handle = self.window_handle;
         let existing_projects = self.state.authorized_projects.clone();
+        let previously_loaded = self.state.handling_rows.len();
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let mut completion = completion;
             let projects = if append {
@@ -79,12 +123,26 @@ impl DecisionsView {
             let result = data
                 .load_inbox(request, query_ids.clone(), filter, cursor)
                 .await;
+            let handling = if !append && filter == hull_runtime::DecisionInboxFilter::WaitingOnYou {
+                Some(
+                    data.load_handling_inbox(query_ids.clone(), previously_loaded)
+                        .await,
+                )
+            } else {
+                None
+            };
             let seat_names = load_project_seat_names(
                 &data,
                 result
                     .result
                     .iter()
                     .flat_map(|page| &page.decisions)
+                    .chain(
+                        handling
+                            .iter()
+                            .filter_map(|result| result.as_ref().ok())
+                            .flat_map(|(_, page)| &page.decisions),
+                    )
                     .map(|decision| decision.request.scope.project()),
             )
             .await;
@@ -108,6 +166,25 @@ impl DecisionsView {
                         return false;
                     }
                     if this.state.selected != selected_before_load {
+                        this.invalidate_review_link_activation();
+                        this.sync_answer_editor(window, cx);
+                    }
+                    if let Some(handling) = handling {
+                        match handling {
+                            Ok((count, page)) => {
+                                this.state.handling_count = Some(count);
+                                this.state.handling_rows = page.decisions;
+                                this.state.handling_next = page.next_after_id;
+                                this.state.handling_error = false;
+                            }
+                            Err(_) => this.state.handling_error = true,
+                        }
+                    }
+                    if this.state.selected.is_some()
+                        && this.state.direct_detail_id() != this.state.selected
+                        && this.state.selected().is_none()
+                    {
+                        this.state.select(None);
                         this.invalidate_review_link_activation();
                         this.sync_answer_editor(window, cx);
                     }

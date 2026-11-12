@@ -314,12 +314,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: keep project, text, Send and Schedule, and rely on Auto admission (`new_work.rs:570`). Then decide whether Cmd-N should focus the lead's chat with Schedule in ComposerPill (Q8). About 1.2K LOC.
 - Depends on: P2-47.
 
-**P3-08 Inbox trim**, medium, simplify, M
-- Merges: UX-08, UX-26.
-- Evidence: the Elsewhere tab is a store filter for questions owned by others. In the compact list, Down opens a detail and Esc or Back can leave the selected row unfocused.
-- How: replace Elsewhere with a collapsed "Hull is handling N" in Waiting. Keep compact list navigation in the list and restore row focus after closing detail. Keep `review_links`' safety and trim only its presentation.
-- Depends on: owner (Q9).
-
 **P3-09 "What Hull has learned" becomes a Settings section**, high, simplify, M
 - Merges: UX-09.
 - Evidence: `user_model_view/` is 3,333 LOC with a scope segment and Learn and Use toggles, both off by default (`core/user_model/controls.rs:3`, `render.rs:245-346`). GOAL 8 calls for no per-project gating.
@@ -462,7 +456,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 | Q6 | Undo: keep `hull undo` with a single-phase `undo_files` table, or rely on git? | Rely on git for alpha (GOAL 14 says "undo only if trivial"). Delete the CLI subcommand. Add a single-phase table only if users ask. |
 | Q7 | Should user-model learning default to on? | On by default, with a visible off switch in Settings. "Use" follows away mode. A model that does nothing by default cannot deliver away mode. |
 | Q8 | Keep the New work modal, or make Cmd-N focus the lead's chat with Schedule in the composer? | Make it the lead's chat. Schedule moves into the composer. Delete the modal once one-off scheduling is proven there. |
-| Q9 | Inbox: drop the Elsewhere tab and the session-only snooze? | Replace Elsewhere with a collapsed "Hull is handling N" in Waiting. Delete snooze for alpha. |
 | Q12 | Hull chat home vs "Hull" naming: keep "Hull chat" as the sidebar label? | Keep "Hull chat" per GOAL, use "Hull" only for the app, and never name a demo project "Hull". |
 | Q13 | Delete `docs/adr/` and fold still-true lines into DECISIONS, and remove `project.yaml` if OpenRig no longer needs it? | Delete the ADRs now (they actively defend machinery being removed). Leave `project.yaml` until the rig is confirmed to no longer read it. |
 | Q14 | After the alpha tag, carry `user_profile` and `routines` across schema bumps? | Yes, with a plain SQL copy of those two tables (not a migration framework). Everything else may still start fresh. |
