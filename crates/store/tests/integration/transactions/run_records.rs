@@ -22,13 +22,7 @@ fn transcript_messages_survive_reopen_in_order() {
         .append_transcript(run, attempt, first.clone())
         .unwrap();
     store
-        .finish_run(
-            CommandId::new(),
-            run,
-            hull_core::RunState::Completed,
-            owner,
-            None,
-        )
+        .finish_run(run, hull_core::RunState::Completed, owner, None)
         .unwrap();
     let summary = hull_core::Message::new(
         hull_core::MessageId::new(),

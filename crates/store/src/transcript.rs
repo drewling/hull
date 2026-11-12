@@ -1,15 +1,15 @@
 use super::{
-    AttemptId, CommandId, DomainEvent, Message, RunContext, RunId, RunRecord, RunState, Store,
-    StoreError, Timestamp, TranscriptRecord, append_run_event, load_run,
+    AttemptId, Message, RunContext, RunId, RunRecord, RunState, Store, StoreError, Timestamp,
+    TranscriptRecord, load_run,
 };
 use hull_core::{ContentBlock, Role};
 use rusqlite::{Transaction, TransactionBehavior, params};
 
 impl Store {
-    /// Appends a message to a run attempt and emits its transcript event atomically.
-    /// Ordinary messages require a running attempt. A covered-up-to summary may also be appended
-    /// to a completed attempt for manual compaction. Received assistant text, tool results and
-    /// hook notes may arrive after cancellation. Store assigns the next sequence and event identity.
+    /// Appends a message to a run attempt. Ordinary messages require a running attempt.
+    /// A covered-up-to summary may also be appended to a completed attempt for manual compaction.
+    /// Received assistant text, tool results and hook notes may arrive after cancellation.
+    /// Store assigns the next sequence.
     ///
     /// # Errors
     /// Returns `RunNotFound` for a missing run, `AttemptNotFound` for a missing attempt,
@@ -83,7 +83,7 @@ pub(crate) fn load_transcripts(
         .collect()
 }
 
-/// Appends one message at the next sequence and emits its transcript event. Callers validate.
+/// Appends one message at the next sequence. Callers validate.
 pub(crate) fn insert_transcript(
     transaction: &Transaction<'_>,
     context: &RunContext,
@@ -99,8 +99,6 @@ pub(crate) fn insert_transcript(
     let sequence = sequence
         .map_or(Some(0), |sequence| sequence.checked_add(1))
         .ok_or(StoreError::LimitExceeded)?;
-    let sequence_u64 = u64::try_from(sequence)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     transaction.execute(
         "INSERT INTO transcripts(run_id,sequence,attempt,created_at,message_json)
          VALUES(?1,?2,?3,?4,?5)",
@@ -111,16 +109,6 @@ pub(crate) fn insert_transcript(
             crate::seat_view::timestamp_text(Timestamp::now()),
             serde_json::to_string(&message)?,
         ],
-    )?;
-    append_run_event(
-        transaction,
-        context,
-        CommandId::new(),
-        DomainEvent::TranscriptCommitted {
-            run,
-            message,
-            sequence: sequence_u64,
-        },
     )?;
     Ok(())
 }

@@ -1,14 +1,11 @@
 use std::collections::{BTreeMap, HashSet};
 
 use hull_core::{
-    BriefingKind, DecisionId, DecisionState, DomainEvent, EventCursor, EventEnvelope, RunState,
-    TaskId,
+    BriefingKind, DecisionId, DecisionState, DomainEvent, EventCursor, EventEnvelope, TaskId,
 };
 use rusqlite::{OptionalExtension, params};
 
-use super::{
-    Candidate, briefing_text, candidate, decision_evidence, load_work_evidence, parse_task,
-};
+use super::{Candidate, briefing_text, candidate, decision_evidence, load_work_evidence};
 use crate::StoreError;
 
 pub(super) struct BriefingProjection {
@@ -132,34 +129,6 @@ impl BriefingProjection {
                     return Err(StoreError::MalformedRecord);
                 }
                 self.decisions.remove(&request.id);
-            }
-            DomainEvent::RunTransitioned {
-                run,
-                state: state @ (RunState::Failed | RunState::Interrupted),
-            } => {
-                let kind = if *state == RunState::Failed {
-                    BriefingKind::Failure
-                } else {
-                    BriefingKind::Interrupted
-                };
-                let task: Option<String> = transaction
-                    .query_row(
-                        "SELECT task_id FROM runs WHERE id=?1 AND project_id=?2",
-                        params![run.to_string(), project.to_string()],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                let task_id = task.as_deref().map(parse_task).transpose()?;
-                let summary = task_id
-                    .map(|task| task_title(transaction, project, task))
-                    .transpose()?
-                    .flatten()
-                    .as_deref()
-                    .map(briefing_text);
-                let mut activity = candidate(envelope, kind, task_id, None, Vec::new());
-                activity.run = Some(*run);
-                activity.summary = summary;
-                self.push_terminal(activity);
             }
             _ => {}
         }

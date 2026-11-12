@@ -401,8 +401,7 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
         .find(|item| item.task == Some(task))
         .unwrap();
     assert_eq!(carried.kind, BriefingKind::Waiting);
-    assert_eq!(carried.cursor, start_cursor);
-    assert_eq!(carried.event, None);
+    assert_eq!(carried.id, format!("blocked/{interval}/{task}"));
     assert_eq!(carried.summary.as_deref(), Some("briefing task"));
     assert_eq!(carried.reason.as_deref(), Some("waiting again"));
     let carried_id = carried.id.clone();

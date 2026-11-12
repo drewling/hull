@@ -1,10 +1,6 @@
-use super::{
-    CommitReceipt, RunRecord, Store, StoreError, append_event_with_scope, parse_id, routine,
-    timestamp_text,
-};
+use super::{RunRecord, Store, StoreError, parse_id, routine, timestamp_text};
 use hull_core::{
-    Actor, AttemptId, CommandId, DomainEvent, EventCursor, JournalScope, ProjectId, RunContext,
-    RunId, RunState, RunTarget, Scope, SeatId, TaskId, Timestamp,
+    AttemptId, ProjectId, RunContext, RunId, RunState, RunTarget, SeatId, TaskId, Timestamp,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -119,19 +115,6 @@ pub(crate) fn parse_run_state(value: &str) -> Result<RunState, StoreError> {
     }
 }
 
-/// Appends one event on the run's own aggregate, attributed to the run's seat.
-pub(crate) fn append_run_event(
-    transaction: &Transaction<'_>,
-    context: &RunContext,
-    _command_id: CommandId,
-    event: DomainEvent,
-) -> Result<EventCursor, StoreError> {
-    let scope = context.project().map_or(JournalScope::Host, |project| {
-        JournalScope::Project(Scope::of_project(project))
-    });
-    append_event_with_scope(transaction, scope, Actor::Seat(context.owner), event)
-}
-
 /// Links the run to its routine occurrence, if the task came from one.
 fn start_occurrence(transaction: &Transaction<'_>, context: &RunContext) -> Result<(), StoreError> {
     let (Some(project), Some(task)) = (context.project(), context.task()) else {
@@ -148,13 +131,11 @@ fn start_occurrence(transaction: &Transaction<'_>, context: &RunContext) -> Resu
     Ok(())
 }
 
-/// Inserts a running run and its first transition event. Project runs need an owned task; Host
-/// runs belong to the Hull lead alone.
+/// Inserts a running run. Project runs need an owned task; Host runs belong to the Hull lead alone.
 pub(crate) fn begin_run_in_transaction(
     transaction: &Transaction<'_>,
-    command_id: CommandId,
     new: &NewRun,
-) -> Result<(RunContext, EventCursor), StoreError> {
+) -> Result<RunContext, StoreError> {
     let (project_text, task_text, source_task) = match new.target {
         RunTarget::Project { project, task } => {
             let task_project: Option<String> = transaction
@@ -199,26 +180,16 @@ pub(crate) fn begin_run_in_transaction(
         target: new.target,
     };
     start_occurrence(transaction, &context)?;
-    let cursor = append_run_event(
-        transaction,
-        &context,
-        command_id,
-        DomainEvent::RunTransitioned {
-            run: new.id,
-            state: RunState::Running,
-        },
-    )?;
-    Ok((context, cursor))
+    Ok(context)
 }
 
 /// Moves a running run to a terminal state, or an interrupted one on restart.
 pub(crate) fn end_run(
     transaction: &Transaction<'_>,
-    command_id: CommandId,
     context: &RunContext,
     state: RunState,
     error: Option<&str>,
-) -> Result<EventCursor, StoreError> {
+) -> Result<(), StoreError> {
     let now = Timestamp::now();
     transaction.execute(
         "UPDATE runs SET state=?2,ended_at=?3,error=?4 WHERE id=?1 AND state='running'",
@@ -232,15 +203,24 @@ pub(crate) fn end_run(
     if let Some(project) = context.project() {
         routine::occurrence_run_transition(transaction, project, context.run, state, now)?;
     }
-    append_run_event(
-        transaction,
-        context,
-        command_id,
-        DomainEvent::RunTransitioned {
-            run: context.run,
-            state,
-        },
-    )
+    let kind = match state {
+        RunState::Failed => Some("run_failed"),
+        RunState::Interrupted => Some("run_interrupted"),
+        _ => None,
+    };
+    if let (Some(project), Some(kind)) = (context.project(), kind) {
+        transaction.execute(
+            "INSERT INTO activity(at,project_id,seat_id,kind,ref_id) VALUES(?1,?2,?3,?4,?5)",
+            params![
+                timestamp_text(now),
+                project.to_string(),
+                context.owner.to_string(),
+                kind,
+                context.run.to_string()
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 impl Store {
@@ -254,7 +234,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            begin_run_in_transaction(&transaction, CommandId::new(), run)?;
+            begin_run_in_transaction(&transaction, run)?;
             transaction.commit()?;
             Ok(())
         })
@@ -268,12 +248,11 @@ impl Store {
     /// [`StoreError::RunNotFound`] for an unknown run, or an owner/database error.
     pub fn finish_run(
         &self,
-        command_id: CommandId,
         run: RunId,
         state: RunState,
         owner: SeatId,
         error: Option<&str>,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         if state == RunState::Running {
             return Err(StoreError::InvalidTransition);
         }
@@ -281,11 +260,9 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = validate_run_terminal_owner(&transaction, run, owner)?;
-            let cursor = end_run(&transaction, command_id, &context, state, error)?;
+            end_run(&transaction, &context, state, error)?;
             transaction.commit()?;
-            Ok(CommitReceipt {
-                last_cursor: Some(cursor),
-            })
+            Ok(())
         })
     }
 

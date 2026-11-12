@@ -1,7 +1,7 @@
 use crate::{
     ArtifactRef, AttemptId, AwayPolicyEvent, DecisionAnswer, DecisionRequest, EventCursor, EventId,
-    Message, ProjectId, ProjectRelativePath, RoutineDefinition, RoutineId, RoutineRevision, RunId,
-    Scope, SeatId, TaskId, Timestamp, TodoPlan,
+    ProjectId, ProjectRelativePath, RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope,
+    SeatId, TaskId, Timestamp, TodoPlan,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -186,15 +186,6 @@ pub enum DomainEvent {
     },
     TaskAccepted {
         task: crate::TaskId,
-    },
-    RunTransitioned {
-        run: RunId,
-        state: RunState,
-    },
-    TranscriptCommitted {
-        run: RunId,
-        message: Message,
-        sequence: u64,
     },
     WakeRequested {
         wake: crate::WakeId,

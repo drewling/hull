@@ -1,4 +1,4 @@
-use crate::{Actor, ArtifactRef, DecisionId, EventCursor, EventId, ProjectId, RunId, TaskId};
+use crate::{Actor, ArtifactRef, DecisionId, EventCursor, ProjectId, RunId, TaskId};
 use serde::{Deserialize, Serialize};
 
 crate::ids::revision!(AwayPolicyRevision);
@@ -95,8 +95,6 @@ pub struct BriefingItem {
     /// Stable across reloads, including for items captured at the start of an Away interval.
     pub id: String,
     pub occurred_at: crate::Timestamp,
-    pub event: Option<EventId>,
-    pub cursor: EventCursor,
     pub project: ProjectId,
     pub kind: BriefingKind,
     pub task: Option<TaskId>,

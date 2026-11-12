@@ -1,15 +1,14 @@
 use super::{
-    ArtifactRef, CommandId, CommitReceipt, Message, NewRun, RunContext, SeatId, Store, StoreError,
-    TaskId, Timestamp, TransactionBehavior, WakeId, append_run_event, params, parse_id, seat_view,
+    ArtifactRef, CommandId, Message, NewRun, RunContext, SeatId, Store, StoreError, TaskId,
+    Timestamp, TransactionBehavior, WakeId, params, parse_id, seat_view,
 };
-use hull_core::{DomainEvent, RunTarget};
+use hull_core::RunTarget;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
 /// Result of a direct Generate admission.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GenerateAdmission {
-    pub receipt: CommitReceipt,
     pub context: RunContext,
 }
 
@@ -100,8 +99,7 @@ impl Store {
                     command_id,
                 )?;
             }
-            let (context, mut last_cursor) =
-                super::runs::begin_run_in_transaction(&transaction, command_id, run)?;
+            let context = super::runs::begin_run_in_transaction(&transaction, run)?;
             if let (Some(wake), Some((project, _))) = (wake, project_task) {
                 let changed = transaction.execute(
                     "UPDATE wake_intents SET state='delivered', attempts=attempts+1
@@ -122,24 +120,9 @@ impl Store {
                         serde_json::to_string(message)?,
                     ],
                 )?;
-                last_cursor = append_run_event(
-                    &transaction,
-                    &context,
-                    command_id,
-                    DomainEvent::TranscriptCommitted {
-                        run: run.id,
-                        message: message.clone(),
-                        sequence: 1,
-                    },
-                )?;
             }
             transaction.commit()?;
-            Ok(GenerateAdmission {
-                receipt: CommitReceipt {
-                    last_cursor: Some(last_cursor),
-                },
-                context,
-            })
+            Ok(GenerateAdmission { context })
         })
     }
 }
