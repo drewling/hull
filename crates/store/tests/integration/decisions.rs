@@ -75,7 +75,7 @@ fn manual_answer_evidence_commits_once_with_the_validated_decision() {
     store.answer_decision(input).unwrap();
     assert_eq!(store.user_profile().unwrap(), profile);
     store
-        .commit_profile_rewrite(profile.revision, "Reversible choices matter".into())
+        .commit_profile_rewrite(profile.revision, "Reversible choices matter")
         .unwrap();
     assert_eq!(store.user_profile().unwrap().new_evidence_count, 0);
 }
@@ -116,6 +116,28 @@ fn user_override_records_reason_only_when_learning_is_enabled() {
     assert!(store.advance_decision_route(route).is_err());
     assert_eq!(store.user_profile().unwrap(), profile);
 
+    let forgotten_id = profile.evidence[0].id;
+    let second = request(project, requester, task, item);
+    let second_id = second.id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner,
+            request: second,
+        })
+        .unwrap();
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision: second_id,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::User,
+            owner: None,
+            user_override_reason: Some("Keep it concise".into()),
+        })
+        .unwrap();
+    let profile = store.user_profile().unwrap();
     store.set_profile_learning(profile.revision, false).unwrap();
     let another = request(project, requester, task, item);
     let another_id = another.id;
@@ -140,18 +162,9 @@ fn user_override_records_reason_only_when_learning_is_enabled() {
     let paused = store.user_profile().unwrap();
     assert!(!paused.learning_enabled);
     assert_eq!(paused.evidence, profile.evidence);
-    assert_eq!(paused.new_evidence_count, 1);
+    assert_eq!(paused.new_evidence_count, 2);
     store
-        .edit_user_profile(
-            paused.revision,
-            "Careful".into(),
-            hull_core::EventId::new(),
-            Timestamp::now(),
-        )
-        .unwrap();
-    let before_forget = store.user_profile().unwrap();
-    store
-        .forget_profile_evidence(before_forget.revision, profile.evidence[0].id)
+        .forget_profile_evidence(paused.revision, forgotten_id)
         .unwrap();
     let forgotten = store.user_profile().unwrap();
     assert!(forgotten.text.is_empty());
@@ -187,24 +200,14 @@ fn user_override_records_reason_only_when_learning_is_enabled() {
     assert!(pending.forget_rebuild_required);
     assert_eq!(pending.new_evidence_count, 1);
     store
-        .commit_profile_rewrite(pending.revision, "Rebuilt".into())
+        .commit_profile_rewrite(pending.revision, "Rebuilt")
         .unwrap();
     assert!(!store.user_profile().unwrap().forget_rebuild_required);
 }
 
 #[test]
-fn evidence_capacity_retains_the_latest_edit_and_recent_user_overrides() {
+fn evidence_capacity_retains_recent_user_overrides() {
     let (_directory, store, project, requester, task, item, owner) = setup();
-    let initial = store.user_profile().unwrap();
-    let edit = hull_core::EventId::new();
-    store
-        .edit_user_profile(
-            initial.revision,
-            "Be careful".into(),
-            edit,
-            Timestamp::now(),
-        )
-        .unwrap();
     let mut last = None;
     for index in 0..65 {
         let question = request(project, requester, task, item);
@@ -233,7 +236,6 @@ fn evidence_capacity_retains_the_latest_edit_and_recent_user_overrides() {
     assert_eq!(profile.evidence.len(), hull_core::USER_PROFILE_MAX_EVIDENCE);
     assert_eq!(profile.new_evidence_count, 65);
     assert!(serde_json::to_vec(&profile).unwrap().len() <= hull_core::USER_PROFILE_MAX_BYTES);
-    assert!(profile.evidence.iter().any(|row| row.id == edit));
     assert!(profile.evidence.iter().any(
         |row| Some(row.source.clone()) == last.map(hull_core::ProfileEvidenceSource::Override)
     ));

@@ -27,7 +27,7 @@ impl Store {
     pub fn commit_profile_rewrite(
         &self,
         expected_revision: u64,
-        text: String,
+        text: &str,
     ) -> Result<(), StoreError> {
         if text.trim().is_empty() {
             return Err(StoreError::InvalidTransition);
@@ -38,35 +38,6 @@ impl Store {
             if current.revision != expected_revision || !current.learning_enabled {
                 return Err(StoreError::RevisionConflict);
             }
-            transaction.execute(
-                "UPDATE user_profile SET previous_text=text,text=?1,rewrite_required=0,new_evidence_count=0,forget_rebuild_required=0,revision=revision+1 WHERE singleton=1",
-                [&text],
-            )?;
-            check_budget(&transaction)?;
-            transaction.commit()?;
-            Ok(())
-        })
-    }
-
-    /// Saves a user edit and retains it as top-weight evidence in the same transaction.
-    ///
-    /// # Errors
-    /// Returns a revision conflict or an error if the edit exceeds the profile budget.
-    pub fn edit_user_profile(
-        &self,
-        expected_revision: u64,
-        text: String,
-        id: EventId,
-        at: Timestamp,
-    ) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if read_profile(&transaction)?.revision != expected_revision {
-                return Err(StoreError::RevisionConflict);
-            }
-            let evidence = ProfileEvidence { id, source: ProfileEvidenceSource::Edit, text: text.clone(), at };
-            transaction.execute("DELETE FROM user_profile_evidence WHERE json_extract(source_json,'$.kind')='edit'", [])?;
-            insert_evidence(&transaction, &evidence)?;
             transaction.execute(
                 "UPDATE user_profile SET previous_text=text,text=?1,rewrite_required=0,new_evidence_count=0,forget_rebuild_required=0,revision=revision+1 WHERE singleton=1",
                 [&text],
@@ -167,12 +138,12 @@ pub(crate) fn record_decision_evidence(
     transaction: &Transaction<'_>,
     source: ProfileEvidenceSource,
     id: EventId,
-    text: String,
+    text: &str,
 ) -> Result<(), StoreError> {
     if !read_profile(transaction)?.learning_enabled {
         return Ok(());
     }
-    let text = bounded_evidence_field(&text, 2048);
+    let text = bounded_evidence_field(text, 2048);
     let evidence = ProfileEvidence {
         id,
         source,
@@ -185,7 +156,7 @@ pub(crate) fn record_decision_evidence(
             Ok(()) => break,
             Err(StoreError::LimitExceeded) => {
                 let deleted = transaction.execute(
-                    "DELETE FROM user_profile_evidence WHERE id=(SELECT id FROM user_profile_evidence WHERE json_extract(source_json,'$.kind')!='edit' ORDER BY rowid LIMIT 1)",
+                    "DELETE FROM user_profile_evidence WHERE id=(SELECT id FROM user_profile_evidence ORDER BY rowid LIMIT 1)",
                     [],
                 )?;
                 if deleted == 0 {
@@ -261,7 +232,7 @@ fn insert_evidence(
     transaction.execute(
         "DELETE FROM user_profile_evidence WHERE id IN (
             SELECT id FROM user_profile_evidence
-            ORDER BY CASE WHEN json_extract(source_json,'$.kind')='edit' THEN 1 ELSE 0 END, rowid
+            ORDER BY rowid
             LIMIT (SELECT MAX(COUNT(*)-?1,0) FROM user_profile_evidence)
         )",
         [i64::try_from(USER_PROFILE_MAX_EVIDENCE).map_err(|_| StoreError::LimitExceeded)?],

@@ -5,13 +5,12 @@ use serde::{Deserialize, Serialize};
 pub const USER_PROFILE_MAX_BYTES: usize = 16 * 1024;
 pub const USER_PROFILE_MAX_EVIDENCE: usize = 64;
 
-/// Why an evidence row was retained. Profile edits outrank inferred evidence.
+/// Why an evidence row was retained.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "decision", rename_all = "snake_case")]
 pub enum ProfileEvidenceSource {
     Answer(DecisionId),
     Override(DecisionId),
-    Edit,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
