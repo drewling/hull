@@ -124,6 +124,58 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
     drop(root);
 }
 
+#[tokio::test]
+async fn installed_file_reports_incomplete_undo_when_bookkeeping_fails() {
+    let acceptance = setup_file_acceptance().await;
+    fs::create_dir_all(acceptance.project_root.join("notes")).unwrap();
+    fs::write(acceptance.project_root.join(FILE_PATH), "before").unwrap();
+    let database = rusqlite::Connection::open(&acceptance.store_path).unwrap();
+    database.execute_batch("CREATE TRIGGER fail_installed_snapshot BEFORE UPDATE ON project_mutation_snapshots WHEN NEW.state = 'installed' BEGIN SELECT RAISE(FAIL, 'injected bookkeeping failure'); END;").unwrap();
+    acceptance
+        .runtime
+        .generate(
+            acceptance.command_id,
+            acceptance.owner,
+            hull_runtime::SeatMessageExecution {
+                run: acceptance.run,
+                work: Some((
+                    Scope::new(acceptance.project, None, None).unwrap(),
+                    acceptance.task,
+                )),
+                route: acceptance.route_id.clone(),
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                acceptance.message_id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "write the requested file".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(acceptance.project_root.join(FILE_PATH)).unwrap(),
+        FILE_CONTENT
+    );
+    let transcript = acceptance
+        .store_observer
+        .transcripts_for_run(acceptance.run)
+        .unwrap();
+    assert!(transcript.iter().any(|record| record.message.content().iter().any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, message }
+            if code == "outcome_unknown" && message.contains("was installed") && message.contains("undo record"))
+    ))));
+    assert_eq!(acceptance.provider.request_count(), 2);
+    acceptance
+        .runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .unwrap();
+}
+
 struct FileAcceptance {
     root: tempfile::TempDir,
     project_root: std::path::PathBuf,
