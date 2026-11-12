@@ -154,6 +154,9 @@ impl TranscriptView {
             return Self::render_initial_loading_content(cx);
         }
         if self.run.is_none() {
+            if self.error.is_none() && self.target.project.is_none() {
+                return self.render_empty_content(cx);
+            }
             if self.error.is_none() {
                 return div()
                     .flex_1()
