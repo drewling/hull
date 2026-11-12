@@ -30,50 +30,61 @@ impl AppShell {
                         shell.refresh_data_change(project, decision, cx)
                     }
                     None => {
-                        shell.refresh_data_change(None, None, cx);
+                        drop(shell.refresh_data_change(None, None, cx));
                         shell.refresh_run_change(None, cx)
                     }
                 }) else {
                     break;
                 };
-                if let Some((data, generation, window)) = refresh {
-                    let project = data.project();
-                    let selection =
-                        crate::runtime_data::ProjectSelection::new(project, CommandId::new());
-                    loop {
-                        let mut changes = data.subscribe_changes();
-                        let outcome = data.load_project_home(selection).await;
-                        let applied = cx.update_window(window, |_, window, app| {
-                            match data.changes_since(&mut changes) {
-                                Ok(true) => return false,
-                                Ok(false) => {}
-                                Err(_) => {
-                                    this.update(app, |shell, cx| {
-                                        shell.new_work_notice = Some(
-                                            "Updates are unavailable. Reopen Hull to refresh."
-                                                .to_owned(),
-                                        );
-                                        cx.notify();
-                                    })
-                                    .ok();
-                                    return true;
-                                }
-                            }
+                if let Some((data, generation, window)) = refresh
+                    && this
+                        .update(cx, |shell, cx| {
+                            shell.refresh_change_home(data, generation, window, cx);
+                        })
+                        .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn refresh_change_home(
+        &mut self,
+        data: RuntimeProjectData,
+        generation: u64,
+        window: gpui::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let project = data.project();
+        let selection = ProjectSelection::new(project, CommandId::new());
+        self.run_change_home_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let mut changes = data.subscribe_changes();
+                let outcome = data.load_project_home(selection).await;
+                let applied = cx.update_window(window, |_, window, app| {
+                    match data.changes_since(&mut changes) {
+                        Ok(true) => return false,
+                        Ok(false) => {}
+                        Err(_) => {
                             this.update(app, |shell, cx| {
-                                shell.apply_run_change_home(
-                                    (project, generation),
-                                    &outcome,
-                                    window,
-                                    cx,
+                                shell.new_work_notice = Some(
+                                    "Updates are unavailable. Reopen Hull to refresh.".to_owned(),
                                 );
+                                cx.notify();
                             })
                             .ok();
-                            true
-                        });
-                        if !matches!(applied, Ok(false)) {
-                            break;
+                            return true;
                         }
                     }
+                    this.update(app, |shell, cx| {
+                        shell.apply_run_change_home((project, generation), &outcome, window, cx);
+                    })
+                    .ok();
+                    true
+                });
+                if !matches!(applied, Ok(false)) {
+                    break;
                 }
             }
         }));
