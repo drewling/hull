@@ -33,7 +33,7 @@ pub(super) fn choices(
         heading: None,
         label: "Auto".to_owned(),
         detail: default.map_or_else(
-            || "Connect a provider first".to_owned(),
+            || "No default model configured".to_owned(),
             |route| format!("Uses the default model: {}", route.model),
         ),
         target: Some(ModelChoiceTarget::Configured(SeatModelTarget::HostDefault)),
@@ -95,6 +95,12 @@ fn provider_choices(
     selected: Option<&SeatModelTarget>,
     include_catalog: bool,
 ) -> Vec<ModelPickerChoice> {
+    if include_catalog && settings.route_summaries.is_empty() {
+        return ["OpenAI", "Anthropic"]
+            .into_iter()
+            .map(|provider| connect_choice(provider, true))
+            .collect();
+    }
     let mut groups: std::collections::BTreeMap<&str, Vec<&ConfiguredRouteSummary>> =
         std::collections::BTreeMap::new();
     for route in &settings.route_summaries {
@@ -171,15 +177,19 @@ fn signed_out_choices(
             disabled_reason: Some("Connect this provider first".to_owned()),
         });
     }
-    choices.push(ModelPickerChoice {
-        heading: saved.is_none().then(|| provider.to_owned()),
+    choices.push(connect_choice(provider, saved.is_none()));
+    choices
+}
+
+fn connect_choice(provider: &str, show_heading: bool) -> ModelPickerChoice {
+    ModelPickerChoice {
+        heading: show_heading.then(|| provider.to_owned()),
         label: format!("Connect {provider}"),
         detail: "No saved sign-in".to_owned(),
         target: Some(ModelChoiceTarget::OpenSettings),
         selected: false,
         disabled_reason: None,
-    });
-    choices
+    }
 }
 
 fn catalog_choices(

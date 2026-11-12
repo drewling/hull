@@ -134,16 +134,22 @@ fn assert_signed_out_providers(window: &mut gpui::VisualTestContext) {
     });
 }
 
-fn configure_signed_out_providers(root: &std::path::Path, base: &str) {
-    let document = serde_json::json!({"default_route":"base","routes":[
-        {"id":"base","provider_id":"openai-base","provider":"openai","endpoint":"https://api.openai.com/v1","model":base,"auth":"openai_siwc"},
-        {"id":"anthropic","provider_id":"anthropic-base","provider":"anthropic","endpoint":"https://api.anthropic.com","model":hull_runtime::catalog_models("anthropic").first().unwrap().id,"auth":"anthropic_subscription_oauth"}
-    ]});
-    std::fs::write(
-        root.join("provider-routes.json"),
-        serde_json::to_vec(&document).unwrap(),
-    )
-    .unwrap();
+async fn assert_reopens_by_keyboard(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<SeatView>,
+    picker: &gpui::Entity<crate::model_picker::ModelPicker>,
+) {
+    window.simulate_keystrokes("enter");
+    window.condition(picker, |picker, _| picker.open).await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.dispatch_action(gpui_kit::base::actions::Cancel);
+    assert_model_chip_focused(window, view);
+    window.simulate_keystrokes("space");
+    window.condition(picker, |picker, _| picker.open).await;
 }
 
 #[gpui::test]
@@ -159,7 +165,7 @@ async fn signed_out_model_menu_offers_both_providers_and_restores_chip_focus(
         .unwrap();
     let base = hull_runtime::catalog_models("openai").first().unwrap().id;
     let (runtime, data, target, seat_view) = catalog_fixture(root.path(), &executor, base);
-    configure_signed_out_providers(root.path(), base);
+    std::fs::remove_file(root.path().join("provider-routes.json")).unwrap();
     runtime.refresh_host_provider_routes(root.path()).unwrap();
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(
@@ -195,9 +201,13 @@ async fn signed_out_model_menu_offers_both_providers_and_restores_chip_focus(
         .await;
     assert_signed_out_providers(window);
     window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
     assert_model_chip_focused(window, &view);
-    window.simulate_keystrokes("enter");
-    window.condition(&picker, |picker, _| picker.open).await;
+    assert_reopens_by_keyboard(window, &view, &picker).await;
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
@@ -300,6 +310,7 @@ async fn selecting_catalog_model_saves_it_for_the_seat(test_cx: &mut gpui::TestA
         .condition(&picker, |picker, _| picker.label() == candidate)
         .await;
     assert_model_chip_focused(window, &view);
+    assert_reopens_by_keyboard(window, &view, &picker).await;
     let selection = executor
         .block_on(runtime.seat_model_selection(target.project.unwrap(), target.seat))
         .unwrap();
