@@ -399,6 +399,9 @@ fn team_tool_summary(
                 .and_then(serde_json::Value::as_str)
                 .map(run_state_line),
         ),
+        "project.ask_user" => ("Asked you a question".to_owned(), None),
+        "project.set_working_directory" => ("Set working folder".to_owned(), None),
+        "project.complete_work" => ("Marked work complete".to_owned(), None),
         _ => return None,
     };
     Some(ToolFileCardDetails {
