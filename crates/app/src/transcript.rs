@@ -72,7 +72,6 @@ pub(crate) struct TranscriptView {
     request_generation: u64,
     error: Option<&'static str>,
     copied_target: Option<TranscriptCopyTarget>,
-    copy_generation: u64,
     copy_task: Option<Task<()>>,
     code_scroll_controls: HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
     summary_scroll_controls: HashMap<TranscriptMessageKey, TranscriptSummaryScrollControl>,
@@ -452,7 +451,6 @@ impl TranscriptView {
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
             copied_target: None,
-            copy_generation: 0,
             copy_task: None,
             code_scroll_controls: HashMap::new(),
             summary_scroll_controls: HashMap::new(),
@@ -509,7 +507,6 @@ impl TranscriptView {
         self.load_task = None;
         self.copied_target = None;
         self.copy_task = None;
-        self.copy_generation = self.copy_generation.wrapping_add(1);
         self.code_scroll_controls.clear();
         self.summary_scroll_controls.clear();
         self.expanded_message_details.clear();
@@ -637,7 +634,6 @@ impl TranscriptView {
         self.error = None;
         self.copied_target = None;
         self.copy_task = None;
-        self.copy_generation = self.copy_generation.wrapping_add(1);
         self.provisional_text.clear();
         self.remeasure_provisional_row();
         self.provisional_attempt = Some(initial_attempt);
@@ -895,8 +891,6 @@ impl TranscriptView {
     }
 
     fn show_copied(&mut self, target: TranscriptCopyTarget, cx: &mut Context<Self>) {
-        self.copy_generation = self.copy_generation.wrapping_add(1);
-        let generation = self.copy_generation;
         self.copied_target = Some(target);
         drop(self.copy_task.replace(cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -904,10 +898,8 @@ impl TranscriptView {
                 .await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
-                if this.copy_generation == generation {
-                    this.copied_target = None;
-                    cx.notify();
-                }
+                this.copied_target = None;
+                cx.notify();
             })
             .ok();
         })));
