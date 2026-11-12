@@ -118,8 +118,7 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
         .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
         .await;
     verify_provider_controls(window, &shell, &chat).await;
-    window.simulate_keystrokes("escape");
-    window.simulate_keystrokes("tab");
+    window.simulate_keystrokes("shift-tab");
     window.simulate_keystrokes("enter");
     assert!(window.did_prompt_for_paths());
     window.simulate_path_prompt_response(|_| None);
