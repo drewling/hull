@@ -21,7 +21,7 @@ use gpui_component::menu::PopupMenu;
 use hull_core::ProjectId;
 use hull_core::ProjectListItem;
 
-use crate::away::footer::{AwayFooterLayout, AwayFooterState};
+use crate::away::footer::AwayFooterState;
 use crate::decisions::InboxCountState;
 use crate::runtime_data::RuntimeHostData;
 use crate::theme::{ActiveHullTheme as _, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH};
@@ -196,13 +196,7 @@ impl Render for Sidebar {
             self.width
         };
         let weak = cx.weak_entity();
-        let layout = if narrow {
-            AwayFooterLayout::Compact
-        } else {
-            AwayFooterLayout::Full
-        };
         let focus = Focus::new(&props, narrow);
-        let switcher = self.switcher(&props, width, focus.switcher, cx);
         let chat = rows::hull_chat_row(window, cx, narrow, &props, &weak);
         let mut sidebar = div()
             .w(px(width))
@@ -213,9 +207,6 @@ impl Render for Sidebar {
             .bg(theme.surface)
             .when(narrow || props.overlay, |sidebar| {
                 sidebar.border_r_1().border_color(theme.border)
-            })
-            .when(narrow || props.overlay, |sidebar| {
-                sidebar.child(div().mt(px(8.)).mb(px(4.)).child(switcher))
             })
             .child(chat);
         if narrow {
@@ -232,15 +223,19 @@ impl Render for Sidebar {
                 .child(self.project_list(&props, width, focus.roster, &weak, cx))
                 .child(div().flex_1());
         }
-        sidebar
-            .child(rows::away_footer(props.away, layout, &weak, cx))
+        let footer = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .when(narrow, |footer| footer.pb(px(crate::theme::spacing::SM)))
+            .child(rows::away_footer(props.away, narrow, &weak, cx))
             .child(rows::settings_row(
                 props.active == Active::Settings,
                 narrow,
                 &weak,
                 cx,
-            ))
-            .into_any_element()
+            ));
+        sidebar.child(footer).into_any_element()
     }
 }
 
