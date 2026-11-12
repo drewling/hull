@@ -205,6 +205,32 @@ async fn answering_a_project_seat_question_in_its_transcript_continues_once(
         .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))
         .unwrap();
     assert_eq!(wakes.len(), 1);
+    // Model an unknown response after commit: resend the identical durable command and wake.
+    let history = executor
+        .block_on(runtime.decision_history_page(&context, project, decision, None, 10))
+        .unwrap();
+    let committed = history
+        .events
+        .iter()
+        .find_map(|event| match &event.event {
+            hull_core::DomainEvent::DecisionAnswered { answer, .. } => Some(answer.clone()),
+            _ => None,
+        })
+        .expect("the inline answer is durable");
+    executor
+        .block_on(
+            runtime.answer_decision_with_learning(hull_runtime::AnswerDecisionInput {
+                answer: committed,
+                owner: None,
+                continuation_wake: Some(wakes[0].id),
+            }),
+        )
+        .unwrap();
+    let retry_wakes = executor
+        .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))
+        .unwrap();
+    assert_eq!(retry_wakes.len(), 1);
+    assert_eq!(retry_wakes[0].id, wakes[0].id);
     let outcome = executor
         .block_on(runtime.dispatch_wake(WakeDispatchInput {
             project,
