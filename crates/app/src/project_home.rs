@@ -389,6 +389,19 @@ impl ProjectHomeModel {
         }
     }
 
+    /// The role line for a seat's header. The designated project lead reads "Project lead"
+    /// whatever role string it was created with; every other seat shows its own role.
+    pub(crate) fn header_role_for_seat(&self, project: ProjectId, seat: SeatId) -> Option<String> {
+        if self.project == project
+            && let ProjectHomeSection::Ready(designation) = &self.lead_designation
+            && designation.state == hull_core::ProjectLeadState::Designated
+            && designation.seat == Some(seat)
+        {
+            return Some("Project lead".to_owned());
+        }
+        self.role_for_seat(project, seat).map(str::to_owned)
+    }
+
     pub(crate) fn record_restored_lead(
         &mut self,
         designation: ProjectLeadDesignation,

@@ -10,7 +10,7 @@ use hull_core::{
 use hull_providers::{ProviderFuture, ProviderId, RouteId};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {

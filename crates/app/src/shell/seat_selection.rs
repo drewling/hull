@@ -16,8 +16,7 @@ impl AppShell {
         let role = self
             .project_home
             .as_ref()
-            .and_then(|home| home.role_for_seat(seat.project, seat.seat))
-            .map(str::to_owned);
+            .and_then(|home| home.header_role_for_seat(seat.project, seat.seat));
         let target = SeatViewTarget {
             project: Some(seat.project),
             seat: seat.seat,
