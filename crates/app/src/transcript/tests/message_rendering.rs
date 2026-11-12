@@ -74,7 +74,7 @@ fn session_start_context_is_redacted_only_in_the_transcript_display_copy() {
 
     assert_eq!(
         message_text(&message),
-        "Context from SessionStart hooks:\n[redacted sensitive hook output]\nKeep this line"
+        "Context from SessionStart hooks:\n[redacted sensitive hook output]"
     );
     assert!(matches!(
         &message.content()[0],
