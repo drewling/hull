@@ -8,7 +8,6 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, tooltip::Tooltip};
 use hull_core::SeatView;
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -147,8 +146,6 @@ pub struct AppShell {
     runtime_data: Option<RuntimeProjectData>,
     project_picker_task: Option<Task<()>>,
     inbox_count: crate::decisions::InboxCountState,
-    session_snoozed_decisions: HashSet<hull_core::DecisionId>,
-    session_snooze_undo: Option<hull_core::DecisionId>,
     inbox_count_task: Option<Task<()>>,
     inbox_count_epoch: u64,
     project_command_task: Option<Task<()>>,
@@ -433,8 +430,6 @@ impl AppShell {
             sidebar_switcher_focus,
             project_picker_task: None,
             inbox_count: crate::decisions::InboxCountState::Loading,
-            session_snoozed_decisions: HashSet::new(),
-            session_snooze_undo: None,
             inbox_count_task: None,
             inbox_count_epoch: 0,
             project_command_task: None,

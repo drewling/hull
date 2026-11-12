@@ -1,38 +1,6 @@
 use super::*;
 
 #[test]
-fn snoozed_decisions_are_removed_from_the_shared_needs_you_projection() {
-    let (first, _) = crate::decisions::test_support::fixture();
-    let mut second = first.clone();
-    second.request.id = hull_core::DecisionId::new();
-    let first_id = first.request.id;
-    let selection =
-        ProjectSelection::new(first.request.scope.project(), hull_core::CommandId::new());
-    let mut home = ProjectHomeModel::new(selection, "Project");
-    home.needs_you = ProjectHomeSection::Ready(NeedsYouSection {
-        rows: vec![
-            NeedsYouRow {
-                decision: first,
-                requester_name: Some("Reviewer".to_owned()),
-                waiting_seconds: 60,
-            },
-            NeedsYouRow {
-                decision: second,
-                requester_name: Some("Designer".to_owned()),
-                waiting_seconds: 30,
-            },
-        ],
-        next: None,
-    });
-
-    home.snoozed.insert(first_id);
-
-    let visible = home.visible_needs_you_rows().expect("Needs you is loaded");
-    assert_eq!(visible.len(), 1);
-    assert_ne!(visible[0].decision.request.id, first_id);
-}
-
-#[test]
 fn mission_usage_line_reads_unknown_price_as_tokens_only_never_zero() {
     let mission = hull_core::UsageSubject::Mission(hull_core::MissionId::new());
     assert_eq!(

@@ -80,9 +80,7 @@ impl DecisionsView {
         if self.inline
             && matches!(
                 action,
-                InboxKeyAction::CloseDetail
-                    | InboxKeyAction::MoveSelection(_)
-                    | InboxKeyAction::Snooze
+                InboxKeyAction::CloseDetail | InboxKeyAction::MoveSelection(_)
             )
         {
             return false;
@@ -108,11 +106,6 @@ impl DecisionsView {
                 if let Some(id) = self.state.move_selection(direction) {
                     self.select(id, window, cx);
                 }
-                window.prevent_default();
-                true
-            }
-            InboxKeyAction::Snooze => {
-                self.snooze_selected(window, cx);
                 window.prevent_default();
                 true
             }

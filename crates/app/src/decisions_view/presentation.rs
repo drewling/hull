@@ -17,10 +17,10 @@ pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponse
 }
 
 impl DecisionsView {
-    fn render_snooze_toast(&mut self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+    fn render_toast(&mut self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
         let theme = cx.hull_theme();
         let toast_text = self.notices.toast.as_ref()?.text.clone();
-        let mut toast_view = div()
+        let toast_view = div()
             .id("inbox-toast")
             .absolute()
             .bottom(px(spacing::XL + spacing::LG))
@@ -41,21 +41,6 @@ impl DecisionsView {
                     toast.set_hovered(*hovered, Instant::now());
                 }
             }));
-        if let Some(id) = self.snoozed_toast {
-            toast_view = toast_view
-                .track_focus(&self.snooze_undo_focus_handle)
-                .child(
-                    Button::new("undo-snooze")
-                        .tab_stop(true)
-                        .accessibility_label("Undo snooze")
-                        .label("Undo")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.undo_snooze(id, window, cx);
-                        })),
-                );
-        }
         Some(toast_view)
     }
 
@@ -174,7 +159,6 @@ impl DecisionsView {
 fn waiting_tab_label(state: &InboxState) -> String {
     match state.inbox_count {
         crate::decisions::InboxCountState::Ready(count) => {
-            let count = count.saturating_sub(state.snoozed.len());
             if count == 0 {
                 "Waiting on you".to_owned()
             } else {
@@ -236,7 +220,7 @@ impl Render for DecisionsView {
                 root.child(render_answer_confirmation(message, cx))
             })
             .child(content);
-        if let Some(toast_view) = self.render_snooze_toast(cx) {
+        if let Some(toast_view) = self.render_toast(cx) {
             root = root.child(toast_view);
         }
         root.key_context("Inbox")

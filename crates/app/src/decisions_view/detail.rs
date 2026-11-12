@@ -122,7 +122,6 @@ impl DecisionsView {
             );
         }
         content = self.render_detail_status(content, cx);
-        content = content.child(self.render_loop_stop_retry(cx));
         let body = div()
             .id("decision-detail-scroll")
             .min_h_0()
@@ -479,12 +478,6 @@ impl DecisionsView {
             super::footer_can_answer(&snapshot.request, &self.state.draft, choice_selected)
         });
         let answer_disabled = !can_answer || self.state.answer_in_flight;
-        let snooze_tooltip = inbox_shortcut_label(
-            cx.try_global::<crate::keymap::KeymapState>(),
-            crate::keymap::ActionId::SnoozeInbox,
-            "H",
-            "Snooze",
-        );
         let footer_content = div()
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
@@ -493,20 +486,8 @@ impl DecisionsView {
             .py_2()
             .flex()
             .items_center()
-            .justify_between()
+            .justify_end()
             .gap_3()
-            .when(!self.inline, |footer| {
-                footer.child(inbox_button_tooltip(
-                    Button::new("snooze-decision-footer")
-                        .label("Snooze")
-                        .small()
-                        .disabled(self.state.answer_in_flight)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.snooze_selected(window, cx)),
-                        ),
-                    snooze_tooltip,
-                ))
-            })
             .child(
                 div()
                     .flex()
@@ -771,9 +752,6 @@ mod inbox_shortcut_hint_tests {
             .set(ActionId::PreviousInbox, None)
             .expect("unbind Previous");
         keymap
-            .set(ActionId::SnoozeInbox, None)
-            .expect("unbind Snooze");
-        keymap
             .set(ActionId::AcceptInbox, Some("a".to_owned()))
             .expect("customize Accept");
         keymap
@@ -802,10 +780,6 @@ mod inbox_shortcut_hint_tests {
         assert_eq!(
             inbox_shortcut_label(Some(&keymap), ActionId::AnswerInbox, "⌘↵", "Answer"),
             "Answer"
-        );
-        assert_eq!(
-            inbox_shortcut_label(Some(&keymap), ActionId::SnoozeInbox, "H", "Snooze"),
-            "Snooze"
         );
     }
 }

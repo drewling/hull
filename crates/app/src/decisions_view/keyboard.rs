@@ -15,9 +15,6 @@ impl DecisionsView {
         if self.handle_confirmation_key(event, window, cx) {
             return true;
         }
-        if self.handle_loop_stop_retry_key(event, window, cx) {
-            return true;
-        }
         let keymap = cx.try_global::<crate::keymap::KeymapState>();
         let named_action = named_inbox_key_action(event, keymap);
         let key = event.keystroke.key.to_ascii_lowercase();
@@ -50,18 +47,6 @@ impl DecisionsView {
         if plain_activation && self.handle_voice_button_activation(focus, window, cx) {
             return true;
         }
-        if focus == InboxFocusStop::SnoozeUndo
-            && plain_activation
-            && let Some(id) = self
-                .snoozed_toast
-                .filter(|id| self.notices.toast.is_some() && self.state.snoozed.contains(id))
-        {
-            if !event.is_held {
-                self.undo_snooze(id, window, cx);
-            }
-            window.prevent_default();
-            return true;
-        }
         if focus == InboxFocusStop::Row
             && !self.inbox_detail_is_visible(window)
             && named_action == Some(InboxKeyAction::AcceptSelected)
@@ -92,7 +77,6 @@ impl DecisionsView {
             InboxKeyRoute::Fallback => {
                 let context = InboxKeyContext {
                     detail_open: self.detail_open,
-                    can_snooze: self.state.can_answer(),
                 };
                 let action = if matches!(key.as_str(), "j" | "k" | "h" | "enter") {
                     InboxKeyAction::Unhandled
@@ -148,8 +132,6 @@ impl DecisionsView {
                 InboxFocusStop::Choices
             } else if self.row_focus_handle.is_focused(window) {
                 InboxFocusStop::Row
-            } else if self.snooze_undo_focus_handle.contains_focused(window, cx) {
-                InboxFocusStop::SnoozeUndo
             } else if self.editor.read(cx).focus_handle(cx).is_focused(window) {
                 InboxFocusStop::Editor
             } else {
@@ -222,7 +204,6 @@ impl DecisionsView {
 pub(super) enum InboxKeyAction {
     CloseDetail,
     MoveSelection(isize),
-    Snooze,
     Dictate,
     AcceptSelected,
     AnswerSelected,
@@ -237,7 +218,6 @@ pub(super) enum InboxFocusStop {
     Dictate,
     VoiceStop,
     Editor,
-    SnoozeUndo,
     Other,
 }
 
@@ -337,9 +317,6 @@ pub(super) fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute 
     if named_action == Some(InboxKeyAction::AnswerSelected) {
         return InboxKeyRoute::AnswerChoice;
     }
-    if named_action == Some(InboxKeyAction::Snooze) {
-        return InboxKeyRoute::Action(InboxKeyAction::Snooze);
-    }
     if let Some(action @ InboxKeyAction::MoveSelection(_)) = named_action
         && focus != InboxFocusStop::Choices
     {
@@ -378,7 +355,6 @@ pub(super) enum InboxActionAvailability {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct InboxKeyContext {
     pub(super) detail_open: bool,
-    pub(super) can_snooze: bool,
 }
 
 pub(super) fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
@@ -386,7 +362,6 @@ pub(super) fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyA
         "escape" if context.detail_open => InboxKeyAction::CloseDetail,
         "j" | "down" => InboxKeyAction::MoveSelection(1),
         "k" | "up" => InboxKeyAction::MoveSelection(-1),
-        "h" if context.can_snooze => InboxKeyAction::Snooze,
         _ => InboxKeyAction::Unhandled,
     }
 }
@@ -431,7 +406,6 @@ pub(super) fn named_inbox_key_action(
             crate::keymap::ActionId::PreviousInbox,
             InboxKeyAction::MoveSelection(-1),
         ),
-        (crate::keymap::ActionId::SnoozeInbox, InboxKeyAction::Snooze),
         (crate::keymap::ActionId::Dictate, InboxKeyAction::Dictate),
         (crate::keymap::ActionId::RetryInbox, InboxKeyAction::Retry),
     ]

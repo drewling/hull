@@ -217,9 +217,7 @@ impl DecisionsView {
             };
             self.notices.confirm_action(confirmation, Instant::now());
         }
-        cx.emit(InboxCountInvalidated {
-            snoozed_decisions: self.state.snoozed.clone(),
-        });
+        cx.emit(InboxCountInvalidated);
         self.reload_after_answer(cx);
     }
 
