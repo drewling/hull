@@ -117,6 +117,38 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
 }
 
 #[gpui::test]
+fn retry_button_dispatches_model_reload(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|_, cx| {
+        view.update(cx, |this, cx| {
+            this.props.model_choices = vec![ModelPickerChoice {
+                heading: None,
+                label: "Couldn't load saved selection.".to_owned(),
+                detail: String::new(),
+                target: Some(ModelChoiceTarget::Retry),
+                selected: false,
+                disabled_reason: None,
+            }];
+            cx.notify();
+        })
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    let chip = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let retry = window.debug_bounds("model-selection-retry").unwrap();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|_, cx| assert_eq!(view.read(cx).selected, Some(ModelChoiceTarget::Retry)));
+}
+
+#[gpui::test]
 fn model_chip_loading_and_unavailable_states_preserve_sign_in_accessibility(
     cx: &mut TestAppContext,
 ) {

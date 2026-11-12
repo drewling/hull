@@ -7,6 +7,7 @@ use hull_runtime::{
 };
 
 pub(crate) const LOADING_MODEL_STATUS: &str = "Loading models…";
+pub(crate) const SELECTION_LOAD_FAILED: &str = "The saved selection could not be loaded.";
 use std::future::Future;
 use std::time::Duration;
 
@@ -413,14 +414,14 @@ impl ModelPicker {
                 choice.disabled_reason = Some(if self.loading || self.saving {
                     "Wait for the saved selection to load".to_owned()
                 } else {
-                    "The saved selection could not be loaded.".to_owned()
+                    SELECTION_LOAD_FAILED.to_owned()
                 });
             }
         }
         if self.error.is_some() && !self.loading && !self.saving {
             choices.push(ModelPickerChoice {
                 heading: None,
-                label: "Couldn't load models. Retry".to_owned(),
+                label: "Couldn't load saved selection.".to_owned(),
                 detail: String::new(),
                 target: Some(ModelChoiceTarget::Retry),
                 selected: false,
@@ -430,17 +431,21 @@ impl ModelPicker {
         choices
     }
 
+    pub fn menu_status(&self) -> Option<String> {
+        (!self.include_catalog)
+            .then(|| self.error.clone())
+            .flatten()
+            .or_else(|| self.status.clone())
+            .or_else(|| self.credential_notice.clone())
+    }
+
     fn sync_open_menu(&self, cx: &mut Context<Self>) {
         if !self.open {
             return;
         }
         let menu = self.menu.borrow().clone();
         let choices = self.choices();
-        let status = self
-            .error
-            .clone()
-            .or_else(|| self.status.clone())
-            .or_else(|| self.credential_notice.clone());
+        let status = self.menu_status();
         if let Some(menu) = menu {
             menu.update(cx, |menu, cx| {
                 menu.update_contents(choices, status, cx);

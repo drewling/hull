@@ -7,7 +7,9 @@ use gpui::{
     App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, Render, Window, div,
     prelude::*, px,
 };
-use gpui_component::{Icon, IconName, Selectable, Sizable, list::ListItem, tooltip::Tooltip};
+use gpui_component::{
+    Icon, IconName, Selectable, Sizable, button::Button, list::ListItem, tooltip::Tooltip,
+};
 
 use super::{ModelChoiceListener, ModelPickerChoice};
 use crate::theme::{META_SIZE, spacing};
@@ -122,7 +124,13 @@ impl ModelMenu {
     }
 
     fn row(&self, index: usize, choice: &ModelPickerChoice, cx: &Context<Self>) -> ListItem {
+        if matches!(choice.target, Some(super::ModelChoiceTarget::Retry)) {
+            return self.retry_row(index, choice, cx);
+        }
         let reason = choice.disabled_reason.clone();
+        let visible_reason = reason
+            .clone()
+            .filter(|reason| reason != crate::model_picker::SELECTION_LOAD_FAILED);
         let label = if choice.selected && !enabled(choice) {
             format!("{} · Saved", choice.label)
         } else {
@@ -149,22 +157,59 @@ impl ModelMenu {
                     .child(label.clone())
                     .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx)),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .text_color(cx.hull_theme().text_muted)
-                    .child(choice.detail.clone()),
-            )
-            .when_some(reason, |row, reason| {
+            .when(!choice.detail.is_empty(), |row| {
                 row.child(
                     div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_color(cx.hull_theme().text_muted)
+                        .child(choice.detail.clone()),
+                )
+            })
+            .when_some(visible_reason, |row, reason| {
+                row.child(
+                    div()
+                        .id(("model-choice-reason", index))
+                        .debug_selector(|| "model-choice-disabled-reason".to_owned())
                         .min_w_0()
                         .whitespace_normal()
                         .text_color(cx.hull_theme().text_faint)
                         .child(reason),
                 )
             })
+            .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
+    }
+
+    fn retry_row(&self, index: usize, choice: &ModelPickerChoice, cx: &Context<Self>) -> ListItem {
+        ListItem::new(("model-choice", index))
+            .accessibility_label("Couldn't load saved selection. Retry")
+            .selected(self.selected == index)
+            .secondary_selected(self.selected == index)
+            .text_size(px(META_SIZE))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .child(choice.label.clone()),
+                    )
+                    .child(
+                        Button::new(("model-retry", index))
+                            .label("Retry")
+                            .small()
+                            .outline()
+                            .debug_selector(|| "model-selection-retry".to_owned())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.activate(index, window, cx);
+                            })),
+                    ),
+            )
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
     }
 }

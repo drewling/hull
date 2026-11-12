@@ -260,13 +260,34 @@ async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::T
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         assert!(
+            picker.read(cx).menu_status().is_none(),
+            "error is not repeated in popup status"
+        );
+        assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|snapshot| snapshot
-                    .label()
-                    .is_some_and(|label| label.starts_with("Couldn't load models. Retry")))
+                .any(|snapshot| {
+                    snapshot.label().is_some_and(|label| {
+                        label.starts_with("Couldn't load saved selection. Retry")
+                    })
+                })
         );
     });
+    assert!(
+        window
+            .debug_bounds("model-choice-disabled-reason")
+            .is_none(),
+        "load error is not repeated below choices"
+    );
+    let retry = window
+        .debug_bounds("model-selection-retry")
+        .expect("retry button");
+    window.simulate_click(retry.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| {
+            picker.open && picker.error.is_some() && !picker.is_loading()
+        })
+        .await;
 }
 
 #[gpui::test]
