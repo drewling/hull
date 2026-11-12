@@ -95,7 +95,7 @@ pub(crate) struct RoutinesView {
     weekly: Option<bool>,
     frequency_change: FrequencyChange,
     #[cfg(test)]
-    routine_load_gate: Option<std::sync::Arc<(std::sync::atomic::AtomicBool, tokio::sync::Notify)>>,
+    routine_load_gate: Option<std::sync::Arc<(tokio::sync::Notify, tokio::sync::Notify)>>,
 }
 
 #[derive(Clone, Copy)]
