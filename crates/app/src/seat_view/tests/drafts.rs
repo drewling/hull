@@ -1,7 +1,10 @@
 use super::*;
 
 #[gpui::test]
-#[expect(clippy::too_many_lines, reason = "a subprocess protects the owner HOME while exercising public view actions")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a subprocess protects the owner HOME while exercising public view actions"
+)]
 async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui::TestAppContext) {
     const CHILD: &str = "HULL_TEST_ISOLATED_DRAFT_DATA";
     let Some(data_dir) = std::env::var_os(CHILD) else {
@@ -16,56 +19,109 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
         std::fs::write(&owner_preferences, sentinel).unwrap();
         std::fs::write(&owner_keymap, sentinel).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "seat_view::tests::drafts::explicit_data_dir_never_reads_or_writes_home_drafts", "--nocapture"])
+            .args([
+                "--exact",
+                "seat_view::tests::drafts::explicit_data_dir_never_reads_or_writes_home_drafts",
+                "--nocapture",
+            ])
             .env_clear()
             .env("HOME", &home)
             .env("TMPDIR", root.path())
             .env("PATH", "/usr/bin:/bin")
             .env("SHELL", "/bin/sh")
             .env(CHILD, &data)
-            .output().unwrap();
-        assert!(output.status.success(), "isolated child failed: {}", String::from_utf8_lossy(&output.stderr));
-        assert_eq!(std::fs::read(owner_preferences).unwrap(), sentinel, "owner preferences must not be modified");
-        assert_eq!(std::fs::read(owner_keymap).unwrap(), sentinel, "owner keymap must not be modified");
-        assert_eq!(std::fs::read(data.join("keymap.json")).unwrap(), b"{}bad keymap", "unreadable scratch keymap is preserved");
-        assert_eq!(std::fs::read(data.join("preferences.json")).unwrap(), b"{}trailing corruption", "unreadable scratch preferences are preserved");
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "isolated child failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            std::fs::read(owner_preferences).unwrap(),
+            sentinel,
+            "owner preferences must not be modified"
+        );
+        assert_eq!(
+            std::fs::read(owner_keymap).unwrap(),
+            sentinel,
+            "owner keymap must not be modified"
+        );
+        assert_eq!(
+            std::fs::read(data.join("keymap.json")).unwrap(),
+            b"{}bad keymap",
+            "unreadable scratch keymap is preserved"
+        );
+        assert_eq!(
+            std::fs::read(data.join("preferences.json")).unwrap(),
+            b"{}trailing corruption",
+            "unreadable scratch preferences are preserved"
+        );
         return;
     };
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let data_dir = std::path::PathBuf::from(data_dir);
     let mut keymap = crate::keymap::KeymapState::load(Some(&data_dir));
-    assert!(keymap.file_error_line.is_none(), "scratch keymap must not read invalid owner keymap");
-    keymap.set(crate::keymap::ActionId::FindInChat, None).unwrap();
+    assert!(
+        keymap.file_error_line.is_none(),
+        "scratch keymap must not read invalid owner keymap"
+    );
+    keymap
+        .set(crate::keymap::ActionId::FindInChat, None)
+        .unwrap();
     let scratch_keymap = data_dir.join("keymap.json");
-    assert!(scratch_keymap.is_file(), "scratch data directory owns its keymap");
+    assert!(
+        scratch_keymap.is_file(),
+        "scratch data directory owns its keymap"
+    );
     std::fs::write(&scratch_keymap, b"{}bad keymap").unwrap();
-    let error = keymap.set(crate::keymap::ActionId::FindInChat, None).unwrap_err();
+    let error = keymap
+        .set(crate::keymap::ActionId::FindInChat, None)
+        .unwrap_err();
     assert!(error.contains("left unchanged"));
     assert_eq!(std::fs::read(scratch_keymap).unwrap(), b"{}bad keymap");
     let mut host = crate::runtime_data::test_support::start_test_host(data_dir.clone()).unwrap();
     let data = host.data();
-    let target = SeatViewTarget { project: None, seat: hull_core::SeatId::HULL_LEAD };
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
-    window.condition(&view, |view, _| matches!(view.current_run, Ok(None))).await;
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(view.read(cx).composer_error.is_none(), "fresh scratch must not read invalid owner preferences");
+        assert!(
+            view.read(cx).composer_error.is_none(),
+            "fresh scratch must not read invalid owner preferences"
+        );
         view.update(cx, |view, cx| view.focus_composer(window, cx));
     });
     window.simulate_input("isolated draft");
     window.run_until_parked();
     let scratch = data_dir.join("preferences.json");
-    assert!(std::fs::read_to_string(&scratch).unwrap().contains("isolated draft"), "scratch data directory owns its draft");
+    assert!(
+        std::fs::read_to_string(&scratch)
+            .unwrap()
+            .contains("isolated draft"),
+        "scratch data directory owns its draft"
+    );
     let mut voice = crate::voice_preferences::VoicePreferences::load(Some(&data_dir));
     voice.set_hold_to_talk(false).unwrap();
-    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&scratch).unwrap()).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&scratch).unwrap()).unwrap();
     assert_eq!(saved["hold_to_talk"], false);
-    assert!(std::fs::read_to_string(&scratch).unwrap().contains("isolated draft"));
+    assert!(
+        std::fs::read_to_string(&scratch)
+            .unwrap()
+            .contains("isolated draft")
+    );
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
     drop(host);
@@ -77,13 +133,23 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
-    window.condition(&view, |view, _| matches!(view.current_run, Ok(None))).await;
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
     window.update(|window, cx| {
-        assert_eq!(view.read(cx).composer_error.as_deref(), Some(DRAFT_LOAD_ERROR));
+        assert_eq!(
+            view.read(cx).composer_error.as_deref(),
+            Some(DRAFT_LOAD_ERROR)
+        );
         view.update(cx, |view, cx| view.focus_composer(window, cx));
     });
     window.simulate_input("do not overwrite");
-    window.update(|_, cx| assert_eq!(view.read(cx).composer_error.as_deref(), Some(DRAFT_SAVE_ERROR)));
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).composer_error.as_deref(),
+            Some(DRAFT_SAVE_ERROR)
+        )
+    });
     assert_eq!(std::fs::read(&scratch).unwrap(), b"{}trailing corruption");
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut reopened);

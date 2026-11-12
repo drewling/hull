@@ -1,6 +1,11 @@
 use gpui::{KeyDownEvent, KeybindingKeystroke, Keystroke};
 use gpui_component::kbd::Kbd;
-use std::{collections::BTreeMap, fs, io::Write, path::{Path, PathBuf}};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 const MAX_KEYMAP_CHORD_CHARS: usize = 64;
 
@@ -389,20 +394,32 @@ impl KeymapState {
     }
 
     fn persist(&mut self) -> Result<(), String> {
-        let parent = self.file_path.parent().ok_or_else(|| "Keymap path has no parent directory".to_owned())?;
+        let parent = self
+            .file_path
+            .parent()
+            .ok_or_else(|| "Keymap path has no parent directory".to_owned())?;
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         match fs::read_to_string(&self.file_path) {
             Ok(content) => {
-                serde_json::from_str::<BTreeMap<String, Option<String>>>(&content)
-                    .map_err(|_| "The existing keymap is unreadable and was left unchanged.".to_owned())?;
+                serde_json::from_str::<BTreeMap<String, Option<String>>>(&content).map_err(
+                    |_| "The existing keymap is unreadable and was left unchanged.".to_owned(),
+                )?;
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err("The existing keymap could not be read and was left unchanged.".to_owned()),
+            Err(_) => {
+                return Err(
+                    "The existing keymap could not be read and was left unchanged.".to_owned(),
+                );
+            }
         }
-        let content = serde_json::to_string_pretty(&self.overrides).map_err(|error| error.to_string())?;
-        let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+        let content =
+            serde_json::to_string_pretty(&self.overrides).map_err(|error| error.to_string())?;
+        let mut temporary =
+            tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
         writeln!(temporary, "{content}").map_err(|error| error.to_string())?;
-        temporary.persist(&self.file_path).map_err(|error| error.to_string())?;
+        temporary
+            .persist(&self.file_path)
+            .map_err(|error| error.to_string())?;
         self.file_error_line = None;
         Ok(())
     }
