@@ -201,40 +201,7 @@ impl AppShell {
             return;
         }
         self.pending_lead_chat = None;
-        let lead = self
-            .project_home
-            .as_ref()
-            .filter(|home| home.project == project)
-            .and_then(|home| match &home.lead_designation {
-                crate::project_home::ProjectHomeSection::Ready(designation)
-                    if designation.state == hull_core::ProjectLeadState::Designated =>
-                {
-                    designation.seat
-                }
-                _ => None,
-            });
-        let no_lead = self.project_home.as_ref().is_some_and(|home| {
-            home.project == project
-                && matches!(
-                    &home.lead_designation,
-                    crate::project_home::ProjectHomeSection::Ready(designation)
-                        if designation.state != hull_core::ProjectLeadState::Designated
-                )
-        });
-        let Some(index) = lead.and_then(|lead| {
-            self.snapshot
-                .seats
-                .iter()
-                .position(|seat| seat.project == project && seat.seat == lead)
-        }) else {
-            self.show_lead_notice(
-                if no_lead {
-                    "This project has no lead. Restore the default lead from Project Home."
-                } else {
-                    "The project lead could not be confirmed. Try again after the project loads."
-                },
-                cx,
-            );
+        let Some(index) = self.project_lead_index(project, cx) else {
             return;
         };
         self.selected_index = Some(index);
@@ -244,6 +211,51 @@ impl AppShell {
             view.update(cx, |view, cx| view.focus_composer(window, cx));
         }
         cx.notify();
+    }
+
+    fn project_lead_index(&mut self, project: ProjectId, cx: &mut Context<Self>) -> Option<usize> {
+        let designation = self
+            .project_home
+            .as_ref()
+            .filter(|home| home.project == project)
+            .and_then(|home| match &home.lead_designation {
+                crate::project_home::ProjectHomeSection::Ready(designation) => Some(*designation),
+                _ => None,
+            });
+        let lead = match designation.map(|designation| designation.state) {
+            Some(hull_core::ProjectLeadState::Uninitialized) => {
+                self.request_project_load(cx);
+                self.show_lead_notice(
+                    "The project lead is starting. Try again after the project loads.",
+                    cx,
+                );
+                return None;
+            }
+            Some(hull_core::ProjectLeadState::Revoked) => {
+                self.show_lead_notice(
+                    "This project has no lead. Restore the default lead from Project Home.",
+                    cx,
+                );
+                return None;
+            }
+            Some(hull_core::ProjectLeadState::Designated) => {
+                designation.and_then(|designation| designation.seat)
+            }
+            None => None,
+        };
+        let Some(index) = lead.and_then(|lead| {
+            self.snapshot
+                .seats
+                .iter()
+                .position(|seat| seat.project == project && seat.seat == lead)
+        }) else {
+            self.show_lead_notice(
+                "The project lead could not be confirmed. Try again after the project loads.",
+                cx,
+            );
+            return None;
+        };
+        Some(index)
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
