@@ -236,7 +236,7 @@ impl NewWorkComposer {
         if let Some(reason) = draft.validation_reason(self.status.projects_loaded, true) {
             return Some(reason);
         }
-        (!draft.routine_intent && self.has_authoritatively_empty_roster())
+        (!draft.routine_intent && self.status.roster_authority == RosterAuthority::Authoritative)
             .then(|| self.data.default_route_presentation().disabled_reason)
             .flatten()
             .map(|_| "Check provider settings")
@@ -444,11 +444,6 @@ impl NewWorkComposer {
         self.status.routine_notice.take()
     }
 
-    fn has_authoritatively_empty_roster(&self) -> bool {
-        self.status.roster_authority == RosterAuthority::Authoritative
-            && self.status.seats.is_empty()
-    }
-
     fn on_pill_event(
         &mut self,
         _: &Entity<Composer>,
@@ -481,7 +476,11 @@ impl NewWorkComposer {
 mod tests {
     use super::*;
     #[gpui::test]
-    fn missing_default_route_reason_waits_for_authoritative_empty_roster(
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Exercises recovery across loading, unknown, empty and populated rosters."
+    )]
+    fn missing_default_route_reason_waits_for_authoritative_roster(
         test_cx: &mut gpui::TestAppContext,
     ) {
         test_cx.update(crate::theme::init_test_app);
@@ -549,15 +548,11 @@ mod tests {
         );
         let notice = presentation.recovery_notice.expect("provider recovery");
         assert_eq!(notice.message, "Connect a provider to start work.");
-        assert_eq!(notice.action_label, "Connect provider");
+        assert_eq!(notice.action_label, "Connect");
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
             let snapshots = gpui_kit::base::test_support::snapshots(window);
-            assert!(
-                snapshots
-                    .iter()
-                    .any(|item| item.label() == Some("Connect provider"))
-            );
+            assert!(snapshots.iter().any(|item| item.label() == Some("Connect")));
             assert!(
                 !snapshots
                     .iter()
@@ -569,6 +564,31 @@ mod tests {
             window.update(|_, cx| composer.read(cx).palette_start_reason()),
             Some("Check provider settings")
         );
+
+        window.update(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.status.seats =
+                    crate::view_model::fixture_snapshot(crate::view_model::CaptureState::Populated)
+                        .seats;
+                assert!(!composer.status.seats.is_empty());
+                let presentation = composer.presentation();
+                assert_eq!(
+                    presentation.recovery_notice.unwrap().message,
+                    "Connect a provider to start work."
+                );
+                assert_eq!(
+                    presentation.send_disabled_reason.as_deref(),
+                    Some("Connect a provider first")
+                );
+                assert_eq!(
+                    composer.palette_start_reason(),
+                    Some("Check provider settings")
+                );
+                composer.begin_submit(cx);
+                assert!(!composer.status.submitting);
+                assert!(composer.status.pending.is_none());
+            });
+        });
 
         window.update(|_window, cx| {
             composer.update(cx, |composer, cx| {
@@ -836,7 +856,7 @@ mod tests {
             window.draw(cx).clear(cx);
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
-                .find(|item| item.label() == Some("Connect provider"))
+                .find(|item| item.label() == Some("Connect"))
                 .expect("provider recovery action")
                 .bounds()
         });

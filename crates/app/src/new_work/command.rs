@@ -177,7 +177,7 @@ impl NewWorkComposer {
             self.submit_routine_intent(project, draft.ask, cx);
             return;
         }
-        if self.has_authoritatively_empty_roster()
+        if self.status.roster_authority == RosterAuthority::Authoritative
             && self
                 .data
                 .default_route_presentation()

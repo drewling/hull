@@ -60,8 +60,8 @@ impl NewWorkComposer {
         &self,
         routine_selected: bool,
     ) -> Option<(ComposerRecoveryNotice, String)> {
-        // Existing seats can supply their own route; don't infer their status from the host default.
-        if routine_selected || !self.has_authoritatively_empty_roster() {
+        // Starting work checks the host default before selecting any existing seat.
+        if routine_selected || self.status.roster_authority != RosterAuthority::Authoritative {
             return None;
         }
         let route = self.data.default_route_presentation();
@@ -81,7 +81,7 @@ impl NewWorkComposer {
         } else {
             (
                 "Connect a provider to start work.",
-                "Connect provider",
+                "Connect",
                 "Connect a provider first",
             )
         };
@@ -160,6 +160,9 @@ impl Render for NewWorkComposer {
                     .flex()
                     .flex_col()
                     .min_h(px(spacing::NONE))
+                    .p(px(spacing::SM))
+                    .rounded(px(crate::theme::SURFACE_RADIUS))
+                    .bg(theme.raised)
                     .track_focus(&self.focus_group)
                     .tab_group()
                     .tab_stop(false)
