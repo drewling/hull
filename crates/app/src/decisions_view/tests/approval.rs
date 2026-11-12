@@ -399,6 +399,27 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         window.simulate_keystrokes("tab");
     }
     assert!(window.update(|window, cx| view.read(cx).choice_focus_handle.is_focused(window)));
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(700.)));
+    assert!(window.update(|window, cx| view.read(cx).row_focus_handle.is_focused(window)));
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        assert!(view.read(cx).detail_open);
+        assert!(!view.read(cx).state.answer_in_flight);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("‹ Questions"))
+        );
+    });
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.detail_open = false;
+            view.choice_focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
 
     window.simulate_keystrokes("cmd-enter");
     let unselected = window.update(|_, cx| {

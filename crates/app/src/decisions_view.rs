@@ -96,6 +96,7 @@ pub(crate) struct DecisionsView {
     inline_source: Option<(SeatId, hull_core::RunId)>,
     inline_refresh_pending: bool,
     focus_handle: FocusHandle,
+    detail_focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
     choice_focus_handle: FocusHandle,
     voice_focus_handle: FocusHandle,
@@ -356,6 +357,7 @@ impl DecisionsView {
             inline_source: None,
             inline_refresh_pending: false,
             focus_handle: cx.focus_handle(),
+            detail_focus_handle: cx.focus_handle(),
             row_focus_handle: cx.focus_handle().tab_stop(true),
             choice_focus_handle: cx.focus_handle().tab_stop(true),
             voice_focus_handle: cx.focus_handle(),
@@ -723,10 +725,21 @@ impl DecisionsView {
         self.sync_detail_visibility(window, cx);
     }
 
-    fn sync_detail_visibility(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn sync_detail_visibility(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let detail_visible = self.inbox_detail_is_visible(window);
         if self.detail_visible && !detail_visible {
             self.invalidate_review_link_activation();
+            if self.detail_focus_handle.contains_focused(window, cx) {
+                if self
+                    .state
+                    .visible_rows()
+                    .any(|row| Some(row.request.id) == self.state.selected)
+                {
+                    self.row_focus_handle.focus(window, cx);
+                } else {
+                    self.focus_handle.focus(window, cx);
+                }
+            }
         }
         if self.detail_visible != detail_visible {
             self.detail_visible = detail_visible;
