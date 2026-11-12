@@ -20,7 +20,7 @@ pub(crate) fn fixture_snapshot(state: CaptureState) -> SeatRoster {
             CaptureState::LoadError => RosterAvailability::Unavailable,
             _ => RosterAvailability::Available,
         },
-        project_name: (state != CaptureState::NoProject).then(|| "Hull".to_owned()),
+        project_name: (state != CaptureState::NoProject).then(|| "Atlas".to_owned()),
         seats: if state == CaptureState::Populated {
             realistic_fixture_seats()
         } else {

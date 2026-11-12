@@ -22,8 +22,8 @@ Secondary: seat, model, Run now/Schedule, voice, examples, slash-command and ski
 | Seat | Always "Seat · Auto" or "Seat · {name}", never bare |
 | Model loading | "Loading model…" with spinner, no chevron, empty status line; Send enabled only if a model is already chosen |
 | Model unavailable | Warning chip "Saved model unavailable", one-sentence reason ("No signed-in provider for this model."), outlined Sign in opens Settings > Providers and returns with ask, seat and model intact; unreadable providers: "Couldn't check your providers. Open Settings > Providers."; Send disabled, tooltip "Choose a model first" |
-| Auto route unavailable | Quiet line: "{seat}'s model route is unavailable. Auto picks the seat when the work is accepted." Send stays active |
-| Explicit seat route unavailable | "{seat} has no signed-in model. Sign in or choose a model." |
+| Auto model unavailable | Quiet line: "{seat}'s model is unavailable. Auto picks the seat when the work is accepted." Send stays active |
+| Explicit seat model unavailable | "{seat} has no signed-in model. Sign in or choose a model." |
 | Schedule | Segmented Run now / Schedule, Run now default, tooltips "Run now" and "Run on a schedule"; switching never opens Settings or sends |
 | Recording | Stop is the single filled red square (tooltip "Stop recording (Esc)"); line shows pulsing dot, "Recording {m:ss}", "Stop and insert transcript"; Send disabled ("Stop recording first"); examples inert; stopping fills the ask without sending |
 | Submitting | Report the real result of the start or schedule path; never claim "Started" or "Queued" early; a failure keeps the ask for correction and never resends silently |
