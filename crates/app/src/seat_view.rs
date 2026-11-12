@@ -704,10 +704,13 @@ impl SeatView {
                     {
                         let draft = this.pending_sent_drafts.remove(index);
                         this.failed_sent_drafts.push((draft, failure));
-                        this.failed_sent_drafts.sort_by_key(|(draft, _)| draft.send_generation);
+                        this.failed_sent_drafts
+                            .sort_by_key(|(draft, _)| draft.send_generation);
                         if this.failed_sent_drafts.len() > MAX_FAILED_DRAFTS {
                             this.failed_sent_drafts.remove(0);
-                            this.composer_notice = Some("Earlier failed messages remain in the transcript.".to_owned());
+                            this.composer_notice = Some(
+                                "Earlier failed messages remain in the transcript.".to_owned(),
+                            );
                         }
                         let shown = this.failed_sent_drafts.first().map(|(draft, _)| draft.run);
                         this.transcript.update(cx, |transcript, cx| {

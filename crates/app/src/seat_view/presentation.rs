@@ -258,7 +258,10 @@ impl SeatView {
                     "Copy message"
                 }
             }),
-            error: self.failed_sent_drafts.first().map(|(_, error)| error.clone())
+            error: self
+                .failed_sent_drafts
+                .first()
+                .map(|(_, error)| error.clone())
                 .or_else(|| self.composer_error.clone())
                 .or(self.active_stop_error())
                 .or_else(|| {
