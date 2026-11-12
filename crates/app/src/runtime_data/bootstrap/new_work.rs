@@ -47,16 +47,12 @@ fn unavailable_model_reason(reason: Option<SeatModelUnavailableReason>) -> &'sta
         Some(SeatModelUnavailableReason::HostRouteSettingsUnavailable) => {
             PROVIDER_CHECK_FAILED_MESSAGE
         }
-        Some(SeatModelUnavailableReason::NoHostDefault) => {
-            "No default provider route is configured."
-        }
-        Some(SeatModelUnavailableReason::RouteRemoved) => {
-            "The saved provider route is no longer available."
-        }
+        Some(SeatModelUnavailableReason::NoHostDefault) => "No default model is set up.",
+        Some(SeatModelUnavailableReason::RouteRemoved) => "The saved model is no longer available.",
         Some(SeatModelUnavailableReason::ProviderRegistrationMissing) => {
             "The saved provider is not available."
         }
-        None => "The saved model route is unavailable.",
+        None => "The saved model is unavailable.",
     }
 }
 
@@ -268,7 +264,7 @@ impl NewWorkComposer {
         (!draft.routine_intent && self.has_authoritatively_empty_roster())
             .then(|| self.data.default_route_presentation().disabled_reason)
             .flatten()
-            .map(|_| "Check provider sign-in and route settings")
+            .map(|_| "Check provider sign-in and model settings")
     }
 
     pub(crate) fn start_from_palette(&mut self, cx: &mut Context<Self>) {
@@ -679,9 +675,7 @@ impl NewWorkComposer {
 }
 
 fn auto_unavailable_model_status(seat_name: &str) -> String {
-    format!(
-        "{seat_name}'s model route is unavailable. Auto picks the seat when the work is accepted."
-    )
+    format!("{seat_name}'s model is unavailable. Auto picks the seat when the work is accepted.")
 }
 
 fn model_status(
@@ -790,7 +784,7 @@ mod tests {
     fn auto_route_unavailable_status_names_the_preview_seat_without_claiming_fallback() {
         assert_eq!(
             auto_unavailable_model_status("Builder"),
-            "Builder's model route is unavailable. Auto picks the seat when the work is accepted."
+            "Builder's model is unavailable. Auto picks the seat when the work is accepted."
         );
     }
 
@@ -804,11 +798,11 @@ mod tests {
         );
         assert_eq!(
             unavailable_model_reason(Some(SeatModelUnavailableReason::NoHostDefault)),
-            "No default provider route is configured."
+            "No default model is set up."
         );
         assert_eq!(
             unavailable_model_reason(Some(SeatModelUnavailableReason::RouteRemoved)),
-            "The saved provider route is no longer available."
+            "The saved model is no longer available."
         );
         assert!(
             !unavailable_model_reason(Some(SeatModelUnavailableReason::NoHostDefault))
@@ -908,11 +902,11 @@ mod tests {
 
         assert_eq!(
             empty_roster_reason.as_deref(),
-            Some("No default provider route is configured.")
+            Some("No default model is set up.")
         );
         assert_eq!(
             window.update(|_, cx| composer.read(cx).palette_start_reason()),
-            Some("Check provider sign-in and route settings")
+            Some("Check provider sign-in and model settings")
         );
 
         window.update(|_window, cx| {

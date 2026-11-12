@@ -57,7 +57,7 @@ fn app_runtime_does_not_start_with_invalid_provider_routes() {
     let Err(error) = crate::runtime_data::test_support::start_test_host(root.clone()) else {
         panic!("invalid routes must prevent Runtime startup");
     };
-    assert_eq!(error, "Provider route configuration could not be loaded");
+    assert_eq!(error, "Provider settings could not be loaded");
 
     fs::remove_dir_all(root).expect("failed Runtime startup released the database");
 }

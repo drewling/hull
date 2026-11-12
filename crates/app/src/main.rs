@@ -34,6 +34,7 @@ mod shell;
 mod sidebar;
 mod theme;
 mod transcript;
+mod user_copy;
 mod user_model_view;
 mod view_model;
 mod voice_controls;
