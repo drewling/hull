@@ -355,15 +355,21 @@ fn project_home_metadata(
             ProjectHomeSection::Ready(seats) => {
                 let seat_count = seats.len();
                 let seat_suffix = if seat_count == 1 { "" } else { "s" };
-                properties = properties.child(format!("{seat_count} seat{seat_suffix}"));
+                let mut seat_summary = h_flex()
+                    .gap(px(spacing::XXS))
+                    .child(format!("{seat_count} seat{seat_suffix}"));
                 if let Some((working, waiting, idle, unknown)) =
                     project_seat_state_counts(model, seats)
                 {
-                    properties =
-                        properties.child(seat_state_summary(working, waiting, idle, unknown, cx));
+                    if working + waiting + idle + unknown > 0 {
+                        seat_summary = seat_summary
+                            .child("·")
+                            .child(seat_state_summary(working, waiting, idle, unknown, cx));
+                    }
                 } else {
                     live_status_note = Some("Live status is unconfirmed.".to_owned());
                 }
+                properties = properties.child(seat_summary);
             }
             ProjectHomeSection::Loading => properties = properties.child("Loading seats"),
             ProjectHomeSection::Failed(_) => {
@@ -569,12 +575,24 @@ fn project_home_sections(
             })
             .read(cx)
             .clone();
-        sections = sections.child(project_home_raised_group(
+        let label = format!("{count} waiting in Inbox");
+        sections = sections.child(
             Button::new("project-home-inbox")
-                .label(format!("{count} waiting in Inbox"))
+                .debug_selector(|| "project-home-inbox".to_owned())
+                .accessibility_label(label.clone())
+                .track_focus(&focus)
                 .ghost()
                 .w_full()
-                .track_focus(&focus)
+                .mt(-px(spacing::SM))
+                .px(px(spacing::MD))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .child(label)
+                        .child(Icon::new(IconName::ChevronRight).size(px(ICON_SIZE))),
+                )
                 .on_click(move |_, window, cx| {
                     // The view or window may already be closed.
                     weak.update(cx, |shell, cx| {
@@ -582,8 +600,7 @@ fn project_home_sections(
                     })
                     .ok();
                 }),
-            cx,
-        ));
+        );
     }
 
     sections

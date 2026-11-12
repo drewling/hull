@@ -802,7 +802,7 @@ async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestA
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox link");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
-    let button = window.update(|window, cx| {
+    window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
             shell.runtime_data = Some(data);
@@ -816,12 +816,10 @@ async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestA
             cx.notify();
         });
         window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|snapshot| snapshot.label() == Some("3 waiting in Inbox"))
-            .expect("Inbox link")
-            .bounds()
     });
+    let button = window
+        .debug_bounds("project-home-inbox")
+        .expect("Inbox link");
     window.simulate_click(button.center(), gpui::Modifiers::default());
     window.update(|_, cx| {
         assert_eq!(
