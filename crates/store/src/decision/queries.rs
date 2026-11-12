@@ -4,7 +4,7 @@ use super::{
     validate_snapshot_scope,
 };
 use crate::{Store, StoreError};
-use hull_core::{Actor, DecisionId, EventEnvelope, ProjectId};
+use hull_core::{Actor, DecisionActivity, DecisionActivityKind, DecisionId, ProjectId};
 use rusqlite::{Transaction, params};
 
 fn load_inbox_candidates(
@@ -145,7 +145,7 @@ impl Store {
         authorized_projects: &[ProjectId],
         project: ProjectId,
         decision: DecisionId,
-        before_id: Option<hull_core::EventId>,
+        before_id: Option<u64>,
         limit: usize,
     ) -> Result<DecisionHistoryPage, StoreError> {
         validate_page_limit(limit)?;
@@ -167,14 +167,15 @@ impl Store {
                 }
                 transaction.commit()?;
                 return Ok(DecisionHistoryPage {
-                    events: Vec::new(),
+                    items: Vec::new(),
                     next_before_id: None,
                 });
             }
-            if let Some(before_id) = before_id {
+            let before = before_id.map(i64::try_from).transpose().map_err(|_| StoreError::InvalidDecisionCursor)?;
+            if let Some(before) = before {
                 let exists: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM events WHERE event_id=?1 AND project_id=?2 AND decision_id=?3)",
-                    params![before_id.to_string(), project.to_string(), decision.to_string()],
+                    "SELECT EXISTS(SELECT 1 FROM activity WHERE id=?1 AND project_id=?2 AND ref_id=?3 AND kind LIKE 'decision_%')",
+                    params![before, project.to_string(), decision.to_string()],
                     |row| row.get(0),
                 )?;
                 if !exists {
@@ -183,37 +184,37 @@ impl Store {
             }
             let query_limit = i64::try_from(limit + 1)
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-            let rows = {
-                let mut statement = transaction.prepare(
-                    "SELECT payload FROM events
-                     WHERE project_id=?1 AND (?2 IS NULL OR cursor<(SELECT cursor FROM events WHERE event_id=?2))
-                       AND decision_id=?3
-                     ORDER BY cursor DESC LIMIT ?4",
-                )?;
-                let rows = statement.query_map(
-                    params![
-                        project.to_string(),
-                        before_id.map(|id| id.to_string()),
-                        decision.to_string(),
-                        query_limit,
-                    ],
-                    |row| row.get::<_, String>(0),
-                )?;
-                rows.collect::<Result<Vec<_>, _>>()?
-            };
-            let mut events = rows
-                .into_iter()
-                .map(|json| serde_json::from_str(&json).map_err(StoreError::from))
-                .collect::<Result<Vec<EventEnvelope>, _>>()?;
-            let has_more = events.len() > limit;
-            events.truncate(limit);
-            let next_before_id = has_more.then(|| events.last().map(|event| event.id)).flatten();
-            events.reverse();
+            let mut statement = transaction.prepare(
+                "SELECT id,at,kind,json_extract(summary_json,'$.answer_label'),json_extract(summary_json,'$.reason') FROM activity WHERE project_id=?1 AND ref_id=?2 AND kind LIKE 'decision_%' AND (?3 IS NULL OR id<?3) ORDER BY id DESC LIMIT ?4",
+            )?;
+            let rows = statement.query_map(params![project.to_string(), decision.to_string(), before, query_limit], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?, row.get::<_, Option<String>>(4)?))
+            })?;
+            let mut items = Vec::new();
+            for row in rows {
+                let (id, at, kind, answer_label, reason) = row?;
+                let kind = match kind.as_str() {
+                    "decision_opened" => DecisionActivityKind::Opened,
+                    "decision_routed" => DecisionActivityKind::Routed,
+                    "decision_answered" => DecisionActivityKind::Answered,
+                    "decision_cancelled" => DecisionActivityKind::Cancelled,
+                    _ => return Err(StoreError::MalformedRecord),
+                };
+                items.push(DecisionActivity {
+                    id: u64::try_from(id).map_err(|_| StoreError::MalformedRecord)?,
+                    at: crate::parse_timestamp(&at)?,
+                    kind,
+                    answer_label,
+                    reason,
+                });
+            }
+            let has_more = items.len() > limit;
+            items.truncate(limit);
+            let next_before_id = has_more.then(|| items.last().map(|item| item.id)).flatten();
+            items.reverse();
+            drop(statement);
             transaction.commit()?;
-            Ok(DecisionHistoryPage {
-                events,
-                next_before_id,
-            })
+            Ok(DecisionHistoryPage { items, next_before_id })
         })
     }
 }

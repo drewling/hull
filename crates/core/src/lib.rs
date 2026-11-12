@@ -2,6 +2,7 @@
 
 pub mod away;
 pub mod context;
+pub mod decision_history;
 pub mod events;
 pub mod ids;
 pub mod mcp;
@@ -25,6 +26,7 @@ pub use away::{
     AwayPolicyRevision, BriefingItem, BriefingKind, PresenceMode, SetPresenceInput,
 };
 pub use context::{RunContext, RunTarget};
+pub use decision_history::{DecisionActivity, DecisionActivityKind, DecisionHistoryPage};
 pub use events::{
     Actor, DecisionBlockerPin, DecisionSnapshot, DomainEvent, EventEnvelope, JournalScope, RunState,
 };
