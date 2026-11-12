@@ -50,8 +50,6 @@ struct Garden {
 /// default route, so each fake provider replays one seat's turns in order whatever the
 /// interleaving.
 async fn garden(root: &std::path::Path) -> Garden {
-    let project_root = root.join("garden");
-    std::fs::create_dir_all(&project_root).unwrap();
     let hull_provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("call-0", "list_projects", serde_json::json!({})),
         tool_turn(
@@ -70,6 +68,16 @@ async fn garden(root: &std::path::Path) -> Garden {
         ),
         text_turn("Reported to Hull"),
     ]));
+    garden_with_providers(root, hull_provider, lead_provider).await
+}
+
+async fn garden_with_providers(
+    root: &std::path::Path,
+    hull_provider: Arc<ScriptedProvider>,
+    lead_provider: Arc<ScriptedProvider>,
+) -> Garden {
+    let project_root = root.join("garden");
+    std::fs::create_dir_all(&project_root).unwrap();
     let (hull_route, hull_provider_id) = route("hull-route");
     let (lead_route, lead_provider_id) = route("lead-route");
     let project = ProjectId::new();
@@ -141,6 +149,134 @@ async fn garden(root: &std::path::Path) -> Garden {
         hull_provider,
         lead_provider,
     }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Follow a delegated turn and its queued user reply through the public seat API."
+)]
+async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"to":"Garden lead","text":"Plant tomatoes"}),
+        ),
+        text_turn("Delegated"),
+    ]));
+    let lead_provider = Arc::new(
+        ScriptedProvider::new(vec![
+            text_turn("Should I summarize the plan?"),
+            text_turn("Here is the summary."),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let Garden {
+        project,
+        lead,
+        runtime,
+        store,
+        ..
+    } = garden_with_providers(root.path(), hull_provider, lead_provider.clone()).await;
+    let mut admitted = runtime.subscribe_run_admitted();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Get the garden planted".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("hull-route"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    let delegated = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.owner == lead {
+                break event;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    let task = delegated.task.unwrap();
+    let reply = runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: lead,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Yes, summarize it.".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((hull_core::Scope::of_project(project), task)),
+                route: RouteId::from("lead-route"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    let hull_runtime::SeatMessageDelivery::Queued {
+        started: reply_started,
+        completion,
+        ..
+    } = reply
+    else {
+        panic!("reply should queue behind the active lead turn");
+    };
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), reply_started)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), completion)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    lead_provider.requests(|requests| {
+        let context = format!("{:?}", requests.get(1).unwrap().messages);
+        assert!(
+            context.contains("Plant tomatoes"),
+            "delegated request missing from reply context: {context}"
+        );
+        assert!(
+            context.contains("Should I summarize the plan?"),
+            "question missing from reply context: {context}"
+        );
+        assert!(
+            context.contains("Yes, summarize it."),
+            "user reply missing from context: {context}"
+        );
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(store);
 }
 
 #[tokio::test]

@@ -4,7 +4,7 @@ use super::{
 };
 use hull_core::TaskId;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 #[cfg(test)]
 mod tests;
@@ -41,8 +41,7 @@ impl Store {
         })
     }
 
-    /// Returns the seat's completed queue-less chat history that is still in context. With a
-    /// `current_task`, history is returned only when that task is also queue-less.
+    /// Returns the seat's completed conversation history that is still in context.
     ///
     /// # Errors
     /// Returns a Store error for an invalid project/seat scope or malformed persisted data.
@@ -50,24 +49,11 @@ impl Store {
         &self,
         project: ProjectId,
         seat: SeatId,
-        current_task: Option<TaskId>,
     ) -> Result<Vec<ChatHistory>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_seat(&transaction, project, seat)?;
-            if let Some(task) = current_task {
-                let task_project: Option<String> = transaction
-                    .query_row(
-                        "SELECT project_id FROM tasks WHERE id=?1 AND outcome IS NULL",
-                        [task.to_string()],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                if task_project.as_deref() != Some(&project.to_string()) {
-                    return Ok(Vec::new());
-                }
-            }
             let history = load_chat_history(&transaction, project, seat)?;
             transaction.commit()?;
             Ok(history)
@@ -182,7 +168,7 @@ fn load_chat_history(
                 EXISTS(SELECT 1 FROM transcripts x WHERE x.run_id=r.id AND x.id<?3)
            FROM runs r
            JOIN tasks t ON t.id=r.task_id
-          WHERE t.execution_input_json IS NOT NULL AND t.outcome IS NULL AND t.project_id=r.project_id
+          WHERE t.project_id=r.project_id
             AND r.project_id=?1 AND r.seat_id=?2 AND r.state='completed'
           ORDER BY r.rowid",
     )?;
@@ -192,33 +178,27 @@ fn load_chat_history(
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(2)?,
                 row.get::<_, bool>(3)?,
             ))
         },
     )?;
     let mut history: Vec<ChatHistory> = Vec::new();
-    let mut task_entries = HashMap::<TaskId, usize>::new();
+    let mut seen_tasks = HashSet::<TaskId>::new();
     for row in rows {
         let (run_id, task_id, artifact_json, before_start) = row?;
         let task = parse_id::<TaskId>(&task_id)?;
         let transcripts =
             crate::transcript::load_transcripts(transaction, parse_id(&run_id)?, start)?;
-        if let Some(index) = task_entries.get(&task).copied() {
-            history
-                .get_mut(index)
-                .ok_or(StoreError::MalformedRecord)?
-                .1
-                .extend(transcripts);
+        let input = if seen_tasks.insert(task) && !before_start {
+            artifact_json
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?
         } else {
-            task_entries.insert(task, history.len());
-            let input = if before_start {
-                None
-            } else {
-                Some(serde_json::from_str(&artifact_json)?)
-            };
-            history.push((input, transcripts));
-        }
+            None
+        };
+        history.push((input, transcripts));
     }
     Ok(history)
 }
