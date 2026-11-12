@@ -296,17 +296,9 @@ async fn wait_for_provider_notice_rendered(
         },
     )
     .await;
-    let chat = window.update(|_, cx| {
-        shell
-            .read(cx)
-            .hull_conversation
-            .clone()
-            .expect("Hull chat is mounted")
-    });
-    // #3151 attempt 1 showed host readiness can precede the rendered provider notice.
+    // #3151 attempt 1: the old host-ready predicate passed before the notice rendered.
     crate::notification_test_support::wait_for_rendered_view(
         window,
-        &chat,
         std::time::Duration::from_secs(5),
         |snapshots| {
             snapshots.iter().any(|snapshot| {
@@ -336,9 +328,8 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
         ));
     });
     let launch = scratch_launch(root.path(), &shell_path);
-    let (view, mut window) =
-        test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
-    let snapshots = wait_for_provider_notice_rendered(&mut window, &view).await;
+    let (view, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let snapshots = wait_for_provider_notice_rendered(window, &view).await;
     assert!(
         snapshots.iter().any(|snapshot| {
             snapshot.visible()
