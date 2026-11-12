@@ -24,7 +24,7 @@ const REFRESH_SCOPE: &str =
     "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
 pub(super) const HULL_USER_AGENT: &str = concat!("Hull/", env!("CARGO_PKG_VERSION"));
-const KEYCHAIN_SERVICE: &str = "com.hull.desktop.anthropic-claude-subscription-oauth-v1";
+pub(super) const KEYCHAIN_SERVICE: &str = "com.hull.desktop.anthropic-claude-subscription-oauth-v1";
 const CALLBACK_PATH: &str = "/callback";
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
 const EARLY_REFRESH: Duration = Duration::from_secs(60);
