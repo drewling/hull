@@ -252,17 +252,6 @@ impl Composer {
                     window,
                     cx,
                 ))
-            })
-            .when_some(self.status.seat.clone(), |this, seat| {
-                this.child(div().flex_shrink_0().child(Self::chip(
-                    id("seat"),
-                    &seat,
-                    IconName::User,
-                    &Self::emit(cx, ComposerEvent::Seat),
-                    &self.focus.seat,
-                    window,
-                    cx,
-                )))
             });
         if self.config.show_model_chip {
             selectors = selectors.child(self.model_chip(window, cx));
