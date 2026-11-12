@@ -222,6 +222,7 @@ async fn portable_lead_instruction_update_persists_pinned_source() {
             ToolRegistration::project_file_read(project, &project_root),
             ToolRegistration::project_update_lead_seat_instructions(project, &project_root),
         ],
+        None,
     )
     .unwrap();
     runtime
