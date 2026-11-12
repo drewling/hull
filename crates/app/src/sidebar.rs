@@ -13,8 +13,9 @@ pub(crate) use rows::status_dot;
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement, Render, Styled,
-    Task, WeakEntity, Window, WindowAppearance, div, px,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement,
+    Render, Styled, Task, WeakEntity, Window, WindowAppearance, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::menu::PopupMenu;
 use hull_core::ProjectId;
@@ -114,6 +115,7 @@ pub(crate) struct Sidebar {
     menu_project: Option<ProjectId>,
     switcher_menu: Rc<RefCell<Option<Entity<PopupMenu>>>>,
     switcher_open: bool,
+    width: f32,
     props: Option<SidebarProps>,
 }
 
@@ -133,6 +135,7 @@ impl Sidebar {
             menu_project: None,
             switcher_menu: Rc::new(RefCell::new(None)),
             switcher_open: false,
+            width: SIDEBAR_WIDTH,
             props: None,
         }
     }
@@ -143,6 +146,20 @@ impl Sidebar {
 
     pub(crate) fn has_no_projects(&self) -> bool {
         self.data.is_some() && !self.loading && !self.error && self.projects.is_empty()
+    }
+
+    pub(crate) fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        if self.width != width {
+            self.width = width;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn titlebar_switcher(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+        let Some(props) = &self.props else {
+            return div().into_any_element();
+        };
+        self.switcher(props, width, Focus::new(props, false).switcher, cx)
     }
 
     pub(crate) fn set_props(&mut self, props: SidebarProps) {
@@ -173,8 +190,10 @@ impl Render for Sidebar {
         let narrow = !props.overlay && window.bounds().size.width < px(960.);
         let width = if narrow {
             SIDEBAR_RAIL_WIDTH
-        } else {
+        } else if props.overlay {
             SIDEBAR_WIDTH
+        } else {
+            self.width
         };
         let weak = cx.weak_entity();
         let layout = if narrow {
@@ -192,9 +211,12 @@ impl Render for Sidebar {
             .flex_col()
             .flex_shrink_0()
             .bg(theme.surface)
-            .border_r_1()
-            .border_color(theme.border)
-            .child(switcher)
+            .when(narrow || props.overlay, |sidebar| {
+                sidebar.border_r_1().border_color(theme.border)
+            })
+            .when(narrow || props.overlay, |sidebar| {
+                sidebar.child(div().mt(px(8.)).mb(px(4.)).child(switcher))
+            })
             .child(chat);
         if narrow {
             sidebar = sidebar

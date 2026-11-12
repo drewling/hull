@@ -234,8 +234,10 @@ impl AppShell {
             increase_contrast: self.ui.increase_contrast,
             switcher_active: destination == AppDestination::Seats && self.selected_index.is_none(),
         };
-        self.sidebar
-            .update(cx, |sidebar, _| sidebar.set_props(props));
+        self.sidebar.update(cx, |sidebar, cx| {
+            sidebar.set_width(self.sidebar_width, cx);
+            sidebar.set_props(props);
+        });
     }
 }
 

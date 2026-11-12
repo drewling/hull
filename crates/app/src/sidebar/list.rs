@@ -351,6 +351,8 @@ fn seat_row(
         .text_size(px(BODY_SIZE))
         .child(
             h_flex()
+                .id(format!("seat-label-{seat_id}"))
+                .debug_selector(|| "sidebar-seat-label".to_owned())
                 .w_full()
                 .min_w_0()
                 .items_center()

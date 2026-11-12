@@ -38,6 +38,22 @@ impl AppShell {
                 composer.read(cx).palette_start_reason()
             });
         let mut items = app_palette_results(&self.snapshot, selected_id, start_work_reason);
+        let expanded = if window.bounds().size.width < gpui::px(960.) {
+            self.ui.roster.sidebar_overlay
+        } else {
+            self.ui.roster.wide_sidebar_visibility == super::WideSidebarVisibility::Visible
+        };
+        if let Some(item) = items
+            .iter_mut()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::ToggleSidebar))
+        {
+            item.label = if expanded {
+                "Hide sidebar"
+            } else {
+                "Show sidebar"
+            }
+            .to_owned();
+        }
         if let Some(keymap) = cx.try_global::<KeymapState>() {
             apply_keymap_shortcuts(&mut items, keymap);
         }
@@ -109,7 +125,7 @@ impl AppShell {
             }
         } else if toggle_sidebar {
             if !event.is_held {
-                self.toggle_sidebar_overlay(window, true, cx);
+                self.toggle_sidebar_overlay(window, cx);
             }
         } else {
             return false;
@@ -178,7 +194,7 @@ impl AppShell {
                 self.focus_handle.focus(window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::ToggleSidebar) => {
-                self.toggle_sidebar_overlay(window, keyboard_navigation, cx);
+                self.toggle_sidebar_overlay(window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher) => {
                 self.close_palette(window, cx);
