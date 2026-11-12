@@ -156,8 +156,8 @@ impl Render for NewWorkComposer {
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.close(window, cx);
+                cx.listener(|this, _, _, cx| {
+                    this.close(cx);
                     cx.stop_propagation();
                 }),
             )

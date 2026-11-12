@@ -219,7 +219,7 @@ impl AppShell {
             shell
                 .update(cx, |shell, cx| shell.open_settings(window, cx))
                 .ok();
-            composer.update(cx, |composer, cx| composer.close(window, cx));
+            composer.update(cx, |composer, cx| composer.close(cx));
         });
     }
 
