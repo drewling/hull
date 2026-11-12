@@ -287,9 +287,9 @@ fn briefing_item_actions(
     if let Some(decision) = item.decision {
         let view = view.clone();
         let project = item.project;
-        let cursor = item.cursor.get();
+        let item_id = &item.id;
         actions = actions.child(
-            Button::new(format!("away-open-decision-{cursor}"))
+            Button::new(format!("away-open-decision-{item_id}"))
                 .label("Open decision")
                 .small()
                 .secondary()
@@ -306,9 +306,9 @@ fn briefing_item_actions(
         let project_id = project.id;
         let project_name = project.name.clone();
         let project_context = format!("Open project {project_name}");
-        let cursor = item.cursor.get();
+        let item_id = &item.id;
         actions = actions.child(
-            Button::new(format!("away-open-project-{cursor}"))
+            Button::new(format!("away-open-project-{item_id}"))
                 .label("Open project")
                 .small()
                 .ghost()

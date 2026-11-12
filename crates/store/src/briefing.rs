@@ -92,6 +92,7 @@ impl Store {
                     *project,
                     input.interval,
                     start,
+                    interval.started_at,
                 )?);
                 let mut carry_decisions = transaction.prepare(
                     "SELECT e.cursor,e.payload FROM events e JOIN (
@@ -141,6 +142,8 @@ impl Store {
             let mut items = candidates.into_iter().map(|candidate| {
                 let project = candidate.envelope.scope.project().ok_or(StoreError::MalformedRecord)?;
                 Ok(BriefingItem {
+                    id: candidate.envelope.id.to_string(),
+                    occurred_at: candidate.envelope.occurred_at,
                     event: Some(candidate.envelope.id),
                     cursor: candidate.envelope.cursor,
                     project,
@@ -156,7 +159,7 @@ impl Store {
             }).collect::<Result<Vec<_>, StoreError>>()?;
             carry_in_items.retain(|item| item.task.is_none_or(|task| !changed_tasks.contains(&task)));
             items.extend(carry_in_items);
-            items.sort_by_key(|item| std::cmp::Reverse(item.cursor));
+            items.sort_by(|left, right| (right.occurred_at, &right.id).cmp(&(left.occurred_at, &left.id)));
             transaction.commit()?;
             Ok(AwayBriefing {
                 interval: input.interval,
@@ -172,6 +175,7 @@ fn load_blocked_task_carry_in(
     project: ProjectId,
     interval: AwayIntervalId,
     start: EventCursor,
+    started_at: hull_core::Timestamp,
 ) -> Result<Vec<BriefingItem>, StoreError> {
     let mut statement = transaction.prepare(
         "SELECT value FROM away_intervals, json_each(blockers_json)
@@ -188,6 +192,8 @@ fn load_blocked_task_carry_in(
         .map(|task| {
             let evidence_json = serde_json::to_string(&task.evidence)?;
             Ok(BriefingItem {
+                id: format!("blocked/{interval}/{}", task.task_id),
+                occurred_at: started_at,
                 event: None,
                 cursor: start,
                 project,

@@ -92,6 +92,9 @@ pub enum BriefingKind {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BriefingItem {
+    /// Stable across reloads, including for items captured at the start of an Away interval.
+    pub id: String,
+    pub occurred_at: crate::Timestamp,
     pub event: Option<EventId>,
     pub cursor: EventCursor,
     pub project: ProjectId,
