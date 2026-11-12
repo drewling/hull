@@ -300,7 +300,7 @@ pub struct RunChange {
 /// A closed stream means observation is unavailable, not that work completed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RuntimeChange {
-    /// A durable mutation changed data. A missing project invalidates all scopes, including the
+    /// A successful mutation may have changed data. A missing project invalidates all scopes, including the
     /// project list and host; a missing decision requires an inbox and questions reread.
     Data {
         project: Option<ProjectId>,
