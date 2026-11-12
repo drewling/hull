@@ -273,6 +273,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: where a spawn is stored, delete the counter. Where it is detached, store it and then delete the counter. Keep at most 5 for channel results, each with a one-line reason. About -500 LOC.
 - Depends on: P2-14 (AbortOnDrop).
 
+**P2-46 Assess remaining gpui-component 0.8.0 widgets**, high, simplify, M
+- Merges: APP-13, UX-16, UX-M1.
+- Evidence: command, list, virtual_list, questionnaire and speech remain unassessed for Hull's existing flows; diff is tracked by P3-04. Empty, Skeleton, Sidebar, MessageScroller, Settings, TitleBar, tabs, dialogs and notifications received source-level keep verdicts in PR #3167.
+- How: assess the remaining widgets against existing behavior, accessibility and net-deletion parity; adopt only where evidence supports it, otherwise record a keep verdict. Keep Hull's branded spinner per DECISIONS.
+- Depends on: none.
+
 **P2-47 View code out of the data layer**, high, split, M
 - Merges: APP-05, UX-20.
 - Evidence: `runtime_data/bootstrap/runtime_host.rs` imports `gpui::Global`; the runtime host is still coupled to the app framework.
