@@ -501,7 +501,13 @@ fn parse_additional_context(output: Option<Value>) -> Result<Option<String>, &'s
     if context.len() > 32 * 1024 {
         return Err("additionalContext exceeded the size limit");
     }
-    Ok((!context.is_empty()).then(|| redact_sensitive_text(context)))
+    Ok((!context.is_empty()).then(|| {
+        if redact_sensitive_text(context) == context {
+            context.to_owned()
+        } else {
+            "[redacted sensitive hook context]".to_owned()
+        }
+    }))
 }
 
 pub(crate) fn session_start_context(outcome: &ToolOutcome) -> Result<Option<String>, &'static str> {
