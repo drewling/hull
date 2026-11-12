@@ -1,10 +1,7 @@
-//! Shared, project-scoped model selection for both composer surfaces.
+//! Project-scoped model selection for seat chat.
 use gpui::{AppContext, Context, Entity};
 use hull_core::{SeatId, SeatModelSelectionOutcome, SeatModelTarget};
-use hull_runtime::{
-    HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView,
-    SeatModelUnavailableReason,
-};
+use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
 
 pub(crate) const LOADING_MODEL_STATUS: &str = "Loading models…";
 pub(crate) const SELECTION_LOAD_FAILED: &str = "The saved selection could not be loaded.";
@@ -50,7 +47,6 @@ pub(crate) struct ModelPicker {
     pub menu: ModelMenuState,
     loading: bool,
     saving: bool,
-    close_when_unavailable: bool,
     include_catalog: bool,
     refresh_after_save: bool,
     pub status: Option<String>,
@@ -70,7 +66,6 @@ impl ModelPicker {
             menu: std::rc::Rc::default(),
             loading: false,
             saving: false,
-            close_when_unavailable: false,
             include_catalog: false,
             refresh_after_save: false,
             status: Some("Choose an available seat to select its model.".to_owned()),
@@ -123,10 +118,6 @@ impl ModelPicker {
 
     pub fn set_include_catalog(&mut self, include: bool) {
         self.include_catalog = include;
-    }
-
-    pub fn set_close_when_unavailable(&mut self, close: bool) {
-        self.close_when_unavailable = close;
     }
 
     pub fn refresh_for_events(
@@ -198,15 +189,6 @@ impl ModelPicker {
                     this.loading = false;
                     let observation_target = match (selection, settings) {
                         (Ok(selection), Ok(settings)) => {
-                            if this.close_when_unavailable
-                                && matches!(
-                                    &selection.current_route,
-                                    SeatModelRouteStatus::Unavailable { .. }
-                                )
-                            {
-                                this.open = false;
-                                *this.menu.borrow_mut() = None;
-                            }
                             this.selection = Some(selection.clone());
                             this.settings = Some(settings.clone());
                             this.status = None;
@@ -350,19 +332,8 @@ impl ModelPicker {
         self.loading
     }
 
-    /// New Work waits for the first model selection before it can send.
     pub fn first_load_blocker(&self) -> Option<&'static str> {
         (self.loading && self.selection.is_none()).then_some("Waiting for the model to load.")
-    }
-
-    pub fn unavailable_reason(&self) -> Option<SeatModelUnavailableReason> {
-        self.selection
-            .as_ref()
-            .and_then(|selection| match &selection.current_route {
-                SeatModelRouteStatus::Unavailable { reason } => Some(reason),
-                SeatModelRouteStatus::Configured { .. } => None,
-            })
-            .copied()
     }
 
     pub fn label(&self) -> String {

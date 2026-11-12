@@ -3,6 +3,8 @@ use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings};
 
 pub(crate) struct DefaultRoutePresentation {
     pub disabled_reason: Option<String>,
+    pub has_credential_metadata: bool,
+    pub provider_check_unavailable: bool,
 }
 
 pub(super) struct ResolvedStartRoute {
@@ -17,14 +19,27 @@ fn sign_in_reason(provider_name: &str) -> String {
 impl RuntimeHostData {
     pub(crate) fn default_route_presentation(&self) -> DefaultRoutePresentation {
         let settings = self.current_route_settings();
-        match settings.and_then(|settings| Self::resolve_default_route_with_settings(&settings)) {
-            Ok(route) => DefaultRoutePresentation {
-                disabled_reason: (!route.has_credential_metadata)
-                    .then(|| sign_in_reason(route.provider_name)),
-            },
-            Err(reason) => DefaultRoutePresentation {
-                disabled_reason: Some(reason),
-            },
+        let has_credential_metadata = settings.as_ref().is_ok_and(|settings| {
+            settings
+                .route_summaries
+                .iter()
+                .any(|route| route.has_credential_metadata)
+        });
+        let provider_check_unavailable = settings
+            .as_ref()
+            .map_or(true, |settings| settings.provider_config_unavailable);
+        let disabled_reason = match settings
+            .and_then(|settings| Self::resolve_default_route_with_settings(&settings))
+        {
+            Ok(route) => {
+                (!route.has_credential_metadata).then(|| sign_in_reason(route.provider_name))
+            }
+            Err(reason) => Some(reason),
+        };
+        DefaultRoutePresentation {
+            disabled_reason,
+            has_credential_metadata,
+            provider_check_unavailable,
         }
     }
 
