@@ -244,17 +244,17 @@ async fn prepare_first_admission(
         initial_user_turn,
         pending_message: input.pending_message.clone(),
     };
-    let changes = runtime.inner.run_changes.clone();
+    let changes = runtime.inner.changes.clone();
     let decision = runtime
         .store_call(move |store| {
             let admitted = admit_first_generate(&store, admission_input)?;
             // Admission is durable even if its asynchronous waiter is dropped.
-            drop(changes.send(crate::RunChange {
+            drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
                 project: admitted.context.project(),
                 owner: admitted.context.owner,
                 run: admitted.context.run,
                 state: Some(hull_core::RunState::Running),
-            }));
+            })));
             Ok(admitted)
         })
         .await?;

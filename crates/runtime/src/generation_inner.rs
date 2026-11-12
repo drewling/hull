@@ -616,16 +616,16 @@ impl Runtime {
                 && let Some(scope) = scope
             {
                 let stop = loop_stop::max_turns(scope, run, attempt, owner);
-                let changes = self.inner.run_changes.clone();
+                let changes = self.inner.changes.clone();
                 match self
                     .store_call(move |store| {
                         store.stop_run_with_decision(stop)?;
-                        drop(changes.send(crate::RunChange {
+                        drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
                             project,
                             owner,
                             run,
                             state: None,
-                        }));
+                        })));
                         Ok(())
                     })
                     .await

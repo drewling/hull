@@ -1,10 +1,35 @@
-use crate::RuntimeError;
-use hull_store::Store;
+use crate::{Runtime, RuntimeChange, RuntimeError};
+use hull_core::{DecisionId, ProjectId};
+use hull_store::{Store, StoreError};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 use tokio::sync::{Notify, Semaphore};
+
+impl Runtime {
+    /// Notify from the tracked worker after a committed mutation, even if its waiter is dropped.
+    pub(super) async fn store_change<T, F>(
+        &self,
+        project: Option<ProjectId>,
+        decision: Option<DecisionId>,
+        operation: F,
+    ) -> Result<T, RuntimeError>
+    where
+        T: Send + 'static,
+        F: FnOnce(Store) -> Result<T, StoreError> + Send + 'static,
+    {
+        let changes = self.inner.changes.clone();
+        let scheduler = self.inner.routine_scheduler_changed.clone();
+        self.store_call(move |store| {
+            let result = operation(store)?;
+            drop(changes.send(RuntimeChange::Data { project, decision }));
+            scheduler.notify_one();
+            Ok(result)
+        })
+        .await
+    }
+}
 
 /// Shared bounded blocking pool for synchronous Store operations and drain-tracked workers.
 pub(crate) struct StoreWorkerPool {
