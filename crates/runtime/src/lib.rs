@@ -291,7 +291,8 @@ pub struct RunChange {
     pub project: Option<ProjectId>,
     pub owner: SeatId,
     pub run: RunId,
-    /// None requests a reread and is not a finalization barrier; Some is a committed run state.
+    /// None requests a reread without implying a commit or finalization barrier.
+    /// Some is a committed run state; terminal states follow cleanup.
     pub state: Option<RunState>,
 }
 
