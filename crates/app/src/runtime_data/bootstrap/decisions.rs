@@ -10,7 +10,6 @@ use hull_runtime::{
 use hull_runtime::{
     DecisionReadContext, ManualAnswerLearningStatus, ReviewLinkActivation, RuntimeError,
 };
-use std::collections::HashSet;
 
 #[derive(Debug)]
 pub enum AnswerSubmissionError {
@@ -51,11 +50,10 @@ pub struct InboxLoadOutcome {
 }
 
 impl RuntimeHostData {
-    /// Counts waiting decisions except snoozed IDs that are still present in the waiting view.
-    pub async fn load_inbox_count_excluding(
+    /// Counts decisions waiting on the user.
+    pub async fn load_inbox_count(
         &self,
         projects: Vec<ProjectId>,
-        excluded_decisions: HashSet<DecisionId>,
     ) -> Result<usize, ProjectLoadError> {
         if projects.is_empty() {
             return Ok(0);
@@ -81,12 +79,7 @@ impl RuntimeHostData {
                             100,
                         )
                         .await?;
-                    count = count.saturating_add(
-                        page.decisions
-                            .iter()
-                            .filter(|decision| !excluded_decisions.contains(&decision.request.id))
-                            .count(),
-                    );
+                    count = count.saturating_add(page.decisions.len());
                     after_id = page.next_after_id;
                     if after_id.is_none() {
                         return Ok::<usize, RuntimeError>(count);
@@ -435,8 +428,7 @@ pub(super) mod tests {
         assert_eq!(inbox.decisions.len(), 1);
         assert_eq!(inbox.decisions[0].request.id, answer.answer.decision);
         assert_eq!(
-            block_on_without_tokio(data.load_inbox_count_excluding(vec![project], HashSet::new()))
-                .unwrap(),
+            block_on_without_tokio(data.load_inbox_count(vec![project])).unwrap(),
             1
         );
         block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
@@ -468,8 +460,7 @@ pub(super) mod tests {
             1
         );
         assert_eq!(
-            block_on_without_tokio(data.load_inbox_count_excluding(vec![project], HashSet::new()))
-                .unwrap(),
+            block_on_without_tokio(data.load_inbox_count(vec![project])).unwrap(),
             0
         );
         assert_ne!(
@@ -491,34 +482,21 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn snooze_exclusion_only_removes_decisions_still_waiting() {
+    fn inbox_count_tracks_questions_still_waiting_on_the_user() {
         let (_root, store, runtime, executor, data) =
             super::super::test_support::decision_runtime_fixture();
         let project = data.project();
-        let snoozed = create_routed_question(&data, &store);
-        let remaining = create_routed_question(&data, &store);
-        let excluded = HashSet::from([snoozed.answer.decision]);
+        let answered = create_routed_question(&data, &store);
+        create_routed_question(&data, &store);
 
         assert_eq!(
-            block_on_without_tokio(
-                data.load_inbox_count_excluding(vec![project], excluded.clone())
-            )
-            .unwrap(),
-            1
+            block_on_without_tokio(data.load_inbox_count(vec![project])).unwrap(),
+            2
         );
-        block_on_without_tokio(data.answer_decision(snoozed.clone())).unwrap();
+        block_on_without_tokio(data.answer_decision(answered)).unwrap();
         assert_eq!(
-            block_on_without_tokio(data.load_inbox_count_excluding(vec![project], excluded))
-                .unwrap(),
+            block_on_without_tokio(data.load_inbox_count(vec![project])).unwrap(),
             1
-        );
-        assert_eq!(
-            block_on_without_tokio(data.load_inbox_count_excluding(
-                vec![project],
-                HashSet::from([remaining.answer.decision]),
-            ))
-            .unwrap(),
-            0
         );
 
         drop(data);
@@ -543,10 +521,7 @@ pub(super) mod tests {
         assert_eq!(outcome.request, request);
         assert_eq!(outcome.result.unwrap().decisions.len(), 0);
         assert_eq!(
-            block_on_without_tokio(
-                data.load_inbox_count_excluding(projects.clone(), HashSet::new()),
-            )
-            .unwrap(),
+            block_on_without_tokio(data.load_inbox_count(projects.clone()),).unwrap(),
             0
         );
         let invalid = block_on_without_tokio(data.load_inbox(

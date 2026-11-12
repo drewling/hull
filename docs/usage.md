@@ -20,7 +20,7 @@ Select a seat in the sidebar to watch it work. A message sent mid-run is read on
 
 ## Answer what is blocking a seat
 
-Open **Inbox** (⌘I). Rows are grouped by project. Select one to see the question and context, then Accept (Enter), Edit, or Snooze (H). J and K move between rows. If a send outcome is unknown, Retry (R) is offered instead of a failure message.
+Open **Inbox** (⌘I). Rows are grouped by project. Select one to see the question and context, then answer. J and K move between rows. If a send outcome is unknown, Retry (R) is offered instead of a failure message.
 
 ![The Inbox.](../assets/readme/inbox.webp)
 

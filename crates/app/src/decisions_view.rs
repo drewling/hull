@@ -10,7 +10,6 @@ mod detail;
 mod key_dispatch;
 mod keyboard;
 mod loading;
-mod loop_stop_retry;
 pub(crate) mod presentation;
 use crate::dictation::Dictation;
 use keyboard::{
@@ -68,9 +67,7 @@ fn inbox_button_tooltip(mut button: Button, label: String) -> Button {
     button
 }
 
-pub(crate) struct InboxCountInvalidated {
-    pub snoozed_decisions: HashSet<DecisionId>,
-}
+pub(crate) struct InboxCountInvalidated;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ConfirmationFocusState {
@@ -101,7 +98,6 @@ pub(crate) struct DecisionsView {
     choice_focus_handle: FocusHandle,
     voice_focus_handle: FocusHandle,
     voice_stop_focus_handle: FocusHandle,
-    snooze_undo_focus_handle: FocusHandle,
     confirmation_group_focus: FocusHandle,
     confirmation_cancel_focus: FocusHandle,
     confirmation_confirm_focus: FocusHandle,
@@ -128,19 +124,15 @@ pub(crate) struct DecisionsView {
     confirmation: Option<AnswerDecisionInput>,
     detail_open: bool,
     detail_visible: bool,
-    snoozed_toast: Option<DecisionId>,
     direct_decision_target: Option<(Option<ProjectId>, DecisionId)>,
     direct_decision_projects: Vec<ProjectId>,
     direct_decision_request_id: u64,
     direct_decision_loading: Option<DecisionId>,
     _editor_subscription: Subscription,
-    _undo_focus_in: Option<Subscription>,
-    _undo_focus_out: Option<Subscription>,
     _window_bounds: Option<Subscription>,
     window_handle: gpui::AnyWindowHandle,
     load_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
-    loop_stop_retry: loop_stop_retry::LoopStopRetryState,
     _clock: Option<Task<()>>,
 }
 
@@ -188,21 +180,6 @@ impl DecisionsView {
         self.detail_open || self.confirmation.is_some()
     }
 
-    pub(crate) fn restore_session_snoozes(
-        &mut self,
-        snoozed: std::collections::HashSet<DecisionId>,
-        undo_decision: Option<DecisionId>,
-    ) {
-        self.state.snoozed = snoozed;
-        self.snoozed_toast = undo_decision.filter(|decision| self.state.snoozed.contains(decision));
-        if self.snoozed_toast.is_some() {
-            self.notices.confirm_action(
-                "Snoozed for this session. It returns on restart.",
-                Instant::now(),
-            );
-        }
-    }
-
     pub(crate) fn set_project_scope(
         &mut self,
         project_scope: Option<ProjectId>,
@@ -238,26 +215,7 @@ impl DecisionsView {
         self.history_for = None;
         self.notices.error = None;
         self.notices.toast = None;
-        self.snoozed_toast = None;
         self.reload(false, cx);
-    }
-
-    pub(crate) fn snooze_from_project_home(
-        &mut self,
-        decision: DecisionId,
-        cx: &mut Context<Self>,
-    ) {
-        if self.state.snoozed.insert(decision) {
-            self.snoozed_toast = Some(decision);
-            self.notices.confirm_action(
-                "Snoozed for this session. It returns on restart.",
-                Instant::now(),
-            );
-            cx.emit(InboxCountInvalidated {
-                snoozed_decisions: self.state.snoozed.clone(),
-            });
-            cx.notify();
-        }
     }
 
     pub(crate) fn new(
@@ -362,7 +320,6 @@ impl DecisionsView {
             choice_focus_handle: cx.focus_handle().tab_stop(true),
             voice_focus_handle: cx.focus_handle(),
             voice_stop_focus_handle: cx.focus_handle(),
-            snooze_undo_focus_handle: cx.focus_handle(),
             confirmation_group_focus: cx.focus_handle(),
             confirmation_cancel_focus: cx.focus_handle(),
             confirmation_confirm_focus: cx.focus_handle(),
@@ -389,43 +346,22 @@ impl DecisionsView {
             confirmation: None,
             detail_open: false,
             detail_visible: window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT),
-            snoozed_toast: None,
             direct_decision_target: None,
             direct_decision_projects: Vec::new(),
             direct_decision_request_id: 0,
             direct_decision_loading: None,
             _editor_subscription: subscription,
-            _undo_focus_in: None,
-            _undo_focus_out: None,
             _window_bounds: None,
             window_handle: window.window_handle(),
             load_task: None,
             answer_task: None,
-            loop_stop_retry: loop_stop_retry::LoopStopRetryState::default(),
             _clock: None,
         };
-        view._undo_focus_in = Some(cx.on_focus_in(
-            &view.snooze_undo_focus_handle,
-            window,
-            |view, _, cx| view.set_toast_focus(true, cx),
-        ));
-        view._undo_focus_out = Some(cx.on_focus_out(
-            &view.snooze_undo_focus_handle,
-            window,
-            |view, _, _, cx| view.set_toast_focus(false, cx),
-        ));
         view._window_bounds = Some(cx.observe_window_bounds(window, |view, window, cx| {
             view.sync_detail_visibility(window, cx)
         }));
         view.state.filter = initial_filter;
         view
-    }
-
-    fn set_toast_focus(&mut self, focused: bool, cx: &mut Context<Self>) {
-        if let Some(toast) = &mut self.notices.toast {
-            toast.set_focused(focused, Instant::now());
-            cx.notify();
-        }
     }
 
     fn start_clock(cx: &mut Context<Self>) -> Task<()> {
@@ -440,9 +376,6 @@ impl DecisionsView {
                         if this.notices.toast.is_some() || this.state.status == InboxStatus::Loading
                         {
                             this.notices.tick(now);
-                            if this.notices.toast.is_none() {
-                                this.snoozed_toast = None;
-                            }
                             cx.notify();
                         }
                     })
@@ -573,47 +506,6 @@ impl DecisionsView {
         self.confirmation
             .as_ref()
             .map(|answer| answer.answer.decision)
-    }
-
-    fn snooze_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.state.snooze_selected() {
-            self.invalidate_review_link_activation();
-            self.sync_answer_editor(window, cx);
-            self.choice_selection = None;
-            self.refresh_history(cx);
-            self.snoozed_toast = Some(id);
-            self.confirmation = None;
-            self.notices.confirm_action(
-                "Snoozed for this session. It returns on restart.",
-                Instant::now(),
-            );
-            cx.emit(InboxCountInvalidated {
-                snoozed_decisions: self.state.snoozed.clone(),
-            });
-            if self.state.selected().is_some() {
-                self.row_focus_handle.focus(window, cx);
-            } else {
-                self.snooze_undo_focus_handle.focus(window, cx);
-            }
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn undo_snooze(
-        &mut self,
-        id: DecisionId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.state.undo_snooze(id) {
-            self.snoozed_toast = None;
-            self.notices.toast = None;
-            self.select(id, window, cx);
-            cx.emit(InboxCountInvalidated {
-                snoozed_decisions: self.state.snoozed.clone(),
-            });
-            cx.notify();
-        }
     }
 
     fn accept_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {

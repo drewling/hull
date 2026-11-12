@@ -636,9 +636,7 @@ fn project_home_sections(
                 );
                 let decision_id = row.decision.request.id;
                 let project = row.decision.request.scope.project();
-                let group_id = format!("project-home-needs-row-{decision_id}");
                 let weak = shell.clone();
-                let weak_snooze = shell.clone();
                 let focus_handle = window
                     .use_keyed_state(
                         ProjectHomeRow::NeedsYou(decision_id).focus_key(),
@@ -649,7 +647,6 @@ fn project_home_sections(
                     .clone();
                 rows = rows.child(
                     h_flex()
-                        .group(group_id.clone())
                         .track_focus(&focus_handle)
                         .tab_stop(false)
                         .w_full()
@@ -720,35 +717,6 @@ fn project_home_sections(
                                         shell.open_inbox_decision(project, decision_id, window, cx);
                                     })
                                     .ok();
-                                }),
-                        )
-                        .child(
-                            Button::new(format!("project-home-snooze-{decision_id}"))
-                                .label("Snooze")
-                                .ghost()
-                                .h(px(CONTROL_HEIGHT_SM))
-                                .opacity(0.)
-                                .group_hover(group_id, |style| style.opacity(1.))
-                                .focus(|style| style.opacity(1.))
-                                .on_click(move |_, _, cx| {
-                                    // The view or window may already be closed.
-                                    weak_snooze
-                                        .update(cx, |shell, cx| {
-                                            shell.session_snoozed_decisions.insert(decision_id);
-                                            shell.session_snooze_undo = Some(decision_id);
-                                            if let Some(home) = shell.project_home.as_mut() {
-                                                home.snoozed
-                                                    .clone_from(&shell.session_snoozed_decisions);
-                                            }
-                                            shell.refresh_inbox_count(cx);
-                                            if let Some(inbox) = shell.inbox.clone() {
-                                                inbox.update(cx, |inbox, cx| {
-                                                    inbox.snooze_from_project_home(decision_id, cx);
-                                                });
-                                            }
-                                            cx.notify();
-                                        })
-                                        .ok();
                                 }),
                         ),
                 );

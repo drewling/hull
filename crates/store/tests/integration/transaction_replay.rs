@@ -307,20 +307,6 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
 
     store.stop_run_with_decision(input.clone()).unwrap();
 
-    let link = store
-        .interrupted_run_for_decision(project, input.decision.id)
-        .unwrap()
-        .expect("the stop decision should resolve to its interrupted run");
-    assert_eq!(link.run, run);
-    assert_eq!(link.attempt, attempt);
-    assert_eq!(link.reason, RunStopReason::MaxTurns);
-    assert!(
-        store
-            .interrupted_run_for_decision(project, DecisionId::new())
-            .unwrap()
-            .is_none()
-    );
-
     let record = store.run_record(Some(project), run).unwrap().unwrap();
     assert_eq!(record.state, RunState::Interrupted);
     assert_eq!(record.attempt, attempt);
@@ -339,14 +325,29 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
         .events_after(project, EventCursor::ZERO, 100)
         .unwrap()
         .events;
-    assert!(events.iter().any(|event| {
-        event.cursor == link.decision_created_cursor
-            && matches!(
-                &event.event,
-                hull_core::DomainEvent::DecisionCreated { snapshot }
-                    if snapshot.request.id == input.decision.id
-            )
-    }));
+    let decision_created_cursor = events
+        .iter()
+        .find_map(|event| match &event.event {
+            hull_core::DomainEvent::DecisionCreated { snapshot }
+                if snapshot.request.id == input.decision.id =>
+            {
+                Some(event.cursor)
+            }
+            _ => None,
+        })
+        .expect("stop decision event is recorded");
+    let mut stale = hull_store::InterruptedRunDecisionLink {
+        decision: input.decision.id,
+        run,
+        attempt,
+        reason: RunStopReason::MaxTurns,
+        decision_created_cursor,
+    };
+    stale.decision = DecisionId::new();
+    assert!(matches!(
+        store.next_attempt(run, "route", "model", Some(&stale)),
+        Err(StoreError::InvalidTransition)
+    ));
     assert_eq!(
         events
             .iter()
