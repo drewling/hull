@@ -1,10 +1,7 @@
-use crate::{ProjectMutationContext, Runtime, RuntimeError, project_edit};
-use hull_core::{ContentBlock, ProjectId, ProjectRelativePath, ToolCall, ToolOutcome};
-use hull_store::{
-    PortableDefinitionEntity, PortableSourceReference, ProjectMutationCapture,
-    ReplaceLeadSeatInstruction,
-};
-use std::path::{Path, PathBuf};
+use crate::{ProjectMutationContext, Runtime, project_edit};
+use hull_core::{ContentBlock, ProjectId, ToolCall, ToolOutcome};
+use hull_store::{PortableDefinitionEntity, PortableSourceReference, ReplaceLeadSeatInstruction};
+use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
 struct ValidatedInstructionUpdate {
@@ -21,7 +18,6 @@ pub(super) async fn update(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    let _admission = runtime.project_write_lock(project).await;
     let run = &mutation.run;
     let seat = run.owner;
     let validated =
@@ -29,74 +25,85 @@ pub(super) async fn update(
             Ok(validated) => validated,
             Err(outcome) => return outcome,
         };
+    let admission = runtime.project_write_lock(project).await;
     let source_path = validated.expected_source.source.path.clone();
-    let capture = match capture_instruction_before(
-        runtime,
-        project,
-        &root,
-        mutation,
-        &validated.expected_source,
-        &source_path,
-    )
-    .await
-    {
-        Ok(capture) => capture,
-        Err(outcome) => return outcome,
-    };
-    if cancellation.is_cancelled() {
-        runtime
-            .discard_capture_if_new(project, mutation, &source_path, capture.newly_captured)
-            .await;
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "seat instruction update was admitted but did not start".into(),
-        };
-    }
-
+    let run_id = run.run;
+    let tool_round = mutation.tool_round;
+    project_edit::invalidate_read(runtime, project, seat, run_id, source_path.as_str());
     let result = runtime
-        .store_call({
+        .inner
+        .store_workers
+        .call(runtime.inner.store.clone(), move |store| {
+            let _admission = admission;
+            if cancellation.is_cancelled() {
+                return Ok(ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: "seat instruction update was admitted but did not start".into(),
+                });
+            }
+            let capture = match store.capture_project_mutation_before(
+                root.clone(), project, run_id, seat, tool_round, &source_path,
+            ) {
+                Ok(capture) => capture,
+                Err(_) => return Ok(project_edit::error(
+                    "update_failed", "seat instruction update could not start",
+                )),
+            };
+            let discard = || {
+                if capture.newly_captured
+                    && store.discard_project_mutation_capture(
+                        project, run_id, seat, tool_round, &source_path,
+                    ).is_err()
+                {
+                    tracing::warn!(%project, run = %run_id, "could not discard project mutation capture");
+                }
+            };
+            if capture.observed_hash.as_ref() != Some(&validated.expected_source.source.content_hash) {
+                discard();
+                return Ok(project_edit::error(
+                    "source_revision_changed", "seat instructions changed before the update could start; read them again",
+                ));
+            }
+            if cancellation.is_cancelled() {
+                discard();
+                return Ok(ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: "seat instruction update was admitted but did not start".into(),
+                });
+            }
             let input = ReplaceLeadSeatInstruction {
                 project_root: root,
                 project,
-                run: run.run,
+                run: run_id,
                 expected_source: validated.expected_source,
                 before_bytes: validated.before_bytes,
                 bytes: validated.instructions.into_bytes(),
-                owner: run.owner,
-                tool_round: mutation.tool_round,
+                owner: seat,
+                tool_round,
                 snapshot_available: capture.snapshot_available,
             };
-            move |store| store.replace_lead_seat_instruction(input)
+            Ok(match store.replace_lead_seat_instruction(input) {
+                Ok(after_hash) => ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: format!("updated lead seat instructions at {source_path} to revision {after_hash}; undo is unavailable for this tool round"),
+                    }],
+                },
+                Err(hull_store::StoreError::SourceRevisionChanged) => {
+                    discard();
+                    project_edit::error("source_revision_changed", "seat instruction source changed before installation; newer workspace intent was preserved")
+                }
+                Err(_) => ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: "seat instruction update may have been installed; read the file before retrying".into(),
+                },
+            })
         })
         .await;
-    match result {
-        Ok(after_hash) => {
-            project_edit::invalidate_read(runtime, project, seat, run.run, source_path.as_str());
-            ToolOutcome::Success {
-                content: vec![ContentBlock::Text {
-                    text: format!(
-                        "updated lead seat instructions at {source_path} to revision {after_hash}; undo is unavailable for this tool round"
-                    ),
-                }],
-            }
-        }
-        Err(RuntimeError::Store(hull_store::StoreError::SourceRevisionChanged)) => {
-            runtime
-                .discard_capture_if_new(project, mutation, &source_path, capture.newly_captured)
-                .await;
-            project_edit::invalidate_read(runtime, project, seat, run.run, source_path.as_str());
-            project_edit::error(
-                "source_revision_changed",
-                "seat instruction source changed before installation; newer workspace intent was preserved",
-            )
-        }
-        Err(_) => ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message:
-                "seat instruction update may have been installed; read the file before retrying"
-                    .into(),
-        },
-    }
+    result.unwrap_or_else(|_| ToolOutcome::Error {
+        code: "outcome_unknown".into(),
+        message: "seat instruction update may have been installed; read the file before retrying"
+            .into(),
+    })
 }
 
 async fn validate_update(
@@ -205,48 +212,4 @@ async fn validate_update(
         before_bytes: before_instructions.into_bytes(),
         expected_source,
     })
-}
-
-async fn capture_instruction_before(
-    runtime: &Runtime,
-    project: ProjectId,
-    root: &Path,
-    mutation: &ProjectMutationContext,
-    expected_source: &PortableSourceReference,
-    source_path: &ProjectRelativePath,
-) -> Result<ProjectMutationCapture, ToolOutcome> {
-    let run = &mutation.run;
-    let seat = run.owner;
-    let capture = runtime
-        .store_call({
-            let root = root.to_path_buf();
-            let path = source_path.clone();
-            let run_id = run.run;
-            let tool_round = mutation.tool_round;
-            move |store| {
-                store
-                    .capture_project_mutation_before(root, project, run_id, seat, tool_round, &path)
-            }
-        })
-        .await;
-    match capture {
-        Ok(capture)
-            if capture.observed_hash.as_ref() == Some(&expected_source.source.content_hash) =>
-        {
-            Ok(capture)
-        }
-        Ok(capture) => {
-            runtime
-                .discard_capture_if_new(project, mutation, source_path, capture.newly_captured)
-                .await;
-            Err(project_edit::error(
-                "source_revision_changed",
-                "seat instructions changed before the update could start; read them again",
-            ))
-        }
-        Err(_) => Err(project_edit::error(
-            "update_failed",
-            "seat instruction update could not start",
-        )),
-    }
 }
