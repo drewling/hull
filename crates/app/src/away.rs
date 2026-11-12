@@ -179,27 +179,26 @@ mod tests {
     }
 
     #[test]
-    fn return_intent_matches_only_the_exact_returned_interval_and_cursor() {
+    fn return_intent_matches_only_the_exact_ended_interval() {
         let id = AwayIntervalId::new();
-        let cursor = EventCursor::new(42);
         let state = AwayView {
-            open_on_return: Some((id, cursor)),
+            open_on_return: Some(id),
             ..AwayView::default()
         };
-        let interval = |id, end_cursor| AwayInterval {
+        let interval = |id, ended: bool| AwayInterval {
             id,
             policy_revision: hull_core::AwayPolicyRevision::FIRST,
             started_at: hull_core::Timestamp::now(),
-            start_cursor: EventCursor::new(20),
-            ended: Some(hull_core::AwayIntervalEnd {
+            start_cursor: hull_core::EventCursor::new(20),
+            ended: ended.then(|| hull_core::AwayIntervalEnd {
                 returned_at: hull_core::Timestamp::now(),
-                end_cursor,
+                end_cursor: hull_core::EventCursor::new(42),
                 policy_revision: hull_core::AwayPolicyRevision::FIRST,
             }),
         };
 
-        assert!(state.matches_return(&interval(id, cursor)));
-        assert!(!state.matches_return(&interval(AwayIntervalId::new(), cursor)));
-        assert!(!state.matches_return(&interval(id, EventCursor::new(43))));
+        assert!(state.matches_return(&interval(id, true)));
+        assert!(!state.matches_return(&interval(AwayIntervalId::new(), true)));
+        assert!(!state.matches_return(&interval(id, false)));
     }
 }

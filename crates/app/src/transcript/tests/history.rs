@@ -146,7 +146,6 @@ fn reopened_short_history_loads_three_runs_in_chronological_order(
             .unwrap();
         store
             .finish_run(
-                CommandId::new(),
                 run,
                 if index == 1 {
                     hull_core::RunState::Interrupted
@@ -274,13 +273,7 @@ fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestAppCont
             )
             .unwrap();
         store
-            .finish_run(
-                CommandId::new(),
-                run,
-                hull_core::RunState::Failed,
-                SeatId::HULL_LEAD,
-                None,
-            )
+            .finish_run(run, hull_core::RunState::Failed, SeatId::HULL_LEAD, None)
             .unwrap();
         ids.push(run);
     }

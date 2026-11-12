@@ -82,13 +82,7 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         })
         .unwrap();
     store
-        .finish_run(
-            CommandId::new(),
-            run,
-            RunState::Completed,
-            target.seat,
-            None,
-        )
+        .finish_run(run, RunState::Completed, target.seat, None)
         .unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let data = RuntimeProjectData::for_test(

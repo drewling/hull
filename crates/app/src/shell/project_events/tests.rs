@@ -1118,13 +1118,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         })
         .await;
     store
-        .finish_run(
-            CommandId::new(),
-            run,
-            hull_core::RunState::Completed,
-            owner,
-            None,
-        )
+        .finish_run(run, hull_core::RunState::Completed, owner, None)
         .unwrap();
     // Make the previously missing task valid before retrying, so completion is observed
     // through the durable result rather than racing an immediately restored error.
@@ -1184,13 +1178,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             .is_some()
     );
     store
-        .finish_run(
-            CommandId::new(),
-            retry_run,
-            hull_core::RunState::Completed,
-            owner,
-            None,
-        )
+        .finish_run(retry_run, hull_core::RunState::Completed, owner, None)
         .unwrap();
     for index in 0..6 {
         let task = hull_core::TaskId::new();
@@ -1228,13 +1216,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             )
             .unwrap();
         store
-            .finish_run(
-                CommandId::new(),
-                run,
-                hull_core::RunState::Completed,
-                owner,
-                None,
-            )
+            .finish_run(run, hull_core::RunState::Completed, owner, None)
             .unwrap();
         if index == 2 {
             assert_eq!(
