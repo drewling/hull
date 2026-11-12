@@ -162,6 +162,7 @@ fn update_preferences(
     };
     update(preferences)?;
     let bytes = serde_json::to_vec_pretty(&content).map_err(|error| error.to_string())?;
+    // Unique atomic replacement prevents torn JSON, but concurrent instances can still lose updates.
     let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
     temporary.write_all(&bytes).map_err(|error| error.to_string())?;
     temporary.persist(path).map_err(|error| error.to_string())?;
