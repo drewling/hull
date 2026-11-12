@@ -1,7 +1,5 @@
-use super::{
-    HostProviderConfigError, ProviderKind, RouteId, read_route_config, read_routes,
-    write_atomically,
-};
+use super::route_config::read_route_config;
+use super::{HostProviderConfigError, ProviderKind, RouteId, read_routes, write_atomically};
 use hull_core::{ContentHash, SourceRevision};
 use std::path::Path;
 
