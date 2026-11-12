@@ -509,7 +509,8 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         vec![ContentBlock::Text {
             text: "Message from Sender (a teammate on this project):\n\ndo work".into(),
         }],
-    );
+    )
+    .with_sender_label("Sender".into());
     let pin = runtime
         .write_task_execution_input_artifact(project, task, vec![framed.clone()])
         .await
@@ -851,6 +852,10 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     assert_eq!(host_usage, 4, "each Hull lead response records usage");
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Verify sender attribution, shared transcript paging, and scope isolation together."
+)]
 async fn assert_shared_host_transcript(
     root: &std::path::Path,
     store: Store,
@@ -863,6 +868,16 @@ async fn assert_shared_host_transcript(
         .await
         .unwrap();
     assert_eq!(runs.len(), 2);
+    let latest = runtime
+        .transcript_content_page(None, runs[0].run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(
+        latest
+            .blocks
+            .iter()
+            .any(|block| block.message.sender_label() == Some("Lead"))
+    );
     assert!(
         runs.iter()
             .all(|run| run.task.is_none() && run.user_messages.is_empty())
@@ -883,6 +898,12 @@ async fn assert_shared_host_transcript(
         .await
         .unwrap();
     assert_eq!(first.project, None);
+    assert!(
+        first
+            .blocks
+            .iter()
+            .all(|block| block.message.sender_label().is_none())
+    );
     assert!(
         first
             .blocks
