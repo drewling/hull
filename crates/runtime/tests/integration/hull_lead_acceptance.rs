@@ -472,7 +472,12 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
     let event = admitted.recv().await.unwrap();
     assert_eq!(event.run, first);
     started.notified().await;
-    let partial = provisional.recv().await.unwrap();
+    let partial = loop {
+        let event = provisional.recv().await.unwrap();
+        if !event.text.is_empty() {
+            break event;
+        }
+    };
     assert_eq!(partial.run, first);
     assert_eq!(partial.text, "first");
     let second = RunId::new();

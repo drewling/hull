@@ -114,6 +114,8 @@ pub(crate) struct SeatView {
     command_registry: Option<Result<hull_runtime::commands::CommandRegistry, String>>,
     command_dismissed: Option<String>,
     transcript: Entity<crate::transcript::TranscriptView>,
+    _transcript_subscription: Subscription,
+    context_usage: hull_runtime::ContextUsageState,
     todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
     editor: Entity<TextareaState>,
     draft_preferences_path: PathBuf,
@@ -275,6 +277,15 @@ impl SeatView {
             )
         });
         cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
+        let transcript_subscription = cx.subscribe(&transcript, |view, _, event, cx| match event {
+            crate::transcript::TranscriptEvent::ContextUsageChanged { target, usage }
+                if view.target == *target && view.context_usage != *usage =>
+            {
+                view.context_usage = *usage;
+                cx.notify();
+            }
+            _ => {}
+        });
         let todo_view = project_seat.as_ref().map(|(project, seat)| {
             cx.new(|cx| {
                 crate::seat_todo_view::SeatTodoView::new(
@@ -370,6 +381,8 @@ impl SeatView {
             command_registry: None,
             command_dismissed: None,
             transcript,
+            _transcript_subscription: transcript_subscription,
+            context_usage: hull_runtime::ContextUsageState::Unknown,
             todo_view,
             editor,
             draft_preferences_path,
@@ -454,6 +467,7 @@ impl SeatView {
             self.pending_sent_drafts.clear();
             self.failed_sent_drafts.clear();
             self.target = target;
+            self.context_usage = hull_runtime::ContextUsageState::Unknown;
             self.message_task = None;
             self.command_task = None;
             self.command_registry = None;
