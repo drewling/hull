@@ -20,12 +20,6 @@ fn only_the_hull_lead_has_a_project_free_run() {
     let id = run.id;
     store.begin_run(&run).unwrap();
     store
-        .finish_run(
-            CommandId::new(),
-            id,
-            hull_core::RunState::Completed,
-            SeatId::HULL_LEAD,
-            None,
-        )
+        .finish_run(id, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
         .unwrap();
 }

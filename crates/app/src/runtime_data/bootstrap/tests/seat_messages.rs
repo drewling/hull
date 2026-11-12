@@ -309,12 +309,26 @@ fn routine_intent_starts_with_the_project_lead_and_keeps_target_as_preference() 
             .seat
             .expect("the project has a designated lead");
         assert_ne!(lead, requested_seat);
+        let mismatch = fixture
+            .data
+            .send_routine_intent_to_lead(
+                "Keep this draft".to_owned(),
+                None,
+                Some(requested_seat),
+                hull_core::RunId::new(),
+            )
+            .await;
+        assert!(matches!(mismatch, Err(error) if error.contains("lead changed")));
+        assert_eq!(fixture.provider.request_count(), 0);
 
+        let requested_run = hull_core::RunId::new();
         let (sent_to, result) = fixture
             .data
             .send_routine_intent_to_lead(
                 "Review support tickets monthly".to_owned(),
                 Some(requested_seat),
+                Some(lead),
+                requested_run,
             )
             .await
             .unwrap();
@@ -323,6 +337,7 @@ fn routine_intent_starts_with_the_project_lead_and_keeps_target_as_preference() 
             panic!("new project lead work should start immediately");
         };
         assert_eq!(started.owner, lead);
+        assert_eq!(started.run, requested_run);
 
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -394,12 +409,6 @@ fn seat_message_run_id_matches_its_completed_runtime_event() {
             .into_iter()
             .find(|seat| seat.seat == fixture.owner)
             .expect("the submitted seat is in the project snapshot");
-        let cursor = fixture
-            .runtime
-            .events_after(fixture.project, EventCursor::ZERO)
-            .await
-            .unwrap()
-            .next_cursor;
         let submitted_run = RunId::new();
         let result = fixture
             .data
@@ -421,23 +430,13 @@ fn seat_message_run_id_matches_its_completed_runtime_event() {
             .expect("run completion remains observable")
             .expect("the exact submitted run succeeds");
         assert_eq!(completion, RunState::Completed);
-        let page = fixture
+        let record = fixture
             .runtime
-            .events_after(fixture.project, cursor)
+            .run_record(Some(fixture.project), submitted_run)
             .await
-            .unwrap();
-        assert!(
-            page.events.iter().any(|envelope| {
-                matches!(
-                    &envelope.event,
-                    hull_core::DomainEvent::RunTransitioned {
-                        run,
-                        state: RunState::Completed
-                    } if *run == submitted_run
-                )
-            }),
-            "the exact submitted run reaches Completed"
-        );
+            .unwrap()
+            .expect("the exact submitted run remains readable");
+        assert_eq!(record.state, RunState::Completed);
 
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });

@@ -23,7 +23,6 @@ struct Candidate {
     kind: BriefingKind,
     task: Option<TaskId>,
     decision: Option<DecisionId>,
-    run: Option<RunId>,
     summary: Option<String>,
     detail: Option<String>,
     reason: Option<String>,
@@ -86,13 +85,15 @@ impl Store {
             let high_water = interval.ended.as_ref().map_or(committed, |end| end.end_cursor);
             let mut projection = BriefingProjection::new(start);
             let mut carry_in_items = Vec::new();
+            let mut run_items = Vec::new();
             for project in &projects {
                 carry_in_items.extend(load_blocked_task_carry_in(
                     &transaction,
                     *project,
                     input.interval,
-                    start,
+                    interval.started_at,
                 )?);
+                run_items.extend(load_run_activity(&transaction, *project, input.interval)?);
                 let mut carry_decisions = transaction.prepare(
                     "SELECT e.cursor,e.payload FROM events e JOIN (
                          SELECT decision_id,MAX(cursor) AS cursor FROM events
@@ -141,13 +142,13 @@ impl Store {
             let mut items = candidates.into_iter().map(|candidate| {
                 let project = candidate.envelope.scope.project().ok_or(StoreError::MalformedRecord)?;
                 Ok(BriefingItem {
-                    event: Some(candidate.envelope.id),
-                    cursor: candidate.envelope.cursor,
+                    id: candidate.envelope.id.to_string(),
+                    occurred_at: candidate.envelope.occurred_at,
                     project,
                     kind: candidate.kind,
                     task: candidate.task,
                     decision: candidate.decision,
-                    run: candidate.run,
+                    run: None,
                     summary: candidate.summary,
                     detail: candidate.detail,
                     reason: candidate.reason,
@@ -156,7 +157,8 @@ impl Store {
             }).collect::<Result<Vec<_>, StoreError>>()?;
             carry_in_items.retain(|item| item.task.is_none_or(|task| !changed_tasks.contains(&task)));
             items.extend(carry_in_items);
-            items.sort_by_key(|item| std::cmp::Reverse(item.cursor));
+            items.extend(run_items);
+            items.sort_by(|left, right| (right.occurred_at, &right.id).cmp(&(left.occurred_at, &left.id)));
             transaction.commit()?;
             Ok(AwayBriefing {
                 interval: input.interval,
@@ -171,7 +173,7 @@ fn load_blocked_task_carry_in(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
     interval: AwayIntervalId,
-    start: EventCursor,
+    started_at: hull_core::Timestamp,
 ) -> Result<Vec<BriefingItem>, StoreError> {
     let mut statement = transaction.prepare(
         "SELECT value FROM away_intervals, json_each(blockers_json)
@@ -188,8 +190,8 @@ fn load_blocked_task_carry_in(
         .map(|task| {
             let evidence_json = serde_json::to_string(&task.evidence)?;
             Ok(BriefingItem {
-                event: None,
-                cursor: start,
+                id: format!("blocked/{interval}/{}", task.task_id),
+                occurred_at: started_at,
                 project,
                 kind: BriefingKind::Waiting,
                 task: Some(task.task_id),
@@ -202,6 +204,57 @@ fn load_blocked_task_carry_in(
             })
         })
         .collect()
+}
+
+fn load_run_activity(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    interval: AwayIntervalId,
+) -> Result<Vec<BriefingItem>, StoreError> {
+    let (start, end): (i64, i64) = transaction.query_row(
+        "SELECT start_activity_id,COALESCE(end_activity_id,(SELECT COALESCE(MAX(id),0) FROM activity)) FROM away_intervals WHERE id=?1",
+        [interval.to_string()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if start > end {
+        return Err(StoreError::MalformedRecord);
+    }
+    let mut statement = transaction.prepare(
+        "SELECT a.id,a.at,a.kind,a.ref_id,r.task_id,t.title FROM activity a JOIN runs r ON r.id=a.ref_id AND r.project_id=a.project_id LEFT JOIN tasks t ON t.id=r.task_id AND t.project_id=a.project_id WHERE a.project_id=?1 AND a.id>?2 AND a.id<=?3 ORDER BY a.id",
+    )?;
+    let rows = statement.query_map(params![project.to_string(), start, end], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, Option<String>>(4)?,
+            row.get::<_, Option<String>>(5)?,
+        ))
+    })?;
+    let mut items = Vec::new();
+    for row in rows {
+        let (id, at, kind, run, task, title) = row?;
+        let kind = match kind.as_str() {
+            "run_failed" => BriefingKind::Failure,
+            "run_interrupted" => BriefingKind::Interrupted,
+            _ => return Err(StoreError::MalformedRecord),
+        };
+        items.push(BriefingItem {
+            id: format!("activity/{id}"),
+            occurred_at: crate::parse_timestamp(&at)?,
+            project,
+            kind,
+            task: task.as_deref().map(parse_id::<TaskId>).transpose()?,
+            decision: None,
+            run: Some(parse_id::<RunId>(&run)?),
+            summary: title.as_deref().map(briefing_text),
+            detail: None,
+            reason: None,
+            evidence: Vec::new(),
+        });
+    }
+    Ok(items)
 }
 
 fn load_work_evidence(
@@ -278,7 +331,6 @@ fn candidate(
         kind,
         task,
         decision,
-        run: None,
         summary: None,
         detail: None,
         reason: None,
@@ -306,11 +358,6 @@ fn decode_briefing_event(
         return Err(StoreError::MalformedRecord);
     }
     Ok(envelope)
-}
-
-fn parse_task(value: &str) -> Result<TaskId, StoreError> {
-    serde_json::from_str(&format!("\"{value}\""))
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 #[cfg(test)]

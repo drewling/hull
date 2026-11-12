@@ -69,6 +69,13 @@ impl AppShell {
             self.settings_return = None;
         }
         if self.destination != destination {
+            if let Some((notice, _task)) = self.lead_notice_task.take()
+                && self.new_work_notice.as_deref() == Some(notice.as_str())
+            {
+                self.new_work_notice = None;
+            }
+            self.pending_lead_chat = None;
+            self.pending_lead_command = None;
             self.destination_generation = self.destination_generation.wrapping_add(1);
             self.no_project_open_folder_focus_pending = self.snapshot.project_name.is_none()
                 && (destination == AppDestination::ProjectHome || destination.is_inbox());
@@ -155,16 +162,123 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn show_lead_notice(&mut self, message: &str, cx: &mut Context<Self>) {
+        let notice = message.to_owned();
+        self.new_work_notice = Some(notice.clone());
+        let expected = notice.clone();
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(5))
+                .await;
+            this.update(cx, |shell, cx| {
+                if shell.new_work_notice.as_deref() == Some(expected.as_str()) {
+                    shell.new_work_notice = None;
+                    cx.notify();
+                }
+                shell.lead_notice_task = None;
+            })
+            .ok();
+        });
+        self.lead_notice_task = Some((notice, task));
+        cx.notify();
+    }
+
+    pub(super) fn open_lead_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.runtime_data.as_ref().map(|data| data.project()) else {
+            let command = self.pending_lead_command.take();
+            self.open_hull_conversation(window, cx);
+            if let (Some(view), Some(command)) = (&self.hull_conversation, command) {
+                view.update(cx, |view, cx| {
+                    view.insert_palette_command(&command, window, cx)
+                });
+            }
+            return;
+        };
+        if self.project_home.as_ref().is_none_or(|home| {
+            home.project != project
+                || matches!(
+                    home.lead_designation,
+                    crate::project_home::ProjectHomeSection::Loading
+                )
+        }) {
+            self.pending_lead_chat = Some((project, self.destination));
+            if self.project_home_task.is_none() {
+                self.request_project_home_load(cx);
+            }
+            return;
+        }
+        self.pending_lead_chat = None;
+        let Some(index) = self.project_lead_index(project, cx) else {
+            self.pending_lead_command = None;
+            return;
+        };
+        let command = self.pending_lead_command.take();
+        self.selected_index = Some(index);
+        self.set_destination(AppDestination::Seats, cx);
+        self.sync_seat_view(window, cx);
+        if let Some(view) = &self.seat_view {
+            view.update(cx, |view, cx| {
+                if let Some(command) = command {
+                    view.insert_palette_command(&command, window, cx);
+                } else {
+                    view.focus_composer(window, cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    fn project_lead_index(&mut self, project: ProjectId, cx: &mut Context<Self>) -> Option<usize> {
+        let designation = self
+            .project_home
+            .as_ref()
+            .filter(|home| home.project == project)
+            .and_then(|home| match &home.lead_designation {
+                crate::project_home::ProjectHomeSection::Ready(designation) => Some(*designation),
+                _ => None,
+            });
+        let lead = match designation.map(|designation| designation.state) {
+            Some(hull_core::ProjectLeadState::Uninitialized) => {
+                self.request_project_load(cx);
+                self.show_lead_notice(
+                    "The project lead is starting. Try again after the project loads.",
+                    cx,
+                );
+                return None;
+            }
+            Some(hull_core::ProjectLeadState::Revoked) => {
+                self.show_lead_notice(
+                    "This project has no lead. Restore the default lead from Project Home.",
+                    cx,
+                );
+                return None;
+            }
+            Some(hull_core::ProjectLeadState::Designated) => {
+                designation.and_then(|designation| designation.seat)
+            }
+            None => None,
+        };
+        let Some(index) = lead.and_then(|lead| {
+            self.snapshot
+                .seats
+                .iter()
+                .position(|seat| seat.project == project && seat.seat == lead)
+        }) else {
+            self.show_lead_notice(
+                "The project lead could not be confirmed. Try again after the project loads.",
+                cx,
+            );
+            return None;
+        };
+        Some(index)
+    }
+
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.destination != AppDestination::Settings {
             self.settings_return = Some(super::SettingsReturnState {
                 destination: self.destination,
                 selected_index: self.selected_index,
                 seat_view_target: self.seat_view_target,
-                reopen_new_work: self
-                    .new_work
-                    .as_ref()
-                    .is_some_and(|composer| composer.read(cx).is_open()),
                 focus: window.focused(cx).map(|focus| focus.downgrade()),
             });
         }
@@ -199,30 +313,6 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(crate) fn open_settings_from_interaction(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(composer) = self
-            .new_work
-            .clone()
-            .filter(|composer| composer.read(cx).is_open())
-        else {
-            self.open_settings(window, cx);
-            return;
-        };
-
-        let shell = cx.entity().downgrade();
-        window.defer(cx, move |window, cx| {
-            // The view or window may already be closed.
-            shell
-                .update(cx, |shell, cx| shell.open_settings(window, cx))
-                .ok();
-            composer.update(cx, |composer, cx| composer.close(cx));
-        });
-    }
-
     pub(crate) fn return_from_settings(
         &mut self,
         window: &mut Window,
@@ -238,19 +328,10 @@ impl AppShell {
         self.selected_index = return_state.selected_index;
         self.seat_view_target = return_state.seat_view_target;
         self.sync_seat_view(window, cx);
-        let resumed_new_work = return_state.reopen_new_work
-            && self.new_work.as_ref().is_some_and(|composer| {
-                composer.update(cx, |composer, cx| {
-                    composer.resume_after_settings(window, cx);
-                });
-                true
-            });
-        if !resumed_new_work {
-            if let Some(focus) = return_state.focus.and_then(|focus| focus.upgrade()) {
-                focus.focus(window, cx);
-            } else {
-                self.main_content_focus.focus(window, cx);
-            }
+        if let Some(focus) = return_state.focus.and_then(|focus| focus.upgrade()) {
+            focus.focus(window, cx);
+        } else {
+            self.main_content_focus.focus(window, cx);
         }
         cx.notify();
         true

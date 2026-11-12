@@ -386,15 +386,13 @@ mod tests {
         cx: &mut gpui::Context<crate::composer_pill::Composer>,
         pending: Vec<ModelPickerChoice>,
     ) -> crate::composer_pill::Composer {
-        use crate::composer_pill::{Composer, ComposerConfig, ComposerFocusMode};
+        use crate::composer_pill::{Composer, ComposerConfig};
         use gpui::AppContext as _;
         use gpui_component::input::TextareaState;
         let editor = cx.new(|cx| TextareaState::new(window, cx));
         let mut composer = Composer::new(
             ComposerConfig {
                 id_prefix: "failed-model-test",
-                title: None,
-                show_examples: false,
                 input_size: crate::theme::COMPOSER_INPUT_SIZE,
                 send_label: "Send",
                 empty_send_label: "Write work",
@@ -405,7 +403,6 @@ mod tests {
                 show_model_chip: true,
                 provider_sign_in: true,
                 reserve_model_status_line: false,
-                focus_mode: ComposerFocusMode::Inline,
             },
             editor,
             None,

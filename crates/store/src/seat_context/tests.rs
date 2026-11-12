@@ -108,14 +108,12 @@ fn source_fixture(completed: bool) -> SourceFixture {
         ),
     ];
     for message in &messages {
-        store
-            .append_transcript(run, attempt, message.clone())
-            .unwrap();
+        store.append_transcript(run, attempt, message).unwrap();
     }
 
     if completed {
         store
-            .finish_run(CommandId::new(), run, RunState::Completed, seat, None)
+            .finish_run(run, RunState::Completed, seat, None)
             .unwrap();
     }
 

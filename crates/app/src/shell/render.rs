@@ -41,7 +41,6 @@ impl Render for AppShell {
         {
             self.open_hull_conversation(window, cx);
         }
-        self.initialize_new_work(window, cx);
         let body = self.render_body(layout, window, cx);
         let mut root = div()
             .size_full()
@@ -50,9 +49,6 @@ impl Render for AppShell {
             .bg(theme.bg)
             .child(titlebar)
             .child(body);
-        if let Some(composer) = &self.new_work {
-            root = root.child(composer.clone());
-        }
         if let Some(palette) = self
             .palette
             .as_ref()
@@ -95,7 +91,7 @@ impl Render for AppShell {
         )
         .on_action(
             cx.listener(|this, _: &crate::keymap::OpenSettings, window, cx| {
-                this.open_settings_from_interaction(window, cx);
+                this.open_settings(window, cx);
             }),
         )
         .track_focus(&self.focus_handle)
@@ -131,11 +127,14 @@ impl Render for AppShell {
             let palette_shortcut = cx.try_global::<KeymapState>().is_some_and(|state| {
                 keymap::matches_state(event, ActionId::OpenCommandPalette, state)
             });
+            let new_work_shortcut = cx
+                .try_global::<KeymapState>()
+                .is_some_and(|state| keymap::matches_state(event, ActionId::NewWork, state));
             if this.palette_is_open(cx) {
                 if this.handle_palette_shortcut(event, window, cx) {
                     cx.stop_propagation();
                 }
-            } else if palette_shortcut {
+            } else if palette_shortcut || new_work_shortcut {
                 this.handle_key_down(event, window, cx);
                 cx.stop_propagation();
             }
@@ -520,7 +519,7 @@ impl AppShell {
                         .small()
                         .outline()
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_settings_from_interaction(window, cx);
+                            this.open_settings(window, cx);
                         })),
                 ),
             )

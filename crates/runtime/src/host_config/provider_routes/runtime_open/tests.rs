@@ -127,13 +127,7 @@ async fn seed_pending_selection(root: &Path) -> (ProjectId, SeatId, TaskId) {
     assert_eq!(pending.pending, Some(target));
     assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
     store
-        .finish_run(
-            CommandId::new(),
-            active_run,
-            RunState::Completed,
-            seat,
-            None,
-        )
+        .finish_run(active_run, RunState::Completed, seat, None)
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     (project, seat, task)

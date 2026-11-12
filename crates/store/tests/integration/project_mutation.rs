@@ -90,13 +90,13 @@ fn assert_no_round_snapshots(
 
 fn complete_test_run(store: &Store, run: &RunContext, owner: SeatId) {
     store
-        .finish_run(CommandId::new(), run.run, RunState::Completed, owner, None)
+        .finish_run(run.run, RunState::Completed, owner, None)
         .unwrap();
 }
 
 fn finish_run_without_attempt(store: &Store, run: RunId, owner: SeatId) {
     store
-        .finish_run(CommandId::new(), run, RunState::Completed, owner, None)
+        .finish_run(run, RunState::Completed, owner, None)
         .unwrap();
 }
 
@@ -598,7 +598,7 @@ fn undo_history_lists_newest_installed_rounds_and_reads_completed_runs() {
         std::fs::write(project_root.join("notes.txt"), after).unwrap();
     }
     store
-        .finish_run(CommandId::new(), run.run, RunState::Completed, owner, None)
+        .finish_run(run.run, RunState::Completed, owner, None)
         .unwrap();
 
     let rounds = store

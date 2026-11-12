@@ -83,7 +83,7 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
             run,
             "route",
             "model",
-            hull_core::Message::new(
+            &hull_core::Message::new(
                 hull_core::MessageId::new(),
                 hull_core::Role::Assistant,
                 vec![]
@@ -113,8 +113,8 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
         .find(|item| item.kind == hull_core::BriefingKind::Waiting && item.decision.is_none())
         .unwrap();
     assert_eq!(waiting.task, Some(task));
-    assert!(waiting.event.is_none());
-    assert!(waiting.cursor > source.cursor);
+    assert_eq!(waiting.id, format!("blocked/{interval}/{task}"));
+    assert!(waiting.occurred_at >= source.occurred_at);
     assert_eq!(waiting.summary.as_deref(), Some("Replay task"));
     assert!(
         waiting

@@ -1,8 +1,8 @@
 use super::{
-    CommitReceipt, ContentBlock, Message, MessageId, NativeSearchContext, ProviderError, Role,
-    RunState, Runtime, RuntimeError, SeatTurnLimit, ToolDispatchMode, ToolOutcome, ToolResult,
-    context_compaction, generation_activation, generation_finalization, generation_payload,
-    hook_runtime, hooks, loop_stop, prompt_context, turn_loop,
+    ContentBlock, Message, MessageId, NativeSearchContext, ProviderError, Role, RunState, Runtime,
+    RuntimeError, SeatTurnLimit, ToolDispatchMode, ToolOutcome, ToolResult, context_compaction,
+    generation_activation, generation_finalization, generation_payload, hook_runtime, hooks,
+    loop_stop, prompt_context, turn_loop,
 };
 use crate::provider_usage::ResponseSource;
 use std::sync::atomic::Ordering;
@@ -33,7 +33,8 @@ impl Runtime {
     pub(super) async fn generate_inner(
         &self,
         input: generation_payload::GenerateInnerInput,
-    ) -> Result<CommitReceipt, RuntimeError> {
+        terminal: &mut Option<RunState>,
+    ) -> Result<(), RuntimeError> {
         let prepared = *super::generation_admission::prepare(self, input).await?;
         let mut activation = *generation_activation::activate_prepared(self, prepared).await?;
         let prompt_messages =
@@ -53,7 +54,6 @@ impl Runtime {
             mut route,
             mut provider,
             mut fallbacks,
-            admission_receipt,
             context,
             transcript_history,
             prior_chat_history,
@@ -608,6 +608,7 @@ impl Runtime {
                 }
             }
 
+            let mut terminal_state = None;
             if max_turns_stop_requested
                 && !awaiting_user_answer
                 && !was_cancelled
@@ -615,11 +616,24 @@ impl Runtime {
                 && let Some(scope) = scope
             {
                 let stop = loop_stop::max_turns(scope, run, attempt, owner);
+                let changes = self.inner.run_changes.clone();
                 match self
-                    .store_call(move |store| store.stop_run_with_decision(stop))
+                    .store_call(move |store| {
+                        store.stop_run_with_decision(stop)?;
+                        drop(changes.send(crate::RunChange {
+                            project,
+                            owner,
+                            run,
+                            state: None,
+                        }));
+                        Ok(())
+                    })
                     .await
                 {
-                    Ok(()) => active_run.terminal_persisted.store(true, Ordering::Release),
+                    Ok(()) => {
+                        active_run.terminal_persisted.store(true, Ordering::Release);
+                        terminal_state = Some(RunState::Interrupted);
+                    }
                     Err(error) => {
                         finalization_error.get_or_insert(error);
                     }
@@ -628,8 +642,10 @@ impl Runtime {
                 self,
                 generation_finalization::TerminalStateInput {
                     run,
+                    project,
                     owner,
                     transition: if cancellation_committed {
+                        terminal_state = Some(RunState::Cancelled);
                         generation_finalization::TerminalTransition::CancellationAlreadyCommitted
                     } else {
                         let state = if was_cancelled {
@@ -641,6 +657,7 @@ impl Runtime {
                         } else {
                             RunState::Failed
                         };
+                        terminal_state = Some(state);
                         let error = (state == RunState::Failed)
                             .then(|| {
                                 generation_finalization::provider_failure_detail(
@@ -655,8 +672,10 @@ impl Runtime {
             )
             .await
             {
+                terminal_state = None;
                 finalization_error.get_or_insert(error);
             }
+            *terminal = terminal_state;
             if active_run.terminal_persisted.load(Ordering::Acquire)
                 && completed
                 && finalization_error.is_none()
@@ -675,6 +694,8 @@ impl Runtime {
             {
                 finalization_error.get_or_insert(error);
             }
+            // Release the seat before the terminal hint so a continuation can be dispatched.
+            drop(_active_guard);
             if let Some(error) = finalization_error {
                 return Err(error);
             }
@@ -684,7 +705,7 @@ impl Runtime {
             if let Some(error) = provider_error {
                 return Err(error);
             }
-            Ok(admission_receipt)
+            Ok(())
         }
     }
 }

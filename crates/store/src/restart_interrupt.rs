@@ -1,5 +1,5 @@
 use super::{
-    AttemptId, CommandId, Message, RunId, RunState, StoreError, load_run, parse_id, runs::end_run,
+    AttemptId, Message, RunId, RunState, StoreError, load_run, parse_id, runs::end_run,
     transcript::insert_transcript,
 };
 use hull_core::{ContentBlock, MessageId, Role, ToolCallId, ToolOutcome, ToolResult};
@@ -36,13 +36,7 @@ pub(crate) fn interrupt_unfinished(transaction: &Transaction<'_>) -> Result<(), 
 fn interrupt_run(transaction: &Transaction<'_>, run: RunId) -> Result<(), StoreError> {
     let record = load_run(transaction, run)?;
     append_missing_tool_results(transaction, &record.context, record.attempt)?;
-    end_run(
-        transaction,
-        CommandId::new(),
-        &record.context,
-        RunState::Interrupted,
-        None,
-    )?;
+    end_run(transaction, &record.context, RunState::Interrupted, None)?;
     Ok(())
 }
 
@@ -82,7 +76,7 @@ fn append_missing_tool_results(
             transaction,
             context,
             attempt,
-            Message::new(MessageId::new(), Role::Tool, vec![result]),
+            &Message::new(MessageId::new(), Role::Tool, vec![result]),
         )?;
     }
     Ok(())

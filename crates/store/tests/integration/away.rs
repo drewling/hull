@@ -191,7 +191,7 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
         .latest_returned_away_interval()
         .unwrap()
         .unwrap()
-        .start_cursor;
+        .started_at;
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
@@ -208,7 +208,7 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
             .iter()
             .any(|entry| entry.kind == BriefingKind::Waiting
                 && entry.task == Some(task)
-                && entry.cursor == start
+                && entry.occurred_at == start
                 && entry.reason.as_deref() == Some("waiting"))
     );
     assert!(briefing.items.iter().all(|entry| entry.project == project));

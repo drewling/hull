@@ -59,7 +59,6 @@ pub struct Theme {
     pub status_running: Rgba,
     pub status_waiting: Rgba,
     pub status_error: Rgba,
-    pub overlay_scrim_strong: Rgba,
     pub overlay_scrim: Rgba,
 }
 
@@ -146,7 +145,6 @@ impl Theme {
                 status_running: rgb(0x004a_de80),
                 status_waiting: rgb(0x00fb_bf24),
                 status_error: rgb(0x00f8_7171),
-                overlay_scrim_strong: rgba(0x0000_00d9),
                 overlay_scrim: rgba(0x0000_00a6),
             }
         } else {
@@ -179,7 +177,6 @@ impl Theme {
                 status_running: rgb(0x0011_6932),
                 status_waiting: rgb(0x008a_4d00),
                 status_error: rgb(0x00b4_2318),
-                overlay_scrim_strong: rgba(0x0000_00d9),
                 overlay_scrim: rgba(0x0000_008c),
             }
         }
@@ -342,7 +339,6 @@ pub const HULL_SPINNER_HERO_SIZE: f32 = 48.0;
 /// The seat chat column (seat-view spec: centred, max 720).
 pub const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
 /// The composer pill.
-pub const COMPOSER_MAX_WIDTH: f32 = 640.0;
 pub const MODEL_MENU_MAX_WIDTH: f32 = 360.0;
 /// Room for the wrapped incomplete-discovery notice above the palette legend.
 pub const PALETTE_NOTICE_RESERVE_HEIGHT: f32 = 64.0;
@@ -358,7 +354,6 @@ pub(crate) struct AppearanceOverrides {
 /// The spacing scale. Any raw padding, margin or gap snaps to one of these
 /// (see `docs/design/ia.md`, Shared patterns).
 pub mod spacing {
-    pub const NONE: f32 = 0.0;
     pub const XXXS: f32 = 2.0;
     pub const XXS: f32 = 4.0;
     /// Between an icon and its label, and the inner padding of compact chips.

@@ -11,10 +11,10 @@ use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window, prelude::*,
 };
 use gpui_component::input::{InputEvent, TextareaState};
-use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewError};
+use hull_core::{RunId, RunState, SeatView as RuntimeSeatView, ViewError};
 
 use crate::{
-    composer_pill::{Composer, ComposerConfig, ComposerFocusMode, Listener},
+    composer_pill::{Composer, ComposerConfig, Listener},
     dictation::Dictation,
     runtime_data::{RuntimeHostData, RuntimeProjectData},
 };
@@ -28,7 +28,7 @@ fn load_seat_composer_draft(
     preferences_path: &Path,
     data_dir: Option<&Path>,
     target: SeatViewTarget,
-) -> (String, Option<String>) {
+) -> (crate::voice_preferences::SeatComposerDraft, Option<String>) {
     match crate::voice_preferences::load_seat_composer_draft(
         preferences_path,
         data_dir,
@@ -38,7 +38,10 @@ fn load_seat_composer_draft(
         Ok(draft) => (draft.unwrap_or_default(), None),
         Err(error) => {
             tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to load seat composer draft");
-            (String::new(), Some(DRAFT_LOAD_ERROR.to_owned()))
+            (
+                crate::voice_preferences::SeatComposerDraft::default(),
+                Some(DRAFT_LOAD_ERROR.to_owned()),
+            )
         }
     }
 }
@@ -46,8 +49,6 @@ fn load_seat_composer_draft(
 fn composer_config(show_model_chip: bool) -> ComposerConfig {
     ComposerConfig {
         id_prefix: "seat-chat",
-        title: None,
-        show_examples: false,
         input_size: crate::theme::COMPOSER_INPUT_SIZE,
         send_label: "Send message",
         empty_send_label: "Send message unavailable: Write a message",
@@ -58,7 +59,6 @@ fn composer_config(show_model_chip: bool) -> ComposerConfig {
         show_model_chip,
         provider_sign_in: false,
         reserve_model_status_line: false,
-        focus_mode: ComposerFocusMode::Inline,
     }
 }
 
@@ -79,6 +79,7 @@ struct PendingSentDraft {
     target: SeatViewTarget,
     run: RunId,
     text: String,
+    schedule: bool,
     send_generation: u64,
 }
 
@@ -127,6 +128,8 @@ pub(crate) struct SeatView {
     window_handle: gpui::AnyWindowHandle,
     model_picker: Option<Entity<crate::model_picker::ModelPicker>>,
     composer_sending: bool,
+    project_lead: Option<bool>,
+    schedule_selected: bool,
     composer_send_generation: u64,
     pending_sent_drafts: Vec<PendingSentDraft>,
     failed_sent_drafts: Vec<(PendingSentDraft, String)>,
@@ -200,7 +203,7 @@ impl SeatView {
         let data = self.data.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = data.cancel_run(CommandId::new(), run).await;
+            let result = data.cancel_run(run).await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.target != target || this.stop_requested_for != Some((target, run)) {
@@ -300,8 +303,8 @@ impl SeatView {
         let editor = cx.new(|cx| {
             let mut editor =
                 TextareaState::new(window, cx).placeholder(format!("Message {seat_name}…"));
-            if !initial_draft.is_empty() {
-                editor.set_value(initial_draft, window, cx);
+            if !initial_draft.text.is_empty() {
+                editor.set_value(initial_draft.text.clone(), window, cx);
             }
             editor
         });
@@ -310,6 +313,13 @@ impl SeatView {
         let editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
             InputEvent::Change => {
                 let raw_text = editor_for_events.read(cx).value().clone();
+                if raw_text.is_empty() && view.schedule_selected {
+                    view.schedule_selected = false;
+                    let lead = view.project_lead == Some(true);
+                    view.composer.update(cx, |composer, cx| {
+                        composer.set_schedule_available(lead, false, cx)
+                    });
+                }
                 let restoring_draft = view.restoring_draft.take();
                 if restoring_draft.as_deref() == Some(raw_text.as_str()) {
                     cx.notify();
@@ -326,16 +336,7 @@ impl SeatView {
                 if let Some(dictation) = view.dictation(cx) {
                     dictation.update(cx, |dictation, cx| dictation.editor_changed(cx));
                 }
-                if let Err(error) = crate::voice_preferences::save_seat_composer_draft(
-                    &view.draft_preferences_path,
-                    view.data.data_dir(),
-                    view.target.project,
-                    view.target.seat,
-                    &raw_text,
-                ) {
-                    tracing::warn!(%error, project = ?view.target.project, seat = %view.target.seat, "failed to save seat composer draft");
-                    view.composer_error = Some(DRAFT_SAVE_ERROR.to_owned());
-                }
+                view.persist_draft(raw_text.as_str(), cx);
                 cx.notify();
             }
             InputEvent::PressEnter {
@@ -395,6 +396,8 @@ impl SeatView {
             window_handle,
             model_picker,
             composer_sending: false,
+            project_lead: None,
+            schedule_selected: initial_draft.schedule,
             composer_send_generation: 0,
             pending_sent_drafts: Vec::new(),
             failed_sent_drafts: Vec::new(),
@@ -474,6 +477,7 @@ impl SeatView {
             self.command_registry = None;
             self.command_dismissed = None;
             self.composer_sending = false;
+            self.project_lead = None;
             self.stop_requested_for = None;
             self.stop_error = None;
             self.provider_recovery_busy = false;
@@ -481,11 +485,12 @@ impl SeatView {
             self.composer_notice = None;
             let (draft, error) =
                 load_seat_composer_draft(&self.draft_preferences_path, data.data_dir(), target);
-            self.restoring_draft = Some(draft.clone());
+            self.schedule_selected = draft.schedule;
+            self.restoring_draft = Some(draft.text.clone());
             self.send_blocked_placeholder = false;
             self.editor.update(cx, |editor, cx| {
                 editor.set_placeholder(format!("Message {name}…"), window, cx);
-                editor.set_value(draft, window, cx);
+                editor.set_value(draft.text, window, cx);
             });
             self.composer_error = error;
         }
@@ -534,7 +539,7 @@ impl SeatView {
         Ok(())
     }
 
-    fn refresh_run_state(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_run_state(&mut self, cx: &mut Context<Self>) {
         let target = self.target;
         let data = self.data.clone();
         let (_, provisional) = data.subscribe_run_streams();
@@ -642,6 +647,52 @@ impl SeatView {
 
     pub(crate) fn has_unread(&self) -> bool {
         self.unread
+    }
+
+    fn persist_draft(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let draft = crate::voice_preferences::SeatComposerDraft {
+            text: text.to_owned(),
+            schedule: self.schedule_selected,
+        };
+        if let Err(error) = crate::voice_preferences::save_seat_composer_draft(
+            &self.draft_preferences_path,
+            self.data.data_dir(),
+            self.target.project,
+            self.target.seat,
+            &draft,
+        ) {
+            tracing::warn!(%error, project = ?self.target.project, seat = %self.target.seat, "failed to save seat composer draft");
+            self.composer_error = Some(DRAFT_SAVE_ERROR.to_owned());
+            cx.notify();
+            return false;
+        }
+        true
+    }
+
+    fn schedule_block_reason(&self) -> Option<&'static str> {
+        if !self.schedule_selected {
+            return None;
+        }
+        match self.project_lead {
+            Some(true) => None,
+            Some(false) => Some(
+                "This was a scheduled message for the project lead. Choose Run now or restore the lead.",
+            ),
+            None => Some(
+                "Can't confirm the project lead. Keep this scheduled draft and try again after the project loads.",
+            ),
+        }
+    }
+
+    pub(crate) fn set_project_lead(&mut self, is_lead: Option<bool>, cx: &mut Context<Self>) {
+        if self.project_lead != is_lead {
+            self.project_lead = is_lead;
+            let stale_draft = is_lead == Some(false) && self.schedule_selected;
+            self.composer.update(cx, |composer, cx| {
+                composer.set_schedule_available(is_lead == Some(true), stale_draft, cx)
+            });
+            cx.notify();
+        }
     }
 
     pub(crate) fn set_role(&mut self, role: Option<String>, cx: &mut Context<Self>) {

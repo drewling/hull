@@ -4,6 +4,7 @@ use hull_core::{ArtifactRef, AttemptId, CommandId, ProjectId, RunId, RunState, S
 
 pub(super) struct TerminalStateInput {
     pub(super) run: RunId,
+    pub(super) project: Option<ProjectId>,
     pub(super) owner: SeatId,
     pub(super) transition: TerminalTransition,
 }
@@ -41,15 +42,17 @@ pub(super) async fn persist_terminal_state(
     let TerminalTransition::Finish { state, error } = input.transition else {
         return None;
     };
+    let changes = runtime.inner.run_changes.clone();
     runtime
         .store_call(move |store| {
-            store.finish_run(
-                CommandId::new(),
-                input.run,
-                state,
-                input.owner,
-                error.as_deref(),
-            )
+            store.finish_run(input.run, state, input.owner, error.as_deref())?;
+            drop(changes.send(crate::RunChange {
+                project: input.project,
+                owner: input.owner,
+                run: input.run,
+                state: None,
+            }));
+            Ok(())
         })
         .await
         .map(|_| {
