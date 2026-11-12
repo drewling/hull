@@ -290,12 +290,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ### Phase 3: the UX core loop
 
-**P3-02 First-run path and one provider notice**, blocker, fix, M
-- Merges: UX-03, UX-M3.
-- Evidence: there is no onboarding. Sign-in is a ghost link on No project. `hull.md:12` defers project-free startup. `seat.webp` stacks 3-4 provider errors. Two recovery implementations disagree on copy (`hull_conversation.rs:387-402` and `seat_view/provider_recovery.rs:145-160`), plus "Saved model unavailable" and "No model" chips.
-- How: one `provider_notice(status) -> (message, action)` rendered as a single composer banner (about -150 LOC). First run: connect a provider, then open a folder, then land in Hull chat with the project lead staffed. About 200 LOC new.
-- Depends on: none.
-
 **P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
 - Merges: UX-04.
 - Evidence: inbox questions render read-only in the transcript (`transcript/presentation.rs:511-571`), and answers exist only in `decisions_view/answer.rs`. Hull chat shows nothing. gpui-component ships `questionnaire`.
@@ -325,10 +319,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: `user_model_view/` is 3,333 LOC with a scope segment and Learn and Use toggles, both off by default (`core/user_model/controls.rs:3`, `render.rs:245-346`). GOAL 8 calls for no per-project gating.
 - How: one "Learn from my answers" switch (default per Q7). Use follows away mode. One global profile with per-belief Correct and Forget. Move it under Settings. About 1.5K LOC.
 - Depends on: P2-12.
-
-**P3-10 Plain words in user copy**, medium, fix, S
-- Evidence: route, driver and executor wording is replaced on the provider, New Work, Project home and seat screens; the routine "Queued" label (`routines_view/presentation/labels.rs`) and the runtime start failure still show internal wording.
-- How: "Hull couldn't start its agents" with an expandable details row (`runtime_host.rs`).
 
 **P3-11 Project home: consistent status and less duplication**, medium, fix, M
 - Merges: UX-21, UX-M6.
