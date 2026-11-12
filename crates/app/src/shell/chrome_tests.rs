@@ -147,6 +147,8 @@ async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui
                     state: hull_core::ProjectLeadState::Uninitialized,
                     seat: None,
                 });
+            // Capture fixtures suppress project loads; exercise the live navigation path.
+            shell.capture_mode = false;
             shell.set_destination(AppDestination::ProjectHome, cx);
             shell.focus_handle.focus(window, cx);
         });
@@ -160,7 +162,9 @@ async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui
         )
     });
     window
-        .condition(&shell, |shell, _| !shell.load_in_flight)
+        .condition(&shell, |shell, _| {
+            !shell.load_in_flight && !shell.load_pending && shell.capacity_wait_task.is_none()
+        })
         .await;
     let designation = executor
         .block_on(runtime.project_lead_designation(project))
