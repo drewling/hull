@@ -116,6 +116,7 @@ pub(crate) struct SeatView {
     composer_sending: bool,
     composer_send_generation: u64,
     pending_sent_draft: Option<PendingSentDraft>,
+    failed_sent_draft: Option<PendingSentDraft>,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
     stop_error: Option<(SeatViewTarget, RunId, String)>,
     composer_error: Option<String>,
@@ -272,7 +273,9 @@ impl SeatView {
                     cx.notify();
                     return;
                 }
-                view.composer_error = None;
+                if view.failed_sent_draft.is_none() {
+                    view.composer_error = None;
+                }
                 view.composer_notice = None;
                 if view.command_dismissed.as_deref() != Some(raw_text.as_str()) {
                     view.command_dismissed = None;
@@ -347,6 +350,7 @@ impl SeatView {
             composer_sending: false,
             composer_send_generation: 0,
             pending_sent_draft: None,
+            failed_sent_draft: None,
             stop_requested_for: None,
             stop_error: None,
             composer_error: initial_draft_error,
@@ -415,6 +419,7 @@ impl SeatView {
             }
             self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
             self.pending_sent_draft = None;
+            self.failed_sent_draft = None;
             self.target = target;
             self.message_task = None;
             self.command_task = None;
@@ -679,6 +684,7 @@ impl SeatView {
         cx.spawn(async move |this, cx| {
             let result = completion.await;
             let succeeded = matches!(&result, Ok(Ok(RunState::Completed)));
+            let failure = presentation::turn_failure_message(&result);
             if let Ok(result) = result {
                 // A closed transcript no longer needs the completion.
                 drop(sender.send(result));
@@ -688,6 +694,19 @@ impl SeatView {
                 if this.target == target {
                     if this.stream_run == Some(run) {
                         this.stream_run = None;
+                    }
+                    if let Some(failure) = failure
+                        && this
+                            .pending_sent_draft
+                            .as_ref()
+                            .is_some_and(|pending| pending.run == run)
+                    {
+                        this.failed_sent_draft = this.pending_sent_draft.take();
+                        this.composer_error = Some(failure);
+                        this.transcript.update(cx, |transcript, cx| {
+                            transcript.live_failure = Some(run);
+                            cx.notify();
+                        });
                     }
                     if succeeded {
                         if !this.active {

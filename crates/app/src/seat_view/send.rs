@@ -35,6 +35,11 @@ impl SeatView {
         let run = RunId::new();
         self.record_pending_sent_draft(self.target, run, submitted_draft);
         self.composer_sending = true;
+        self.failed_sent_draft = None;
+        self.transcript.update(cx, |transcript, cx| {
+            transcript.live_failure = None;
+            cx.notify();
+        });
         self.composer_error = None;
         self.composer_notice = None;
         let data = self.data.clone();
@@ -93,6 +98,9 @@ impl SeatView {
                     .filter(|pending| pending.run == run)
                 {
                     pending.run = started.run;
+                }
+                if let Some(pending) = self.pending_sent_draft.clone() {
+                    self.clear_submitted_draft(&pending, cx);
                 }
                 self.attach_started_run(started, None, cx);
             }
