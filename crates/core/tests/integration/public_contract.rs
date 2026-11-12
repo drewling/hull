@@ -1,5 +1,5 @@
 use hull_core::{
-    ContentBlock, ContentHash, DomainEvent, EventCursor, Message, MessageId, ProjectRelativePath,
+    ContentBlock, ContentHash, EventCursor, Message, MessageId, ProjectRelativePath,
     ProviderCallId, Role, RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord,
 };
 use serde_json::json;
@@ -28,22 +28,6 @@ fn transcript_records_serialize_the_message_directly() {
     assert_eq!(
         serde_json::from_value::<TranscriptRecord>(value).unwrap(),
         record
-    );
-
-    let event = DomainEvent::TranscriptCommitted {
-        run: record.run,
-        message: record.message.clone(),
-        sequence: record.sequence,
-    };
-    let event_value = serde_json::to_value(&event).unwrap();
-    assert_eq!(
-        event_value["data"]["message"],
-        serde_json::to_value(&record.message).unwrap()
-    );
-    assert!(event_value["data"].get("artifact").is_none());
-    assert_eq!(
-        serde_json::from_value::<DomainEvent>(event_value).unwrap(),
-        event
     );
 }
 

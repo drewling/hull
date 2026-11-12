@@ -442,16 +442,10 @@ async fn cancelled_tool_cancels_the_run() {
         Err(RuntimeError::Provider(ProviderError::Cancelled))
     ));
     assert_eq!(provider.request_count(), 1);
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
+    let record = runtime
+        .run_record(Some(project), run)
         .await
         .unwrap()
-        .events;
-    assert!(events.iter().any(|envelope| matches!(
-        envelope.event,
-        hull_core::DomainEvent::RunTransitioned {
-            run: event_run,
-            state: RunState::Cancelled,
-        } if event_run == run
-    )));
+        .expect("the cancelled run remains readable");
+    assert_eq!(record.state, RunState::Cancelled);
 }

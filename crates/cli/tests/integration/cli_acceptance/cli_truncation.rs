@@ -80,18 +80,21 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
     assert!(
         !error.contains("The provider returned an unexpected response. Try again in a moment.")
     );
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap();
     let usage = runtime
         .usage_totals(project, hull_core::UsageBy::Seat)
         .await
         .unwrap();
     assert!(usage.iter().any(|totals| totals.output_tokens == 16));
-    assert!(!events.events.iter().any(|envelope| matches!(
-        envelope.event,
-        hull_core::DomainEvent::TranscriptCommitted { .. }
-    )));
+    if let Some(run) = runtime
+        .latest_run_for_seat(Some(project), seat)
+        .await
+        .unwrap()
+    {
+        let transcript = runtime
+            .transcript_page(Some(project), run, None, 100, 64 * 1024)
+            .await
+            .unwrap();
+        assert!(transcript.records.is_empty());
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

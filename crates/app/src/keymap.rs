@@ -19,9 +19,7 @@ pub(crate) enum ActionId {
     OpenProjectFolder,
     SwitchProject,
     NewWork,
-    StartWork,
     Dictate,
-    ScheduleWork,
     AcceptInbox,
     AnswerInbox,
     NextInbox,
@@ -44,9 +42,7 @@ impl ActionId {
             Self::OpenProjectFolder => "open_project_folder",
             Self::SwitchProject => "switch_project",
             Self::NewWork => "new_work",
-            Self::StartWork => "start_work",
             Self::Dictate => "dictate",
-            Self::ScheduleWork => "schedule_work",
             Self::AcceptInbox => "accept_inbox",
             Self::AnswerInbox => "answer_inbox",
             Self::NextInbox => "next_inbox",
@@ -111,25 +107,11 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         context: "Anywhere",
     },
     ActionBinding {
-        id: ActionId::StartWork,
-        label: "Start work",
-        section: "Work",
-        chord: "secondary-enter",
-        context: "New Work is open",
-    },
-    ActionBinding {
         id: ActionId::Dictate,
         label: "Dictate",
         section: "Composer",
         chord: "secondary-shift-d",
         context: "Composer focused",
-    },
-    ActionBinding {
-        id: ActionId::ScheduleWork,
-        label: "Schedule work",
-        section: "Work",
-        chord: "secondary-shift-s",
-        context: "New Work is open",
     },
     ActionBinding {
         id: ActionId::AcceptInbox,
@@ -185,7 +167,7 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         label: "Switch project",
         section: "Navigation",
         chord: "secondary-shift-o",
-        context: "Anywhere except while New Work is open",
+        context: "Anywhere",
     },
     ActionBinding {
         id: ActionId::FindInChat,
@@ -439,7 +421,7 @@ fn contexts_overlap(left: &str, right: &str) -> bool {
 fn context_has_composer(context: &str) -> bool {
     matches!(
         context,
-        "New Work is open" | "Selected Inbox question" | "Selected seat" | "In the Inbox"
+        "Selected Inbox question" | "Selected seat" | "In the Inbox"
     )
 }
 
@@ -548,11 +530,7 @@ mod tests {
         assert_eq!(KeymapState::default().conflicts(), Vec::new());
         assert_eq!(chord(ActionId::Dictate), Some("secondary-shift-d"));
         assert_eq!(chord(ActionId::FindInChat), Some("secondary-f"));
-        for action in [
-            ActionId::NewWork,
-            ActionId::StartWork,
-            ActionId::AnswerInbox,
-        ] {
+        for action in [ActionId::NewWork, ActionId::AnswerInbox] {
             assert!(contexts_overlap(
                 binding(ActionId::Dictate).unwrap().context,
                 binding(action).unwrap().context
@@ -561,33 +539,12 @@ mod tests {
     }
 
     #[test]
-    fn persisted_start_work_collision_keeps_existing_dispatch_precedence() {
-        let directory = tempfile::tempdir().expect("temporary keymap directory");
-        let path = directory.path().join("keymap.json");
-        std::fs::write(&path, r#"{"start_work":"secondary-shift-d"}"#)
-            .expect("write prior keymap override");
-        let state = KeymapState::load_from_path(path);
-        let event = KeyDownEvent {
-            keystroke: Keystroke::parse("secondary-shift-d").expect("Dictate parses"),
-            is_held: false,
-            prefer_character_input: false,
-        };
-
-        assert!(state.conflicts().iter().any(|(left, right)| {
-            (*left == ActionId::StartWork && *right == ActionId::Dictate)
-                || (*left == ActionId::Dictate && *right == ActionId::StartWork)
-        }));
-        assert!(matches_state(&event, ActionId::StartWork, &state));
-        assert!(!matches_state(&event, ActionId::Dictate, &state));
-    }
-
-    #[test]
     fn editing_a_shortcut_preserves_removed_action_overrides() {
         let directory = tempfile::tempdir().expect("temporary keymap directory");
         let path = directory.path().join("keymap.json");
         std::fs::write(
             &path,
-            r#"{"snooze_inbox":"h","retry_stopped_run":"secondary-shift-r"}"#,
+            r#"{"snooze_inbox":"h","retry_stopped_run":"secondary-shift-r","start_work":"secondary-enter","schedule_work":"secondary-shift-s"}"#,
         )
         .expect("write prior keymap");
         let mut state = KeymapState::load_from_path(path.clone());
@@ -604,6 +561,14 @@ mod tests {
         assert_eq!(
             saved.get("retry_stopped_run").and_then(Option::as_deref),
             Some("secondary-shift-r")
+        );
+        assert_eq!(
+            saved.get("start_work").and_then(Option::as_deref),
+            Some("secondary-enter")
+        );
+        assert_eq!(
+            saved.get("schedule_work").and_then(Option::as_deref),
+            Some("secondary-shift-s")
         );
     }
 
@@ -657,10 +622,10 @@ mod tests {
     }
 
     #[test]
-    fn switch_project_scope_discloses_new_work_exclusion_and_stays_global_for_conflicts() {
+    fn switch_project_scope_stays_global_for_conflicts() {
         assert_eq!(
             binding(ActionId::SwitchProject).map(|binding| binding.context),
-            Some("Anywhere except while New Work is open")
+            Some("Anywhere")
         );
         assert!(contexts_overlap(
             binding(ActionId::SwitchProject).unwrap().context,
@@ -711,31 +676,6 @@ mod tests {
     }
 
     #[test]
-    fn same_chord_is_allowed_for_mutually_exclusive_views() {
-        let directory = tempfile::tempdir().expect("temporary keymap directory");
-        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
-
-        assert_eq!(state.chord(ActionId::StartWork), Some("secondary-enter"));
-        assert_eq!(state.chord(ActionId::AnswerInbox), Some("secondary-enter"));
-        let event = KeyDownEvent {
-            keystroke: Keystroke::parse("secondary-enter").expect("Cmd+Enter parses"),
-            is_held: false,
-            prefer_character_input: false,
-        };
-        assert!(matches_state(&event, ActionId::StartWork, &state));
-        assert!(matches_state(&event, ActionId::AnswerInbox, &state));
-        assert!(!state.conflicts().iter().any(|(left, right)| {
-            (*left == ActionId::StartWork && *right == ActionId::AnswerInbox)
-                || (*left == ActionId::AnswerInbox && *right == ActionId::StartWork)
-        }));
-        assert!(
-            state
-                .set(ActionId::AnswerInbox, Some("cmd-enter".to_owned()))
-                .is_ok()
-        );
-    }
-
-    #[test]
     fn nested_inbox_bindings_conflict_without_blocking_new_work() {
         let directory = tempfile::tempdir().expect("temporary keymap directory");
         let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
@@ -782,15 +722,6 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(state.conflicts(), Vec::new());
-        assert!(matches_state(
-            &KeyDownEvent {
-                keystroke: Keystroke::parse("secondary-enter").expect("Cmd+Enter parses"),
-                is_held: false,
-                prefer_character_input: false,
-            },
-            ActionId::StartWork,
-            &state,
-        ));
         assert!(matches_state(
             &KeyDownEvent {
                 keystroke: Keystroke::parse("secondary-enter").expect("Cmd+Enter parses"),

@@ -436,8 +436,8 @@ fn briefing_shows_answer_not_waiting_when_question_is_answered_while_away() {
         Some("Keep the current route · keep")
     );
     let returned = store.latest_returned_away_interval().unwrap().unwrap();
-    assert!(answered[0].cursor > returned.start_cursor);
-    assert!(answered[0].cursor < returned.ended.unwrap().end_cursor);
+    assert!(answered[0].occurred_at >= returned.started_at);
+    assert!(answered[0].occurred_at <= returned.ended.unwrap().returned_at);
     assert!(
         !briefing
             .items

@@ -244,6 +244,7 @@ impl Runtime {
         ensure_project_tool_names_do_not_collide(&tool_map)?;
         let (provisional, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         let (admitted, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
+        let (run_changes, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
                 store,
@@ -271,6 +272,7 @@ impl Runtime {
                 reservations: Mutex::new(HashSet::new()),
                 provisional,
                 admitted,
+                run_changes,
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),
                 shutting_down: AtomicBool::new(false),
                 changed: tokio::sync::Notify::new(),

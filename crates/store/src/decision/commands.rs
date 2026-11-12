@@ -86,13 +86,7 @@ impl Store {
             }
             crate::validate_scope_parents(&transaction, &request.scope)?;
 
-            crate::runs::end_run(
-                &transaction,
-                input.command_id,
-                &context,
-                RunState::Interrupted,
-                None,
-            )?;
+            crate::runs::end_run(&transaction, &context, RunState::Interrupted, None)?;
             let snapshot = DecisionSnapshot {
                 request: request.clone(),
                 blocker_pin: None,

@@ -11,10 +11,10 @@ use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window, prelude::*,
 };
 use gpui_component::input::{InputEvent, TextareaState};
-use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewError};
+use hull_core::{RunId, RunState, SeatView as RuntimeSeatView, ViewError};
 
 use crate::{
-    composer_pill::{Composer, ComposerConfig, ComposerFocusMode, Listener},
+    composer_pill::{Composer, ComposerConfig, Listener},
     dictation::Dictation,
     runtime_data::{RuntimeHostData, RuntimeProjectData},
 };
@@ -49,8 +49,6 @@ fn load_seat_composer_draft(
 fn composer_config(show_model_chip: bool) -> ComposerConfig {
     ComposerConfig {
         id_prefix: "seat-chat",
-        title: None,
-        show_examples: false,
         input_size: crate::theme::COMPOSER_INPUT_SIZE,
         send_label: "Send message",
         empty_send_label: "Send message unavailable: Write a message",
@@ -61,7 +59,6 @@ fn composer_config(show_model_chip: bool) -> ComposerConfig {
         show_model_chip,
         provider_sign_in: false,
         reserve_model_status_line: false,
-        focus_mode: ComposerFocusMode::Inline,
     }
 }
 
@@ -206,7 +203,7 @@ impl SeatView {
         let data = self.data.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = data.cancel_run(CommandId::new(), run).await;
+            let result = data.cancel_run(run).await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.target != target || this.stop_requested_for != Some((target, run)) {
@@ -542,7 +539,7 @@ impl SeatView {
         Ok(())
     }
 
-    fn refresh_run_state(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_run_state(&mut self, cx: &mut Context<Self>) {
         let target = self.target;
         let data = self.data.clone();
         let (_, provisional) = data.subscribe_run_streams();

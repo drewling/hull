@@ -1,16 +1,38 @@
-use super::{ProjectLoadError, RuntimeHostData, StartedRun};
-use hull_core::{CommandId, RunId, RunState};
+use super::{ProjectLoadError, RuntimeHostData, RuntimeProjectData, StartedRun};
+use hull_core::{RunId, RunState};
 use hull_runtime::{RunAdmitted, RuntimeError, ToolActivityPhase};
 use tokio::sync::{broadcast, oneshot};
 
+impl RuntimeProjectData {
+    pub(crate) fn run_changes_since(
+        &self,
+        receiver: &mut broadcast::Receiver<hull_runtime::RunChange>,
+    ) -> bool {
+        loop {
+            match receiver.try_recv() {
+                Ok(change) if change.project == Some(self.project()) => return true,
+                Ok(_) => {}
+                Err(broadcast::error::TryRecvError::Lagged(_)) => return true,
+                Err(
+                    broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed,
+                ) => return false,
+            }
+        }
+    }
+}
+
 impl RuntimeHostData {
-    pub async fn cancel_run(&self, command: CommandId, run: RunId) -> Result<(), ProjectLoadError> {
+    pub async fn cancel_run(&self, run: RunId) -> Result<(), ProjectLoadError> {
         let runtime = self.runtime.clone();
         self.executor
-            .spawn(async move { runtime.cancel(command, run).await })
+            .spawn(async move { runtime.cancel(run).await })
             .await
             .map_err(super::map_join_error)?
             .map_err(ProjectLoadError::from)
+    }
+
+    pub(crate) fn subscribe_run_changes(&self) -> broadcast::Receiver<hull_runtime::RunChange> {
+        self.runtime.subscribe_run_changes()
     }
 
     pub(crate) fn subscribe_run_streams(

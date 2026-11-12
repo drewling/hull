@@ -941,11 +941,7 @@ mod accessibility_tests {
             .expect("Work section exists");
         assert_eq!(
             work.1.iter().map(|binding| binding.id).collect::<Vec<_>>(),
-            vec![
-                ActionId::NewWork,
-                ActionId::StartWork,
-                ActionId::ScheduleWork
-            ]
+            vec![ActionId::NewWork]
         );
 
         let project_home = sections
