@@ -1,4 +1,6 @@
-use super::project_home_rendering::{project_home_raised_group, project_home_section};
+use super::project_home_rendering::{
+    project_home_loading_section, project_home_raised_group, project_home_section,
+};
 use super::{AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, spacing};
 use crate::components::section_heading;
 use crate::theme::ActiveHullTheme as _;
@@ -23,7 +25,10 @@ pub(super) fn project_home_completed_work(
                 .acceptance_notice
                 .clone()
                 .unwrap_or_else(|| "Loading results…".to_owned());
-            return completed_work_status(status, focus, window, cx).into_any_element();
+            return div()
+                .child(project_home_loading_section("Completed results", 3, cx))
+                .child(completed_work_status(status, focus, window, cx))
+                .into_any_element();
         }
         ProjectHomeSection::Failed(_) => {
             let theme = cx.hull_theme();
