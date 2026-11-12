@@ -1,8 +1,8 @@
 use super::{
-    CommitReceipt, ContentBlock, Message, MessageId, NativeSearchContext, ProviderError, Role,
-    RunState, Runtime, RuntimeError, SeatTurnLimit, ToolDispatchMode, ToolOutcome, ToolResult,
-    context_compaction, generation_activation, generation_finalization, generation_payload,
-    hook_runtime, hooks, loop_stop, prompt_context, turn_loop,
+    ContentBlock, Message, MessageId, NativeSearchContext, ProviderError, Role, RunState, Runtime,
+    RuntimeError, SeatTurnLimit, ToolDispatchMode, ToolOutcome, ToolResult, context_compaction,
+    generation_activation, generation_finalization, generation_payload, hook_runtime, hooks,
+    loop_stop, prompt_context, turn_loop,
 };
 use crate::provider_usage::ResponseSource;
 use std::sync::atomic::Ordering;
@@ -33,7 +33,7 @@ impl Runtime {
     pub(super) async fn generate_inner(
         &self,
         input: generation_payload::GenerateInnerInput,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let prepared = *super::generation_admission::prepare(self, input).await?;
         let mut activation = *generation_activation::activate_prepared(self, prepared).await?;
         let prompt_messages =
@@ -53,7 +53,6 @@ impl Runtime {
             mut route,
             mut provider,
             mut fallbacks,
-            admission_receipt,
             context,
             transcript_history,
             prior_chat_history,
@@ -675,6 +674,23 @@ impl Runtime {
             {
                 finalization_error.get_or_insert(error);
             }
+            if active_run.terminal_persisted.load(Ordering::Acquire) {
+                match self
+                    .store_call(move |store| store.run_record(project, run))
+                    .await
+                {
+                    Ok(Some(record)) => {
+                        // Terminal hints follow transcript and work finalization, not just finish_run.
+                        drop(self.inner.run_changes.send(crate::RunChange {
+                            project,
+                            owner,
+                            run,
+                            state: Some(record.state),
+                        }));
+                    }
+                    Ok(None) | Err(_) => tracing::warn!(%run, "could not read finalized run state"),
+                }
+            }
             if let Some(error) = finalization_error {
                 return Err(error);
             }
@@ -684,7 +700,7 @@ impl Runtime {
             if let Some(error) = provider_error {
                 return Err(error);
             }
-            Ok(admission_receipt)
+            Ok(())
         }
     }
 }

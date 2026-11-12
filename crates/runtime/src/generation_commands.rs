@@ -2,7 +2,6 @@ use super::{Runtime, RuntimeError, ToolDispatchMode};
 use crate::generation_payload;
 use hull_core::{CommandId, Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
-use hull_store::CommitReceipt;
 
 impl Runtime {
     /// Generates a fresh turn using the seat's saved route selection, applying any pending target
@@ -44,7 +43,6 @@ impl Runtime {
             pending_message: None,
         })
         .await
-        .map(|_| ())
     }
 
     /// Generates a work turn using an explicitly selected route.
@@ -88,7 +86,7 @@ impl Runtime {
     pub(super) async fn generate_operation(
         &self,
         input: generation_payload::GenerateInnerInput,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let run = input.run;
         let result = Box::pin(self.generate_inner(input)).await;
         self.inner.shell_tasks.finish_run(run).await;
@@ -120,6 +118,5 @@ impl Runtime {
             pending_message,
         })
         .await
-        .map(|_| ())
     }
 }

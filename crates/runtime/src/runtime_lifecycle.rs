@@ -1,8 +1,8 @@
 //! Runtime admission, cancellation, and shutdown lifecycle.
 
 use super::{
-    ActiveRun, CommandId, CommitReceipt, RunId, RunState, Runtime, RuntimeError, RuntimeInner,
-    ShutdownMode, close_mcp_sessions,
+    ActiveRun, RunId, RunState, Runtime, RuntimeError, RuntimeInner, ShutdownMode,
+    close_mcp_sessions,
 };
 use std::sync::{Arc, atomic::Ordering};
 
@@ -170,7 +170,7 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error if the run is not active or cancellation cannot be persisted.
-    pub async fn cancel(&self, command_id: CommandId, run: RunId) -> Result<(), RuntimeError> {
+    pub async fn cancel(&self, run: RunId) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let initial_active = {
             let active_runs = self
@@ -196,14 +196,15 @@ impl Runtime {
             .cancellation_committed
             .load(Ordering::Acquire)
         {
-            initial_active
-                .cancellation_receipt
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .clone()
-                .ok_or(RuntimeError::StoreWorkerFailed)?;
             drop(finalization_guard);
             wait_for_provider_stop(&initial_active).await;
+            self.wait_for_store_calls().await;
+            drop(self.inner.run_changes.send(crate::RunChange {
+                project: initial_active.project,
+                owner: initial_active.owner,
+                run,
+                state: Some(RunState::Cancelled),
+            }));
             self.inner.routine_scheduler_changed.notify_one();
             return Ok(());
         }
@@ -227,42 +228,29 @@ impl Runtime {
                 }
             }
         };
-        let result = self
-            .cancel_persisted_with_id(command_id, run, &active)
-            .await;
+        let result = self.cancel_persisted(run, &active).await;
         drop(finalization_guard);
         result?;
         wait_for_provider_stop(&active).await;
+        self.wait_for_store_calls().await;
+        drop(self.inner.run_changes.send(crate::RunChange {
+            project: active.project,
+            owner: active.owner,
+            run,
+            state: Some(RunState::Cancelled),
+        }));
         self.inner.routine_scheduler_changed.notify_one();
         Ok(())
     }
 
     async fn cancel_persisted(&self, run: RunId, active: &ActiveRun) -> Result<(), RuntimeError> {
-        self.cancel_persisted_with_id(CommandId::new(), run, active)
-            .await
-            .map(|_| ())
-    }
-
-    async fn cancel_persisted_with_id(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        active: &ActiveRun,
-    ) -> Result<CommitReceipt, RuntimeError> {
         let owner = active.owner;
-        let receipt = self
-            .store_call(move |store| {
-                store.finish_run(command_id, run, RunState::Cancelled, owner, None)
-            })
+        self.store_call(move |store| store.finish_run(run, RunState::Cancelled, owner, None))
             .await?;
-        *active
-            .cancellation_receipt
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)? = Some(receipt.clone());
         active.cancellation_committed.store(true, Ordering::Release);
         active.terminal_persisted.store(true, Ordering::Release);
         active.cancellation.cancel();
-        Ok(receipt)
+        Ok(())
     }
 
     pub(super) fn begin_public_operation(&self) -> Result<RuntimeOperationGuard, RuntimeError> {

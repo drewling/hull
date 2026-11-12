@@ -42,15 +42,7 @@ pub(super) async fn persist_terminal_state(
         return None;
     };
     runtime
-        .store_call(move |store| {
-            store.finish_run(
-                CommandId::new(),
-                input.run,
-                state,
-                input.owner,
-                error.as_deref(),
-            )
-        })
+        .store_call(move |store| store.finish_run(input.run, state, input.owner, error.as_deref()))
         .await
         .map(|_| {
             active_run

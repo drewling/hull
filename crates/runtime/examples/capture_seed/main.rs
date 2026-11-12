@@ -516,7 +516,7 @@ fn seed_failed_project_run(
         route_id: "route".to_owned(),
         model: "model".to_owned(),
     })?;
-    store.finish_run(CommandId::new(), run, RunState::Failed, seat, None)?;
+    store.finish_run(run, RunState::Failed, seat, None)?;
     Ok(())
 }
 
