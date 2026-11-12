@@ -233,9 +233,7 @@ async fn verify_provider_keyboard(
 
 async fn return_to_hull_chat(window: &mut gpui::VisualTestContext, shell: &gpui::Entity<AppShell>) {
     window.update(|window, cx| {
-        let returned = shell
-            .update(cx, |shell, cx| shell.return_from_settings(window, cx))
-            .unwrap();
+        let returned = shell.update(cx, |shell, cx| shell.return_from_settings(window, cx));
         assert!(
             returned,
             "Settings should retain the Hull chat return destination"
