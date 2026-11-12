@@ -117,9 +117,8 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
     window
         .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
         .await;
-    verify_provider_controls(window, &chat);
-    window.simulate_keystrokes("escape");
-    window.simulate_keystrokes("tab");
+    verify_provider_controls(window, &shell, &chat).await;
+    window.simulate_keystrokes("shift-tab");
     window.simulate_keystrokes("enter");
     assert!(window.did_prompt_for_paths());
     window.simulate_path_prompt_response(|_| None);
@@ -163,56 +162,51 @@ fn assert_first_project_in_hull(
     });
 }
 
-fn verify_provider_controls(
+async fn verify_provider_controls(
     window: &mut gpui::VisualTestContext,
+    shell: &gpui::Entity<AppShell>,
     chat: &gpui::Entity<crate::seat_view::SeatView>,
 ) {
-    let provider_button = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            snapshots.iter().any(|s| s.label().is_some_and(
+    let provider_button =
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            assert!(snapshots.iter().any(|s| s.label().is_some_and(
                 |label| label == "Add a project folder so Hull has somewhere to work."
-            ))
-        );
-        assert!(
-            snapshots.iter().any(|s| s
-                .label()
-                .is_some_and(|label| label == "Configure provider" || label == "Open Settings")),
-            "provider recovery stays visible beside the folder action"
-        );
-        assert!(
+            )));
+            assert!(
+                snapshots
+                    .iter()
+                    .any(|s| s.label().is_some_and(|label| label == "Connect")),
+                "provider recovery offers one Connect action beside Open folder"
+            );
+            assert!(
+                snapshots
+                    .iter()
+                    .any(|s| s.label().is_some_and(|label| label == "Open folder")),
+                "Open folder action in Hull chat"
+            );
             snapshots
                 .iter()
-                .any(|s| s.label().is_some_and(|label| label == "Open folder")),
-            "Open folder action in Hull chat"
-        );
-        snapshots
-            .iter()
-            .find(|s| s.label().is_some_and(|label| label == "Configure provider"))
-            .expect("provider menu")
-            .bounds()
-    });
+                .find(|s| s.label().is_some_and(|label| label == "Connect"))
+                .expect("Connect action")
+                .bounds()
+        });
     window.simulate_click(provider_button.center(), Modifiers::default());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|s| s
-                    .label()
-                    .is_some_and(|label| label.starts_with("Connect OpenAI"))),
-            "provider menu opens on click"
-        );
-    });
-    verify_provider_keyboard(window, chat);
+    window
+        .condition(shell, |shell, _| {
+            shell.destination == super::AppDestination::Settings
+        })
+        .await;
+    return_to_hull_chat(window, shell, chat).await;
+    verify_provider_keyboard(window, shell, chat).await;
 }
 
-fn verify_provider_keyboard(
+async fn verify_provider_keyboard(
     window: &mut gpui::VisualTestContext,
+    shell: &gpui::Entity<AppShell>,
     chat: &gpui::Entity<crate::seat_view::SeatView>,
 ) {
-    window.simulate_keystrokes("escape");
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_keystrokes("shift-tab");
     window.update(|window, cx| {
@@ -228,21 +222,32 @@ fn verify_provider_keyboard(
     });
     window.simulate_keystrokes("shift-tab");
     window.simulate_keystrokes("enter");
+    window
+        .condition(shell, |shell, _| {
+            shell.destination == super::AppDestination::Settings
+        })
+        .await;
+    return_to_hull_chat(window, shell, chat).await;
+}
+
+async fn return_to_hull_chat(
+    window: &mut gpui::VisualTestContext,
+    shell: &gpui::Entity<AppShell>,
+    chat: &gpui::Entity<crate::seat_view::SeatView>,
+) {
     window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let labels = snapshots
-            .iter()
-            .filter_map(|s| s.label())
-            .collect::<Vec<_>>();
+        let returned = shell.update(cx, |shell, cx| shell.return_from_settings(window, cx));
         assert!(
-            labels
-                .iter()
-                .any(|label| label.starts_with("Connect OpenAI")
-                    || label.starts_with("Connect Anthropic")),
-            "provider menu should open with keyboard: {labels:?}"
+            returned,
+            "Settings should retain the Hull chat return destination"
         );
     });
+    window
+        .condition(shell, |shell, _| {
+            shell.destination == super::AppDestination::HullConversation
+        })
+        .await;
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
 }
 
 fn assert_composer_focused(window: &mut gpui::VisualTestContext, message: &str) {
