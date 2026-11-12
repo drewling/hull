@@ -3,7 +3,6 @@ mod compact;
 mod decisions;
 mod loop_stop_retry;
 mod model_routes;
-pub(crate) mod new_work;
 mod portable_project;
 mod project_contexts;
 mod project_home;
@@ -554,7 +553,7 @@ impl RuntimeProjectData {
         self.start_work_with_progress(plan, None).await
     }
 
-    pub(in crate::runtime_data::bootstrap) async fn start_work_with_progress(
+    pub(crate) async fn start_work_with_progress(
         &self,
         plan: WorkStartPlan,
         seat_ready: Option<oneshot::Sender<()>>,

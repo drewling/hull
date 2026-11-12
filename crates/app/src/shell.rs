@@ -68,8 +68,8 @@ mod project_lead_recovery;
 mod project_management;
 mod project_root_recovery;
 mod project_scope_slices;
+use crate::new_work::NewWorkComposer;
 use crate::routines_view::RoutinesView;
-use crate::runtime_data::new_work::NewWorkComposer;
 use crate::runtime_data::{
     PortableProjectFolderOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
     ProjectSelectionEpoch, RuntimeHost, RuntimeHostGlobal, RuntimeProjectData, StartedRun,
@@ -807,11 +807,11 @@ impl AppShell {
 
     fn navigate_to_queued_seat(
         &mut self,
-        queued: crate::runtime_data::new_work::QueuedRoutineIntent,
+        queued: crate::new_work::QueuedRoutineIntent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let crate::runtime_data::new_work::QueuedRoutineIntent {
+        let crate::new_work::QueuedRoutineIntent {
             project,
             project_name,
             owner,

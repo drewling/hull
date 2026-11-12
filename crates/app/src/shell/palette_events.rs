@@ -247,10 +247,7 @@ impl AppShell {
             PaletteResultId::Command(PaletteCommandId::StartWork) => {
                 self.close_palette(window, cx);
                 if let Some(composer) = &self.new_work {
-                    composer.update(
-                        cx,
-                        crate::runtime_data::new_work::NewWorkComposer::start_from_palette,
-                    );
+                    composer.update(cx, crate::new_work::NewWorkComposer::start_from_palette);
                 }
             }
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
