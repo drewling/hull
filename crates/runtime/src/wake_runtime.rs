@@ -3,8 +3,8 @@ use super::{
     Runtime, RuntimeError, StoreError, Timestamp, ToolDispatchMode, WakeFailure, WakeId,
     WakeIntent, WakeRetryDecision, WakeState, WakeStopReason, wake_backoff, workflows,
 };
+use hull_core::TaskState;
 use hull_core::{ContentBlock, Message, MessageId, Role};
-use hull_store::TaskState;
 
 fn answer_context_message(context: &str) -> Message {
     Message::new(

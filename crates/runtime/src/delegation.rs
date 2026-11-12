@@ -1,8 +1,8 @@
 use crate::{
     CreateWorkInput, MAX_PROJECT_FILE_BYTES, RunId, Runtime, RuntimeError, WorkExecutionInputV1,
 };
+use hull_core::CreateProjectLeadWorkInput;
 use hull_core::{ArtifactRef, ContentHash, Message, ProjectRelativePath, SeatId, WakeId};
-use hull_store::CreateProjectLeadWorkInput;
 
 impl Runtime {
     /// Creates a lead-owned delegation with its authored execution input pinned before admission.

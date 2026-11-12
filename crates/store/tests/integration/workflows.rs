@@ -1,10 +1,10 @@
+use hull_core::CreateWorkInput;
 use hull_core::{
     CommandId, CreateMissionInput, CreateSliceInput, EventCursor, MissionId, ProjectId, RunId,
     Scope, SeatId, SliceId, TaskId,
 };
 use hull_store::{
-    CreateWorkInput, MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES, Store,
-    StoreError,
+    MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES, Store, StoreError,
 };
 use tempfile::TempDir;
 

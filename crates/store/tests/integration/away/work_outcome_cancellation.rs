@@ -1,6 +1,7 @@
 use super::create_project;
+use hull_core::CreateWorkInput;
 use hull_core::{Actor, AttemptId, CommandId, RunId, RunTarget, SeatId, TaskId};
-use hull_store::{CreateWorkInput, NewRun, Store};
+use hull_store::{NewRun, Store};
 use tempfile::TempDir;
 
 #[test]

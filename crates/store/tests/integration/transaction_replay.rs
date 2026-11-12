@@ -1,5 +1,6 @@
 mod decisions;
 
+use hull_core::CreateWorkInput;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, BlockedWorkContext, CommandId, ContentHash, DecisionHopState,
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
@@ -8,8 +9,8 @@ use hull_core::{
     RunStopReason, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
-    CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput, DecisionInboxFilter,
-    StopRunWithDecisionInput, Store, StoreError,
+    CreateDecisionForRunInput, CreateTaskWithInput, DecisionInboxFilter, StopRunWithDecisionInput,
+    Store, StoreError,
 };
 use tempfile::TempDir;
 

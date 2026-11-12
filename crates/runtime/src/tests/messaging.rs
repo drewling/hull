@@ -125,7 +125,7 @@ async fn two_seat_project(
     }
     let task = TaskId::new();
     runtime
-        .create_work(hull_store::CreateWorkInput {
+        .create_work(hull_core::CreateWorkInput {
             command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
@@ -244,7 +244,7 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
     store
         .insert_pending_message(
             &message,
-            Some(&hull_store::CreateWorkInput {
+            Some(&hull_core::CreateWorkInput {
                 command_id: CommandId::new(),
                 task,
                 scope: Scope::of_project(project),
@@ -320,7 +320,7 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                 text: "ping".into(),
                 created_at: Timestamp::now(),
             },
-            Some(&hull_store::CreateWorkInput {
+            Some(&hull_core::CreateWorkInput {
                 command_id: CommandId::new(),
                 task,
                 scope: Scope::new(project, None, None).unwrap(),

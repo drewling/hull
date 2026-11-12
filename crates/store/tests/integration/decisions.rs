@@ -1,3 +1,4 @@
+use hull_core::CreateWorkInput;
 use hull_core::{
     Actor, ArtifactRef, CommandId, ContentHash, DecisionAnswer, DecisionHopState, DecisionId,
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
@@ -6,8 +7,8 @@ use hull_core::{
     ReviewLink, Scope, SeatId, TaskId, Timestamp,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
-    DecisionInboxFilter, Store, StoreError,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, DecisionInboxFilter,
+    Store, StoreError,
 };
 use tempfile::TempDir;
 

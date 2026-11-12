@@ -1,40 +1,10 @@
 use super::work_snapshot::load_cancellation;
 use super::{
-    EventCursor, ProjectId, Scope, SeatId, Store, StoreError, TaskId, WorkCancellationRecord,
-    current_cursor, parse_id, validate_project_exists,
+    ProjectId, Scope, SeatId, Store, StoreError, TaskId, current_cursor, parse_id,
+    validate_project_exists,
 };
-use hull_core::ViewError;
+use hull_core::{PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkPage};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
-
-/// Maximum number of Active-work candidates returned for Project Home.
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PendingWorkObligations {
-    pub count: usize,
-    pub owner_seat_ids: Vec<SeatId>,
-}
-
-/// Task metadata and pending-obligation facts from one coherent Store read.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectActiveWorkCandidate {
-    pub task: TaskId,
-    pub title: String,
-    /// Absent when the task has no persisted `WorkSnapshot` intent. Do not infer project-only scope.
-    pub scope: Option<Scope>,
-    /// Persisted cancellation declaration read with the rest of this page.
-    pub cancellation: Option<WorkCancellationRecord>,
-    pub pending_obligations: Result<PendingWorkObligations, ViewError>,
-}
-
-/// Complete candidate set and durable work cursor from the same SQLite read transaction.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectActiveWorkPage {
-    pub project: ProjectId,
-    pub items: Vec<ProjectActiveWorkCandidate>,
-    pub has_more: bool,
-    pub work_cursor: EventCursor,
-}
 
 impl Store {
     /// Reads all project tasks with a pending obligation or a persisted running run.

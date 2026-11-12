@@ -1,8 +1,9 @@
 use super::*;
+use hull_core::CreateWorkInput;
 use hull_core::{
     ContentBlock, Message, MessageId, Role, RunId, RunState, RunTarget, TaskId, Timestamp,
 };
-use hull_store::{CreateWorkInput, GenerateAdmissionOptions, NewRun, PendingMessage};
+use hull_store::{GenerateAdmissionOptions, NewRun, PendingMessage};
 use std::sync::{Arc, Barrier};
 
 #[test]
