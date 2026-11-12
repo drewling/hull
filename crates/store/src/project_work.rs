@@ -1,7 +1,11 @@
 use super::{
-    Actor, ArtifactRef, CommandId, CommitReceipt, DomainEvent, EventCursor, MissionId, ProjectId,
-    Scope, SeatId, SliceId, SourceRevision, Store, StoreError, TaskId, Timestamp, append_event,
-    parse_id, parse_timestamp, project_receipt, timestamp_text, validate_project_exists,
+    Actor, ArtifactRef, CommandId, CommitReceipt, DomainEvent, EventCursor, ProjectId, Scope,
+    SeatId, SourceRevision, Store, StoreError, TaskId, Timestamp, append_event, parse_id,
+    parse_timestamp, project_receipt, timestamp_text, validate_project_exists,
+};
+use hull_core::{
+    PodRecord, ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster,
+    ProjectSeatCursor, ProjectSeatPage, SeatRecord,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -9,101 +13,6 @@ use std::path::{Path, PathBuf};
 
 mod roster;
 mod seat;
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectRecord {
-    pub id: ProjectId,
-    pub name: String,
-    pub root: PathBuf,
-    pub created_at: Timestamp,
-}
-
-/// One persisted project in the user-visible project list.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectListItem {
-    pub id: ProjectId,
-    pub name: String,
-    pub root: PathBuf,
-    pub created_at: Timestamp,
-    pub order: u64,
-    /// Archived projects remain visible at the end of the list and can be restored.
-    pub archived_at: Option<Timestamp>,
-}
-
-/// Bounded project list snapshot. `has_more` is explicit instead of silently hiding rows.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectListPage {
-    pub projects: Vec<ProjectListItem>,
-    pub next_offset: Option<usize>,
-}
-
-/// One bounded project-list page and the durable journal high-water observed with it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectListSnapshot {
-    pub page: ProjectListPage,
-    pub cursor: EventCursor,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SeatRecord {
-    pub id: SeatId,
-    pub project: ProjectId,
-    pub name: String,
-    pub role: String,
-    pub created_at: Timestamp,
-    pub pod: Option<hull_core::PodId>,
-}
-
-/// A named project-local team pod.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PodRecord {
-    pub id: hull_core::PodId,
-    pub project: ProjectId,
-    pub name: String,
-    pub created_at: Timestamp,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectRoster {
-    pub project: ProjectRecord,
-    pub pods: Vec<PodRecord>,
-    pub seats: Vec<SeatRecord>,
-    pub cursor: EventCursor,
-    pub has_more: bool,
-}
-
-/// Continuation after the last seat of the previous page.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectSeatCursor {
-    pub project: ProjectId,
-    pub created_at: String,
-    pub seat: SeatId,
-}
-
-/// One page of the project roster.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectSeatPage {
-    pub seats: Vec<SeatRecord>,
-    pub next_cursor: Option<ProjectSeatCursor>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CreateMissionInput {
-    pub command_id: CommandId,
-    pub project: ProjectId,
-    pub mission: MissionId,
-    pub name: String,
-    pub goal: Option<String>,
-    pub done_condition: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CreateSliceInput {
-    pub command_id: CommandId,
-    pub parent: Scope,
-    pub slice: SliceId,
-    pub name: String,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateWorkInput {

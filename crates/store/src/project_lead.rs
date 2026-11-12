@@ -2,26 +2,12 @@ use super::{
     Actor, CommandId, CommitReceipt, DomainEvent, ProjectId, Scope, SeatId, Store, StoreError,
     Timestamp, append_event, project_receipt, timestamp_text,
 };
+use hull_core::{ProjectLeadDesignation, ProjectLeadState};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 const LEAD_NAME: &str = "Lead";
 const OPERATOR_ROLE: &str = "operator";
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProjectLeadState {
-    Uninitialized,
-    Designated,
-    Revoked,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectLeadDesignation {
-    pub state: ProjectLeadState,
-    /// Present only while the designation is active.
-    pub seat: Option<SeatId>,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectLeadProvision {
