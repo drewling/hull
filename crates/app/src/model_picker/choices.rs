@@ -185,7 +185,7 @@ fn connect_choice(provider: &str, show_heading: bool) -> ModelPickerChoice {
     ModelPickerChoice {
         heading: show_heading.then(|| provider.to_owned()),
         label: format!("Connect {provider}"),
-        detail: "No saved sign-in".to_owned(),
+        detail: "Not connected".to_owned(),
         target: Some(ModelChoiceTarget::OpenSettings),
         selected: false,
         disabled_reason: None,

@@ -28,7 +28,7 @@ pub(super) fn turn_failure_message(
                 other => other,
             };
             Some(match source {
-                hull_runtime::ProviderError::Authentication => "Hull could not verify your provider sign-in.",
+                hull_runtime::ProviderError::Authentication => "Hull couldn't verify the provider connection.",
                 hull_runtime::ProviderError::RateLimited { .. } => "The provider is receiving too many requests. Check the transcript before sending again.",
                 _ => "The provider could not complete the response. Check the transcript before sending again.",
             }.to_owned())
@@ -473,18 +473,8 @@ impl SeatView {
                     .actions
                     .iter()
                     .map(|action| match action {
-                        super::provider_recovery::Action::OpenSettings => {
-                            "Open Settings".to_owned()
-                        }
-                        super::provider_recovery::Action::Connect { provider_name, .. } => {
-                            format!("Connect {provider_name}")
-                        }
-                        super::provider_recovery::Action::UseRoute { provider_name, .. } => {
-                            format!("Use {provider_name}")
-                        }
-                        super::provider_recovery::Action::Refresh { .. } => {
-                            "Refresh provider settings".to_owned()
-                        }
+                        super::provider_recovery::Action::OpenSettings => "Connect".to_owned(),
+                        super::provider_recovery::Action::Refresh => "Refresh settings".to_owned(),
                     })
                     .collect(),
                 busy: self.provider_recovery_busy,
@@ -506,16 +496,15 @@ impl SeatView {
         else {
             return;
         };
-        if matches!(
-            action,
-            super::provider_recovery::Action::OpenSettings
-                | super::provider_recovery::Action::Connect { .. }
-        ) {
-            window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
-            return;
+        match action {
+            super::provider_recovery::Action::OpenSettings => {
+                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
+            }
+            super::provider_recovery::Action::Refresh => {
+                let restore_focus = self.composer.read(cx).recovery_action_focused(window);
+                self.run_provider_settings_refresh(restore_focus, cx);
+            }
         }
-        let restore_focus = self.composer.read(cx).recovery_action_focused(window);
-        self.run_provider_recovery_action(action, restore_focus, cx);
     }
 }
 
