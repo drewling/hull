@@ -83,7 +83,7 @@ fn wait_for_routine_rows(
 #[test]
 fn accepted_run_stays_queued_until_its_occurrence_is_projected() {
     use hull_core::{CommandId, OccurrenceId, ProjectId, RoutineId, RunId, TaskId, Timestamp};
-    use hull_runtime::{RoutineLastRun, RoutineLastRunState};
+    use hull_core::{RoutineLastRun, RoutineLastRunState};
 
     let project = ProjectId::new();
     let routine = RoutineId::new();
@@ -154,11 +154,12 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
 fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppContext) {
     use std::collections::HashMap;
 
+    use hull_core::CreateRoutineInput;
     use hull_core::{
         CommandId, MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition,
         RoutineId, RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
     };
-    use hull_runtime::{CreateRoutineInput, Runtime, Store};
+    use hull_runtime::{Runtime, Store};
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -367,7 +368,8 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
         CommandId, MissedRunPolicy, PinnedRoutineWork, ProjectId, RoutineDefinition, RoutineId,
         RoutineRevision, Scope, SeatId, ValidatedZone,
     };
-    use hull_runtime::{CreateRoutineInput, EditRoutineInput, Runtime, Store};
+    use hull_core::{CreateRoutineInput, EditRoutineInput};
+    use hull_runtime::{Runtime, Store};
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -739,13 +741,13 @@ fn declared_result_requires_matching_project_task_and_source_task() {
     let occurrence = hull_core::OccurrenceId::new();
     let task = hull_core::TaskId::new();
     let run = hull_core::RunId::new();
-    let last_run = hull_runtime::RoutineLastRun {
+    let last_run = hull_core::RoutineLastRun {
         project,
         routine,
         occurrence,
         task,
         run,
-        state: hull_runtime::RoutineLastRunState::Failed,
+        state: hull_core::RoutineLastRunState::Failed,
         at: Timestamp::now(),
     };
     let value = |snapshot_project, snapshot_task, completion| {

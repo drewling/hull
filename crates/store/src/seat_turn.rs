@@ -1,13 +1,7 @@
-use hull_core::SeatId;
+use hull_core::{SeatId, SeatTurnLimit};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::{Store, StoreError};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SeatTurnLimit {
-    Limited(usize),
-    Unlimited,
-}
 
 impl Store {
     /// Persists an unattended tool-round limit for a seat.

@@ -211,7 +211,7 @@ impl RoutinesView {
     pub(super) fn toggle_declared_result(
         &mut self,
         routine: RoutineId,
-        last_run: Option<hull_runtime::RoutineLastRun>,
+        last_run: Option<hull_core::RoutineLastRun>,
         cx: &mut Context<Self>,
     ) {
         let Some(last_run) = last_run else {
@@ -237,7 +237,7 @@ impl RoutinesView {
     pub(super) fn load_declared_result(
         &mut self,
         routine: RoutineId,
-        last_run: hull_runtime::RoutineLastRun,
+        last_run: hull_core::RoutineLastRun,
         cx: &mut Context<Self>,
     ) {
         let selection = self.selection;
@@ -273,7 +273,7 @@ impl RoutinesView {
     pub(super) fn retry_declared_result(
         &mut self,
         routine: RoutineId,
-        last_run: hull_runtime::RoutineLastRun,
+        last_run: hull_core::RoutineLastRun,
         cx: &mut Context<Self>,
     ) {
         if self.declared_result.as_ref().is_some_and(|detail| {
