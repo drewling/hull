@@ -174,199 +174,176 @@ impl Runtime {
             return patch_error("cancelled", "patch was cancelled before any files changed");
         }
 
-        let _admission = self.project_write_lock(project).await;
-        let captures = match self
-            .capture_patch_snapshots(project, &root, context, &planned)
-            .await
-        {
-            Ok(captures) => captures,
-            Err(error) => return patch_error("snapshot_failed", &error),
-        };
-        if cancellation.is_cancelled() {
-            self.discard_patch_captures(project, context, &captures)
-                .await;
-            return patch_error("cancelled", "patch was cancelled before installation");
-        }
-
-        let planned_count = planned.len();
-        let mut applied = Vec::with_capacity(planned_count);
-        let mut undo_unavailable = false;
-        for (index, change) in planned.into_iter().enumerate() {
-            if cancellation.is_cancelled() {
-                self.discard_patch_captures(project, context, &captures[index..])
-                    .await;
-                return patch_error(
-                    "cancelled",
-                    &partial_patch_message("patch was cancelled", &applied),
+        for change in &planned {
+            if let Some(expected) = &change.before_hash {
+                let receipt = crate::project_edit::take_read_receipt(
+                    self,
+                    project,
+                    context.run.owner,
+                    context.run.run,
+                    context.tool_round,
+                    change.path.as_str(),
                 );
+                match receipt {
+                    None => {
+                        return patch_error(
+                            "read_required",
+                            &format!("read {} before patching it", change.path),
+                        );
+                    }
+                    Some(receipt) if &receipt.hash != expected => {
+                        return patch_error(
+                            "file_changed",
+                            &format!("{} changed since it was read; read it again", change.path),
+                        );
+                    }
+                    Some(_) => {}
+                }
             }
-
-            let write_root = root.clone();
-            let write_path = change.path.clone();
-            let write_hash = change.before_hash.clone();
-            let after = change.after;
-            let write_path_for_error = write_path.clone();
-            let installed = tokio::task::spawn_blocking(move || {
-                atomic_replace_project_file(&write_root, &write_path, write_hash.as_ref(), after)
-            })
-            .await
-            .unwrap_or(Err(ProjectFileWriteError::Io));
-            let after_hash = match installed {
-                Ok(hash) => hash,
-                Err(ProjectFileWriteError::Conflict) => {
-                    self.discard_patch_captures(project, context, &captures[index..])
-                        .await;
-                    return patch_error(
-                        "patch_conflict",
-                        &partial_patch_message(
-                            &format!(
-                                "project file changed before {write_path_for_error} could be installed"
-                            ),
-                            &applied,
-                        ),
-                    );
+        }
+        let admission = self.project_write_lock(project).await;
+        for change in &planned {
+            crate::project_edit::invalidate_read(
+                self,
+                project,
+                context.run.owner,
+                context.run.run,
+                change.path.as_str(),
+            );
+        }
+        let context = context.clone();
+        let result = self.inner.store_workers.call(self.inner.store.clone(), move |store| {
+            let _admission = admission;
+            if cancellation.is_cancelled() {
+                return Ok(patch_error("cancelled", "patch was cancelled before installation"));
+            }
+            let captures = match capture_patch_snapshots(&store, project, &root, &context, &planned) {
+                Ok(captures) => captures,
+                Err(error) => return Ok(patch_error("snapshot_failed", &error)),
+            };
+            let planned_count = planned.len();
+            let mut applied = Vec::with_capacity(planned_count);
+            let mut undo_unavailable = false;
+            for (index, change) in planned.into_iter().enumerate() {
+                let remaining = captures.get(index..).unwrap_or_default();
+                if cancellation.is_cancelled() {
+                    discard_patch_captures(&store, project, &context, remaining);
+                    return Ok(patch_error("cancelled", &partial_patch_message("patch was cancelled", &applied)));
                 }
-                Err(ProjectFileWriteError::InvalidPath | ProjectFileWriteError::Io) => {
-                    self.discard_patch_captures(project, context, &captures[index..])
-                        .await;
-                    return patch_error(
-                        "patch_install_failed",
-                        &partial_patch_message(
-                            &format!("installation stopped at {write_path_for_error}"),
-                            &applied,
-                        ),
-                    );
-                }
-            };
-
-            applied.push(change.path.clone());
-            let completed_image = ProjectMutationAfterImage {
-                path: change.path.clone(),
-                after_hash,
-            };
-            let run = context.run.run;
-            let seat = context.run.owner;
-            let tool_round = context.tool_round;
-            let capture = &captures[index].capture;
-            let completion = if capture.snapshot_available && !undo_unavailable {
-                self.store_call(move |store| {
-                    store.complete_project_mutation_snapshots(
-                        project,
-                        run,
-                        seat,
-                        tool_round,
-                        std::slice::from_ref(&completed_image),
-                    )
-                })
-                .await
-            } else if capture.undo_unavailable_on_install && !undo_unavailable {
-                self.store_call(move |store| {
-                    store.mark_project_mutation_undo_unavailable(project, run, seat, tool_round)
-                })
-                .await
-            } else {
-                Ok(())
-            };
-            if completion.is_err() {
-                tracing::warn!(%project, %run, "could not complete project mutation snapshot");
-                self.discard_patch_captures(project, context, &captures[index..])
-                    .await;
-                return ToolOutcome::Error {
-                    code: "outcome_unknown".into(),
-                    message: partial_patch_message(
-                        &format!(
-                            "{} changed, but its undo snapshot could not be completed",
-                            change.path
-                        ),
-                        &applied,
-                    ),
+                let installed = atomic_replace_project_file(&root, &change.path, change.before_hash.as_ref(), change.after);
+                let after_hash = match installed {
+                    Ok(hash) => hash,
+                    Err(ProjectFileWriteError::Conflict) => {
+                        discard_patch_captures(&store, project, &context, remaining);
+                        return Ok(patch_error("patch_conflict", &partial_patch_message(&format!("{} changed before installation", change.path), &applied)));
+                    }
+                    Err(ProjectFileWriteError::InvalidPath) => {
+                        discard_patch_captures(&store, project, &context, remaining);
+                        return Ok(patch_error("patch_install_failed", &partial_patch_message(&format!("invalid path {}", change.path), &applied)));
+                    }
+                    Err(ProjectFileWriteError::Io) => {
+                        discard_patch_captures(&store, project, &context, captures.get(index.saturating_add(1)..).unwrap_or_default());
+                        return Ok(patch_error("outcome_unknown", &format!("installation of {} may have occurred; inspect the file before retrying. Confirmed installed files: {}", change.path, confirmed_patch_paths(&applied))));
+                    }
                 };
-            }
-            undo_unavailable |= capture.undo_unavailable_on_install || !capture.snapshot_available;
-        }
-
-        ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: if undo_unavailable {
-                    format!(
-                        "Applied patch to {planned_count} project files. Undo is unavailable for this tool round because a complete before-image was not retained."
-                    )
-                } else {
-                    format!("Applied patch to {planned_count} project files.")
-                },
-            }],
-        }
-    }
-
-    async fn capture_patch_snapshots(
-        &self,
-        project: ProjectId,
-        root: &Path,
-        context: &ProjectMutationContext,
-        changes: &[StreamPlannedFileChange],
-    ) -> Result<Vec<CapturedSnapshot>, String> {
-        let mut captures = Vec::with_capacity(changes.len());
-        for change in changes {
-            let expected_hash = change.before_hash.clone();
-            let path = change.path.clone();
-            let capture_root = root.to_path_buf();
-            let run = context.run.run;
-            let seat = context.run.owner;
-            let tool_round = context.tool_round;
-            let capture = self
-                .store_call(move |store| {
-                    store.capture_project_mutation_before(
-                        capture_root,
-                        project,
-                        run,
-                        seat,
-                        tool_round,
-                        &path,
-                    )
-                })
-                .await;
-            let capture = match capture {
-                Ok(capture) => capture,
-                Err(error) => {
-                    self.discard_patch_captures(project, context, &captures)
-                        .await;
-                    return Err(match error {
-                        crate::RuntimeError::Store(StoreError::ProjectMutationFileTooLarge) => {
-                            "undo snapshot could not be captured for an existing file".into()
-                        }
-                        error => error.to_string(),
-                    });
+                applied.push(change.path.clone());
+                let completed_image = ProjectMutationAfterImage { path: change.path.clone(), after_hash };
+                let run = context.run.run;
+                let seat = context.run.owner;
+                let tool_round = context.tool_round;
+                let Some(capture) = captures.get(index).map(|entry| &entry.capture) else {
+                    return Ok(patch_error("outcome_unknown", "patch capture disappeared; inspect the files before retrying"));
+                };
+                let completion = if capture.snapshot_available && !undo_unavailable {
+                    store.complete_project_mutation_snapshots(project, run, seat, tool_round, std::slice::from_ref(&completed_image))
+                } else if capture.undo_unavailable_on_install && !undo_unavailable {
+                    store.mark_project_mutation_undo_unavailable(project, run, seat, tool_round)
+                } else { Ok(()) };
+                if completion.is_err() {
+                    tracing::warn!(%project, %run, "could not complete project mutation snapshot");
+                    discard_patch_captures(&store, project, &context, captures.get(index.saturating_add(1)..).unwrap_or_default());
+                    return Ok(patch_error("outcome_unknown", &format!("{} changed, but its undo snapshot could not be completed; inspect the files before retrying. Confirmed installed files: {}", change.path, confirmed_patch_paths(&applied))));
                 }
-            };
-            if capture.observed_hash != expected_hash {
-                captures.push(CapturedSnapshot {
-                    path: change.path.clone(),
-                    capture,
-                });
-                self.discard_patch_captures(project, context, &captures)
-                    .await;
-                return Err(format!(
-                    "{} changed while the patch was being prepared",
-                    change.path
-                ));
+                undo_unavailable |= capture.undo_unavailable_on_install || !capture.snapshot_available;
             }
+            Ok(ToolOutcome::Success { content: vec![ContentBlock::Text { text: if undo_unavailable {
+                format!("Applied patch to {planned_count} project files. Undo is unavailable for this tool round because a complete before-image was not retained.")
+            } else { format!("Applied patch to {planned_count} project files.") } }] })
+        }).await;
+        result.unwrap_or_else(|_| {
+            patch_error(
+                "outcome_unknown",
+                "patch outcome is unknown; inspect all affected files before retrying",
+            )
+        })
+    }
+}
+
+fn capture_patch_snapshots(
+    store: &hull_store::Store,
+    project: ProjectId,
+    root: &Path,
+    context: &ProjectMutationContext,
+    changes: &[StreamPlannedFileChange],
+) -> Result<Vec<CapturedSnapshot>, String> {
+    let mut captures = Vec::with_capacity(changes.len());
+    for change in changes {
+        let capture = match store.capture_project_mutation_before(
+            root,
+            project,
+            context.run.run,
+            context.run.owner,
+            context.tool_round,
+            &change.path,
+        ) {
+            Ok(capture) => capture,
+            Err(error) => {
+                discard_patch_captures(store, project, context, &captures);
+                return Err(match error {
+                    StoreError::ProjectMutationFileTooLarge => {
+                        "undo snapshot could not be captured for an existing file".into()
+                    }
+                    error => error.to_string(),
+                });
+            }
+        };
+        if capture.observed_hash != change.before_hash {
             captures.push(CapturedSnapshot {
                 path: change.path.clone(),
                 capture,
             });
+            discard_patch_captures(store, project, context, &captures);
+            return Err(format!(
+                "{} changed while the patch was being prepared",
+                change.path
+            ));
         }
-        Ok(captures)
+        captures.push(CapturedSnapshot {
+            path: change.path.clone(),
+            capture,
+        });
     }
+    Ok(captures)
+}
 
-    async fn discard_patch_captures(
-        &self,
-        project: ProjectId,
-        context: &ProjectMutationContext,
-        captures: &[CapturedSnapshot],
-    ) {
-        for captured in captures.iter().filter(|item| item.capture.newly_captured) {
-            self.discard_capture_if_new(project, context, &captured.path, true)
-                .await;
+fn discard_patch_captures(
+    store: &hull_store::Store,
+    project: ProjectId,
+    context: &ProjectMutationContext,
+    captures: &[CapturedSnapshot],
+) {
+    for captured in captures.iter().filter(|item| item.capture.newly_captured) {
+        if store
+            .discard_project_mutation_capture(
+                project,
+                context.run.run,
+                context.run.owner,
+                context.tool_round,
+                &captured.path,
+            )
+            .is_err()
+        {
+            tracing::warn!(%project, run = %context.run.run, "could not discard project mutation capture");
         }
     }
 }
@@ -405,6 +382,18 @@ fn patch_error(code: &str, message: &str) -> ToolOutcome {
     ToolOutcome::Error {
         code: code.to_owned(),
         message: message.to_owned(),
+    }
+}
+
+fn confirmed_patch_paths(applied: &[ProjectRelativePath]) -> String {
+    if applied.is_empty() {
+        "none".to_owned()
+    } else {
+        applied
+            .iter()
+            .map(ProjectRelativePath::as_str)
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
