@@ -315,12 +315,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `gpui_component::diff::{DiffState, Diff}`, collapsed by default inside the `tool_calls.rs` row, with a patch synthesised for edit. About 80 LOC.
 - Depends on: applied-diff bytes; patch fragments do not prove what was applied and deletes lack before-content.
 
-**P3-07 New work: move scheduling into lead chat**, high, simplify, M
-- Merges: UX-07.
-- Evidence: Cmd-N and Schedule now use lead chat and the separate modal is removed. The one-off scheduler proof exercises Runtime wake dispatch but not the mounted app wake consumer.
-- How: verify the one-off path through the app wake consumer, preserve project drafts, provider recovery and no-replay behavior, and obtain native design acceptance.
-- Depends on: P2-47.
-
 **P3-09 "What Hull has learned" becomes a Settings section**, high, simplify, M
 - Merges: UX-09.
 - Evidence: `user_model_view/` is 3,333 LOC with a scope segment and Learn and Use toggles, both off by default (`core/user_model/controls.rs:3`, `render.rs:245-346`). GOAL 8 calls for no per-project gating.
