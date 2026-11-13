@@ -109,7 +109,13 @@ impl Store {
             if root_in_use || any_graph_id_exists(&transaction, &input)? {
                 return Err(StoreError::ProjectDefinitionConflict);
             }
-            insert_definition(&transaction, &input, &normalized_name, root_text, created_at)?;
+            insert_definition(
+                &transaction,
+                &input,
+                &normalized_name,
+                root_text,
+                created_at,
+            )?;
             transaction.commit()?;
             Ok(ProjectDefinitionImportOutcome::Created)
         })?;
