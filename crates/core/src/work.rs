@@ -34,6 +34,24 @@ pub enum TaskState {
     Cancelled,
 }
 
+/// Authoritative task metadata for project work lists.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectWorkItem {
+    pub task: TaskId,
+    pub title: String,
+    pub owner: Option<SeatId>,
+    pub state: TaskState,
+}
+
+/// A live keyset page and total count from one coherent read.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectWorkPage {
+    pub items: Vec<ProjectWorkItem>,
+    pub next_after: Option<TaskId>,
+    pub total_count: u64,
+    pub pending_count: u64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WorkEvidenceRecord {
     pub task: TaskId,

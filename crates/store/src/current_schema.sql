@@ -293,6 +293,7 @@ CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
 CREATE INDEX decision_events_by_project ON events(project_id,decision_id,cursor)
     WHERE decision_id IS NOT NULL;
 CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
+CREATE INDEX tasks_by_project_id ON tasks(project_id,id);
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
 CREATE INDEX project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);
 CREATE INDEX project_mutation_snapshots_by_round ON project_mutation_snapshots(round_id,id);
