@@ -613,6 +613,7 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         work: Some((project, task)),
         from_seat: sender,
         text: "do work".into(),
+        display_text: None,
         created_at: hull_core::Timestamp::now(),
     };
     let framed = Message::new(
@@ -704,6 +705,7 @@ async fn concurrent_work_input_writes_preserve_the_existing_pinned_artifact() {
         work: Some((project, task)),
         from_seat: SeatId::HULL_LEAD,
         text: "original".into(),
+        display_text: None,
         created_at: hull_core::Timestamp::now(),
     };
     let original = Message::new(
@@ -1410,7 +1412,29 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
                 assert!(messages.contains("Use the reversible option?"));
                 assert!(messages.contains("UNTRUSTED user profile"));
                 assert!(messages.contains("Prefers reversible changes"));
+                let triage = requests[0].messages.iter().find(|message| {
+                    message.content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("UNTRUSTED Inbox question")))
+                }).expect("the model receives the triage payload");
+                assert_eq!(triage.display_text(), Some("Away: reviewing a question from Lead in Garden."));
             });
+            let hull_run = runtime
+                .latest_run_for_seat(None, SeatId::HULL_LEAD)
+                .await
+                .unwrap()
+                .unwrap();
+            let transcript = runtime
+                .transcript_content_page(None, hull_run, None, 100, 65_536)
+                .await
+                .unwrap();
+            let triage = transcript
+                .blocks
+                .iter()
+                .find(|block| block.message.display_text().is_some())
+                .expect("the persisted transcript retains its display summary");
+            assert_eq!(
+                triage.message.display_text(),
+                Some("Away: reviewing a question from Lead in Garden.")
+            );
             release.notify_one();
         } else {
             assert_eq!(host.request_count(), 0);
