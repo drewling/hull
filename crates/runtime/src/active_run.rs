@@ -32,17 +32,3 @@ impl Drop for ActiveRunGuard {
         self.inner.changed.notify_waiters();
     }
 }
-
-pub(super) struct RunReservation {
-    pub(super) inner: Arc<RuntimeInner>,
-    pub(super) run: RunId,
-}
-
-impl Drop for RunReservation {
-    fn drop(&mut self) {
-        if let Ok(mut reservations) = self.inner.reservations.lock() {
-            reservations.remove(&self.run);
-        }
-        self.inner.changed.notify_waiters();
-    }
-}
