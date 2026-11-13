@@ -34,7 +34,7 @@ impl Runtime {
         let inner = self.inner.clone();
         self.store_call(move |store| {
             let provision = store.ensure_project_lead(command, project, seat)?;
-            if provision.receipt.is_some() {
+            if provision.created {
                 drop(inner.changes.send(crate::RuntimeChange::Data {
                     project: Some(project),
                     decision: None,
@@ -63,7 +63,7 @@ impl Runtime {
         let inner = self.inner.clone();
         self.store_call(move |store| {
             let provision = store.restore_project_lead(command, project, seat)?;
-            if provision.receipt.is_some() {
+            if provision.created {
                 drop(inner.changes.send(crate::RuntimeChange::Data {
                     project: Some(project),
                     decision: None,

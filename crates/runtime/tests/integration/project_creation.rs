@@ -25,12 +25,12 @@ async fn ensuring_an_existing_lead_does_not_emit_a_change() {
         .unwrap();
     let mut changes = runtime.subscribe_changes();
     let first = runtime.ensure_default_project_lead(project).await.unwrap();
-    assert!(first.receipt.is_some());
+    assert!(first.created);
     assert!(
         matches!(changes.try_recv(), Ok(hull_runtime::RuntimeChange::Data { project: Some(changed), .. }) if changed == project)
     );
     let existing = runtime.ensure_default_project_lead(project).await.unwrap();
-    assert!(existing.receipt.is_none());
+    assert!(!existing.created);
     assert!(matches!(
         changes.try_recv(),
         Err(tokio::sync::broadcast::error::TryRecvError::Empty)
