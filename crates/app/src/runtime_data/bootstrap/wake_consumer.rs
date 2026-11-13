@@ -6,6 +6,8 @@ use hull_runtime::{
 use std::time::Duration;
 use tokio::sync::oneshot;
 pub(super) mod runtime_diagnostics;
+#[cfg(test)]
+mod tests;
 use runtime_diagnostics::{
     Severity, report_runtime_error, report_wake_retry, report_wake_retry_persist_failed,
 };
@@ -186,8 +188,7 @@ async fn scan_due_wakes(
                     if let Some(project) = project {
                         handle_dispatch_error(runtime, project, &wake, &error).await;
                     } else {
-                        // Admission consumes a wake atomically. Never retry this in-memory wake.
-                        report_runtime_error(Severity::Warning, None, "host_wake_dispatch", &error);
+                        defer_host_dispatch_error(runtime, &wake, &error).await;
                     }
                 }
             }
@@ -199,6 +200,66 @@ async fn scan_due_wakes(
             return Ok((ScanOutcome::CursorStalled, report));
         }
         cursor = Some(next_cursor);
+    }
+}
+
+async fn defer_host_dispatch_error(
+    runtime: &Runtime,
+    attempted: &hull_runtime::WakeIntent,
+    error: &RuntimeError,
+) {
+    if matches!(
+        error,
+        RuntimeError::Store(StoreError::OwnerBusy | StoreError::WakeNotEligible)
+    ) {
+        return;
+    }
+    report_runtime_error(Severity::Warning, None, "host_wake_dispatch", error);
+    let now = runtime.scheduler_now().unwrap_or_else(|_| Timestamp::now());
+    let mut cursor = None;
+    loop {
+        let page = match runtime
+            .pending_host_wakes_due_page(now, cursor, MAX_DUE_WAKE_PAGE_SIZE)
+            .await
+        {
+            Ok(page) => page,
+            Err(read_error) => {
+                report_runtime_error(Severity::Warning, None, "host_wake_retry_read", &read_error);
+                return;
+            }
+        };
+        if let Some(pending) = page.wakes.into_iter().find(|wake| wake.id == attempted.id) {
+            // A concurrent claim or retry must not be overwritten by this failed attempt.
+            if pending.revision != attempted.revision {
+                return;
+            }
+            match runtime
+                .defer_wake_failure(pending, WakeFailure::Transient, now)
+                .await
+            {
+                Ok(WakeRetryDecision::RetryAt(retry_at)) => {
+                    tracing::warn!(wake = %attempted.id, %retry_at, "host wake retry deferred");
+                }
+                Ok(WakeRetryDecision::Stop) => {
+                    tracing::error!(wake = %attempted.id, "host wake retries exhausted");
+                }
+                Err(defer_error) => report_runtime_error(
+                    Severity::Warning,
+                    None,
+                    "host_wake_retry_persist",
+                    &defer_error,
+                ),
+            }
+            return;
+        }
+        let Some(next) = page.next_cursor else {
+            return;
+        };
+        if cursor == Some(next) {
+            tracing::error!("host wake retry cursor did not advance");
+            return;
+        }
+        cursor = Some(next);
     }
 }
 

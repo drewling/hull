@@ -7,6 +7,31 @@ use std::{
 };
 use tokio::runtime::Handle;
 
+pub(super) fn scripted_host_runtime(
+    root: &std::path::Path,
+    provider: Arc<hull_runtime::testing::ScriptedProvider>,
+) -> Runtime {
+    use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId};
+    let id = ProviderId::from("host-wake-test");
+    Runtime::new(
+        Store::open(root.join("hull.sqlite")).unwrap(),
+        root.join("artifacts"),
+        vec![Route::new(
+            RouteId::from("host-wake-test"),
+            id.clone(),
+            "https://example.invalid",
+            "test",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id,
+            name: "Scripted".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap()
+}
+
 pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> RuntimeHostData {
     let route_settings = HostProviderRouteSettings::default();
     RuntimeHostData {
