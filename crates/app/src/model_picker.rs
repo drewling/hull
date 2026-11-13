@@ -5,7 +5,7 @@ use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSel
 
 pub(crate) const LOADING_MODEL_STATUS: &str = "Loading models…";
 pub(crate) const SELECTION_LOAD_FAILED: &str = "The saved selection could not be loaded.";
-const MODEL_DISCOVERY_CHECKING: &str = "Checking connected provider models…";
+pub(crate) const MODEL_DISCOVERY_CHECKING: &str = "Checking connected provider models…";
 const MODEL_DISCOVERY_FAILED: &str = "Could not check one or more connected providers.";
 const MODEL_DISCOVERY_TIMED_OUT: &str = "Checking connected provider models timed out. Try again.";
 use std::future::Future;
@@ -248,6 +248,8 @@ impl ModelPicker {
                         }
                     };
                     if inspect_credentials
+                        && this.open
+                        && !discovery_cancellation.is_cancelled()
                         && !discovery_routes.is_empty()
                         && observation_target.is_some()
                     {

@@ -202,6 +202,67 @@ async fn assert_reopens_by_keyboard(
 }
 
 #[gpui::test]
+async fn dismissing_model_menu_during_selection_load_does_not_leave_a_discovery_notice(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat_view) = catalog_fixture(root.path(), &executor, "base-model");
+    let (view, window) = mount_catalog_view(test_cx, data, target, seat_view);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+
+    let (started_sender, started_receiver) = std::sync::mpsc::channel();
+    let (release_sender, release_receiver) = std::sync::mpsc::channel();
+    let blocked_worker = executor.spawn_blocking(move || {
+        started_sender.send(()).unwrap();
+        release_receiver.recv().unwrap();
+    });
+    started_receiver.recv().unwrap();
+
+    let trigger = window
+        .debug_bounds("model-menu-trigger-button")
+        .expect("model menu trigger");
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| picker.open && picker.is_loading())
+        .await;
+    window.update(|_, cx| picker.update(cx, |picker, cx| picker.set_open(false, cx)));
+    window.condition(&picker, |picker, _| !picker.open).await;
+    assert!(window.update(|_, cx| picker.read(cx).is_loading()));
+
+    release_sender.send(()).unwrap();
+    executor.block_on(blocked_worker).unwrap();
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let picker = picker.read(cx);
+        let checking = crate::model_picker::MODEL_DISCOVERY_CHECKING;
+        assert_ne!(picker.notice(Some("Builder")).as_deref(), Some(checking));
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot.label().is_some_and(|label| label == checking)),
+            "dismissed model discovery must not leave its checking notice in the composer"
+        );
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn signed_out_model_menu_offers_both_providers_and_restores_chip_focus(
     test_cx: &mut gpui::TestAppContext,
 ) {
