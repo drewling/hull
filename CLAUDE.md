@@ -32,7 +32,7 @@
 - In GPUI, assign a stateful element ID before applying accessibility role or label methods.
 - In mounted Hull chat tests, click the Send control when verifying reply lifecycle; simulated plain Enter may insert a newline without dispatching a send.
 - Hull Chat provider-send fixtures need a scratch data directory; RuntimeHostData::for_test has none and provider recovery blocks submission.
-- For multiline rig payloads containing Markdown, use a single-quoted heredoc; double quotes do not protect backticks from shell command substitution.
+- For multiline rig send and queue payloads, assign content from a separately quoted heredoc before passing it; nested heredocs inside double-quoted command substitutions can break shell parsing, and double quotes do not protect backticks.
 - Project-home status copy is in `shell/project_home_rendering.rs`; locate symbols before guessing module paths.
 - Close handed-off queue work through `rig queue handoff` or `handoff-and-complete` to create a successor qitem; a PR URL is evidence, not a successor ID.
 - Keep newly added mounted GPUI tests and fixture constructors within the 60-line ratchet; inspect the metric before pushing, never raise its baseline.

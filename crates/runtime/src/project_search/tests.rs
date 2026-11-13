@@ -211,7 +211,7 @@ fn glob_discloses_unreadable_subdirectories_instead_of_appearing_complete() {
 }
 
 #[test]
-fn glob_is_confined_and_orders_newest_files_first() {
+fn glob_orders_project_files_newest_first() {
     let temp = tempfile::tempdir().unwrap();
     fs::create_dir(temp.path().join("src")).unwrap();
     fs::write(temp.path().join("src/a.rs"), "a").unwrap();
@@ -229,8 +229,37 @@ fn glob_is_confined_and_orders_newest_files_first() {
     assert_eq!(output.lines().count(), 2);
 }
 
+#[cfg(unix)]
 #[test]
-fn relative_globs_cannot_escape_the_project_root() {
+fn search_tools_follow_symlinks_and_accept_parent_and_absolute_paths() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    let sibling = scratch.path().join("sibling");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    fs::write(sibling.join("needle.txt"), "needle").unwrap();
+    std::os::unix::fs::symlink(&sibling, root.join("linked")).unwrap();
+
+    for path in ["../sibling", sibling.to_str().unwrap(), "linked"] {
+        let grep = grep_sync(
+            &root,
+            Some(path),
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250,
+        )
+        .unwrap();
+        let glob = glob_sync(&root, Some(path), "*.txt", 250).unwrap();
+        assert!(grep.contains("needle.txt"), "{path}: {grep}");
+        assert!(glob.contains("needle.txt"), "{path}: {glob}");
+    }
+}
+
+#[test]
+fn glob_patterns_reject_parent_components_and_absolute_paths() {
     assert!(compile_relative_glob("../secret").is_err());
     assert!(compile_relative_glob("src/../../secret").is_err());
     assert!(compile_relative_glob("/etc/passwd").is_err());
