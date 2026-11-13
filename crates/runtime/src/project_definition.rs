@@ -201,9 +201,22 @@ impl Runtime {
         let input = store_import_input(validated)?;
         let project = input.project;
         let name = input.name.clone();
+        let root = input.root.clone();
+        let bound = std::sync::Arc::new(
+            self.blocking_call(move || crate::project_root::BoundProjectRoot::open(root))
+                .await?,
+        );
+        let inner = self.inner.clone();
         let outcome = self
             .store_change(None, None, move |store| {
-                store.import_project_definition(input)
+                let outcome = store.import_project_definition(input)?;
+                inner
+                    .project_roots
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .entry(project)
+                    .or_insert(Some(bound));
+                Ok(outcome)
             })
             .await?;
         Ok(Some(ProjectFolderImport {

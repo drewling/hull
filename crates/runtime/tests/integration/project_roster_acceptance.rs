@@ -218,6 +218,7 @@ async fn project_listing_includes_projects_after_the_first_page() {
         }],
     )
     .unwrap();
+    runtime.pin_project_roots().await.unwrap();
     let worker = SeatId::new();
     runtime
         .create_seat(
