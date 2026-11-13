@@ -141,7 +141,9 @@ fn consume_pending_message(
     if pending.seat != run.seat
         || pending.work != project_task
         || initial_user_turn.is_none_or(|message| {
-            message.id() != pending.id || message.role() != hull_core::Role::User
+            message.id() != pending.id
+                || message.role() != hull_core::Role::User
+                || message.display_text() != pending.display_text.as_deref()
         })
     {
         return Err(StoreError::InvalidTransition);
@@ -167,8 +169,8 @@ fn consume_pending_message(
         }
     }
     let changed = transaction.execute(
-        "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2 AND task_id IS ?3 AND from_seat=?4 AND text=?5 AND created_at=?6 AND EXISTS(SELECT 1 FROM seats WHERE seats.id=pending_messages.seat_id AND seats.project_id IS ?7)",
-        params![pending.id.to_string(), pending.seat.to_string(), pending.work.map(|(_, task)| task.to_string()), pending.from_seat.to_string(), pending.text, seat_view::timestamp_text(pending.created_at), pending.work.map(|(project, _)| project.to_string())],
+        "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2 AND task_id IS ?3 AND from_seat=?4 AND text=?5 AND display_text IS ?6 AND created_at=?7 AND EXISTS(SELECT 1 FROM seats WHERE seats.id=pending_messages.seat_id AND seats.project_id IS ?8)",
+        params![pending.id.to_string(), pending.seat.to_string(), pending.work.map(|(_, task)| task.to_string()), pending.from_seat.to_string(), pending.text, pending.display_text, seat_view::timestamp_text(pending.created_at), pending.work.map(|(project, _)| project.to_string())],
     )?;
     if changed != 1 {
         return Err(StoreError::InvalidTransition);

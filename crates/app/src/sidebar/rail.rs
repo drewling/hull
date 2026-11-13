@@ -1,13 +1,16 @@
 use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 use crate::view_model::app_seat_status_for_view;
+#[cfg(test)]
+use gpui::InteractiveElement;
 use gpui::{
-    AnyElement, ElementId, FontWeight, IntoElement, ParentElement, SharedString, Styled,
-    WeakEntity, div, prelude::*, px, uniform_list,
+    AnyElement, Context, ElementId, FocusHandle, FontWeight, IntoElement, ParentElement,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
+    prelude::*, px,
 };
 use gpui_component::{Icon, IconName};
 
 use super::rows::status_dot;
-use super::{Active, Sidebar, SidebarEvent, SidebarProps};
+use super::{Active, RailFocusHandles, Sidebar, SidebarEvent, SidebarProps};
 use crate::hull_row::HullRow;
 use crate::theme::{
     ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, META_SIZE, SEAT_ROW_HEIGHT,
@@ -40,7 +43,7 @@ pub(super) fn rail_item(
         .child(child)
 }
 
-pub(super) fn inbox_button(active: bool, cx: &gpui::App) -> impl IntoElement {
+pub(super) fn inbox_button(active: bool, focus: &FocusHandle, cx: &gpui::App) -> impl IntoElement {
     let theme = cx.hull_theme();
     div()
         .h(px(SEAT_ROW_HEIGHT))
@@ -59,6 +62,7 @@ pub(super) fn inbox_button(active: bool, cx: &gpui::App) -> impl IntoElement {
                     .size(px(16.))
                     .text_color(theme.text_muted),
             )
+            .track_focus(focus)
             .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
             }),
@@ -68,45 +72,80 @@ pub(super) fn inbox_button(active: bool, cx: &gpui::App) -> impl IntoElement {
 pub(super) fn seat_list(
     props: &SidebarProps,
     ring: bool,
-    weak: &WeakEntity<Sidebar>,
-) -> impl IntoElement {
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    context: &mut Context<Sidebar>,
+) -> (AnyElement, Vec<FocusHandle>) {
     let seats = match &props.seats {
         super::SeatList::Ready(seats) => seats.clone(),
         _ => Vec::new(),
     };
     let (selected_seat, rail_index) = (props.selected_seat, props.rail_index);
     let in_seats = props.active == Active::Seat;
-    let weak = weak.clone();
-    uniform_list("seat-rail", seats.len(), move |range, _window, cx| {
-        range
-            .map(|index| {
-                let seat = &seats[index];
-                let selected = selected_seat == Some(seat.seat);
-                let focused = ring && in_seats && rail_index == index;
-                div()
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .child(rail_seat_row(seat, selected, focused, &weak, cx))
-                    .into_any_element()
-            })
-            .collect::<Vec<AnyElement>>()
-    })
-    .flex_1()
-    .w_full()
+    let focus_handles = seats
+        .iter()
+        .map(|seat| {
+            window
+                .use_keyed_state(
+                    format!("seat-rail-{}-focus", seat.seat),
+                    context,
+                    |_, cx| cx.focus_handle().tab_stop(true),
+                )
+                .read(context)
+                .clone()
+        })
+        .collect::<Vec<_>>();
+    let rows = seats
+        .iter()
+        .zip(focus_handles.iter())
+        .enumerate()
+        .map(|(index, (seat, focus))| {
+            let selected = selected_seat == Some(seat.seat);
+            let focused = ring && in_seats && rail_index == index;
+            let focus = focus.clone();
+            if focus.is_focused(window) {
+                scroll.scroll_to_item(index);
+            }
+            let row = div()
+                .id(format!("rail-seat-wrapper-{index}"))
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(rail_seat_row(seat, selected, focused, &focus, context));
+            #[cfg(test)]
+            let row = if index + 1 == seats.len() {
+                row.debug_selector(|| "rail-seat-last".to_owned())
+            } else if focus.is_focused(window) {
+                row.debug_selector(|| "focused-rail-seat".to_owned())
+            } else {
+                row
+            };
+            row.into_any_element()
+        })
+        .collect::<Vec<AnyElement>>();
+    let list = div()
+        .id("seat-rail-list")
+        .flex_1()
+        .w_full()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .tab_stop(false)
+        .children(rows);
+    #[cfg(test)]
+    let list = list.debug_selector(|| "seat-rail-list".to_owned());
+    (list.into_any_element(), focus_handles)
 }
 
-fn rail_seat_row(
+pub(super) fn seat_avatar(
     seat: &hull_core::SeatView,
+    size: f32,
     selected: bool,
     keyboard_focused: bool,
-    weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
 ) -> impl IntoElement + 'static {
     let theme = cx.hull_theme();
     let name = seat.display_name.as_str();
     let status = app_seat_status_for_view(seat);
-    let seat_id = seat.seat;
     let initial = name
         .chars()
         .find(|character| character.is_alphanumeric())
@@ -114,50 +153,95 @@ fn rail_seat_row(
             || "?".to_owned(),
             |character| character.to_uppercase().collect::<String>(),
         );
+
+    div()
+        .size(px(size))
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(if selected {
+            theme.accent
+        } else if keyboard_focused {
+            theme.focus
+        } else {
+            theme.border
+        })
+        .bg(theme.raised)
+        .text_size(px(META_SIZE))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.text)
+        .child(initial)
+        .when(status == AppSeatStatus::Running, |avatar| {
+            avatar.child(
+                div()
+                    .absolute()
+                    .right(px(0.))
+                    .bottom(px(0.))
+                    .child(status_dot(status, cx)),
+            )
+        })
+}
+
+fn rail_seat_row(
+    seat: &hull_core::SeatView,
+    selected: bool,
+    keyboard_focused: bool,
+    focus: &FocusHandle,
+    cx: &Context<Sidebar>,
+) -> impl IntoElement + 'static {
+    let name = seat.display_name.as_str();
+    let status = app_seat_status_for_view(seat);
+    let seat_id = seat.seat;
     let label = format!("{name}, {} status", status.label().to_lowercase());
-    let open = weak.clone();
+    let open = cx.weak_entity();
     rail_item(
         format!("seat-rail-{seat_id}"),
         label,
         selected || keyboard_focused,
         keyboard_focused,
-        div()
-            .size(px(SIDEBAR_RAIL_AVATAR_SIZE))
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .border_1()
-            .border_color(if selected {
-                theme.accent
-            } else if keyboard_focused {
-                theme.focus
-            } else {
-                theme.border
-            })
-            .bg(theme.raised)
-            .text_size(px(META_SIZE))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.text)
-            .child(initial)
-            .when(status == AppSeatStatus::Running, |avatar| {
-                avatar.child(
-                    div()
-                        .absolute()
-                        .right(px(0.))
-                        .bottom(px(0.))
-                        .child(status_dot(status, cx)),
-                )
-            }),
+        seat_avatar(
+            seat,
+            SIDEBAR_RAIL_AVATAR_SIZE,
+            selected,
+            keyboard_focused,
+            cx,
+        ),
     )
+    .track_focus(focus)
     .tooltip(name.to_owned())
     .on_click(move |_, _, cx| Sidebar::send(&open, SidebarEvent::OpenSeat(seat_id), cx))
 }
 
-pub(super) fn away_footer(
+pub(super) fn footer(
+    state: AwayFooterState,
+    settings_active: bool,
+    weak: &WeakEntity<Sidebar>,
+    handles: &RailFocusHandles,
+    cx: &gpui::App,
+) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .pb(px(spacing::XS))
+        .child(away_footer(state, weak, handles, cx))
+        .child(super::rows::settings_row(
+            settings_active,
+            true,
+            Some(&handles.settings),
+            weak,
+            cx,
+        ))
+        .into_any_element()
+}
+
+fn away_footer(
     state: AwayFooterState,
     weak: &WeakEntity<Sidebar>,
+    handles: &RailFocusHandles,
     cx: &gpui::App,
 ) -> impl IntoElement {
     let footer = div()
@@ -165,15 +249,20 @@ pub(super) fn away_footer(
         .flex()
         .flex_col()
         .items_center()
-        .child(away_item(state, weak, cx));
-    if let Some(briefing) = briefing_item(state.briefing, weak, cx) {
+        .child(away_item(state, &handles.away, weak, cx));
+    if let Some(briefing) = briefing_item(state.briefing, &handles.briefing, weak, cx) {
         footer.child(briefing)
     } else {
         footer
     }
 }
 
-fn away_item(state: AwayFooterState, weak: &WeakEntity<Sidebar>, cx: &gpui::App) -> HullRow {
+fn away_item(
+    state: AwayFooterState,
+    focus: &FocusHandle,
+    weak: &WeakEntity<Sidebar>,
+    cx: &gpui::App,
+) -> HullRow {
     let status = state.status;
     let checked = status == AwayFooterStatus::Away;
     let disabled =
@@ -211,6 +300,7 @@ fn away_item(state: AwayFooterState, weak: &WeakEntity<Sidebar>, cx: &gpui::App)
                 )
             }),
     )
+    .track_focus(focus)
     .tooltip(if checked {
         "Away is on. Click to return."
     } else {
@@ -227,6 +317,7 @@ fn away_item(state: AwayFooterState, weak: &WeakEntity<Sidebar>, cx: &gpui::App)
 
 fn briefing_item(
     state: AwayBriefingState,
+    focus: &FocusHandle,
     weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
 ) -> Option<AnyElement> {
@@ -252,6 +343,7 @@ fn briefing_item(
                         .size(px(ICON_SIZE))
                         .text_color(theme.text_muted),
                 )
+                .track_focus(focus)
                 .tooltip(tooltip)
                 .on_click(move |_, _, cx| {
                     Sidebar::send(&open, SidebarEvent::ShowAwayBriefing, cx);

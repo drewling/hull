@@ -31,6 +31,7 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
         work: Some((project, task)),
         from_seat: sender,
         text: "do work".into(),
+        display_text: None,
         created_at: Timestamp::now(),
     };
     let work = CreateWorkInput {

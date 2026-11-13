@@ -1,8 +1,8 @@
 use super::{
     ActionId, AppDestination, AppShell, Context, KeymapState, ProjectHomeRow, WideFocusTarget,
-    Window, consume_palette_enter_key_up, focus_narrow_detail, keymap, move_narrow_focus_for_tab,
-    px, roster_handles_vertical_navigation, set_keyboard_navigation_active, sidebar_is_visible,
-    step_roster_index, step_wide_focus_target,
+    Window, consume_palette_enter_key_up, focus_narrow_detail, focus_roster_seat, keymap,
+    move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
+    set_keyboard_navigation_active, sidebar_is_visible, step_roster_index, step_wide_focus_target,
 };
 use crate::sidebar::Sidebar;
 
@@ -30,20 +30,36 @@ impl AppShell {
         if self.palette_is_open(cx) {
             return;
         }
-        if self.destination == AppDestination::AwayBriefing
-            && normalized_key == "escape"
-            && !event.is_held
-            && event.keystroke.modifiers == gpui::Modifiers::default()
-            && !self.ui.roster.sidebar_overlay
-        {
-            self.dismiss_away_briefing(window, cx);
-            window.prevent_default();
-            return;
-        }
         if self.handle_loading_scroll_key(&normalized_key, window, cx) {
             return;
         }
         if self.handle_user_model_tab(&normalized_key, event, window, cx) {
+            return;
+        }
+        if normalized_key == "escape" && !event.is_held && self.ui.roster.sidebar_overlay {
+            self.handle_roster_key_down(event, window, cx);
+            window.prevent_default();
+            return;
+        }
+        if normalized_key == "escape"
+            && !event.is_held
+            && (self.sidebar_toggle_focus.is_focused(window)
+                || self.overlay_focus_handle.contains_focused(window, cx)
+                || self.sidebar_region_focus.contains_focused(window, cx))
+        {
+            self.main_content_focus.focus(window, cx);
+            set_keyboard_navigation_active(&mut self.ui.roster, false);
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
+        if self.destination == AppDestination::AwayBriefing
+            && normalized_key == "escape"
+            && !event.is_held
+            && event.keystroke.modifiers == gpui::Modifiers::default()
+        {
+            self.dismiss_away_briefing(window, cx);
+            window.prevent_default();
             return;
         }
         if content_enter {
@@ -53,12 +69,35 @@ impl AppShell {
             && !event.is_held
             && self.portable_import_notice.is_some()
             && !self.ui.roster.sidebar_overlay;
+        if self.destination == AppDestination::HullConversation
+            && matches!(normalized_key.as_str(), "up" | "down")
+            && !event.keystroke.modifiers.modified()
+        {
+            let moving_down = normalized_key == "down";
+            let focused_seat = self.sidebar.update(cx, |sidebar, sidebar_cx| {
+                sidebar.move_focused_seat(moving_down, window, sidebar_cx)
+            });
+            if let Some(seat_index) = focused_seat {
+                focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, seat_index);
+                cx.notify();
+                window.prevent_default();
+                return;
+            }
+        }
         if matches!(
             self.destination,
             AppDestination::Inbox
                 | AppDestination::ProjectInbox(_)
                 | AppDestination::HullConversation
         ) {
+            if self.destination == AppDestination::HullConversation && normalized_key == "tab" {
+                if event.keystroke.modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                window.prevent_default();
+            }
             let inbox_handles_escape = self.destination.is_inbox()
                 && self
                     .inbox
