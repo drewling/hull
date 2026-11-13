@@ -18,7 +18,7 @@ async fn resuming_learning_reports_saved_profile_when_rebuild_has_no_route(
     store
         .forget_profile_evidence(profile.revision, profile.evidence[0].id)
         .unwrap();
-    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    let (view, window) = test_cx.add_window_view(|_, cx| UserModelView::new(data.host_data(), cx));
     window
         .condition(&view, |view, _| view.profile.is_some())
         .await;
@@ -52,7 +52,7 @@ async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
     let (_root, _store, _runtime, _executor, data) =
         crate::runtime_data::test_support::decision_runtime_fixture();
-    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    let (view, window) = test_cx.add_window_view(|_, cx| UserModelView::new(data.host_data(), cx));
     window
         .condition(&view, |view, _| view.profile.is_some())
         .await;
@@ -77,7 +77,7 @@ async fn paused_learning_disables_update_now(test_cx: &mut gpui::TestAppContext)
     store.answer_decision(answer).unwrap();
     let revision = store.user_profile().unwrap().revision;
     store.set_profile_learning(revision, false).unwrap();
-    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    let (view, window) = test_cx.add_window_view(|_, cx| UserModelView::new(data.host_data(), cx));
     window
         .condition(&view, |view, _| view.profile.is_some())
         .await;
@@ -103,7 +103,7 @@ async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext
         crate::runtime_data::test_support::decision_runtime_fixture();
     let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
     store.answer_decision(answer).unwrap();
-    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    let (view, window) = test_cx.add_window_view(|_, cx| UserModelView::new(data.host_data(), cx));
     window
         .condition(&view, |view, _| view.profile.is_some())
         .await;
@@ -144,7 +144,7 @@ async fn keyboard_forget_confirms_the_selected_evidence(test_cx: &mut gpui::Test
     let evidence = store.user_profile().unwrap().evidence;
     let first = evidence.first().unwrap().id;
     let second = evidence.get(1).unwrap().id;
-    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    let (view, window) = test_cx.add_window_view(|_, cx| UserModelView::new(data.host_data(), cx));
     window
         .condition(&view, |view, _| {
             view.profile.as_ref().is_some_and(|p| p.evidence.len() == 2)

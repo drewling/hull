@@ -27,10 +27,9 @@ pub(super) async fn validate_destination(
     let project_id = match saved.destination {
         AppDestination::ProjectInbox(project) => Some(project),
         AppDestination::ProjectScope(scope) => Some(scope.project()),
-        AppDestination::Seats
-        | AppDestination::ProjectHome
-        | AppDestination::Routines
-        | AppDestination::UserModel => saved.project,
+        AppDestination::Seats | AppDestination::ProjectHome | AppDestination::Routines => {
+            saved.project
+        }
         _ => None,
     };
     let project = project_id.and_then(|id| {
@@ -45,7 +44,6 @@ pub(super) async fn validate_destination(
             | AppDestination::ProjectScope(_)
             | AppDestination::ProjectInbox(_)
             | AppDestination::Routines
-            | AppDestination::UserModel
     );
     if project_required && project.is_none() {
         saved.destination = AppDestination::HullConversation;

@@ -4,8 +4,8 @@ Job: See the global profile Hull has learned from answers and overrides, and con
 
 ## Layout
 
-One centered reading column contains the page title, a short scope explanation, the learning toggle,
-Profile prose, Update now and Reset profile actions, and the evidence list. The page scrolls as one
+The Settings page contains a global Learned section with a scope explanation, the learning toggle,
+Profile prose, Update now and Reset profile actions, and the evidence list. Settings scrolls as one
 column. Each evidence row contains its text and a Forget action. Selecting Forget replaces that
 row's action with Confirm and Cancel, so the affected evidence stays visible. Reset asks for
 confirmation before forgetting all evidence and clearing the profile.
@@ -28,5 +28,5 @@ confirmation before forgetting all evidence and clearing the profile.
 
 Tab and Shift-Tab reach the learning control, actions, and each evidence action in order. Enter or
 Space activates a focused Forget, Confirm or Cancel; opening a confirmation moves focus to Confirm,
-and Cancel returns focus to the same evidence action. A confirmation never mutates data until the
-user confirms it.
+and Cancel or Escape returns focus to the same evidence action. A confirmation never mutates data
+until the user confirms it.

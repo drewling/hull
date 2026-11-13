@@ -9,7 +9,7 @@ use hull_core::{EventId, UserProfileSnapshot};
 use std::collections::HashMap;
 
 use crate::runtime_data::{
-    RuntimeProjectData,
+    RuntimeHostData,
     user_model::{ProfileChange, ProfileChangeError},
 };
 
@@ -34,7 +34,7 @@ enum Confirmation {
 }
 
 pub(crate) struct UserModelView {
-    data: RuntimeProjectData,
+    data: RuntimeHostData,
     profile: Option<UserProfileSnapshot>,
     loading: bool,
     busy: bool,
@@ -50,11 +50,7 @@ pub(crate) struct UserModelView {
 }
 
 impl UserModelView {
-    pub(crate) fn new(
-        data: RuntimeProjectData,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub(crate) fn new(data: RuntimeHostData, cx: &mut Context<Self>) -> Self {
         let mut view = Self {
             data,
             profile: None,
@@ -74,13 +70,8 @@ impl UserModelView {
         view
     }
 
-    pub(crate) fn set_target(
-        &mut self,
-        data: RuntimeProjectData,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.data.project() != data.project() {
+    pub(crate) fn set_data(&mut self, data: RuntimeHostData, cx: &mut Context<Self>) {
+        if self.data.data_dir() != data.data_dir() {
             self.data = data;
             self.profile = None;
             self.confirmation = None;
@@ -92,13 +83,8 @@ impl UserModelView {
         self.focus.focus(window, cx);
     }
 
-    pub(crate) fn focus_tab_stop(
-        &self,
-        _backwards: bool,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> bool {
-        false
+    pub(crate) fn contains_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.focus.contains_focused(window, cx)
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -130,7 +116,7 @@ impl UserModelView {
         cx.notify();
     }
 
-    fn move_evidence_focus(
+    pub(crate) fn move_evidence_focus(
         &self,
         backwards: bool,
         window: &mut Window,
