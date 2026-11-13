@@ -1,4 +1,38 @@
 use super::*;
+use crate::tests::canonical_tempfile as tempfile;
+
+#[cfg(unix)]
+#[tokio::test]
+async fn instruction_loaders_do_not_adopt_a_replaced_project_root() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    let outside = scratch.path().join("outside");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    let root = std::fs::canonicalize(&root).unwrap();
+    std::fs::write(outside.join("AGENTS.md"), "outside secret").unwrap();
+    std::fs::rename(&root, scratch.path().join("original")).unwrap();
+    symlink(&outside, &root).unwrap();
+    let mut budget = 0;
+    assert!(
+        load_instruction_path(&root.join("AGENTS.md"), &root, &mut budget)
+            .await
+            .is_err()
+    );
+    let relative = ProjectRelativePath::new("AGENTS.md").unwrap();
+    assert!(
+        load_project_instruction_source(
+            &root,
+            &relative,
+            &ContentHash::sha256(b"outside secret"),
+            &mut budget
+        )
+        .await
+        .is_err()
+    );
+}
 
 #[test]
 fn environment_context_exposes_working_directory_revision_for_cas() {

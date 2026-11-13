@@ -56,7 +56,7 @@ impl Runtime {
             let (report, held_admission) = self
                 .blocking_call(move || {
                     crate::project_apply_patch::restore_project_mutation_snapshots(
-                        restore_root,
+                        &restore_root,
                         snapshots,
                     )
                     .map(|report| (report, admission))

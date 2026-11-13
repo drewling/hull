@@ -115,7 +115,7 @@ mod tests {
     use std::{fs, future};
 
     use super::*;
-    use crate::ShutdownMode;
+    use crate::{ShutdownMode, tests::canonical_tempfile as tempfile};
 
     #[test]
     fn missing_home_keeps_project_skills_available_and_explains_missing_user_skills() {

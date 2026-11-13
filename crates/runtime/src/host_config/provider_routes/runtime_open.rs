@@ -109,8 +109,8 @@ pub async fn open_host_runtime(
     let (store, project_root) = tokio::task::spawn_blocking(move || {
         let store = Store::open(store_path).map_err(OpenHostRuntimeError::from)?;
         let project_root = match store.project_roster(project, 1) {
-            Ok(roster) => Ok(roster.project.root),
-            Err(hull_store::StoreError::ProjectNotFound) => Ok(fallback_project_root),
+            Ok(roster) => Ok((roster.project.root, true)),
+            Err(hull_store::StoreError::ProjectNotFound) => Ok((fallback_project_root, false)),
             Err(error) => Err(OpenHostRuntimeError::Store(error)),
         };
         Ok::<_, OpenHostRuntimeError>((store, project_root))
@@ -119,15 +119,21 @@ pub async fn open_host_runtime(
     .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
     let data_reset = store.moved_aside_as().map(str::to_owned);
     let result = async {
-        let project_root = project_root?;
+        let (project_root, registered) = project_root?;
         let runtime_data_dir = data_dir.to_path_buf();
         let config_data_dir = runtime_data_dir.clone();
         // This startup read is not cancellable once the blocking task starts. It has no side effects,
         // and the Store coordinator lock remains governed by the existing Store::open lifecycle.
         let (project_root, host_routes, provider_config_unavailable) =
             tokio::task::spawn_blocking(move || {
-                let project_root =
-                    fs::canonicalize(project_root).map_err(OpenHostRuntimeError::ProjectRoot)?;
+                let project_root = if registered {
+                    hull_store::validate_project_root(&project_root).map_err(|error| {
+                        OpenHostRuntimeError::ProjectRoot(std::io::Error::other(error))
+                    })?;
+                    project_root
+                } else {
+                    fs::canonicalize(project_root).map_err(OpenHostRuntimeError::ProjectRoot)?
+                };
                 if !project_root.is_dir() {
                     return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
                         "not a directory",

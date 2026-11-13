@@ -32,7 +32,7 @@ pub(super) async fn dispatch(
     let root = roster.project.root;
     let name = roster.project.name;
     let (target, existing) = tokio::task::spawn_blocking(move || {
-        let root = fs::canonicalize(root)
+        hull_runtime::validate_project_root(&root)
             .map_err(|error| CliError(format!("read project root: {error}")))?;
         let target = root.join("AGENTS.md");
         let existing = inspect_target(&root, &target)?;

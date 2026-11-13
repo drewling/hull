@@ -1,3 +1,4 @@
+use super::project_file_tools::create_file_project_and_task;
 use super::*;
 
 #[tokio::test]
@@ -25,7 +26,7 @@ async fn traversal_project_write_is_rejected_without_changing_files() {
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     let result = generate_command(
         &runtime,
         CommandId::new(),
@@ -60,17 +61,21 @@ async fn project_glob_returns_matching_files_inside_its_project() {
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     fs::write(project_root.join("inside.txt"), "ordinary content").unwrap();
+    fs::write(root.path().join("outside.txt"), "outside").unwrap();
     let provider = tool_then_done("project.glob", serde_json::json!({"pattern": "*.txt"}));
     let project = ProjectId::new();
     let runtime = test_runtime_with_tools(
         root.path(),
         provider.clone(),
-        vec![ToolRegistration::project_glob(project, project_root)],
+        vec![ToolRegistration::project_glob(
+            project,
+            project_root.clone(),
+        )],
     );
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     generate_command(
         &runtime,
         CommandId::new(),
@@ -86,7 +91,7 @@ async fn project_glob_returns_matching_files_inside_its_project() {
     .unwrap();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().flat_map(Message::content).any(|block| matches!(block,
-        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { content } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("inside.txt"))))
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { content } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.lines().any(|line| line == "inside.txt") && !text.contains("outside.txt"))))
     )));
     assert_eq!(provider.request_count(), 2);
 }
@@ -105,12 +110,15 @@ async fn project_glob_rejects_traversal_pattern_before_search() {
     let runtime = test_runtime_with_tools(
         root.path(),
         provider.clone(),
-        vec![ToolRegistration::project_glob(project, project_root)],
+        vec![ToolRegistration::project_glob(
+            project,
+            project_root.clone(),
+        )],
     );
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     generate_command(
         &runtime,
         CommandId::new(),

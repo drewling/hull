@@ -35,6 +35,64 @@ async fn shell_environment(root: &Path) -> hull_runtime::ShellEnvironment {
     .unwrap()
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn replaced_project_root_rejects_mcp_before_server_invocation() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    let outside = scratch.path().join("outside");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&outside).unwrap();
+    let calls = scratch.path().join("mcp-calls");
+    let exit = scratch.path().join("mcp-exit");
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn("call", "echo", serde_json::json!({"text":"must not run"})),
+            text_turn("done"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let project = ProjectId::new();
+    let (route, provider_registration, _) = route_and_provider(provider);
+    let runtime = Runtime::new_with_mcp_servers(
+        Store::open(scratch.path().join("store.sqlite")).unwrap(),
+        scratch.path().join("artifacts"),
+        vec![route],
+        vec![provider_registration],
+        vec![],
+        vec![stdio_registration(project, &root, &calls, &exit)],
+        Some(shell_environment(scratch.path()).await),
+    )
+    .await
+    .unwrap();
+    let (task, owner) = create_project_and_task_at_root(&runtime, project, root.clone()).await;
+    let generation = generate_command(&runtime, project, task, owner);
+    let replace_root = async {
+        started.notified().await;
+        fs::rename(&root, scratch.path().join("original-project")).unwrap();
+        symlink(&outside, &root).unwrap();
+        release.notify_one();
+        started.notified().await;
+        release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(generation, replace_root)
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    assert_eq!(
+        call_log_lines(&calls),
+        0,
+        "MCP server must not receive the refused call"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 const PROVIDER_CALL_ID: &str = "qa-mcp-call-1";
 const ROUTE: &str = "qa-mcp-route";
 const TOOL_TEXT: &str = "fixture round trip";
