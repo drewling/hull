@@ -4,7 +4,7 @@ use hull_core::{CommandId, Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
 
 struct FinalizationNotification {
-    sender: tokio::sync::broadcast::Sender<crate::RunChange>,
+    sender: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
     change: crate::RunChange,
     finalized: bool,
 }
@@ -15,7 +15,7 @@ impl Drop for FinalizationNotification {
             self.change.state = None;
         }
         // A dropped or panicking caller still invalidates observers without claiming a barrier.
-        drop(self.sender.send(self.change));
+        drop(self.sender.send(crate::RuntimeChange::Run(self.change)));
     }
 }
 
@@ -105,7 +105,7 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let run = input.run;
         let mut notification = FinalizationNotification {
-            sender: self.inner.run_changes.clone(),
+            sender: self.inner.changes.clone(),
             change: crate::RunChange {
                 project: input.project(),
                 owner: input.owner,

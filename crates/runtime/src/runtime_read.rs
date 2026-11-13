@@ -2,11 +2,10 @@
 
 use super::{
     Actor, DecisionHistoryPage, DecisionId, DecisionInboxFilter, DecisionInboxPage,
-    DecisionReadContext, EventCursor, EventPage, ProjectEventSubscription, ProjectId,
-    ProjectListPage, ProjectMissionSnapshot, ProjectRoster, ProjectSeatCursor, ProjectSeatPage,
-    RunId, Runtime, RuntimeError, SeatId, SnapshotWithCursor, StoreError, TaskId,
+    DecisionReadContext, EventCursor, EventPage, ProjectId, ProjectListPage,
+    ProjectMissionSnapshot, ProjectRoster, ProjectSeatCursor, ProjectSeatPage, RunId, Runtime,
+    RuntimeError, SeatId, SnapshotWithCursor, StoreError, TaskId,
 };
-use hull_core::DecisionSnapshot;
 use std::path::PathBuf;
 
 /// A review-link target revalidated for an explicit user action.
@@ -219,7 +218,7 @@ impl Runtime {
         .await
     }
 
-    /// Reads the current snapshot for one decision in a host-authorized project set.
+    /// Reads the current decision and its recorded answer in a host-authorized project set.
     ///
     /// `Ok(None)` means the decision is missing or the project is outside the authorized set.
     /// Other Store, worker-admission, and shutdown failures remain errors so callers can keep the
@@ -233,12 +232,12 @@ impl Runtime {
         context: &DecisionReadContext,
         project: ProjectId,
         decision: DecisionId,
-    ) -> Result<Option<DecisionSnapshot>, RuntimeError> {
+    ) -> Result<Option<hull_core::DecisionRecord>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         self.store_call(move |store| {
             match store.get_decision(Actor::User, &projects, project, decision) {
-                Ok(record) => Ok(Some(record.snapshot)),
+                Ok(record) => Ok(Some(record)),
                 Err(StoreError::DecisionNotFound) => Ok(None),
                 Err(error) => Err(error),
             }
@@ -262,9 +261,10 @@ impl Runtime {
         decision: DecisionId,
         selected: &hull_core::ReviewLink,
     ) -> Result<Option<ReviewLinkActivation>, RuntimeError> {
-        let Some(snapshot) = self.get_decision(context, project, decision).await? else {
+        let Some(record) = self.get_decision(context, project, decision).await? else {
             return Ok(None);
         };
+        let snapshot = record.snapshot;
         if !snapshot
             .request
             .review_links
@@ -326,7 +326,7 @@ impl Runtime {
         }
     }
 
-    /// Reads one bounded, project-scoped decision event history page.
+    /// Reads one bounded, project-scoped decision activity history page.
     ///
     /// # Errors
     ///
@@ -337,7 +337,7 @@ impl Runtime {
         context: &DecisionReadContext,
         project: ProjectId,
         decision: DecisionId,
-        before_id: Option<hull_core::EventId>,
+        before_id: Option<u64>,
         limit: usize,
     ) -> Result<DecisionHistoryPage, RuntimeError> {
         let _operation = self.begin_public_operation()?;
@@ -389,25 +389,6 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.events_after(project, cursor, 1_000))
             .await
-    }
-
-    /// Subscribes to durable project events strictly after a snapshot's cursor.
-    ///
-    /// The subscription polls the durable journal and returns ordered, project-scoped pages. It
-    /// therefore catches up after missed notifications, reconnects, and Runtime restarts. Pages
-    /// remain pending until the consumer acknowledges them after applying their events. Drop the
-    /// subscription to stop waiting, and persist the last applied cursor with consumer state.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RuntimeError::ShuttingDown`] if Runtime no longer accepts public operations.
-    pub fn subscribe_project_events(
-        &self,
-        project: ProjectId,
-        after: EventCursor,
-    ) -> Result<ProjectEventSubscription, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        Ok(ProjectEventSubscription::new(self.clone(), project, after))
     }
 }
 

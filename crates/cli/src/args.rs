@@ -149,10 +149,13 @@ enum WorkCommand {
         project: Option<String>,
         prompt: String,
     },
-    /// List work.
+    /// List a bounded page of work.
     List {
         #[arg(long)]
         project: Option<String>,
+        /// Continue after the task ID returned by a previous page.
+        #[arg(long)]
+        after: Option<String>,
     },
     /// Show one task.
     Status {
@@ -350,7 +353,7 @@ fn work_request(command: WorkCommand) -> Result<CliCommand, ParseError> {
             }
         }
         WorkCommand::Accept { task, project } => CliCommand::WorkAccept { task, project },
-        WorkCommand::List { project } => CliCommand::WorkList { project },
+        WorkCommand::List { project, after } => CliCommand::WorkList { project, after },
         WorkCommand::Status { task, project } => CliCommand::WorkStatus { task, project },
     })
 }

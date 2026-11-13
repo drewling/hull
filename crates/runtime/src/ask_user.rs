@@ -60,12 +60,14 @@ struct StrictArtifactRef {
 struct AskUserTool {
     store: Arc<Mutex<Option<Store>>>,
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    changes: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
     schema: ToolSchema,
 }
 
 pub(super) fn tool_registration(
     store: Arc<Mutex<Option<Store>>>,
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    changes: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
 ) -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
@@ -143,6 +145,7 @@ pub(super) fn tool_registration(
     Ok(ToolRegistration::new(Arc::new(AskUserTool {
         store,
         store_workers,
+        changes,
         schema: ToolSchema {
             name: TOOL_NAME.to_owned(),
             version: 1,
@@ -172,6 +175,7 @@ impl RuntimeTool for AskUserTool {
             }
         };
         let store_workers = self.store_workers.clone();
+        let changes = self.changes.clone();
         Box::pin(async move {
             let Some(store) = store else {
                 return Ok(tool_error(
@@ -219,6 +223,7 @@ impl RuntimeTool for AskUserTool {
                 request,
             };
             let run = context.run.run;
+            let project = context.run.project();
             let attempt = context.attempt;
             let result = tokio::select! {
                 () = cancellation.cancelled() => {
@@ -232,9 +237,12 @@ impl RuntimeTool for AskUserTool {
                             .map_err(RuntimeError::Store)?;
                         let mut input = input;
                         input.request.origin.task = source_task;
-                        store
-                            .create_decision_for_run(input)
-                            .map_err(RuntimeError::Store)
+                        store.create_decision_for_run(input).map_err(RuntimeError::Store)?;
+                        drop(changes.send(crate::RuntimeChange::Data {
+                            project,
+                            decision: Some(decision_id),
+                        }));
+                        Ok(())
                     },
                 ) => result,
             };
@@ -510,10 +518,10 @@ pub(super) async fn route_away_question(
         return;
     };
     let decision = DecisionId::from_uuid(call.id().as_uuid());
-    let Ok(Some(snapshot)) = runtime.get_decision(&read, project, decision).await else {
+    let Ok(Some(record)) = runtime.get_decision(&read, project, decision).await else {
         return;
     };
-    let request = &snapshot.request;
+    let request = &record.snapshot.request;
     let data = json!({
         "project_id": project, "decision_id": decision,
         "question": request.question, "options": request.response_options,

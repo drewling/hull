@@ -394,8 +394,10 @@ impl Runtime {
         wake: WakeId,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.mark_wake_delivered(project, wake))
-            .await
+        self.store_change(Some(project), None, move |store| {
+            store.mark_wake_delivered(project, wake)
+        })
+        .await
     }
 
     /// Persists either a bounded exponential retry time or a durable stopped state for a failed wake.
@@ -416,9 +418,10 @@ impl Runtime {
         let decision =
             wake_backoff::decide_wake_retry(now, wake.attempts.saturating_add(1), retryable);
         let _operation = self.begin_public_operation()?;
+        let project = wake.project;
         let persistence = match decision {
             WakeRetryDecision::RetryAt(next_attempt_at) => {
-                self.store_call(move |store| {
+                self.store_change(Some(project), None, move |store| {
                     store.defer_wake(
                         wake.project,
                         wake.id,
@@ -431,7 +434,7 @@ impl Runtime {
                 .await
             }
             WakeRetryDecision::Stop => {
-                self.store_call(move |store| {
+                self.store_change(Some(project), None, move |store| {
                     store.stop_wake(
                         wake.project,
                         wake.id,

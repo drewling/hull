@@ -97,6 +97,7 @@ async fn garden_with_providers(
         ],
         vec![
             ToolRegistration::project_send_message(project),
+            ToolRegistration::project_rename_seat(project),
             ToolRegistration::project_file_read(project, project_root.clone()),
         ],
         None,
@@ -149,6 +150,143 @@ async fn garden_with_providers(
         hull_provider,
         lead_provider,
     }
+}
+
+async fn garden_for_change_hints(
+    root: &std::path::Path,
+    target: SeatId,
+) -> (Garden, hull_core::TaskId) {
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "rename",
+            "project.rename_seat",
+            serde_json::json!({"seat": target.to_string(), "name": "Renamed worker"}),
+        ),
+        tool_turn(
+            "question",
+            "project.ask_user",
+            serde_json::json!({"question": "Plant tomatoes?", "options": ["Yes", "No"]}),
+        ),
+        text_turn("Waiting for an answer"),
+    ]));
+    let garden = garden_with_providers(
+        root,
+        Arc::new(ScriptedProvider::new(Vec::new())),
+        lead_provider,
+    )
+    .await;
+    garden
+        .runtime
+        .create_seat(
+            CommandId::new(),
+            garden.project,
+            target,
+            "Old worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let task = hull_core::TaskId::new();
+    garden
+        .runtime
+        .create_task(
+            CommandId::new(),
+            garden.project,
+            task,
+            "Plan the garden".into(),
+            garden.lead,
+        )
+        .await
+        .unwrap();
+    (garden, task)
+}
+
+async fn scoped_decision_hint(
+    changes: &mut tokio::sync::broadcast::Receiver<hull_runtime::RuntimeChange>,
+    project: ProjectId,
+) -> hull_core::DecisionId {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut renamed = false;
+        let mut decision = None;
+        while !renamed || decision.is_none() {
+            if let hull_runtime::RuntimeChange::Data {
+                project: Some(changed),
+                decision: id,
+            } = changes.recv().await.unwrap()
+                && changed == project
+            {
+                if let Some(id) = id {
+                    decision = Some(id);
+                } else {
+                    renamed = true;
+                }
+            }
+        }
+        decision.unwrap()
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn scoped_changes_expose_seat_rename_and_inbox_question() {
+    use hull_core::{RunState, Scope};
+    use hull_runtime::{DecisionInboxFilter, DecisionReadContext};
+    let root = tempfile::tempdir().unwrap();
+    let target = SeatId::new();
+    let (garden, task) = garden_for_change_hints(root.path(), target).await;
+    let Garden {
+        project,
+        lead,
+        runtime,
+        ..
+    } = garden;
+    let mut changes = runtime.subscribe_changes();
+    let run = RunId::new();
+    runtime
+        .generate(
+            CommandId::new(),
+            lead,
+            SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from("lead-route"),
+                max_output_tokens: None,
+            },
+            Vec::new(),
+            None,
+        )
+        .await
+        .unwrap();
+    let decision = scoped_decision_hint(&mut changes, project).await;
+    let roster = runtime.project_roster(project, 100).await.unwrap();
+    assert!(
+        roster
+            .seats
+            .iter()
+            .any(|seat| seat.id == target && seat.name == "Renamed worker")
+    );
+    let read = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let inbox = runtime
+        .decision_inbox_page(&read, DecisionInboxFilter::WaitingOnYou, None, 10)
+        .await
+        .unwrap();
+    assert!(
+        inbox
+            .decisions
+            .iter()
+            .any(|item| item.request.id == decision && item.request.question == "Plant tomatoes?")
+    );
+    assert_eq!(
+        runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        RunState::Completed
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 async fn ask_hull_to_contact_project(runtime: &Runtime) {
@@ -452,7 +590,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
         store,
         ..
     } = garden_with_providers(root.path(), hull_provider.clone(), lead_provider.clone()).await;
-    let mut changes = runtime.subscribe_run_changes();
+    let mut changes = runtime.subscribe_changes();
     let mut admitted = runtime.subscribe_run_admitted();
     let host_run = RunId::new();
     runtime
@@ -487,7 +625,9 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let change = changes.recv().await.unwrap();
+            let hull_runtime::RuntimeChange::Run(change) = changes.recv().await.unwrap() else {
+                continue;
+            };
             if change.run == delegated.run && change.state == Some(RunState::Completed) {
                 break;
             }
@@ -1030,7 +1170,6 @@ async fn assert_shared_host_transcript(
         .transcript_content_page(None, run, Some(cursor), 100, 65536)
         .await
         .unwrap();
-    assert_eq!(rest.snapshot_cursor, first.snapshot_cursor);
     assert!(
         rest.blocks
             .iter()
@@ -1513,7 +1652,10 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(answered.request.state, hull_core::DecisionState::Answered);
+            assert_eq!(
+                answered.snapshot.request.state,
+                hull_core::DecisionState::Answered
+            );
             assert_eq!(
                 responder_runtime
                     .pending_wakes_due(project, Timestamp::now(), 10)

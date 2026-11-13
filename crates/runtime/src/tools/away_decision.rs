@@ -48,12 +48,13 @@ pub(super) async fn answer(
     let Ok(read) = DecisionReadContext::for_local_user(vec![input.project_id]) else {
         return tool_error("invalid_answer", "The project is invalid.");
     };
-    let Ok(Some(snapshot)) = runtime
+    let Ok(Some(record)) = runtime
         .get_decision(&read, input.project_id, input.decision_id)
         .await
     else {
         return tool_error("unavailable", "The decision is no longer available.");
     };
+    let snapshot = record.snapshot;
     if snapshot.request.state == hull_core::DecisionState::Answered {
         return ToolOutcome::Success {
             content: vec![ContentBlock::Text {
