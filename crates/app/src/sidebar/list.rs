@@ -11,16 +11,15 @@ use hull_core::ProjectListItem;
 use hull_core::SeatView;
 
 use super::menu::{ProjectMenu, project_actions_button, project_actions_menu};
-use super::rows::status_dot;
+use super::rail::seat_avatar;
 use super::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps};
 use crate::components::empty_state_note;
 use crate::hull_row::HullRow;
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, LABEL_SIZE, META_SIZE, PROJECT_LIST_ROW_HEIGHT,
+    ActiveHullTheme as _, BODY_SIZE, LABEL_SIZE, META_SIZE, PROJECT_LIST_ROW_HEIGHT,
     SEAT_ROW_HEIGHT, SIDEBAR_DETAIL_ROW_HEIGHT, SIDEBAR_GROUP_PAD_X, SIDEBAR_ROW_PAD_X,
-    SIDEBAR_STATUS_GAP, spacing,
+    SIDEBAR_SEAT_AVATAR_SIZE, SIDEBAR_STATUS_GAP, spacing,
 };
-use crate::view_model::AppSeatStatus;
 
 impl Sidebar {
     pub(super) fn project_list(
@@ -362,17 +361,13 @@ fn seat_row(
                 .min_w_0()
                 .items_center()
                 .gap(px(spacing::XS))
-                .child(
-                    div()
-                        .w(px(ICON_SIZE))
-                        .flex_none()
-                        .flex()
-                        .justify_center()
-                        .when(
-                            app_seat_status_for_view(seat) == AppSeatStatus::Running,
-                            |slot| slot.child(status_dot(app_seat_status_for_view(seat), cx)),
-                        ),
-                )
+                .child(seat_avatar(
+                    seat,
+                    SIDEBAR_SEAT_AVATAR_SIZE,
+                    selected,
+                    keyboard_focused,
+                    cx,
+                ))
                 .child(
                     div()
                         .min_w_0()

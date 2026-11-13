@@ -86,7 +86,12 @@ pub(crate) async fn send_message(
         return tool_error("unknown_recipient", "Hull cannot send itself a message.");
     }
     match runtime
-        .send_seat_message(project, context.run.owner, &arguments.to, arguments.text)
+        .send_seat_message(
+            project,
+            context.run.owner,
+            &arguments.to,
+            (arguments.text, None),
+        )
         .await
     {
         Ok(Some((seat, task))) => {
@@ -143,8 +148,9 @@ impl Runtime {
         project: Option<ProjectId>,
         from_seat: SeatId,
         to: &str,
-        text: String,
+        content: (String, Option<String>),
     ) -> Result<Option<(SeatId, Option<TaskId>)>, SendMessageFailure> {
+        let (text, display_text) = content;
         let recipient = match project {
             _ if to.trim().eq_ignore_ascii_case("hull") => Some((None, SeatId::HULL_LEAD)),
             Some(project) => {
@@ -171,12 +177,13 @@ impl Runtime {
             work: project.map(|project| (project, TaskId::new())),
             from_seat,
             text,
+            display_text,
             created_at: Timestamp::now(),
         };
         let work = message_work(&message)?;
         let input = if let Some((project, task)) = message.work {
             let (sender, label) = self.sender_label(Some(project), from_seat).await?;
-            let framed = Message::new(
+            let mut framed = Message::new(
                 message.id,
                 Role::User,
                 vec![ContentBlock::Text {
@@ -184,6 +191,9 @@ impl Runtime {
                 }],
             )
             .with_sender_label(label);
+            if let Some(display) = &message.display_text {
+                framed = framed.with_display_text(display.clone());
+            }
             Some(
                 self.write_task_execution_input_artifact(project, task, vec![framed])
                     .await?,
@@ -276,14 +286,18 @@ impl Runtime {
             let (sender, label) = self
                 .sender_label(work.map(|(project, _)| project), from_seat)
                 .await?;
-            Message::new(
+            let mut framed = Message::new(
                 id,
                 Role::User,
                 vec![ContentBlock::Text {
                     text: framed_text(&sender, &message.text),
                 }],
             )
-            .with_sender_label(label)
+            .with_sender_label(label);
+            if let Some(display) = &message.display_text {
+                framed = framed.with_display_text(display.clone());
+            }
+            framed
         };
         let run = RunId::new();
         let execution = match work {
