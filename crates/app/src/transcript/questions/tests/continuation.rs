@@ -179,20 +179,25 @@ async fn answering_a_project_seat_question_in_its_transcript_continues_once(
             view.question_answers.contains_key(&decision)
         })
         .await;
-    let mut editor_bounds = None;
-    for _ in 0..10_000 {
-        window.run_until_parked();
+    use futures_util::{
+        StreamExt,
+        future::{Either, select},
+    };
+    let answer = window.update(|_, cx| view.read(cx).question_answers[&decision].clone());
+    let mut updates = window.notifications(&answer);
+    let mut timeout = Box::pin(window.executor().timer(std::time::Duration::from_secs(3)));
+    let editor = loop {
         window.update(|window, cx| window.draw(cx).clear(cx));
-        editor_bounds = window.debug_bounds("inbox-answer-editor");
-        if editor_bounds.is_some() {
-            break;
+        if let Some(bounds) = window.debug_bounds("inbox-answer-editor") {
+            break bounds;
         }
-        executor.block_on(async { tokio::task::yield_now().await });
-    }
-    window.simulate_click(
-        editor_bounds.expect("inline editor is mounted").center(),
-        gpui::Modifiers::default(),
-    );
+        match select(updates.next(), timeout).await {
+            Either::Left((Some(()), remaining)) => timeout = remaining,
+            Either::Left((None, _)) => panic!("inline answer view was dropped"),
+            Either::Right(_) => panic!("inline editor did not become ready"),
+        }
+    };
+    window.simulate_click(editor.center(), gpui::Modifiers::default());
     window.simulate_input("Proceed carefully");
     window.simulate_keystrokes("secondary-enter");
     window

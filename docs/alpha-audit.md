@@ -248,7 +248,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-37 Deterministic tests instead of wall-clock polling**, medium, rewrite, L
 - Merges: TC-12.
-- Evidence: Four transcript cases remain: `crates/app/src/transcript/tests/history.rs::{reopened_short_history_loads_three_runs_in_chronological_order,scrolling_up_loads_older_runs_after_reopening,hull_lead_history_shows_project_free_transcript}` and `crates/app/src/transcript/questions/tests/continuation.rs::answering_a_project_seat_question_in_its_transcript_continues_once`. The multi-thread Tokio attempt panicked because GPUI's test scheduler was used from the wrong thread. Current-thread run `4ce9253e-36f1-47cf-b0c5-e4dd5e9c5083` failed all four: three `wait_for_view` calls timed out after five seconds; the continuation editor bounds remained absent after render, `run_until_parked`, and a second render. The four cases need a readiness signal that the view does not expose.
+- Evidence: Runtime subprocess and provider-route tests still use repeated sleeps to await readiness (`crates/runtime/tests/integration/process_tool_acceptance.rs`, `mcp_stdio_acceptance.rs`, and `crates/runtime/src/host_config/provider_routes/tests.rs`). Production code also uses sleep for actual deadlines and scheduling, so a blanket ban would affect more than tests.
 - How: use gpui's `run_until_parked` and `advance_clock`, a paused tokio clock, and channels. Keep one `eventually()` per crate for subprocess tests. Add `disallowed-methods` for `thread::sleep` and `tokio::time::sleep`. Drop `--test-threads=2`.
 - Depends on: P2-36.
 
