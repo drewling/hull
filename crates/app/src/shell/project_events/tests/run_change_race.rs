@@ -189,7 +189,7 @@ async fn unrelated_project_changes_do_not_restart_a_mounted_home_read(
         })
     });
     receive_with_window(&mut read_started, window).await;
-    let held = crate::runtime_data::test_support::occupy_read_slots(&data);
+    let held = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
     executor
         .block_on(runtime.create_seat(
             CommandId::new(),
