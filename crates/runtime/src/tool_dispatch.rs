@@ -73,6 +73,17 @@ impl Runtime {
                         message: "A previous project patch could not be rolled back safely. No further tools will run until project recovery is resolved.".into(),
                     });
         }
+        let project_root = self.project_roster_internal(project, 1).await?.project.root;
+        let root_to_validate = project_root.clone();
+        let root_valid = self
+            .blocking_call(move || Ok(hull_store::validate_project_root(&root_to_validate).is_ok()))
+            .await?;
+        if !root_valid {
+            return not_dispatched(&call, ToolOutcome::Error {
+                code: "invalid_project_root".into(),
+                message: "The registered project root has changed or is unavailable; no tool was run.".into(),
+            });
+        }
         if matches!(
             call.name(),
             "list_projects" | "answer_decision" | "project.list_dir"
@@ -108,7 +119,7 @@ impl Runtime {
                 .get(&(None, call.name().to_owned()))
                 .cloned()
         });
-        let Some(registration) = registration else {
+        let Some(mut registration) = registration else {
             let context_has_other_tool =
                 self.inner
                     .project_host_contexts
@@ -132,6 +143,22 @@ impl Runtime {
             }
             return Err(RuntimeError::UnknownTool);
         };
+        match &mut registration.backend {
+            ToolBackend::ProjectFileRead { root, .. }
+            | ToolBackend::ProjectFileWrite { root, .. }
+            | ToolBackend::ProjectEdit { root, .. }
+            | ToolBackend::ProjectGrep { root, .. }
+            | ToolBackend::ProjectGlob { root, .. }
+            | ToolBackend::ProjectApplyPatch { root, .. }
+            | ToolBackend::ProjectUpdateLeadSeatInstructions { root, .. }
+            | ToolBackend::ProjectSetWorkingDirectory { root, .. } => {
+                root.clone_from(&project_root)
+            }
+            ToolBackend::Skill {
+                project_root: root, ..
+            } => *root = Some((project, project_root.clone())),
+            _ => {}
+        }
         let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
         if call.provider_call_id().is_none()
             || (!is_mcp
@@ -210,22 +237,14 @@ impl Runtime {
                     .and_then(serde_json::Value::as_str),
                 None | Some("run" | "start")
             ) {
-            let roster = self.project_roster_internal(project, 1).await?;
-            let root = roster.project.root;
-            let root = self
-                .blocking_call(move || {
-                    let root = std::fs::canonicalize(root)
-                        .map_err(|_| RuntimeError::InvalidProjectRoot)?;
-                    if !root.is_dir() {
-                        return Err(RuntimeError::InvalidProjectRoot);
-                    }
-                    Ok(root)
-                })
-                .await?;
             let working_directory = self
-                .resolved_seat_working_directory(project, context.owner, Some(root.as_path()))
+                .resolved_seat_working_directory(
+                    project,
+                    context.owner,
+                    Some(project_root.as_path()),
+                )
                 .await?;
-            Some(working_directory.unwrap_or(root))
+            Some(working_directory.unwrap_or_else(|| project_root.clone()))
         } else {
             None
         };
@@ -515,6 +534,16 @@ impl Runtime {
             max_output_bytes,
         } = &registration.backend
         {
+            let bounded_root = root.clone();
+            if !self
+                .blocking_call(move || Ok(hull_store::validate_project_root(&bounded_root).is_ok()))
+                .await?
+            {
+                return not_dispatched(&call, ToolOutcome::Error {
+                    code: "invalid_project_root".into(),
+                    message: "The registered process root has changed or is unavailable; no tool was run.".into(),
+                });
+            }
             let Some(environment) = self.inner.shell_environment.as_ref() else {
                 return not_dispatched(
                     &call,

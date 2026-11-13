@@ -1,5 +1,28 @@
 use super::*;
 
+async fn create_file_project_and_task(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    root: &std::path::Path,
+) {
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "fixture".into(),
+            root.to_path_buf(),
+        )
+        .await
+        .unwrap();
+    create_test_seat(runtime, project, seat).await;
+    runtime
+        .create_task(CommandId::new(), project, task, "generate".into(), seat)
+        .await
+        .unwrap();
+}
+
 fn assert_file_contents(path: &std::path::Path, expected: &str) {
     assert_eq!(fs::read_to_string(path).unwrap(), expected);
 }
@@ -31,7 +54,7 @@ async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_roun
             ToolRegistration::project_edit(project, project_root.clone()),
         ],
     );
-    create_project_and_task(&runtime, project, seat, task).await;
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
 
     generate_command(
         &runtime,
@@ -83,7 +106,7 @@ async fn public_project_edit_replaces_a_match_from_a_large_file_page() {
             ToolRegistration::project_edit(project, project_root.clone()),
         ],
     );
-    create_project_and_task(&runtime, project, seat, task).await;
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
 
     generate_command(
         &runtime,
@@ -134,7 +157,7 @@ async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
             ToolRegistration::project_edit(project, project_root.clone()),
         ],
     );
-    create_project_and_task(&runtime, project, seat, task).await;
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
 
     generate_command(
         &runtime,
@@ -288,10 +311,10 @@ async fn project_patch_deletes_a_completely_read_small_file() {
         provider,
         vec![
             ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_apply_patch(project, project_root),
+            ToolRegistration::project_apply_patch(project, project_root.clone()),
         ],
     );
-    create_project_and_task(&runtime, project, seat, task).await;
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     generate_command(
         &runtime,
         CommandId::new(),
@@ -324,9 +347,12 @@ async fn project_patch_requires_a_prior_read_for_an_existing_file() {
     let runtime = test_runtime_with_tools(
         root.path(),
         tool_then_done("project.apply_patch", serde_json::json!({"patch":patch})),
-        vec![ToolRegistration::project_apply_patch(project, project_root)],
+        vec![ToolRegistration::project_apply_patch(
+            project,
+            project_root.clone(),
+        )],
     );
-    create_project_and_task(&runtime, project, seat, task).await;
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     generate_command(
         &runtime,
         CommandId::new(),
@@ -391,7 +417,7 @@ async fn project_patch_rejects_file_changed_after_paged_read() {
             ToolRegistration::project_apply_patch(project, project_root.clone()),
         ],
     );
-    create_project_and_task(&runtime, project, seat, task).await;
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     let worker = runtime.clone();
     let generation = tokio::spawn(async move {
         generate_command(
@@ -471,10 +497,10 @@ async fn paged_read_cannot_authorize_delete_or_unseen_patch_hunk() {
             provider,
             vec![
                 ToolRegistration::project_file_read(project, project_root.clone()),
-                ToolRegistration::project_apply_patch(project, project_root),
+                ToolRegistration::project_apply_patch(project, project_root.clone()),
             ],
         );
-        create_project_and_task(&runtime, project, seat, task).await;
+        create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
         generate_command(
             &runtime,
             CommandId::new(),

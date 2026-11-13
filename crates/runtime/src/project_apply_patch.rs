@@ -76,13 +76,10 @@ pub(crate) struct SnapshotRestoreReport {
 }
 
 pub(crate) fn restore_project_mutation_snapshots(
-    root: PathBuf,
+    root: &Path,
     snapshots: Vec<hull_store::ProjectMutationSnapshot>,
 ) -> Result<SnapshotRestoreReport, String> {
-    let root = fs::canonicalize(root).map_err(|_| "project root is unavailable".to_owned())?;
-    if !root.is_dir() {
-        return Err("project root is not a directory".to_owned());
-    }
+    hull_store::validate_project_root(root).map_err(|_| "invalid project root".to_owned())?;
     let root_identity = root.to_string_lossy().into_owned();
     let mut planned = Vec::new();
     let mut already_restored_paths = Vec::new();
@@ -99,7 +96,7 @@ pub(crate) fn restore_project_mutation_snapshots(
             });
             continue;
         }
-        let Ok(current) = read_project_file(&root, &snapshot.path) else {
+        let Ok(current) = read_project_file(root, &snapshot.path) else {
             conflicts.push(super::project_undo::ProjectUndoConflict {
                 path: snapshot.path,
                 reason: "path is unsafe or cannot be read".to_owned(),
@@ -129,7 +126,7 @@ pub(crate) fn restore_project_mutation_snapshots(
         Vec::new()
     } else {
         let paths = planned.iter().map(|change| change.path.clone()).collect();
-        apply_changes(&root, &planned, || false)
+        apply_changes(root, &planned, || false)
             .map(|_| ())
             .map_err(|outcome| match outcome {
                 ToolOutcome::Error { message, .. } => message,
@@ -361,7 +358,7 @@ async fn validate_project_patch(
     receipts: HashMap<ProjectRelativePath, crate::project_edit::ReadReceipt>,
 ) -> Result<Vec<StreamPlannedFileChange>, ToolOutcome> {
     match tokio::task::spawn_blocking(move || {
-        let root = fs::canonicalize(root).map_err(|_| ApplyPatchError::InvalidPath)?;
+        hull_store::validate_project_root(&root).map_err(|_| ApplyPatchError::InvalidPath)?;
         plan_patch_with_after(
             &patch,
             |path| read_project_file(&root, path),
@@ -606,8 +603,8 @@ fn read_project_file(
 }
 
 fn checked_target(root: &Path, path: &ProjectRelativePath) -> Result<PathBuf, ApplyPatchError> {
-    let root = fs::canonicalize(root).map_err(|_| ApplyPatchError::InvalidPath)?;
-    let mut target = root.clone();
+    hull_store::validate_project_root(root).map_err(|_| ApplyPatchError::InvalidPath)?;
+    let mut target = root.to_path_buf();
     let components = path.as_str().split('/').collect::<Vec<_>>();
     for (index, component) in components.iter().enumerate() {
         target.push(component);
@@ -637,7 +634,7 @@ fn checked_target(root: &Path, path: &ProjectRelativePath) -> Result<PathBuf, Ap
         }
     }
     let resolved = fs::canonicalize(&target).map_err(|_| ApplyPatchError::InvalidPath)?;
-    if !resolved.starts_with(&root) {
+    if !resolved.starts_with(root) {
         return Err(ApplyPatchError::InvalidPath);
     }
     Ok(resolved)

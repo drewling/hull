@@ -4,10 +4,213 @@ use hull_core::{
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, ShutdownMode, ToolRegistration,
-    testing::{ScriptedProvider, text_turn, tool_turn, with_usage},
+    testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn, with_usage},
 };
 use hull_store::Store;
 use std::{fs, sync::Arc};
+
+#[cfg(unix)]
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise every project filesystem tool through one replaced-root turn."
+)]
+async fn replaced_project_root_cannot_redirect_tools_outside_the_project() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    let outside = scratch.path().join("outside");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "outside-only-secret").unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[
+            (
+                "write",
+                "project.write_file",
+                serde_json::json!({"path":"write.txt", "content":"escape", "expected_hash":null}),
+            ),
+            (
+                "patch",
+                "project.apply_patch",
+                serde_json::json!({"patch":"*** Begin Patch\n*** Add File: patch.txt\n+escape\n*** End Patch"}),
+            ),
+            (
+                "shell",
+                "shell",
+                serde_json::json!({"command":"printf escape > shell.txt"}),
+            ),
+            (
+                "read",
+                "project.read_file",
+                serde_json::json!({"path":"secret.txt"}),
+            ),
+            ("list", "project.list_dir", serde_json::json!({})),
+            (
+                "grep",
+                "project.grep",
+                serde_json::json!({"pattern":"outside-only-secret"}),
+            ),
+            (
+                "glob",
+                "project.glob",
+                serde_json::json!({"pattern":"*.txt"}),
+            ),
+        ]),
+        text_turn("done"),
+    ]).with_gate(started.clone(), release.clone()));
+    let route = RouteId::from("root-check");
+    let provider_id = ProviderId::from("root-check");
+    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
+    let observer = store.clone();
+    let shell_environment = hull_runtime::capture_login_shell_environment(
+        std::path::Path::new("/bin/sh"),
+        vec![("HOME".into(), scratch.path().as_os_str().to_owned())],
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let runtime = Runtime::new_with_tools(
+        store,
+        scratch.path().join("artifacts"),
+        vec![file_route(&route, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+        vec![
+            ToolRegistration::project_file_write(project, &root),
+            ToolRegistration::project_apply_patch(project, &root),
+            ToolRegistration::project_file_read(project, &root),
+            ToolRegistration::project_shell(),
+            ToolRegistration::project_grep(project, &root),
+            ToolRegistration::project_glob(project, &root),
+        ],
+        Some(shell_environment),
+    )
+    .unwrap();
+    create_file_project_and_task(&runtime, project, task, owner, root.clone()).await;
+    let generation = runtime.generate(
+        CommandId::new(),
+        owner,
+        hull_runtime::SeatMessageExecution {
+            run,
+            work: Some((Scope::of_project(project), task)),
+            route,
+            max_output_tokens: Some(128),
+        },
+        vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "exercise tools".into(),
+            }],
+        )],
+        None,
+    );
+    let replace_root = async {
+        started.notified().await;
+        fs::rename(&root, scratch.path().join("original-project")).unwrap();
+        symlink(&outside, &root).unwrap();
+        release.notify_one();
+        started.notified().await;
+        release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(generation, replace_root)
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    let history = observer.transcripts_for_run(run).unwrap();
+    let results = history
+        .iter()
+        .flat_map(|record| record.message.content())
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(result.outcome()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(results.len(), 7, "every proposed tool must be refused");
+    let codes = results
+        .iter()
+        .map(|outcome| match outcome {
+            hull_core::ToolOutcome::Error { code, .. } => code.as_str(),
+            _ => panic!("tool unexpectedly succeeded: {outcome:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        codes,
+        [
+            "invalid_project_root",
+            "invalid_project_root",
+            "invalid_project_root",
+            "invalid_project_root",
+            "invalid_project_root",
+            "invalid_project_root",
+            "invalid_project_root"
+        ]
+    );
+    assert!(!outside.join("write.txt").exists());
+    assert!(!outside.join("patch.txt").exists());
+    assert!(!outside.join("shell.txt").exists());
+    assert!(!format!("{results:?}").contains("outside-only-secret"));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn replaced_project_root_is_rejected_before_loading_instructions_or_calling_provider() {
+    use std::os::unix::fs::symlink;
+
+    let acceptance = setup_file_acceptance().await;
+    let outside = acceptance.root.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("AGENTS.md"), "outside-only-secret").unwrap();
+    fs::rename(
+        &acceptance.project_root,
+        acceptance.root.path().join("original-project"),
+    )
+    .unwrap();
+    symlink(&outside, &acceptance.project_root).unwrap();
+    let result = acceptance
+        .runtime
+        .generate(
+            acceptance.command_id,
+            acceptance.owner,
+            hull_runtime::SeatMessageExecution {
+                run: acceptance.run,
+                work: Some((Scope::of_project(acceptance.project), acceptance.task)),
+                route: acceptance.route_id.clone(),
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                acceptance.message_id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "inspect project".into(),
+                }],
+            )],
+            None,
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(acceptance.provider.request_count(), 0);
+    assert!(!outside.join(FILE_PATH).exists());
+    acceptance
+        .runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .unwrap();
+}
 
 const PROVIDER_CALL_ID: &str = "provider-tool-01";
 const FILE_PATH: &str = "notes/generated.txt";

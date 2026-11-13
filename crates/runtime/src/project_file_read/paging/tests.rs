@@ -5,7 +5,7 @@ use std::fs;
 fn page(root: &Path, path: &str, arguments: &Value) -> Result<Value, PageError> {
     let request = Request::parse(arguments)?;
     let page = read(
-        root,
+        &fs::canonicalize(root).unwrap(),
         &ProjectRelativePath::new(path.to_owned()).unwrap(),
         &request,
         &CancellationToken::new(),

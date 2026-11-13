@@ -198,7 +198,7 @@ mod tests {
         fs::write(directory.path().join(path.as_str()), &contents).unwrap();
 
         assert_eq!(
-            read_project_text(directory.path(), &path).unwrap(),
+            read_project_text(&fs::canonicalize(directory.path()).unwrap(), &path).unwrap(),
             contents
         );
     }
@@ -213,9 +213,12 @@ mod tests {
         )
         .unwrap();
 
-        let read =
-            read_project_text_or_first_page(directory.path(), &path, &CancellationToken::new())
-                .unwrap();
+        let read = read_project_text_or_first_page(
+            &fs::canonicalize(directory.path()).unwrap(),
+            &path,
+            &CancellationToken::new(),
+        )
+        .unwrap();
         let DefaultProjectRead::Page(page) = read else {
             panic!("the maximum-size file must use the bounded page response");
         };

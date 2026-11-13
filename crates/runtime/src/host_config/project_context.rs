@@ -6,7 +6,6 @@ use hull_core::{ContentHash, ProjectId};
 use std::sync::atomic::Ordering;
 use std::{
     collections::HashMap,
-    fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -163,13 +162,9 @@ impl Runtime {
             })?;
         let stored_root = roster.project.root;
         self.blocking_call(move || {
-            let root = fs::canonicalize(stored_root).and_then(|root| {
-                if root.is_dir() {
-                    Ok(root)
-                } else {
-                    Err(std::io::Error::other("not a directory"))
-                }
-            });
+            let root = hull_store::validate_project_root(&stored_root)
+                .map(|()| stored_root)
+                .map_err(std::io::Error::other);
             Ok(root)
         })
         .await
