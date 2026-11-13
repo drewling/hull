@@ -28,7 +28,6 @@ mod project_completed_work;
 mod project_definition;
 mod project_lead;
 mod project_lead_work;
-mod project_list_events;
 mod project_mutation;
 mod project_paths;
 mod project_reads;
@@ -76,7 +75,6 @@ pub use project_definition::{
     PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::ProjectLeadProvision;
-pub use project_list_events::MAX_PROJECT_LIST_CHANGE_PAGE_SIZE;
 pub use project_mutation::{
     ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState, ReplaceLeadSeatInstruction,
@@ -277,8 +275,6 @@ pub enum StoreError {
     DecisionBlockerChanged,
     #[error("decision inbox/history/outbox cursor is invalid for this query context")]
     InvalidDecisionCursor,
-    #[error("project-list event cursor is invalid or no longer present in the shared journal")]
-    InvalidProjectListCursor,
     #[error("decision payload is invalid")]
     InvalidDecision,
     #[error("routine definition or occurrence is invalid")]
