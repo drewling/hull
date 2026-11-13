@@ -1,4 +1,7 @@
 use crate::theme::ActiveHullTheme as _;
+
+#[cfg(test)]
+mod tests;
 use gpui::{App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
@@ -68,45 +71,52 @@ pub(crate) fn render(
     let tooltip = status.tooltip();
     let (briefing_label, briefing_accessibility_label, briefing_tooltip) =
         briefing_copy(briefing == AwayBriefingState::Failed);
-    let (on_change, on_open) = (std::rc::Rc::new(on_change), std::rc::Rc::new(on_open));
     let icon = away_icon();
-    let switch_on_change = on_change.clone();
     let switch = Switch::new("away-mode")
         .checked(checked)
         .disabled(disabled)
         .accessibility_label(label)
         .tooltip(tooltip)
-        .on_change(move |checked, window, cx| switch_on_change(checked, window, cx));
+        .on_change(on_change);
 
-    theme
-        .list_row(div().id("away-mode-row").flex().items_center(), checked)
-        .h(px(SEAT_ROW_HEIGHT))
+    div()
         .w_full()
-        .px(px(ROW_PAD_X))
-        .gap_x(px(STATUS_GAP))
-        .text_size(px(BODY_SIZE))
+        .flex()
+        .flex_col()
         .child(
-            div()
-                .w(px(STATUS_SLOT))
-                .flex_shrink_0()
-                .flex()
-                .justify_center()
-                .child(icon),
+            theme
+                .list_row(div().id("away-mode-row").flex().items_center(), checked)
+                .h(px(SEAT_ROW_HEIGHT))
+                .w_full()
+                .px(px(ROW_PAD_X))
+                .gap_x(px(STATUS_GAP))
+                .text_size(px(BODY_SIZE))
+                .child(
+                    div()
+                        .w(px(STATUS_SLOT))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_center()
+                        .child(icon),
+                )
+                .child(away_label(checked, cx))
+                .child(switch),
         )
-        .child(away_label(checked, cx))
-        .when(briefing != AwayBriefingState::Hidden, |row| {
-            let on_open = on_open.clone();
-            row.child(
+        .when(briefing != AwayBriefingState::Hidden, |footer| {
+            footer.child(
                 Button::new("away-briefing-reopen")
                     .label(briefing_label)
                     .small()
                     .ghost()
+                    .w_full()
+                    .h(px(SEAT_ROW_HEIGHT))
+                    .justify_start()
+                    .pl(px(ROW_PAD_X + STATUS_SLOT + STATUS_GAP))
                     .accessibility_label(briefing_accessibility_label)
                     .tooltip(briefing_tooltip)
                     .on_click(move |_, window, cx| on_open(window, cx)),
             )
         })
-        .child(switch)
         .into_any_element()
 }
 
