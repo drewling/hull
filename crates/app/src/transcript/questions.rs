@@ -66,7 +66,7 @@ impl TranscriptView {
                             let data = this.data.for_project(project, "");
                             let answer = cx.new(|cx| {
                                 DecisionsView::new_inline(
-                                    data,
+                                    &data,
                                     (project, target.seat, run),
                                     decision,
                                     window,

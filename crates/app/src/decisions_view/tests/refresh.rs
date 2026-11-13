@@ -71,7 +71,7 @@ async fn replacing_history_read_releases_its_foreground_slot(cx: &mut gpui::Test
     let decision = answer.answer.decision;
     let view_data = data.clone();
     let (view, window) = cx.add_window_view(move |window, cx| {
-        DecisionsView::new(view_data, DecisionInboxFilter::WaitingOnYou, window, cx)
+        DecisionsView::new(&view_data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
     window
         .condition(&view, |view, _| {
@@ -155,7 +155,7 @@ async fn externally_answered_selected_question_leaves_waiting(cx: &mut gpui::Tes
     let decision = answer.answer.decision;
     let answering_data = data.clone();
     let (view, window) = cx.add_window_view(move |window, cx| {
-        DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
+        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
     window
         .condition(&view, |view, _| view.state.selected == Some(decision))
@@ -280,7 +280,7 @@ async fn answered_team_question_leaves_in_progress(cx: &mut gpui::TestAppContext
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Inbox");
     let answering_data = data.clone();
     let (view, window) = cx.add_window_view(move |window, cx| {
-        DecisionsView::new(data, DecisionInboxFilter::InProgressElsewhere, window, cx)
+        DecisionsView::new(&data, DecisionInboxFilter::InProgressElsewhere, window, cx)
     });
     window
         .condition(&view, |view, _| view.state.selected == Some(decision))
@@ -352,7 +352,7 @@ async fn answering_then_refreshing_an_unchanged_question_shows_no_stale_warning(
     test_support::create_routed_question(&data, &store);
     test_support::create_routed_question(&data, &store);
     let (view, window) = cx.add_window_view(move |window, cx| {
-        DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
+        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
     window
         .condition(&view, |view, _| {
@@ -441,7 +441,7 @@ async fn failed_reload_keeps_loaded_inbox_rows_and_warns(cx: &mut gpui::TestAppC
     let (_root, window) = cx.add_window_view(move |window, cx| {
         let view = cx.new(|cx| {
             DecisionsView::new(
-                data,
+                &data,
                 hull_runtime::DecisionInboxFilter::WaitingOnYou,
                 window,
                 cx,
@@ -583,7 +583,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         .expect("prepare an answered direct decision");
 
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(data, DecisionInboxFilter::InProgressElsewhere, window, cx)
+        DecisionsView::new(&data, DecisionInboxFilter::InProgressElsewhere, window, cx)
     });
 
     macro_rules! wait_until {
@@ -730,7 +730,7 @@ fn switching_questions_keeps_their_drafts_and_cancels_recording(
     let data =
         RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Draft review");
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
+        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
     let (first_id, second_id, microphone) = window.update(|window, cx| {
         view.update(cx, |view, cx| {
