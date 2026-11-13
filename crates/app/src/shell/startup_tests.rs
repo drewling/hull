@@ -111,6 +111,67 @@ fn emit_connection_completion(
 }
 
 #[gpui::test]
+async fn learned_settings_works_without_a_selected_project(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.open_user_model(window, cx)));
+    let host = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert!(shell.runtime_data.is_none());
+        assert_eq!(shell.destination, super::AppDestination::Settings);
+        shell.host_runtime_data().unwrap()
+    });
+    let wait_for_switch = |checked| {
+        move |items: &[gpui_kit::base::test_support::ElementSnapshot]| {
+            items.iter().any(|item| {
+                item.label() == Some("Learn from answers and overrides")
+                    && item.checked() == Some(checked)
+            })
+        }
+    };
+    let controls = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        wait_for_switch(true),
+    )
+    .await;
+    let switch = controls
+        .iter()
+        .find(|item| item.label() == Some("Learn from answers and overrides"))
+        .unwrap()
+        .bounds();
+    window.simulate_click(switch.center(), Modifiers::default());
+    let controls = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        wait_for_switch(false),
+    )
+    .await;
+    let switch = controls
+        .iter()
+        .find(|item| item.label() == Some("Learn from answers and overrides"))
+        .unwrap()
+        .bounds();
+    window.simulate_click(switch.center(), Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        wait_for_switch(true),
+    )
+    .await;
+    assert!(host.load_user_profile().await.unwrap().learning_enabled);
+    assert!(!root.path().join("project-id").exists());
+}
+
+#[gpui::test]
 async fn global_inbox_opens_without_a_selected_project(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();

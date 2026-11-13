@@ -298,11 +298,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `gpui_component::diff::{DiffState, Diff}`, collapsed by default inside the `tool_calls.rs` row, with a patch synthesised for edit. About 80 LOC.
 - Depends on: applied-diff bytes; patch fragments do not prove what was applied and deletes lack before-content.
 
-**P3-09 "What Hull has learned" becomes a Settings section**, high, simplify, M
-- Merges: UX-09.
-- Evidence: `user_model_view/` is 3,333 LOC with a scope segment and Learn and Use toggles, both off by default (`core/user_model/controls.rs:3`, `render.rs:245-346`). GOAL 8 calls for no per-project gating.
-- How: one "Learn from my answers" switch (default per Q7). Use follows away mode. One global profile with per-belief Correct and Forget. Move it under Settings. About 1.5K LOC.
-
 **P3-13 Recapture README screenshots from the pinned build**, medium, fix, S
 - Merges: UX-22.
 - Evidence: screenshots show a sidebar "Needs you" list that no code renders and grey dots on idle seats (the code draws Running only). There is no Hull chat shot. They were last changed at `41630279a`.

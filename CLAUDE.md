@@ -1,7 +1,7 @@
 @AGENTS.md
 
 ## Lessons
-- Treat the project-free lead role as identity metadata, not an authorization gate for other project-free seats; verify Rust bindings and index columns, honor the owner's plain std::fs decision, and confirm capture hash mappings before relaying them.
+- Treat the project-free lead role as identity metadata, not an authorization gate for other project-free seats; verify Rust bindings and index columns, honor the owner's plain std::fs decision, confirm capture hash mappings, and assert focus-ring keyboard behavior through its resulting action.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
 - Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause; after TaskTracker wait, recheck idleness because a new task can start before the waiter resumes; shutdown must still drain already-accepted queued sends rather than rejecting their internal handoff.
 - Check the actual Runtime tool denial outcome before asserting a cross-project rejection code.
