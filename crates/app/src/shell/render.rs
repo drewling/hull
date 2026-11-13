@@ -1,8 +1,8 @@
 use super::chrome::{render_titlebar, sidebar_resize_handle};
 use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
 use super::widgets::{
-    detail_header, empty_state, main_region, new_work_started_notice, no_project_empty_state,
-    project_rename_overlay, sidebar_overlay,
+    detail_header, empty_state, main_region, new_work_started_notice, project_rename_overlay,
+    sidebar_overlay,
 };
 use super::*;
 use crate::components::{error_state_with_debug_selector, loading_state, page_title};
@@ -505,9 +505,6 @@ impl AppShell {
     fn render_inbox_main_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         if let Some(error) = self.runtime_startup_error.clone() {
             return self.render_runtime_startup_error(error, cx);
-        }
-        if self.snapshot.project_name.is_none() {
-            return no_project_empty_state(self.project_notice.as_deref(), cx).into_any_element();
         }
         if let Some(inbox) = &self.inbox {
             return div()

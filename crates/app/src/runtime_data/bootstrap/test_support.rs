@@ -11,13 +11,27 @@ pub(crate) fn foreground_read_count(data: &RuntimeProjectData) -> usize {
     data.tracker.reads.lock().unwrap().foreground
 }
 
-pub(crate) fn occupy_read_slots(data: &RuntimeProjectData) -> impl Drop {
-    (0..super::MAX_ACTIVE_READS)
-        .map(|_| match data.tracker.begin() {
-            super::ReadAdmission::Acquired(guard) => guard,
-            _ => panic!("read slot should be available"),
-        })
-        .collect::<Vec<_>>()
+pub(crate) async fn occupy_read_slots(
+    data: &RuntimeProjectData,
+    window: &gpui::VisualTestContext,
+) -> impl Drop + use<> {
+    let acquire = async {
+        let mut guards = Vec::new();
+        for _ in 0..super::MAX_ACTIVE_READS {
+            guards.push(
+                data.tracker
+                    .begin_when_available()
+                    .await
+                    .expect("read tracker is open"),
+            );
+        }
+        guards
+    };
+    let timeout = window.executor().timer(std::time::Duration::from_secs(5));
+    match futures_util::future::select(Box::pin(acquire), Box::pin(timeout)).await {
+        futures_util::future::Either::Left((guards, _)) => guards,
+        futures_util::future::Either::Right(_) => panic!("read slots did not become available"),
+    }
 }
 
 fn controlled_shell() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
