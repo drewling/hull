@@ -86,7 +86,7 @@ fn open_directory(parent: &File, name: &CString, create: bool) -> io::Result<Fil
 
 pub(crate) fn pin_saved_roots(
     store: &hull_store::Store,
-) -> Result<HashMap<ProjectId, Option<Arc<BoundProjectRoot>>>, RuntimeError> {
+) -> Result<HashMap<ProjectId, Option<Arc<BoundProjectRoot>>>, hull_store::StoreError> {
     let mut roots = HashMap::new();
     let mut offset = 0;
     loop {
@@ -105,6 +105,25 @@ pub(crate) fn pin_saved_roots(
 }
 
 impl Runtime {
+    /// Pins saved project roots before accepting work from a synchronously constructed Runtime.
+    /// Async host constructors call this during startup. Unavailable roots remain unavailable
+    /// for this Runtime lifetime rather than being silently rebound on first use.
+    ///
+    /// # Errors
+    /// Returns an error if the saved project list or its blocking worker cannot be read.
+    pub async fn pin_project_roots(&self) -> Result<(), RuntimeError> {
+        let saved = self.store_call(|store| pin_saved_roots(&store)).await?;
+        let mut roots = self
+            .inner
+            .project_roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (project, root) in saved {
+            roots.entry(project).or_insert(root);
+        }
+        Ok(())
+    }
+
     pub(crate) async fn bound_project_root(
         &self,
         project: ProjectId,

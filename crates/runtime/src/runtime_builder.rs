@@ -53,6 +53,9 @@ impl Runtime {
 
     /// Constructs a Runtime with immutable host-registered tools behind its sole dispatch broker.
     ///
+    /// Call [`Self::pin_project_roots`] before accepting work on existing projects. Async host
+    /// constructors perform this startup step automatically.
+    ///
     /// Tool implementations receive only a scoped invocation and cancellation token. The Runtime
     /// commits effect intent and dispatch admission before invoking them. When the captured shell
     /// environment is absent, child processes cannot start; unrelated tools remain available.
@@ -171,6 +174,13 @@ impl Runtime {
             shell_environment,
         ) {
             Ok(runtime) => {
+                if let Err(error) = runtime.pin_project_roots().await {
+                    if let Err(shutdown_error) = runtime.shutdown(crate::ShutdownMode::Drain).await
+                    {
+                        tracing::warn!(%shutdown_error, "could not drain runtime after project root pin failure");
+                    }
+                    return Err(error);
+                }
                 *runtime
                     .inner
                     .mcp_failures
@@ -201,7 +211,6 @@ impl Runtime {
     ) -> Result<Self, RuntimeError> {
         let artifact_root = artifact_root.into();
         let mut tools = tools;
-        let project_roots = crate::project_root::pin_saved_roots(&store)?;
         let store = Arc::new(Mutex::new(Some(store)));
         let store_workers = Arc::new(StoreWorkerPool::new(super::STORE_CONCURRENCY));
         let (changes, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
@@ -269,7 +278,7 @@ impl Runtime {
                 mcp_failures: RwLock::new(HashMap::new()),
                 project_context_registration_gates: AsyncMutex::new(HashMap::new()),
                 project_write_locks: Mutex::new(HashMap::new()),
-                project_roots: Mutex::new(project_roots),
+                project_roots: Mutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
                 store_workers,
