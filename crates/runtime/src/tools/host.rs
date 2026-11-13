@@ -229,9 +229,20 @@ impl Runtime {
         let mut leads = self.project_entries().await?.into_iter().filter(|entry| {
             entry.name.eq_ignore_ascii_case(&project_ref) || entry.id.to_string() == project_ref
         });
-        Ok(match (leads.next(), leads.next()) {
-            (Some(entry), None) => entry.lead.map(|lead| (entry.id, lead)),
-            _ => None,
-        })
+        let (Some(entry), None) = (leads.next(), leads.next()) else {
+            return Ok(None);
+        };
+        if let Some(lead) = entry.lead {
+            return Ok(Some((entry.id, lead)));
+        }
+        let designation = self.project_lead_designation(entry.id).await?;
+        let designation = if designation.state == hull_core::ProjectLeadState::Uninitialized {
+            self.ensure_default_project_lead(entry.id)
+                .await?
+                .designation
+        } else {
+            designation
+        };
+        Ok(designation.seat.map(|lead| (entry.id, lead)))
     }
 }
