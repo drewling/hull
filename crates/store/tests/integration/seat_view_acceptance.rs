@@ -53,6 +53,15 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
     create_roster(&store, directory.path(), project, &[first, second]);
     let before_roster = store.project_roster(project, 10).unwrap();
     let before_wakes = store.pending_wakes(project).unwrap();
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let row_counts = || -> (i64, i64, i64, i64) {
+        connection.query_row(
+            "SELECT (SELECT COUNT(*) FROM seats), (SELECT COUNT(*) FROM tasks), (SELECT COUNT(*) FROM runs), (SELECT COUNT(*) FROM pending_messages)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap()
+    };
+    let before_counts = row_counts();
 
     let snapshot = store.seat_view_snapshot(project, 10).unwrap();
     assert_eq!(snapshot.availability, Ok(()));
@@ -72,6 +81,8 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
     }
     assert_eq!(store.project_roster(project, 10).unwrap(), before_roster);
     assert_eq!(store.pending_wakes(project).unwrap(), before_wakes);
+    assert_eq!(row_counts(), before_counts);
+    drop(connection);
     drop(store);
 
     let reopened = Store::open(&database).unwrap();

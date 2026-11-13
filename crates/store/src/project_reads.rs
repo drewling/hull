@@ -1,4 +1,4 @@
-use super::{EventCursor, ProjectId, Store, StoreError, TaskId, parse_id};
+use super::{ProjectId, Store, StoreError, TaskId, parse_id};
 use rusqlite::params;
 
 impl Store {
@@ -51,23 +51,6 @@ impl Store {
             let next_after = if has_more { items.last().map(|item| item.task) } else { None };
             transaction.commit()?;
             Ok(hull_core::ProjectWorkPage { items, next_after, total_count, pending_count })
-        })
-    }
-
-    /// Returns the latest event cursor belonging to one project.
-    ///
-    /// # Errors
-    /// Returns a database failure or malformed cursor error.
-    pub fn project_event_head(&self, project: ProjectId) -> Result<EventCursor, StoreError> {
-        self.with_connection(|connection| {
-            let head: i64 = connection.query_row(
-                "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",
-                [project.to_string()],
-                |row| row.get(0),
-            )?;
-            Ok(EventCursor::new(u64::try_from(head).map_err(|error| {
-                StoreError::caused(StoreError::MalformedRecord, error)
-            })?))
         })
     }
 }
