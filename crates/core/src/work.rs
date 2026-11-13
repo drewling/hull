@@ -1,6 +1,6 @@
 use crate::{
-    Actor, ArtifactRef, AttemptId, CommandId, EventCursor, ProjectId, RunId, Scope, SeatId,
-    SourceRevision, TaskId, Timestamp, ViewError, WakeId, WorkExecutionInputPin,
+    Actor, ArtifactRef, AttemptId, CommandId, ProjectId, RunId, Scope, SeatId, SourceRevision,
+    TaskId, Timestamp, ViewError, WakeId, WorkExecutionInputPin,
 };
 use serde::{Deserialize, Serialize};
 
@@ -101,7 +101,6 @@ pub struct WorkSnapshot {
     pub evidence: Vec<WorkEvidenceRecord>,
     pub completion: Option<WorkOutcomeRecord>,
     pub cancellation: Option<WorkCancellationRecord>,
-    pub cursor: EventCursor,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -122,11 +121,10 @@ pub struct ProjectActiveWorkCandidate {
     pub pending_obligations: Result<PendingWorkObligations, ViewError>,
 }
 
-/// Complete candidate set and durable work cursor from the same SQLite read transaction.
+/// Complete candidate set from one SQLite read transaction.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectActiveWorkPage {
     pub project: ProjectId,
     pub items: Vec<ProjectActiveWorkCandidate>,
     pub has_more: bool,
-    pub work_cursor: EventCursor,
 }

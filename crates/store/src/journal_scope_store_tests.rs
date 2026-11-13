@@ -1,4 +1,5 @@
 use super::*;
+use crate::events::append_event_with_scope;
 use hull_core::{AwayIntervalId, AwayPolicyEvent, AwayPolicyRevision, JournalScope};
 
 #[test]

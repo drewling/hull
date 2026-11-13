@@ -1,12 +1,12 @@
 use super::{
     MAX_SEAT_VIEW_LIMIT, MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId,
     SeatViewSnapshot, Store, StoreError, TransactionBehavior, TranscriptCursor, TranscriptPage,
-    TranscriptRecord, current_event_cursor, parse_id, seat_view_snapshot_in_transaction,
+    TranscriptRecord, parse_id, seat_view_snapshot_in_transaction,
 };
 use rusqlite::{OptionalExtension, params};
 
 impl Store {
-    /// Returns the complete durable seat projection and event cursor from one `SQLite` snapshot.
+    /// Returns the complete durable seat projection from one `SQLite` snapshot.
     ///
     /// The snapshot is whole-or-error. Runtime-only control axes remain `Unknown` in this Store
     /// projection and must be filled from Runtime observations by the facade.
@@ -33,8 +33,8 @@ impl Store {
 
     /// Returns one bounded transcript page from a coherent `SQLite` snapshot.
     ///
-    /// The first page freezes the run's current high-water sequence and project event cursor.
-    /// Continuations preserve those values, so later commits do not shift the page boundary.
+    /// The first page freezes the run's current high-water sequence. Continuations preserve it,
+    /// so later commits do not shift the page boundary.
     /// `max_bytes` bounds serialized artifact-reference metadata; artifact bytes are loaded and
     /// verified separately by Runtime when rendering transcript content.
     ///
@@ -96,25 +96,21 @@ impl Store {
 
             super::validate_seat_scope(&transaction, project, parse_id(&seat)?)?;
 
-            let current_cursor = current_event_cursor(&transaction, project)?;
             let latest_sequence: Option<i64> = transaction.query_row(
                 "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
                 [run.to_string()],
                 |row| row.get(0),
             )?;
-            let (snapshot_cursor, high_water_sequence, after_sequence) = match after {
+            let (high_water_sequence, after_sequence) = match after {
                 Some(cursor) => {
                     let high_water =
                         i64::try_from(cursor.high_water_sequence()).map_err(|source| {
                             StoreError::caused(StoreError::InvalidTranscriptCursor, source)
                         })?;
-                    if cursor.snapshot_cursor() > current_cursor
-                        || latest_sequence.is_none_or(|latest| latest < high_water)
-                    {
+                    if latest_sequence.is_none_or(|latest| latest < high_water) {
                         return Err(StoreError::InvalidTranscriptCursor);
                     }
                     (
-                        cursor.snapshot_cursor(),
                         Some(high_water),
                         cursor
                             .after_sequence()
@@ -126,14 +122,13 @@ impl Store {
                             .transpose()?,
                     )
                 }
-                None => (current_cursor, latest_sequence, None),
+                None => (latest_sequence, None),
             };
             let Some(high_water) = high_water_sequence else {
                 transaction.commit()?;
                 return Ok(TranscriptPage {
                     project,
                     run,
-                    snapshot_cursor,
                     high_water_sequence: None,
                     records: Vec::new(),
                     next_cursor: None,
@@ -229,7 +224,6 @@ impl Store {
                     u64::try_from(high_water).map_err(|source| {
                         StoreError::caused(StoreError::MalformedRecord, source)
                     })?,
-                    snapshot_cursor,
                 ))
             } else {
                 None
@@ -239,7 +233,6 @@ impl Store {
             Ok(TranscriptPage {
                 project,
                 run,
-                snapshot_cursor,
                 high_water_sequence: Some(
                     u64::try_from(high_water).map_err(|source| {
                         StoreError::caused(StoreError::MalformedRecord, source)

@@ -114,16 +114,14 @@ CREATE INDEX activity_by_project_id ON activity(project_id,id);
 CREATE TABLE away_intervals(
     id TEXT PRIMARY KEY,
     started_at TEXT NOT NULL,
-    start_cursor INTEGER NOT NULL REFERENCES events(cursor),
     start_activity_id INTEGER NOT NULL DEFAULT 0 CHECK(start_activity_id>=0),
     start_revision INTEGER NOT NULL,
     blockers_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(blockers_json) AND json_type(blockers_json)='array'),
     ended_at TEXT,
-    end_cursor INTEGER REFERENCES events(cursor),
     end_activity_id INTEGER CHECK(end_activity_id IS NULL OR end_activity_id>=0),
     end_revision INTEGER,
-    CHECK((ended_at IS NULL AND end_cursor IS NULL AND end_activity_id IS NULL AND end_revision IS NULL) OR
-          (ended_at IS NOT NULL AND end_cursor IS NOT NULL AND end_activity_id IS NOT NULL AND end_revision IS NOT NULL))
+    CHECK((ended_at IS NULL AND end_activity_id IS NULL AND end_revision IS NULL) OR
+          (ended_at IS NOT NULL AND end_activity_id IS NOT NULL AND end_revision IS NOT NULL))
 );
 CREATE TABLE routine_occurrences(
     project_id TEXT NOT NULL REFERENCES projects(id),
