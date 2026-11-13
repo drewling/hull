@@ -245,6 +245,7 @@ impl AppShell {
         self.project_event_generation = self.project_event_generation.wrapping_add(1);
         drop(self.project_event_task.take());
         drop(self.run_change_home_task.take());
+        self.run_change_home_pending = false;
         self.project_event_progress = project_events::ProjectEventProgress::default();
     }
 
