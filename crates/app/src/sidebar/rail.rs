@@ -69,6 +69,26 @@ pub(super) fn inbox_button(active: bool, focus: &FocusHandle, cx: &gpui::App) ->
         )
 }
 
+fn seat_focus_handles(
+    seats: &[hull_core::SeatView],
+    window: &mut Window,
+    context: &mut Context<Sidebar>,
+) -> Vec<FocusHandle> {
+    seats
+        .iter()
+        .map(|seat| {
+            window
+                .use_keyed_state(
+                    format!("seat-rail-{}-focus", seat.seat),
+                    context,
+                    |_, cx| cx.focus_handle().tab_stop(true),
+                )
+                .read(context)
+                .clone()
+        })
+        .collect()
+}
+
 pub(super) fn seat_list(
     props: &SidebarProps,
     ring: bool,
@@ -82,25 +102,9 @@ pub(super) fn seat_list(
     };
     let (selected_seat, rail_index) = (props.selected_seat, props.rail_index);
     let in_seats = props.active == Active::Seat;
-    let initials = seat_initials(
-        &seats
-            .iter()
-            .map(|seat| seat.display_name.as_str())
-            .collect::<Vec<_>>(),
-    );
-    let focus_handles = seats
-        .iter()
-        .map(|seat| {
-            window
-                .use_keyed_state(
-                    format!("seat-rail-{}-focus", seat.seat),
-                    context,
-                    |_, cx| cx.focus_handle().tab_stop(true),
-                )
-                .read(context)
-                .clone()
-        })
-        .collect::<Vec<_>>();
+    let names: Vec<&str> = seats.iter().map(|s| s.display_name.as_str()).collect();
+    let initials = seat_initials(&names);
+    let focus_handles = seat_focus_handles(&seats, window, context);
     let rows = seats
         .iter()
         .zip(focus_handles.iter().zip(initials.iter()))
