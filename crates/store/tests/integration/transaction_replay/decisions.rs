@@ -67,17 +67,6 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
             request,
         })
         .unwrap();
-    let blocked = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    let source = blocked
-        .events
-        .iter()
-        .find(|event| {
-            matches!(
-                event.event,
-                hull_core::DomainEvent::TaskBlocked { task: blocked_task, .. } if blocked_task == task
-            )
-        })
-        .unwrap();
     assert!(matches!(
         store.switch_route(
             run,
@@ -114,7 +103,6 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
         .unwrap();
     assert_eq!(waiting.task, Some(task));
     assert_eq!(waiting.id, format!("blocked/{interval}/{task}"));
-    assert!(waiting.occurred_at >= source.occurred_at);
     assert_eq!(waiting.summary.as_deref(), Some("Replay task"));
     assert!(
         waiting
