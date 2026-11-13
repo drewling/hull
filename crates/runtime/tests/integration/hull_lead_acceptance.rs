@@ -25,6 +25,102 @@ fn route(id: &str) -> (Route, ProviderId) {
     )
 }
 
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise fresh and subsequent turns with multiple tool rounds in the same conversation."
+)]
+async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("first", "list_projects", serde_json::json!({})),
+        text_turn("first done"),
+        tool_turn("second", "list_projects", serde_json::json!({})),
+        tool_turn("third", "list_projects", serde_json::json!({})),
+        text_turn("second done"),
+    ]));
+    let (route, provider_id) = route("history-order");
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    for text in ["First request", "Second request"] {
+        runtime
+            .send_to_seat(DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: SeatId::HULL_LEAD,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text: text.into() }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: RouteId::from("history-order"),
+                    max_output_tokens: None,
+                },
+            })
+            .await
+            .unwrap();
+    }
+    provider.requests(|requests| {
+        let roles = requests[1]
+            .messages
+            .iter()
+            .map(Message::role)
+            .filter(|role| *role != Role::System)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            roles,
+            [Role::User, Role::Assistant, Role::Tool],
+            "current user message must precede its tool call and result"
+        );
+        let roles = |index: usize| {
+            requests[index]
+                .messages
+                .iter()
+                .map(Message::role)
+                .filter(|role| *role != Role::System)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            roles(3),
+            [
+                Role::User,
+                Role::Assistant,
+                Role::Tool,
+                Role::Assistant,
+                Role::User,
+                Role::Assistant,
+                Role::Tool
+            ]
+        );
+        assert_eq!(
+            roles(4),
+            [
+                Role::User,
+                Role::Assistant,
+                Role::Tool,
+                Role::Assistant,
+                Role::User,
+                Role::Assistant,
+                Role::Tool,
+                Role::Assistant,
+                Role::Tool
+            ]
+        );
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 fn user_texts(messages: &[Message]) -> Vec<String> {
     messages
         .iter()

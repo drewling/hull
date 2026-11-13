@@ -108,6 +108,8 @@ async fn worker_and_project_lead_both_use_team_tools() {
         assert!(names(0).contains(&"project.list_seats"));
         assert!(names(0).contains(&"project.create_pod"));
         for index in [1, 6] {
+            let roles = requests[index].messages.iter().map(Message::role).filter(|role| *role != Role::System).collect::<Vec<_>>();
+            assert_eq!(roles, [Role::User, Role::Assistant, Role::Tool], "project-seat input must precede its tool call and result");
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| {
                 matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains(&project.to_string())))))
             }));

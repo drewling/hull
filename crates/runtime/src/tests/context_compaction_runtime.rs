@@ -428,10 +428,17 @@ fn assert_public_compaction_requests(
             matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
         })
     }));
+    let user_position = requests[2]
+        .iter()
+        .position(|message| message.id() == source_id)
+        .unwrap();
+    let summary_position = requests[2]
+        .iter()
+        .position(|message| message.covered_up_to().is_some())
+        .unwrap();
     assert!(
-        requests[2]
-            .iter()
-            .any(|message| message.covered_up_to().is_some())
+        user_position < summary_position,
+        "a summary covering this turn must follow its user message"
     );
     assert!(
         requests
