@@ -93,6 +93,42 @@ async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
 }
 
 #[tokio::test]
+async fn cancellation_before_store_admission_prevents_provider_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let (runtime, provider) = runtime(root.path(), started);
+    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let run = RunId::new();
+    let running = runtime.clone();
+    let (sending, sent) = tokio::sync::oneshot::channel();
+    let generation = tokio::spawn(async move {
+        sending.send(()).unwrap();
+        running.send_to_seat(message(run)).await
+    });
+    sent.await.unwrap();
+    let cancelling = runtime.clone();
+    let (cancelling_started, cancellation_started) = tokio::sync::oneshot::channel();
+    let cancellation = tokio::spawn(async move {
+        cancelling_started.send(()).unwrap();
+        cancelling.cancel(run).await
+    });
+    cancellation_started.await.unwrap();
+    connection.execute_batch("COMMIT").unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), cancellation)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(generation.await.unwrap().is_err());
+    assert_eq!(provider.request_count(), 0);
+    if let Some(record) = runtime.run_record(None, run).await.unwrap() {
+        assert_eq!(record.state, RunState::Cancelled);
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn dropping_send_waiter_does_not_drop_the_active_turn() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
