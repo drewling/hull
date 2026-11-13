@@ -127,9 +127,7 @@ impl Runtime {
         let run = context.run.run;
         let seat = context.run.owner;
         let tool_round = context.tool_round;
-        self.inner
-            .store_workers
-            .call(self.inner.store.clone(), move |store| {
+        crate::store_workers::call(&self.inner.store_workers, self.inner.store.clone(), move |store| {
                 let _admission = admission;
                 let result = (|| -> Result<_, ProjectMutationWriteError> {
                     if cancellation.is_cancelled() {
