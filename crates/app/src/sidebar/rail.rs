@@ -129,17 +129,16 @@ pub(super) fn seat_list(
     list
 }
 
-fn rail_seat_row(
+pub(super) fn seat_avatar(
     seat: &hull_core::SeatView,
+    size: f32,
     selected: bool,
     keyboard_focused: bool,
-    focus: &FocusHandle,
-    cx: &Context<Sidebar>,
+    cx: &gpui::App,
 ) -> impl IntoElement + 'static {
     let theme = cx.hull_theme();
     let name = seat.display_name.as_str();
     let status = app_seat_status_for_view(seat);
-    let seat_id = seat.seat;
     let initial = name
         .chars()
         .find(|character| character.is_alphanumeric())
@@ -147,6 +146,48 @@ fn rail_seat_row(
             || "?".to_owned(),
             |character| character.to_uppercase().collect::<String>(),
         );
+
+    div()
+        .size(px(size))
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(if selected {
+            theme.accent
+        } else if keyboard_focused {
+            theme.focus
+        } else {
+            theme.border
+        })
+        .bg(theme.raised)
+        .text_size(px(META_SIZE))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.text)
+        .child(initial)
+        .when(status == AppSeatStatus::Running, |avatar| {
+            avatar.child(
+                div()
+                    .absolute()
+                    .right(px(0.))
+                    .bottom(px(0.))
+                    .child(status_dot(status, cx)),
+            )
+        })
+}
+
+fn rail_seat_row(
+    seat: &hull_core::SeatView,
+    selected: bool,
+    keyboard_focused: bool,
+    focus: &FocusHandle,
+    cx: &Context<Sidebar>,
+) -> impl IntoElement + 'static {
+    let name = seat.display_name.as_str();
+    let status = app_seat_status_for_view(seat);
+    let seat_id = seat.seat;
     let label = format!("{name}, {} status", status.label().to_lowercase());
     let open = cx.weak_entity();
     rail_item(
@@ -154,35 +195,13 @@ fn rail_seat_row(
         label,
         selected || keyboard_focused,
         keyboard_focused,
-        div()
-            .size(px(SIDEBAR_RAIL_AVATAR_SIZE))
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .border_1()
-            .border_color(if selected {
-                theme.accent
-            } else if keyboard_focused {
-                theme.focus
-            } else {
-                theme.border
-            })
-            .bg(theme.raised)
-            .text_size(px(META_SIZE))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.text)
-            .child(initial)
-            .when(status == AppSeatStatus::Running, |avatar| {
-                avatar.child(
-                    div()
-                        .absolute()
-                        .right(px(0.))
-                        .bottom(px(0.))
-                        .child(status_dot(status, cx)),
-                )
-            }),
+        seat_avatar(
+            seat,
+            SIDEBAR_RAIL_AVATAR_SIZE,
+            selected,
+            keyboard_focused,
+            cx,
+        ),
     )
     .track_focus(focus)
     .tooltip(name.to_owned())
@@ -200,7 +219,7 @@ pub(super) fn footer(
         .w_full()
         .flex()
         .flex_col()
-        .pb(px(crate::theme::spacing::SM))
+        .pb(px(spacing::XS))
         .child(away_footer(state, weak, handles, cx))
         .child(super::rows::settings_row(
             settings_active,
