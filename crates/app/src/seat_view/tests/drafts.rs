@@ -143,7 +143,7 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
     let data = host.data();
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
@@ -730,7 +730,7 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
     .host_data();
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let path = directory.path().join("preferences.json");
     let (view, window) = test_cx.add_window_view(|window, cx| {
@@ -778,13 +778,28 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
             project: None,
             seat: hull_core::SeatId::new()
         }
-        .is_valid()
+        .is_valid(data.hull_seat_id())
     );
     assert!(
         !SeatViewTarget {
             project: Some(project),
-            seat: hull_core::SeatId::HULL_LEAD
+            seat: data.hull_seat_id()
         }
-        .is_valid()
+        .is_valid(data.hull_seat_id())
+    );
+    let alternate = hull_core::SeatId::new();
+    assert!(
+        SeatViewTarget {
+            project: None,
+            seat: alternate
+        }
+        .is_valid(alternate)
+    );
+    assert!(
+        !SeatViewTarget {
+            project: None,
+            seat: data.hull_seat_id()
+        }
+        .is_valid(alternate)
     );
 }

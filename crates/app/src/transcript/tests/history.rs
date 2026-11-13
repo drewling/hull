@@ -13,7 +13,7 @@ async fn empty_hull_chat_invites_a_conversation(test_cx: &mut gpui::TestAppConte
     let data = host.data();
     let target = SeatViewTarget {
         project: None,
-        seat: SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
@@ -413,7 +413,7 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     let data = host.data();
     let target = SeatViewTarget {
         project: None,
-        seat: SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let run = RunId::new();
     let result = data
@@ -462,6 +462,7 @@ async fn reopened_short_history_loads_three_runs_in_chronological_order(
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("chronology.sqlite")).unwrap();
+    let hull_seat = store.hull_seat_id();
     let mut ids = Vec::new();
     for (index, text) in ["older message", "middle message", "newer message"]
         .into_iter()
@@ -472,7 +473,7 @@ async fn reopened_short_history_loads_three_runs_in_chronological_order(
             .begin_run(&NewRun {
                 id: run,
                 target: RunTarget::Host,
-                seat: SeatId::HULL_LEAD,
+                seat: hull_seat,
                 route_id: "route".into(),
                 model: "model".into(),
             })
@@ -498,7 +499,7 @@ async fn reopened_short_history_loads_three_runs_in_chronological_order(
                 } else {
                     hull_core::RunState::Failed
                 },
-                SeatId::HULL_LEAD,
+                hull_seat,
                 None,
             )
             .unwrap();
@@ -523,7 +524,7 @@ async fn reopened_short_history_loads_three_runs_in_chronological_order(
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
     let target = SeatViewTarget {
         project: None,
-        seat: SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
@@ -587,6 +588,7 @@ async fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestA
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("scroll-history.sqlite");
     let store = Store::open(&path).unwrap();
+    let hull_seat = store.hull_seat_id();
     let mut ids = Vec::new();
     for index in 0..3 {
         let run = RunId::new();
@@ -594,7 +596,7 @@ async fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestA
             .begin_run(&NewRun {
                 id: run,
                 target: RunTarget::Host,
-                seat: SeatId::HULL_LEAD,
+                seat: hull_seat,
                 route_id: "route".into(),
                 model: "model".into(),
             })
@@ -616,7 +618,7 @@ async fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestA
             )
             .unwrap();
         store
-            .finish_run(run, hull_core::RunState::Failed, SeatId::HULL_LEAD, None)
+            .finish_run(run, hull_core::RunState::Failed, hull_seat, None)
             .unwrap();
         ids.push(run);
     }
@@ -639,7 +641,7 @@ async fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestA
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
     let target = SeatViewTarget {
         project: None,
-        seat: SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
@@ -698,7 +700,7 @@ async fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::Tes
         .begin_run(&NewRun {
             id: run,
             target: RunTarget::Host,
-            seat: SeatId::HULL_LEAD,
+            seat: store.hull_seat_id(),
             route_id: "route".into(),
             model: "model".into(),
         })
@@ -731,12 +733,12 @@ async fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::Tes
         ))
         .unwrap();
     let runs = executor
-        .block_on(runtime.seat_transcript_runs(None, SeatId::HULL_LEAD))
+        .block_on(runtime.seat_transcript_runs(None, runtime.hull_seat_id()))
         .unwrap();
     assert!(runs.iter().any(|item| item.run == run));
     let target = SeatViewTarget {
         project: None,
-        seat: SeatId::HULL_LEAD,
+        seat: runtime.hull_seat_id(),
     };
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
     let (view, window) = test_cx.add_window_view(move |window, cx| {
