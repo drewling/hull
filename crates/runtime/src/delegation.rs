@@ -71,8 +71,10 @@ impl Runtime {
         })
         .await?;
 
-        self.store_call(move |store| store.create_project_lead_work(&store_input))
-            .await
-            .map(|_| ())
+        self.store_change(Some(project), None, move |store| {
+            store.create_project_lead_work(&store_input)
+        })
+        .await
+        .map(|_| ())
     }
 }

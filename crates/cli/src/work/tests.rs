@@ -29,7 +29,7 @@ async fn work_list_continues_beyond_one_run_lookup_batch() {
         }
         transaction.commit().expect("commit task fixture");
     }
-    let result = super::work_list(&runtime, project, None)
+    let result = super::work_list(&runtime, project, None, None)
         .await
         .expect("list tasks beyond one batch");
     let works = result["works"].as_array().expect("work list");

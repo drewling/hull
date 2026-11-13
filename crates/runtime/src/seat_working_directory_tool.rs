@@ -73,7 +73,9 @@ pub(crate) async fn set_working_directory(
     }
 
     match runtime
-        .store_call(move |store| store.set_seat_working_directory_for_run(input))
+        .store_change(Some(project), None, move |store| {
+            store.set_seat_working_directory_for_run(input)
+        })
         .await
     {
         Ok(saved) => {

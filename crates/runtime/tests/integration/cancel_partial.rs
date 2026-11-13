@@ -93,7 +93,7 @@ async fn concurrent_cancellations_publish_terminal_after_partial_transcript() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
     let (runtime, provider) = runtime(root.path(), started.clone());
-    let mut changes = runtime.subscribe_run_changes();
+    let mut changes = runtime.subscribe_changes();
     let run = RunId::new();
     let running = runtime.clone();
     let generation = tokio::spawn(async move { running.send_to_seat(message(run)).await });
@@ -107,7 +107,9 @@ async fn concurrent_cancellations_publish_terminal_after_partial_transcript() {
     };
     let terminal = async {
         loop {
-            let change = changes.recv().await.unwrap();
+            let hull_runtime::RuntimeChange::Run(change) = changes.recv().await.unwrap() else {
+                continue;
+            };
             if change.run == run && change.state == Some(RunState::Cancelled) {
                 break;
             }

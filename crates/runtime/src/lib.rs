@@ -32,14 +32,12 @@ mod project_active_work_from_snapshot;
 mod project_apply_patch;
 mod project_definition;
 mod project_edit;
-mod project_events;
 mod project_file_read;
 mod provider_dispatch;
 mod wake_backoff;
 pub use project_file_read::open_project_file;
 mod project_lead;
 mod project_list_dir;
-mod project_list_events;
 mod project_mcp_config;
 mod project_mutation;
 mod project_search;
@@ -94,9 +92,10 @@ pub use host_config::{
     open_host_runtime, open_project_free_host_runtime,
 };
 pub use hull_core::{
-    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, EventCursor, PodId,
-    PresenceMode, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget,
-    SetPresenceInput, WorkExecutionInputPin, WorkExecutionInputV1,
+    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage,
+    EventCursor, PodId, PresenceMode, SeatModelRoute, SeatModelSelection,
+    SeatModelSelectionOutcome, SeatModelTarget, SetPresenceInput, WorkExecutionInputPin,
+    WorkExecutionInputV1,
 };
 #[cfg(feature = "test-support")]
 pub use hull_providers::testing;
@@ -110,8 +109,6 @@ pub use project_active_work::{
 pub use project_definition::{
     ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,
 };
-pub use project_events::ProjectEventSubscription;
-pub use project_list_events::ProjectListEventSubscription;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use prompt_context::{
     PromptContextLayer, PromptContextOptions, PromptContextSnapshot, PromptLayerKind,
@@ -145,10 +142,9 @@ mod wake_runtime;
 
 pub use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CommitReceipt, CreateDecisionInput,
-    DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DueWakePage, EventPage,
-    MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, NewRun,
-    PROJECT_COMPLETED_WORK_PAGE_SIZE, ProjectLeadProvision, ReplaceSeatTodoPlanInput, Store,
-    StoreError, WakeFailure, WakeIntent,
+    DecisionInboxFilter, DecisionInboxPage, DueWakePage, EventPage, MAX_DUE_WAKE_PAGE_SIZE,
+    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE,
+    ProjectLeadProvision, ReplaceSeatTodoPlanInput, Store, StoreError, WakeFailure, WakeIntent,
 };
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
@@ -295,6 +291,20 @@ pub struct RunChange {
     pub state: Option<RunState>,
 }
 
+/// An invalidation hint. Subscribe before reading authority and re-read on lag.
+/// A closed stream means observation is unavailable, not that work completed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RuntimeChange {
+    /// A successful mutation may have changed data. A missing project invalidates all scopes, including the
+    /// project list and host; a missing decision requires an inbox and questions reread.
+    Data {
+        project: Option<ProjectId>,
+        decision: Option<DecisionId>,
+    },
+    /// A run hint. Only a terminal state is a finalization barrier.
+    Run(RunChange),
+}
+
 /// An adapter registration binds a provider identity to a concrete implementation.
 #[derive(Clone)]
 pub struct ProviderRegistration {
@@ -333,7 +343,7 @@ struct RuntimeInner {
     reservations: Mutex<HashSet<RunId>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
-    run_changes: broadcast::Sender<RunChange>,
+    changes: broadcast::Sender<RuntimeChange>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
@@ -411,10 +421,11 @@ impl Runtime {
         self.inner.admitted.subscribe()
     }
 
-    /// Subscribes to post-commit invalidation hints; on lag, re-read durable state.
+    /// Subscribes to change hints. Subscribe before reading and re-read authority on lag.
+    /// A closed receiver means observation is unavailable, not that work completed.
     #[must_use]
-    pub fn subscribe_run_changes(&self) -> broadcast::Receiver<RunChange> {
-        self.inner.run_changes.subscribe()
+    pub fn subscribe_changes(&self) -> broadcast::Receiver<RuntimeChange> {
+        self.inner.changes.subscribe()
     }
 
     /// Reads wall time from the clock shared by scheduled routines and host wake dispatch.

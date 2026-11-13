@@ -1,6 +1,8 @@
 @AGENTS.md
 
 ## Lessons
+- Gate even targeted Clippy on host load before starting it; printing the load does not prevent overload.
+- Check whether each Runtime project argument is optional before passing it to a scoped invalidation API.
 - A focusable gpui-component Button does not itself guarantee Enter or Space activation; test and wire keyboard activation for new controls.
 - Build and run with scratch HOME, but use the owner's HOME only for the signing command so macOS can find the existing development keychain.
 - When deleting a journal event, update count-based assertions as well as direct variant matches and keep the underlying behavior checks.

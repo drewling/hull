@@ -79,9 +79,10 @@ impl Runtime {
         enabled: bool,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.set_profile_learning(revision, enabled))
-            .await?;
-        self.inner.routine_scheduler_changed.notify_one();
+        self.store_change(None, None, move |store| {
+            store.set_profile_learning(revision, enabled)
+        })
+        .await?;
         Ok(())
     }
 
@@ -95,9 +96,10 @@ impl Runtime {
         evidence: EventId,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.forget_profile_evidence(revision, evidence))
-            .await?;
-        self.inner.routine_scheduler_changed.notify_one();
+        self.store_change(None, None, move |store| {
+            store.forget_profile_evidence(revision, evidence)
+        })
+        .await?;
         Ok(())
     }
 
@@ -107,7 +109,7 @@ impl Runtime {
     /// Returns an error for a stale revision, shutdown or Store failure.
     pub async fn reset_user_profile(&self, revision: u64) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.reset_user_profile(revision))
+        self.store_change(None, None, move |store| store.reset_user_profile(revision))
             .await
     }
 
@@ -162,7 +164,9 @@ impl Runtime {
         if !turn.tool_calls.is_empty() || turn.text.trim().is_empty() {
             return Err(RuntimeError::InvalidUserModelRewriteOutput);
         }
-        self.store_call(move |store| store.commit_profile_rewrite(snapshot.revision, &turn.text))
-            .await
+        self.store_change(None, None, move |store| {
+            store.commit_profile_rewrite(snapshot.revision, &turn.text)
+        })
+        .await
     }
 }
