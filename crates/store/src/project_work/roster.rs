@@ -1,10 +1,9 @@
 use super::{
-    Actor, CommandId, CommitReceipt, DomainEvent, MAX_PROJECT_ROSTER_LIMIT, OptionalExtension,
-    PodRecord, ProjectId, ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage, Scope,
-    SeatId, SeatRecord, Store, StoreError, Timestamp, TransactionBehavior, append_event, params,
-    parse_id, parse_timestamp, validate_project_exists,
+    CommandId, MAX_PROJECT_ROSTER_LIMIT, OptionalExtension, PodRecord, ProjectId, ProjectRecord,
+    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, SeatId, SeatRecord, Store, StoreError,
+    Timestamp, TransactionBehavior, params, parse_id, parse_timestamp, validate_project_exists,
 };
-use hull_core::{CreateSeatInput, RunId};
+use hull_core::{Actor, CreateSeatInput, RunId};
 use std::path::PathBuf;
 
 impl Store {
@@ -21,7 +20,7 @@ impl Store {
         seat: SeatId,
         name: &str,
         role: &str,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.create_seat_inner(
             CreateSeatInput {
                 command_id,
@@ -44,7 +43,7 @@ impl Store {
         input: CreateSeatInput,
         run: RunId,
         owner: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.create_seat_inner(input, Some((run, owner)))
     }
 
@@ -52,7 +51,7 @@ impl Store {
         &self,
         input: CreateSeatInput,
         authority: Option<(RunId, SeatId)>,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         let created_at = Timestamp::now();
         self.with_connection(|connection| {
             let transaction =
@@ -68,7 +67,6 @@ impl Store {
                 seat,
                 name,
                 role,
-                actor,
                 ..
             } = input;
             if role.trim().is_empty()
@@ -96,16 +94,8 @@ impl Store {
                     created_at.to_string()
                 ],
             )?;
-            let scope = Scope::new(project, None, None)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                actor,
-                DomainEvent::SeatCreated { seat, name, role },
-            )?;
             transaction.commit()?;
-            Ok(crate::project_receipt(Some(cursor)))
+            Ok(())
         })
     }
 

@@ -1,7 +1,6 @@
 use super::{
-    Actor, CommandId, CommitReceipt, DomainEvent, ProjectId, Scope, SeatId, Store, StoreError,
-    Timestamp, append_event, parse_id, parse_timestamp, project_receipt, timestamp_text,
-    validate_project_exists,
+    CommandId, ProjectId, SeatId, Store, StoreError, Timestamp, parse_id, parse_timestamp,
+    timestamp_text, validate_project_exists,
 };
 use hull_core::{
     PodRecord, ProjectCreationOutcome, ProjectListItem, ProjectListPage, ProjectRecord,
@@ -66,16 +65,6 @@ impl Store {
                     root_text,
                     sort_order
                 ],
-            )?;
-            let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            append_event(
-                &transaction,
-                &scope,
-                Actor::User,
-                DomainEvent::ProjectCreated {
-                    name,
-                    root: root.to_path_buf(),
-                },
             )?;
             transaction.commit()?;
             Ok(ProjectCreationOutcome::Created(project))
@@ -166,7 +155,7 @@ impl Store {
         })
     }
 
-    /// Renames a project and commits its event atomically.
+    /// Renames a project atomically.
     ///
     /// # Errors
     ///
@@ -176,7 +165,7 @@ impl Store {
         _command_id: CommandId,
         project: ProjectId,
         name: &str,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         let name = super::normalize_project_name(name)?;
         self.with_connection(|connection| {
             let transaction =
@@ -186,17 +175,8 @@ impl Store {
                 "UPDATE projects SET name=?2 WHERE id=?1",
                 params![project.to_string(), name],
             )?;
-            let scope = Scope::new(project, None, None)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                Actor::User,
-                DomainEvent::ProjectRenamed { name },
-            )?;
-            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -210,7 +190,7 @@ impl Store {
         _command_id: CommandId,
         project: ProjectId,
         archived: bool,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -225,9 +205,8 @@ impl Store {
                 return Err(StoreError::ProjectNotFound);
             };
             if current.is_some() == archived {
-                let receipt = project_receipt(None);
                 transaction.commit()?;
-                return Ok(receipt);
+                return Ok(());
             }
             let archived_at = archived.then(Timestamp::now);
             let order = if archived {
@@ -243,16 +222,8 @@ impl Store {
                 "UPDATE projects SET archived_at=?2,sort_order=COALESCE(?3,sort_order) WHERE id=?1",
                 params![project.to_string(), archived_at.map(timestamp_text), order],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                Actor::User,
-                DomainEvent::ProjectArchived { archived_at },
-            )?;
-            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -266,7 +237,7 @@ impl Store {
         _command_id: CommandId,
         project: ProjectId,
         before: Option<ProjectId>,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -316,9 +287,8 @@ impl Store {
                 }
             }
             if unchanged {
-                let receipt = project_receipt(None);
                 transaction.commit()?;
-                return Ok(receipt);
+                return Ok(());
             }
             for (order, id) in ids.into_iter().enumerate() {
                 transaction.execute(
@@ -332,17 +302,8 @@ impl Store {
                     ],
                 )?;
             }
-            let scope = Scope::new(project, None, None)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                Actor::User,
-                DomainEvent::ProjectReordered { before },
-            )?;
-            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 }

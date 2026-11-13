@@ -1,7 +1,4 @@
-use super::{
-    Actor, CommandId, CommitReceipt, DomainEvent, ProjectId, Scope, SeatId, Store, StoreError,
-    Timestamp, append_event, project_receipt, timestamp_text,
-};
+use super::{CommandId, ProjectId, SeatId, Store, StoreError, Timestamp, timestamp_text};
 use hull_core::{ProjectLeadDesignation, ProjectLeadState};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -70,7 +67,7 @@ impl Store {
         project: ProjectId,
         expected_current: SeatId,
         next_lead: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -85,27 +82,15 @@ impl Store {
             }
             validate_member(&transaction, project, next_lead)?;
             if current_lead == next_lead {
-                let receipt = project_receipt(None);
                 transaction.commit()?;
-                return Ok(receipt);
+                return Ok(());
             }
             transaction.execute(
                 "UPDATE projects SET lead_seat_id=?2 WHERE id=?1 AND lead_state='designated' AND lead_seat_id=?3",
                 params![project.to_string(), next_lead.to_string(), current_lead.to_string()],
             )?;
-            let scope = project_scope(project)?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                Actor::User,
-                DomainEvent::ProjectLeadTransferred {
-                    from: current_lead,
-                    to: next_lead,
-                },
-            )?;
-            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -120,7 +105,7 @@ impl Store {
         _command_id: CommandId,
         project: ProjectId,
         expected_current: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -137,16 +122,8 @@ impl Store {
                 "UPDATE projects SET lead_state='revoked',lead_seat_id=NULL WHERE id=?1 AND lead_state='designated' AND lead_seat_id=?2",
                 params![project.to_string(), current_lead.to_string()],
             )?;
-            let scope = project_scope(project)?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                Actor::User,
-                DomainEvent::ProjectLeadRevoked { seat: current_lead },
-            )?;
-            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 }
@@ -195,26 +172,9 @@ fn provision_lead(
                 timestamp_text(created_at),
             ],
         )?;
-        let scope = project_scope(project)?;
-        append_event(
-            &transaction,
-            &scope,
-            Actor::System,
-            DomainEvent::SeatCreated {
-                seat: new_seat,
-                name: LEAD_NAME.to_owned(),
-                role: OPERATOR_ROLE.to_owned(),
-            },
-        )?;
         transaction.execute(
             "UPDATE projects SET lead_state='designated',lead_seat_id=?2 WHERE id=?1",
             params![project.to_string(), new_seat.to_string()],
-        )?;
-        append_event(
-            &transaction,
-            &scope,
-            Actor::System,
-            DomainEvent::ProjectLeadDesignated { seat: new_seat },
         )?;
         transaction.commit()?;
         Ok(ProjectLeadProvision {
@@ -278,11 +238,6 @@ fn validate_member(
     } else {
         Err(StoreError::SeatNotFound)
     }
-}
-
-pub(super) fn project_scope(project: ProjectId) -> Result<Scope, StoreError> {
-    Scope::new(project, None, None)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 #[cfg(test)]
