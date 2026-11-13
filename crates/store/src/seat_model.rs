@@ -1,7 +1,6 @@
 use super::{
-    Actor, CommandId, DomainEvent, ProjectId, Scope, SeatId, SeatModelRoute, SeatModelSelection,
-    SeatModelSelectionOutcome, SeatModelTarget, Store, StoreError, TransactionBehavior,
-    append_event,
+    CommandId, ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
+    SeatModelTarget, Store, StoreError, TransactionBehavior,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -41,7 +40,7 @@ impl Store {
     /// target is invalid, or the Store cannot persist the selection.
     pub fn request_seat_model_change(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
         expected_revision: u64,
@@ -90,11 +89,9 @@ impl Store {
                 project,
                 seat,
                 revision,
-                next_current.clone(),
-                next_pending.clone(),
+                &next_current,
+                next_pending.as_ref(),
                 outcome,
-                command_id,
-                Actor::User,
             )?;
             let selection = SeatModelSelection {
                 project,
@@ -120,7 +117,7 @@ impl Store {
     /// Returns an error if the target is invalid or the database transaction fails.
     pub fn fail_pending_seat_model_change(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
         expected_revision: u64,
@@ -149,11 +146,9 @@ impl Store {
                 project,
                 seat,
                 revision,
-                current.current.clone(),
-                Some(target.clone()),
+                &current.current,
+                Some(target),
                 SeatModelSelectionOutcome::Failed,
-                command_id,
-                Actor::System,
             )?;
             let failed = SeatModelSelection {
                 project,
@@ -256,7 +251,7 @@ pub(super) fn apply_pending_for_admission(
     project: ProjectId,
     seat: SeatId,
     admission: &SeatModelAdmission,
-    command_id: CommandId,
+    _command_id: CommandId,
 ) -> Result<(), StoreError> {
     if !admission.apply_pending {
         return Ok(());
@@ -285,11 +280,9 @@ pub(super) fn apply_pending_for_admission(
         project,
         seat,
         revision,
-        pending,
+        &pending,
         None,
         SeatModelSelectionOutcome::Applied,
-        command_id,
-        Actor::System,
     )?;
     Ok(())
 }
@@ -329,21 +322,19 @@ fn validate_seat(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "The selection and its event share the same transaction and command identity."
+    reason = "The selection fields are committed together within the caller's transaction."
 )]
 fn persist_selection(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
     revision: u64,
-    current: SeatModelTarget,
-    pending: Option<SeatModelTarget>,
+    current: &SeatModelTarget,
+    pending: Option<&SeatModelTarget>,
     outcome: SeatModelSelectionOutcome,
-    _command_id: CommandId,
-    actor: Actor,
 ) -> Result<(), StoreError> {
-    let current_json = Some(serde_json::to_string(&current)?);
-    let pending_json = pending.as_ref().map(serde_json::to_string).transpose()?;
+    let current_json = Some(serde_json::to_string(current)?);
+    let pending_json = pending.map(serde_json::to_string).transpose()?;
     let outcome_text = serde_json::to_value(outcome)?
         .as_str()
         .ok_or(StoreError::MalformedRecord)?
@@ -364,21 +355,6 @@ fn persist_selection(
     if changed != 1 {
         return Err(StoreError::SeatNotFound);
     }
-    let scope = Scope::new(project, None, None)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-
-    append_event(
-        transaction,
-        &scope,
-        actor,
-        DomainEvent::SeatModelSelectionChanged {
-            seat,
-            revision,
-            current,
-            pending,
-            outcome,
-        },
-    )?;
     Ok(())
 }
 

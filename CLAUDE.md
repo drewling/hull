@@ -1,7 +1,8 @@
 @AGENTS.md
 
 ## Lessons
-- Enforce the lead's current host-load threshold immediately before starting each build, not just when inspecting the prior lane.
+- When capture reports mix artifact hashes, confirm the before and after mapping before relaying either hash.
+- Enforce the lead's current host-load threshold in the same shell command immediately before each build; printing the load or checking a prior lane is insufficient.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
 - Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause.
 - Check the actual Runtime tool denial outcome before asserting a cross-project rejection code.
@@ -18,7 +19,6 @@
 - Populate exact commit hashes from command output before sending coordination messages; never send placeholder text.
 - Before replacing similarly named Runtime host and project methods in tests, verify each fixture's concrete receiver type.
 - In mounted seat tests, do not equate the startup admission-check task with message submission; compare send state or persisted messages instead.
-- Enforce the load gate in the same shell command that starts a heavy check; printing uptime alone does not prevent an over-limit run.
 - Route retry may recover only an absent or unusable host default; preserve a valid configured default and make concurrency fixtures exercise the intended stale-default case.
 - Never place backticks inside a double-quoted `rig send` argument; use a single-quoted heredoc to prevent command substitution.
 - Decode nullable Store revision columns as optional and test preexisting unpinned rows before changing admission.
