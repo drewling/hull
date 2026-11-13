@@ -279,12 +279,8 @@ fn project_list_reflects_cross_project_updates() {
             "implementer",
         )
         .unwrap();
-    store
-        .rename_project(CommandId::new(), second, "Renamed")
-        .unwrap();
-    store
-        .set_project_archived(CommandId::new(), first, true)
-        .unwrap();
+    store.rename_project(second, "Renamed").unwrap();
+    store.set_project_archived(first, true).unwrap();
     store
         .reorder_project(CommandId::new(), second, None)
         .unwrap();

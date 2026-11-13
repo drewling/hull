@@ -280,14 +280,7 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
         ..run
     };
     store
-        .set_work_execution_input(
-            CommandId::new(),
-            project,
-            other_task,
-            Actor::User,
-            1,
-            &other_artifact,
-        )
+        .set_work_execution_input(project, other_task, Actor::User, 1, &other_artifact)
         .unwrap();
     assert!(matches!(
         store.admit_generate(

@@ -252,7 +252,6 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
                     text: "Complete the saved plan using the project tools.".into(),
                 }],
             ),
-            pin_command: CommandId::new(),
             run,
         })
         .await
@@ -519,7 +518,6 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
                 Role::User,
                 vec![ContentBlock::Text { text: text.into() }],
             ),
-            pin_command: CommandId::new(),
             run: RunId::new(),
         }
     };
@@ -723,7 +721,6 @@ fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStar
                 text: prompt.into(),
             }],
         ),
-        pin_command: CommandId::new(),
         run: RunId::new(),
     }
 }
