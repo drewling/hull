@@ -84,18 +84,15 @@ fn open_directory(parent: &File, name: &CString, create: bool) -> io::Result<Fil
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
-pub(crate) fn pin_saved_roots(
+fn saved_root_paths(
     store: &hull_store::Store,
-) -> Result<HashMap<ProjectId, Option<Arc<BoundProjectRoot>>>, hull_store::StoreError> {
-    let mut roots = HashMap::new();
+) -> Result<Vec<(ProjectId, PathBuf)>, hull_store::StoreError> {
+    let mut roots = Vec::new();
     let mut offset = 0;
     loop {
         let page = store.list_projects(offset, 500)?;
         for project in page.projects {
-            roots.insert(
-                project.id,
-                BoundProjectRoot::open(project.root).ok().map(Arc::new),
-            );
+            roots.push((project.id, project.root));
         }
         match page.next_offset {
             Some(next) => offset = next,
@@ -112,7 +109,17 @@ impl Runtime {
     /// # Errors
     /// Returns an error if the saved project list or its blocking worker cannot be read.
     pub async fn pin_project_roots(&self) -> Result<(), RuntimeError> {
-        let saved = self.store_call(|store| pin_saved_roots(&store)).await?;
+        let paths = self.store_call(|store| saved_root_paths(&store)).await?;
+        let saved = self
+            .blocking_call(move || {
+                Ok(paths
+                    .into_iter()
+                    .map(|(project, path)| {
+                        (project, BoundProjectRoot::open(path).ok().map(Arc::new))
+                    })
+                    .collect::<HashMap<_, _>>())
+            })
+            .await?;
         let mut roots = self
             .inner
             .project_roots
@@ -156,20 +163,32 @@ impl Runtime {
             .await?;
             return Ok(root);
         }
-        let path = self.project_roster_internal(project, 1).await?.project.root;
-        let root = Arc::new(
-            self.blocking_call(move || BoundProjectRoot::open(path))
-                .await?,
-        );
-        let mut roots = self
+        Err(RuntimeError::ProjectRootChanged)
+    }
+
+    pub(crate) async fn pin_registered_project_root(
+        &self,
+        project: ProjectId,
+    ) -> Result<Arc<BoundProjectRoot>, RuntimeError> {
+        let registered = self
             .inner
             .project_roots
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        roots
-            .entry(project)
-            .or_insert(Some(root))
-            .clone()
-            .ok_or(RuntimeError::ProjectRootChanged)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(&project);
+        if !registered {
+            let path = self.project_roster_internal(project, 1).await?.project.root;
+            let root = Arc::new(
+                self.blocking_call(move || BoundProjectRoot::open(path))
+                    .await?,
+            );
+            self.inner
+                .project_roots
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(project)
+                .or_insert(Some(root));
+        }
+        self.bound_project_root(project).await
     }
 }
