@@ -110,9 +110,10 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     clippy::too_many_lines,
     reason = "this mounts and pages two durable runs"
 )]
-fn reopened_short_history_loads_three_runs_in_chronological_order(
+async fn reopened_short_history_loads_three_runs_in_chronological_order(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("chronology.sqlite")).unwrap();
@@ -161,7 +162,7 @@ fn reopened_short_history_loads_three_runs_in_chronological_order(
     drop(store);
     let store = Store::open(root.path().join("chronology.sqlite")).unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let executor = tokio::runtime::Builder::new_current_thread()
+    let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
@@ -182,23 +183,19 @@ fn reopened_short_history_loads_three_runs_in_chronological_order(
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
     });
-    for _ in 0..10_000 {
-        window.run_until_parked();
-        if window.update(|_, cx| view.read(cx).rows.iter().any(|row| row.run == ids[2])) {
-            break;
-        }
-        executor.block_on(async { tokio::task::yield_now().await });
-    }
-    for _ in 0..10_000 {
+    window
+        .condition(&view, |view, _| {
+            view.rows.iter().any(|row| row.run == ids[2])
+        })
+        .await;
+    for expected in [2, 3] {
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
             window.simulate_next_frame(cx);
         });
-        window.run_until_parked();
-        if window.update(|_, cx| view.read(cx).rows.len() == 3) {
-            break;
-        }
-        executor.block_on(async { tokio::task::yield_now().await });
+        window
+            .condition(&view, |view, _| view.rows.len() >= expected)
+            .await;
     }
     window.update(|window, cx| {
         let actual: Vec<_> = view.read(cx).rows.iter().map(|row| row.run).collect();
@@ -239,7 +236,8 @@ fn reopened_short_history_loads_three_runs_in_chronological_order(
     clippy::too_many_lines,
     reason = "real persisted runs and scroll dispatch are one scenario"
 )]
-fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestAppContext) {
+async fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("scroll-history.sqlite");
@@ -280,7 +278,7 @@ fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestAppCont
     drop(store);
     let store = Store::open(path).unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let executor = tokio::runtime::Builder::new_current_thread()
+    let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
@@ -301,17 +299,15 @@ fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestAppCont
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
     });
-    for _ in 0..10_000 {
-        window.run_until_parked();
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-        });
-        if window.update(|_, cx| view.read(cx).rows.iter().any(|row| row.run == ids[2])) {
-            break;
-        }
-        executor.block_on(async { tokio::task::yield_now().await });
-    }
+    window
+        .condition(&view, |view, _| {
+            view.rows.iter().any(|row| row.run == ids[2])
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+    });
     window.update(|_, cx| {
         assert_eq!(
             view.read(cx).loaded_runs.len(),
@@ -329,20 +325,16 @@ fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestAppCont
         window.update(|window, cx| {
             window.dispatch_event(gpui::InputEvent::to_platform_input(event), cx);
         });
-        for _ in 0..10_000 {
-            window.run_until_parked();
-            window.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                window.simulate_next_frame(cx);
-            });
-            if window.update(|_, cx| {
-                view.read(cx).loaded_runs.len() >= expected && view.read(cx).rows.len() >= expected
-            }) {
-                break;
-            }
-            executor.block_on(async { tokio::task::yield_now().await });
-        }
-        window.update(|_, cx| assert_eq!(view.read(cx).loaded_runs.len(), expected));
+        window
+            .condition(&view, |view, _| {
+                view.loaded_runs.len() >= expected && view.rows.len() >= expected
+            })
+            .await;
+        window.update(|window, cx| {
+            assert_eq!(view.read(cx).loaded_runs.len(), expected);
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        });
     }
     window.update(|_, cx| {
         let actual: Vec<_> = view.read(cx).rows.iter().map(|row| row.run).collect();
@@ -351,7 +343,8 @@ fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
-fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppContext) {
+async fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("history.sqlite")).unwrap();
@@ -379,7 +372,7 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
         )
         .unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let executor = tokio::runtime::Builder::new_current_thread()
+    let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
@@ -404,13 +397,11 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
     });
-    for _ in 0..10_000 {
-        window.run_until_parked();
-        if window.update(|_, cx| !view.read(cx).rows.is_empty() || view.read(cx).error.is_some()) {
-            break;
-        }
-        executor.block_on(async { tokio::task::yield_now().await });
-    }
+    window
+        .condition(&view, |view, _| {
+            !view.rows.is_empty() || view.error.is_some()
+        })
+        .await;
     window.update(|window, cx| {
         let view = view.read(cx);
         assert!(view.error.is_none(), "history load failed: {:?}", view.error);
