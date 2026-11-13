@@ -96,31 +96,26 @@ async fn cancellation_before_store_admission_prevents_provider_dispatch() {
     let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
     connection.execute_batch("BEGIN IMMEDIATE").unwrap();
     let run = RunId::new();
-    let running = runtime.clone();
-    let (sending, sent) = tokio::sync::oneshot::channel();
-    let generation = tokio::spawn(async move {
-        sending.send(()).unwrap();
-        running.send_to_seat(message(run)).await
-    });
-    sent.await.unwrap();
-    let cancelling = runtime.clone();
-    let (cancelling_started, cancellation_started) = tokio::sync::oneshot::channel();
-    let cancellation = tokio::spawn(async move {
-        cancelling_started.send(()).unwrap();
-        cancelling.cancel(run).await
-    });
-    cancellation_started.await.unwrap();
+    let activity = runtime.prepare_tool_activity(run).unwrap();
+    let generation = runtime.send_to_seat(message(run));
+    tokio::pin!(generation);
+    assert!(futures_util::poll!(generation.as_mut()).is_pending());
+    // Poll cancellation before the spawned turn can run, proving the pre-admission path.
+    let cancellation = runtime.cancel(run);
+    tokio::pin!(cancellation);
+    assert!(futures_util::poll!(cancellation.as_mut()).is_pending());
     connection.execute_batch("COMMIT").unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), cancellation)
         .await
         .unwrap()
-        .unwrap()
         .unwrap();
-    assert!(generation.await.unwrap().is_err());
+    assert!(generation.await.is_err());
     assert_eq!(provider.request_count(), 0);
-    if let Some(record) = runtime.run_record(None, run).await.unwrap() {
-        assert_eq!(record.state, RunState::Cancelled);
-    }
+    assert_eq!(
+        activity.snapshot().phase,
+        hull_runtime::ToolActivityPhase::Finished
+    );
+    assert!(runtime.run_record(None, run).await.unwrap().is_none());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
