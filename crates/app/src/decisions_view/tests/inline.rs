@@ -49,7 +49,7 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
     let inline_data = data.clone();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         let mut view = DecisionsView::new_inline(
-            inline_data,
+            &inline_data,
             (project, seat, hull_core::RunId::new()),
             decision,
             window,
@@ -120,7 +120,7 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
         .unwrap();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.data = data.clone();
+            view.data = data.host_data();
             assert_eq!(
                 view.state.pending_answer.as_ref().unwrap().answer.command,
                 pending.answer.command
@@ -212,7 +212,7 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
     let wrong_data = data.clone();
     let (wrong_view, wrong_window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new_inline(
-            wrong_data,
+            &wrong_data,
             (project, SeatId::new(), hull_core::RunId::new()),
             decision,
             window,
@@ -226,7 +226,7 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
     let wrong_run_data = data.clone();
     let (wrong_run_view, wrong_run_window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new_inline(
-            wrong_run_data,
+            &wrong_run_data,
             (project, seat, hull_core::RunId::new()),
             decision,
             window,
@@ -240,7 +240,7 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
     let inline_data = data.clone();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         let mut view = DecisionsView::new_inline(
-            inline_data,
+            &inline_data,
             (project, seat, hull_core::RunId::new()),
             decision,
             window,

@@ -1,4 +1,6 @@
 use super::AppShell;
+
+mod tests;
 use gpui::Modifiers;
 use std::{os::unix::fs::PermissionsExt, path::Path};
 
@@ -106,6 +108,112 @@ fn emit_connection_completion(
             cx.emit(crate::settings_view::SettingsEvent::ReturnToContext);
         });
     });
+}
+
+#[gpui::test]
+async fn global_inbox_opens_without_a_selected_project(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let route = r#"{"default_route":"local","routes":[{"id":"local","provider_id":"ollama","provider":"chat_completions","preset":"ollama","model":"llama3.2:latest"}]}"#;
+    std::fs::write(hull_runtime::host_provider_routes_path(root.path()), route).unwrap();
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.enter_inbox(window, cx)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            shell.read(cx).inbox.is_some(),
+            "global Inbox must initialize from the host"
+        );
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Connect a provider")),
+            "Inbox must not show a provider recovery action"
+        );
+    });
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Seeds and reopens a real host before answering from the mounted global Inbox."
+)]
+async fn global_inbox_loads_questions_without_selecting_a_project(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::runtime_data::test_support;
+    test_cx.executor().allow_parking();
+    let (root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    let decision = test_support::create_routed_question(&data, &store)
+        .answer
+        .decision;
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+    drop(data);
+    drop(runtime);
+    drop(store);
+    drop(executor);
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.enter_inbox(window, cx)));
+    let inbox = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert!(
+            shell.runtime_data.is_none(),
+            "no project should be selected"
+        );
+        shell.inbox.clone().expect("global Inbox from host")
+    });
+    window
+        .condition(&inbox, |inbox, _| {
+            inbox.contains_decision_for_test(decision)
+        })
+        .await;
+    window
+        .condition(&shell, |shell, _| {
+            shell.inbox_count == crate::decisions::InboxCountState::Ready(1)
+        })
+        .await;
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let editor = window
+        .debug_bounds("inbox-answer-editor")
+        .expect("answer editor visible");
+    window.simulate_click(editor.center(), gpui::Modifiers::default());
+    window.simulate_input("Keep");
+    let answer = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Answer"))
+            .expect("Answer button")
+            .bounds()
+    });
+    window.simulate_click(answer.center(), gpui::Modifiers::default());
+    window
+        .condition(&inbox, |inbox, _| {
+            !inbox.contains_decision_for_test(decision)
+        })
+        .await;
+    window
+        .condition(&shell, |shell, _| {
+            shell.inbox_count == crate::decisions::InboxCountState::Ready(0)
+        })
+        .await;
 }
 
 #[gpui::test]
