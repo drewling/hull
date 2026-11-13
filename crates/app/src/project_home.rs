@@ -171,12 +171,7 @@ pub(crate) struct ProjectHomeModel {
     pub mission_usage: ProjectHomeSection<UsageTotals>,
     pub mission_usage_mission: Option<hull_core::MissionId>,
     mission_usage_generation: u64,
-    metadata_cursor: Option<hull_core::EventCursor>,
-    lead_cursor: Option<hull_core::EventCursor>,
-    mission_tree_cursor: Option<hull_core::EventCursor>,
-    active_work_cursor: Option<hull_core::EventCursor>,
     active_work_seat_freshness: Option<ActiveWorkSeatFreshness>,
-    needs_you_cursor: Option<hull_core::EventCursor>,
 }
 
 pub(crate) fn scope_is_in_mission_snapshot(
@@ -198,33 +193,6 @@ pub(crate) fn scope_is_in_mission_snapshot(
                 .slice()
                 .is_none_or(|slice_id| mission.slices.iter().any(|slice| slice.id == slice_id))
         })
-}
-
-pub(crate) fn home_seat_snapshot_is_current(
-    snapshot_cursor: Option<hull_core::EventCursor>,
-    latest_applied_cursor: Option<hull_core::EventCursor>,
-) -> bool {
-    match (snapshot_cursor, latest_applied_cursor) {
-        (Some(snapshot), applied) => projection_cursor_is_current(snapshot, applied),
-        (None, Some(_)) => false,
-        _ => true,
-    }
-}
-
-pub(crate) fn projection_cursor_is_current(
-    candidate: hull_core::EventCursor,
-    latest_applied: Option<hull_core::EventCursor>,
-) -> bool {
-    latest_applied.is_none_or(|latest| candidate >= latest)
-}
-
-fn home_outcome_cursor(outcome: &ProjectHomeLoadOutcome) -> Option<hull_core::EventCursor> {
-    outcome
-        .seat_view
-        .as_ref()
-        .ok()
-        .filter(|snapshot| snapshot.project == outcome.selection.project())
-        .map(|snapshot| snapshot.cursor)
 }
 
 impl ProjectHomeModel {
@@ -258,12 +226,7 @@ impl ProjectHomeModel {
             mission_usage: ProjectHomeSection::Loading,
             mission_usage_mission: None,
             mission_usage_generation: 0,
-            metadata_cursor: None,
-            lead_cursor: None,
-            mission_tree_cursor: None,
-            active_work_cursor: None,
             active_work_seat_freshness: None,
-            needs_you_cursor: None,
         }
     }
 
@@ -352,9 +315,8 @@ impl ProjectHomeModel {
     pub(crate) fn record_restored_lead(
         &mut self,
         designation: ProjectLeadDesignation,
-        cursor: Option<hull_core::EventCursor>,
+        _cursor: Option<hull_core::EventCursor>,
     ) {
-        self.lead_cursor = cursor;
         self.lead_designation = ProjectHomeSection::Ready(designation);
         self.lead_restore = ProjectLeadRestoreState::Idle;
     }
@@ -403,15 +365,7 @@ impl ProjectHomeModel {
             return false;
         }
 
-        let snapshot_cursor = home_outcome_cursor(&outcome);
-        let metadata_cursor = outcome
-            .roster
-            .as_ref()
-            .ok()
-            .filter(|roster| roster.project.id == outcome.selection.project())
-            .map(|roster| roster.cursor)
-            .or(snapshot_cursor);
-        self.apply_section_data(outcome, apply_seat_view, metadata_cursor, snapshot_cursor)
+        self.apply_section_data(outcome, apply_seat_view)
     }
 
     /// Applies selected-project event sections with their own cursors. The caller separately
@@ -425,30 +379,15 @@ impl ProjectHomeModel {
             return false;
         }
 
-        let snapshot_cursor = home_outcome_cursor(outcome);
-        let metadata_cursor = outcome
-            .roster
-            .as_ref()
-            .ok()
-            .filter(|roster| roster.project.id == outcome.selection.project())
-            .map(|roster| roster.cursor)
-            .or(snapshot_cursor);
-        self.apply_section_data(
-            outcome.clone(),
-            apply_seat_view,
-            metadata_cursor,
-            snapshot_cursor,
-        )
+        self.apply_section_data(outcome.clone(), apply_seat_view)
     }
 
     fn apply_section_data(
         &mut self,
         outcome: ProjectHomeLoadOutcome,
         apply_seat_view: bool,
-        metadata_cursor: Option<hull_core::EventCursor>,
-        snapshot_cursor: Option<hull_core::EventCursor>,
     ) -> bool {
-        let apply_metadata = home_seat_snapshot_is_current(metadata_cursor, self.metadata_cursor);
+        let apply_metadata = true;
         if apply_metadata {
             root_recovery::apply(self, &outcome);
         }
@@ -469,21 +408,9 @@ impl ProjectHomeModel {
         if let Some(failures) = mcp_failures {
             self.mcp_failures = failures;
         }
-        let apply_lead_designation =
-            home_seat_snapshot_is_current(snapshot_cursor, self.lead_cursor);
-        let apply_mission_tree = match &mission_tree {
-            Ok(snapshot) if snapshot.project == self.project => {
-                home_seat_snapshot_is_current(Some(snapshot.cursor), self.mission_tree_cursor)
-            }
-            Ok(_) => true,
-            Err(_) => self.mission_tree_cursor.is_none(),
-        };
-        let apply_active_work_work = match &active_work {
-            Ok(snapshot) if snapshot.project == self.project => {
-                projection_cursor_is_current(snapshot.work_cursor, self.active_work_cursor)
-            }
-            Ok(_) | Err(_) => self.active_work_cursor.is_none(),
-        };
+        let apply_lead_designation = true;
+        let apply_mission_tree = true;
+        let apply_active_work_work = true;
         let apply_active_work_seats = match &active_work {
             Ok(snapshot) if snapshot.project == self.project => {
                 active_work_seat_snapshot_is_current(
@@ -494,7 +421,7 @@ impl ProjectHomeModel {
             Ok(_) | Err(_) => false,
         };
         let mut roster_context =
-            self.apply_roster_projection(roster, apply_metadata, metadata_cursor);
+            self.apply_roster_projection(roster, apply_metadata);
         if apply_seat_view {
             self.apply_seat_view_projection(seat_view, &mut roster_context);
         }
@@ -502,7 +429,6 @@ impl ProjectHomeModel {
         if apply_mission_tree {
             self.mission_tree = match mission_tree {
                 Ok(snapshot) if snapshot.project == self.project => {
-                    self.mission_tree_cursor = Some(snapshot.cursor);
                     ProjectHomeSection::Ready(snapshot)
                 }
                 Ok(_) => ProjectHomeSection::Failed(ProjectLoadError::Busy),
@@ -522,17 +448,15 @@ impl ProjectHomeModel {
         if apply_lead_designation {
             match lead_designation {
                 Ok(designation) => {
-                    self.lead_cursor = snapshot_cursor;
                     self.lead_designation = ProjectHomeSection::Ready(designation);
                 }
-                Err(error) if self.lead_cursor.is_none() => {
+                Err(error) => {
                     self.lead_designation = ProjectHomeSection::Failed(error);
                 }
-                Err(_) => {}
             }
         }
 
-        self.apply_needs_you(needs_you, snapshot_cursor);
+        self.apply_needs_you(needs_you);
         true
     }
 
@@ -577,7 +501,6 @@ impl ProjectHomeModel {
                     incoming.seat_snapshot = Ok(freshness);
                 }
             }
-            self.active_work_cursor = Some(incoming.work_cursor);
             self.active_work = ProjectHomeSection::Ready(incoming);
         } else if apply_seats {
             if let Some(mut current) = current {
@@ -592,7 +515,6 @@ impl ProjectHomeModel {
         &mut self,
         roster: Result<hull_core::ProjectRoster, ProjectLoadError>,
         apply_metadata: bool,
-        metadata_cursor: Option<hull_core::EventCursor>,
     ) -> SeatRosterContext {
         let mut context = SeatRosterContext {
             roles: HashMap::new(),
@@ -615,7 +537,6 @@ impl ProjectHomeModel {
                     ProjectHomeSection::Failed(error)
                 }
             };
-            self.metadata_cursor = metadata_cursor;
         } else if let ProjectHomeSection::Ready(seats) = &self.seats {
             for seat in seats {
                 if let Some(role) = &seat.role {
@@ -663,12 +584,7 @@ impl ProjectHomeModel {
     fn apply_needs_you(
         &mut self,
         needs_you: Result<usize, ProjectLoadError>,
-        snapshot_cursor: Option<hull_core::EventCursor>,
     ) {
-        let cursor = snapshot_cursor;
-        if !home_seat_snapshot_is_current(cursor, self.needs_you_cursor) {
-            return;
-        }
         self.needs_you = match needs_you {
             Ok(count) => ProjectHomeSection::Ready(count),
             Err(error) => ProjectHomeSection::Failed(error),
@@ -679,7 +595,6 @@ impl ProjectHomeModel {
         {
             self.selected_row = None;
         }
-        self.needs_you_cursor = cursor;
     }
 
     /// Update the seat and cost sections from the event consumer's coherent snapshot while
