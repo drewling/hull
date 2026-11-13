@@ -1,4 +1,4 @@
-use super::{ProjectRuntimeContexts, Runtime, RuntimeError, StoreError};
+use super::{ProjectRuntimeContext, ProjectRuntimeContexts, Runtime, RuntimeError, StoreError};
 use hull_core::{CommandId, ProjectId, Timestamp, WakeId};
 use hull_runtime::{
     MAX_DUE_WAKE_PAGE_SIZE, WakeDispatchInput, WakeDispatchOutcome, WakeFailure, WakeRetryDecision,
@@ -42,51 +42,10 @@ pub(super) async fn run(
             if shutdown_requested(&mut stop) {
                 return;
             }
-            let project = context.project;
-            if paused_projects.contains(&project) {
-                continue;
-            }
-            let routes = match context.runtime.active_host_provider_route_settings() {
-                Ok(Some(routes)) => routes,
-                Ok(None) => context.route_settings.clone(),
-                Err(error) => {
-                    report_runtime_error(
-                        Severity::Warning,
-                        Some(project),
-                        "active_provider_route_snapshot",
-                        &error,
-                    );
-                    continue;
-                }
-            };
-            // Wake dispatch resolves the target seat's saved model selection in Runtime. The
-            // host route snapshot is only a compatibility fallback, not a prerequisite or a
-            // source of request limits for scheduled work.
-            let route = routes.default_route;
-            let scan_now = match context.runtime.scheduler_now() {
-                Ok(now) => now,
-                Err(error) => {
-                    report_runtime_error(
-                        Severity::Warning,
-                        Some(project),
-                        "wake_scan_clock",
-                        &error,
-                    );
-                    continue;
-                }
-            };
-            match scan_due_wakes(&context.runtime, Some(project), route, scan_now, &mut stop).await
+            if !paused_projects.contains(&context.project)
+                && scan_project_wakes(&context, &mut stop).await
             {
-                Ok((ScanOutcome::Complete, report)) => {
-                    tracing::debug!(%project, dispatched = report.dispatched, "completed due-wake scan");
-                }
-                Ok((ScanOutcome::Stopping, _)) => return,
-                Ok((ScanOutcome::CursorStalled, report)) => {
-                    tracing::error!(%project, dispatched = report.dispatched, "wake scan cursor did not advance; remaining wakes are left pending");
-                }
-                Err(error) => {
-                    report_runtime_error(Severity::Warning, Some(project), "wake_scan", &error);
-                }
+                return;
             }
         }
 
@@ -94,6 +53,59 @@ pub(super) async fn run(
             _ = &mut stop => return,
             () = tokio::time::sleep(WAKE_POLL_INTERVAL) => {},
             () = &mut changed => {},
+        }
+    }
+}
+
+async fn scan_project_wakes(
+    context: &ProjectRuntimeContext,
+    stop: &mut oneshot::Receiver<()>,
+) -> bool {
+    let project = context.project;
+    let routes = match context.runtime.active_host_provider_route_settings() {
+        Ok(Some(routes)) => routes,
+        Ok(None) => context.route_settings.clone(),
+        Err(error) => {
+            report_runtime_error(
+                Severity::Warning,
+                Some(project),
+                "active_provider_route_snapshot",
+                &error,
+            );
+            return false;
+        }
+    };
+    // Wake dispatch resolves the target seat's saved model selection in Runtime. The host route
+    // snapshot is only a compatibility fallback, not a prerequisite or a source of request limits
+    // for scheduled work.
+    let scan_now = match context.runtime.scheduler_now() {
+        Ok(now) => now,
+        Err(error) => {
+            report_runtime_error(Severity::Warning, Some(project), "wake_scan_clock", &error);
+            return false;
+        }
+    };
+    match scan_due_wakes(
+        &context.runtime,
+        Some(project),
+        routes.default_route,
+        scan_now,
+        stop,
+    )
+    .await
+    {
+        Ok((ScanOutcome::Complete, report)) => {
+            tracing::debug!(%project, dispatched = report.dispatched, "completed due-wake scan");
+            false
+        }
+        Ok((ScanOutcome::Stopping, _)) => true,
+        Ok((ScanOutcome::CursorStalled, report)) => {
+            tracing::error!(%project, dispatched = report.dispatched, "wake scan cursor did not advance; remaining wakes are left pending");
+            false
+        }
+        Err(error) => {
+            report_runtime_error(Severity::Warning, Some(project), "wake_scan", &error);
+            false
         }
     }
 }
