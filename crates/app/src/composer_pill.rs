@@ -378,7 +378,6 @@ impl Render for Composer {
             pill = pill.border_2().border_color(theme.focus);
         }
         let pill = pill.child(toolbar).children(status_messages);
-        let pill = pill.when_some(self.error_view(cx), gpui::ParentElement::child);
         let open_folder = self.open_folder_element(cx);
         let composer = self.container(recovery_notice, open_folder, pill);
         self.attach_focus_handlers(composer, focus_order, cx)
