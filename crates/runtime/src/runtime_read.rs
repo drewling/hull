@@ -2,9 +2,9 @@
 
 use super::{
     Actor, DecisionHistoryPage, DecisionId, DecisionInboxFilter, DecisionInboxPage,
-    DecisionReadContext, EventCursor, EventPage, ProjectEventSubscription, ProjectId,
-    ProjectListPage, ProjectMissionSnapshot, ProjectRoster, ProjectSeatCursor, ProjectSeatPage,
-    RunId, Runtime, RuntimeError, SeatId, SnapshotWithCursor, StoreError, TaskId,
+    DecisionReadContext, EventCursor, EventPage, ProjectId, ProjectListPage,
+    ProjectMissionSnapshot, ProjectRoster, ProjectSeatCursor, ProjectSeatPage, RunId, Runtime,
+    RuntimeError, SeatId, SnapshotWithCursor, StoreError, TaskId,
 };
 use std::path::PathBuf;
 
@@ -389,25 +389,6 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.events_after(project, cursor, 1_000))
             .await
-    }
-
-    /// Subscribes to durable project events strictly after a snapshot's cursor.
-    ///
-    /// The subscription polls the durable journal and returns ordered, project-scoped pages. It
-    /// therefore catches up after missed notifications, reconnects, and Runtime restarts. Pages
-    /// remain pending until the consumer acknowledges them after applying their events. Drop the
-    /// subscription to stop waiting, and persist the last applied cursor with consumer state.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RuntimeError::ShuttingDown`] if Runtime no longer accepts public operations.
-    pub fn subscribe_project_events(
-        &self,
-        project: ProjectId,
-        after: EventCursor,
-    ) -> Result<ProjectEventSubscription, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        Ok(ProjectEventSubscription::new(self.clone(), project, after))
     }
 }
 
