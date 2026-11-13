@@ -300,5 +300,6 @@ CREATE INDEX routine_occurrences_by_task ON routine_occurrences(project_id,json_
 CREATE INDEX routine_occurrences_by_wake ON routine_occurrences(project_id,json_extract(occurrence_json,'$.wake'));
 CREATE INDEX routines_by_project_updated ON routines(project_id,deleted_at,updated_at,routine_id);
 CREATE INDEX runs_by_project_state ON runs(project_id,state);
+CREATE INDEX transcripts_by_message_id ON transcripts(message_id);
 CREATE INDEX seats_by_project_created ON seats(project_id,created_at,id);
 CREATE INDEX seats_by_project_pod ON seats(project_id,pod_id,created_at,id);

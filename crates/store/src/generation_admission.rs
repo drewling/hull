@@ -239,6 +239,15 @@ fn admit_host_wake(
         return Err(StoreError::WakeNotEligible);
     }
     seat_view::validate_seat_scope(transaction, None, owner)?;
+    let message = initial_user_turn.ok_or(StoreError::WakeNotEligible)?;
+    let reused_id: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM transcripts t JOIN runs r ON r.id=t.run_id WHERE t.message_id=?1 AND r.seat_id=?2)",
+        params![message.id().to_string(), owner.to_string()],
+        |row| row.get(0),
+    )?;
+    if reused_id {
+        return Err(StoreError::WakeNotEligible);
+    }
     let valid: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM wake_intents w JOIN decisions d ON d.decision_id=w.decision_id
          WHERE w.id=?1 AND w.project_id IS NULL AND w.task_id IS NULL AND w.target_seat=?2

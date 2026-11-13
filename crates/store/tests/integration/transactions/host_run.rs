@@ -302,6 +302,23 @@ fn answered_host_wake_is_admitted_once_and_cannot_be_replayed_after_reopen() {
         ),
         Err(StoreError::WakeNotEligible)
     ));
+    let prior_id = store.transcripts_for_run(decision.run).unwrap()[0]
+        .message
+        .id();
+    let reused_id =
+        hull_core::Message::new(prior_id, hull_core::Role::User, message.content().to_vec());
+    assert!(matches!(
+        store.admit_generate(
+            CommandId::new(),
+            &resumed,
+            hull_store::GenerateAdmissionOptions {
+                wake: Some(&admission),
+                initial_user_turn: Some(&reused_id),
+                ..Default::default()
+            },
+        ),
+        Err(StoreError::WakeNotEligible)
+    ));
     let forged_summary = message
         .clone()
         .with_covered_up_to(hull_core::MessageId::new());
