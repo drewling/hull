@@ -5,25 +5,18 @@ use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSel
 
 pub(crate) const LOADING_MODEL_STATUS: &str = "Loading models…";
 pub(crate) const SELECTION_LOAD_FAILED: &str = "The saved selection could not be loaded.";
-use std::future::Future;
-use std::time::Duration;
+pub(crate) const MODEL_DISCOVERY_CHECKING: &str = "Checking connected provider models…";
+pub(crate) const MODEL_SELECTION_SAVED_FOR_NEXT_TURN: &str = "Saved for the next turn.";
+const MODEL_DISCOVERY_FAILED: &str = "Could not check one or more connected providers.";
+const MODEL_DISCOVERY_TIMED_OUT: &str = "Checking connected provider models timed out. Try again.";
+use tokio_util::sync::CancellationToken;
 
 use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelMenuState, ModelPickerChoice};
 use crate::runtime_data::RuntimeProjectData;
 
 mod choices;
 mod credentials;
-
-async fn complete_before_timeout<F, T, Timer>(future: F, timer: Timer) -> Result<T, ()>
-where
-    F: Future<Output = T>,
-    Timer: Future<Output = ()>,
-{
-    tokio::select! {
-        result = future => Ok(result),
-        () = timer => Err(()),
-    }
-}
+mod discovery;
 
 fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool {
     settings.is_some_and(|settings| {
@@ -35,7 +28,7 @@ fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool
 
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "Menu visibility, I/O progress, and deferred refresh are independent picker states."
+    reason = "Menu visibility, I/O progress, deferred refresh, and saved-turn feedback are independent picker states."
 )]
 pub(crate) struct ModelPicker {
     data: RuntimeProjectData,
@@ -43,12 +36,15 @@ pub(crate) struct ModelPicker {
     generation: u64,
     selection: Option<SeatModelSelectionView>,
     settings: Option<HostProviderRouteSettings>,
+    discovered_models: Vec<(hull_runtime::RouteId, String)>,
+    discovery_cancellation: Option<CancellationToken>,
     pub open: bool,
     pub menu: ModelMenuState,
     loading: bool,
     saving: bool,
     include_catalog: bool,
     refresh_after_save: bool,
+    saved_notice_pending: bool,
     pub status: Option<String>,
     pub error: Option<String>,
     pub credential_notice: Option<String>,
@@ -62,12 +58,15 @@ impl ModelPicker {
             generation: 0,
             selection: None,
             settings: None,
+            discovered_models: Vec::new(),
+            discovery_cancellation: None,
             open: false,
             menu: std::rc::Rc::default(),
             loading: false,
             saving: false,
             include_catalog: false,
             refresh_after_save: false,
+            saved_notice_pending: false,
             status: Some("Choose an available seat to select its model.".to_owned()),
             error: None,
             credential_notice: None,
@@ -93,14 +92,17 @@ impl ModelPicker {
             }
             return;
         }
+        self.cancel_discovery();
         self.generation = self.generation.wrapping_add(1);
         self.data = data;
         self.seat = seat;
         self.selection = None;
         self.settings = None;
+        self.discovered_models.clear();
         self.open = false;
         self.saving = false;
         self.refresh_after_save = false;
+        self.saved_notice_pending = false;
         self.error = None;
         self.reload(cx);
     }
@@ -108,6 +110,10 @@ impl ModelPicker {
     pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.open = open;
         if !open {
+            self.cancel_discovery();
+            if self.status.as_deref() == Some(MODEL_DISCOVERY_CHECKING) {
+                self.status = None;
+            }
             *self.menu.borrow_mut() = None;
         }
         if open && !self.saving {
@@ -132,99 +138,6 @@ impl ModelPicker {
         self.reload_selection(false, cx);
     }
 
-    fn reload_selection(&mut self, inspect_credentials: bool, cx: &mut Context<Self>) {
-        self.credential_notice = None;
-        if !self.open {
-            *self.menu.borrow_mut() = None;
-        }
-        let Some(seat) = self.seat else {
-            self.loading = false;
-            self.status = Some("Choose an available seat to select its model.".to_owned());
-            cx.notify();
-            return;
-        };
-        self.generation = self.generation.wrapping_add(1);
-        self.loading = true;
-        self.status = Some(LOADING_MODEL_STATUS.to_owned());
-        self.error = None;
-        self.sync_open_menu(cx);
-        // Route settings are an in-memory snapshot. Keep the known empty state
-        // visible while the saved selection is still being loaded.
-        let settings = self.data.model_route_settings();
-        self.settings = settings.as_ref().ok().cloned();
-        let generation = self.generation;
-        let data = self.data.clone();
-        cx.spawn(async move |this, cx| {
-            let selection = match complete_before_timeout(
-                data.seat_model_selection(seat),
-                cx.background_executor().timer(Duration::from_secs(10)),
-            )
-            .await
-            {
-                Ok(selection) => selection,
-                Err(()) => Err("Could not load the saved model selection. Try again.".to_owned()),
-            };
-            let observation_target = this
-                .update(cx, |this, cx| {
-                    if this.generation != generation {
-                        return None;
-                    }
-                    this.loading = false;
-                    let observation_target = match (selection, settings) {
-                        (Ok(selection), Ok(settings)) => {
-                            this.selection = Some(selection.clone());
-                            this.settings = Some(settings.clone());
-                            this.status = None;
-                            this.error = None;
-                            inspect_credentials.then_some((selection, settings))
-                        }
-                        (Err(error), Ok(settings)) => {
-                            this.selection = None;
-                            this.settings = Some(settings);
-                            this.error = Some(error);
-                            this.status = None;
-                            None
-                        }
-                        (Err(error), Err(_)) | (Ok(_), Err(error)) => {
-                            this.selection = None;
-                            this.settings = None;
-                            this.error = Some(error);
-                            this.status = None;
-                            None
-                        }
-                    };
-                    this.sync_open_menu(cx);
-                    cx.notify();
-                    observation_target
-                })
-                .ok()
-                .flatten();
-            if let Some((selection, settings)) = observation_target {
-                let observation = complete_before_timeout(
-                    data.observe_seat_model_credentials(seat),
-                    cx.background_executor().timer(Duration::from_secs(10)),
-                )
-                .await;
-                // The view or window may already be closed.
-                this.update(cx, |this, cx| {
-                    if this.generation != generation {
-                        return;
-                    }
-                    this.credential_notice = Some(match observation {
-                        Ok(observation) => {
-                            credentials::notice(observation.as_ref(), &selection, &settings)
-                        }
-                        Err(()) => "Local session: Unknown (lookup timed out)".to_owned(),
-                    });
-                    this.sync_open_menu(cx);
-                    cx.notify();
-                })
-                .ok();
-            }
-        })
-        .detach();
-    }
-
     pub fn select(&mut self, target: ModelChoiceTarget, cx: &mut Context<Self>) {
         if matches!(target, ModelChoiceTarget::Retry) {
             if !self.loading && !self.saving {
@@ -239,6 +152,8 @@ impl ModelPicker {
             return;
         };
         let revision = selection.selection.revision;
+        self.saved_notice_pending = false;
+        self.cancel_discovery();
         let route_source = self
             .settings
             .as_ref()
@@ -265,7 +180,8 @@ impl ModelPicker {
                     Ok(selection) => {
                         this.settings = selection.route_settings.clone();
                         this.selection = Some(selection);
-                        this.status = Some("Saved for the next turn.".to_owned());
+                        this.saved_notice_pending = true;
+                        this.status = Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
                         if refresh_after_save {
                             this.reload(cx);
                         }
@@ -287,6 +203,17 @@ impl ModelPicker {
             .ok();
         })
         .detach();
+    }
+
+    pub fn turn_started(&mut self, cx: &mut Context<Self>) {
+        let saved_notice_pending = self.saved_notice_pending;
+        self.saved_notice_pending = false;
+        if self.status.as_deref() == Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN) {
+            self.status = None;
+            cx.notify();
+        } else if saved_notice_pending {
+            cx.notify();
+        }
     }
 
     pub fn submission_blocker(&self) -> Option<&'static str> {
@@ -341,6 +268,9 @@ impl ModelPicker {
     }
 
     pub fn notice(&self, seat_name: Option<&str>) -> Option<String> {
+        if self.saved_notice_pending {
+            return Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
+        }
         let current_model = self.label();
         self.selection
             .as_ref()
@@ -355,7 +285,12 @@ impl ModelPicker {
             return Vec::new();
         }
         let mut choices = self.settings.as_ref().map_or_else(Vec::new, |settings| {
-            choices::choices(settings, self.selection.as_ref(), self.include_catalog)
+            choices::choices(
+                settings,
+                self.selection.as_ref(),
+                self.include_catalog,
+                &self.discovered_models,
+            )
         });
         if self.loading || self.saving || self.selection.is_none() {
             for choice in &mut choices {
@@ -464,6 +399,12 @@ async fn save_model_choice(
     }
 }
 
+impl Drop for ModelPicker {
+    fn drop(&mut self) {
+        self.cancel_discovery();
+    }
+}
+
 fn selection_notice(
     selection: &SeatModelSelectionView,
     seat_name: &str,
@@ -543,13 +484,15 @@ pub(crate) fn create(data: RuntimeProjectData, cx: &mut gpui::App) -> Entity<Mod
 #[cfg(test)]
 mod tests {
     use super::{
-        complete_before_timeout, has_no_configured_model, selection_notice,
+        MODEL_DISCOVERY_TIMED_OUT, discovery, has_no_configured_model, selection_notice,
         unavailable_saved_model_label,
     };
+    use gpui::AppContext;
     use hull_core::{
         ContentHash, ProjectRelativePath, SeatModelRoute, SeatModelTarget, SourceRevision,
     };
     use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, RouteId};
+    use tokio_util::sync::CancellationToken;
 
     #[test]
     fn empty_route_snapshot_identifies_no_model_before_selection_loads() {
@@ -637,8 +580,45 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn stalled_provider_discovery_surfaces_a_timeout_error() {
+        let result = discovery::complete_before_timeout(
+            futures_util::future::pending::<bool>(),
+            futures_util::future::ready(()),
+        )
+        .await;
+
+        assert_eq!(
+            discovery::discovery_status(result),
+            Some(MODEL_DISCOVERY_TIMED_OUT)
+        );
+    }
+
+    #[gpui::test]
+    async fn dismissing_picker_cancels_provider_model_discovery(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let (_root, _store, runtime, executor, data) =
+            crate::runtime_data::test_support::decision_runtime_fixture();
+        let cancellation = CancellationToken::new();
+        let request_cancellation = cancellation.child_token();
+        test_cx.update(|cx| {
+            let picker = cx.new(|_| {
+                let mut picker = super::ModelPicker::new(data);
+                picker.discovery_cancellation = Some(cancellation.clone());
+                picker
+            });
+            picker.update(cx, |picker, cx| picker.set_open(false, cx));
+        });
+        assert!(cancellation.is_cancelled());
+        assert!(request_cancellation.is_cancelled());
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+    }
+
+    #[gpui::test]
     async fn stalled_model_selection_can_become_a_retryable_error() {
-        let result = complete_before_timeout(
+        let result = discovery::complete_before_timeout(
             futures_util::future::pending::<()>(),
             futures_util::future::ready(()),
         )

@@ -154,6 +154,14 @@ impl ScriptedProvider {
 }
 
 impl Provider for ScriptedProvider {
+    fn list_models(
+        &self,
+        _route: &crate::Route,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<Vec<String>, ProviderError>> {
+        Box::pin(async { Ok(vec!["scripted-model".to_owned()]) })
+    }
+
     fn count_input_tokens(
         &self,
         _request: ProviderRequest,

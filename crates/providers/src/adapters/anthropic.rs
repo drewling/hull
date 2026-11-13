@@ -17,7 +17,10 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod model_list;
 mod stream;
+#[cfg(test)]
+mod tests;
 use stream::AnthropicStreamState;
 
 /// Anthropic Messages API adapter using HTTP and server-sent events.
@@ -215,6 +218,14 @@ impl AnthropicAdapter {
 }
 
 impl Provider for AnthropicAdapter {
+    fn list_models(
+        &self,
+        route: &Route,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<Vec<String>, ProviderError>> {
+        Box::pin(model_list::list_models(self, route.clone(), cancellation))
+    }
+
     fn native_web_search_provider(&self, route: &Route) -> Option<&'static str> {
         (route.provider == self.provider_id
             && route.endpoint().trim_end_matches('/') == self.base_url

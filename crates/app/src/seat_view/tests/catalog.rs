@@ -1,5 +1,124 @@
 use super::*;
 
+fn offered_models_server() -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut request = [0; 2048];
+        let _ = socket.read(&mut request).unwrap();
+        let body = r#"{"data":[{"id":"offered-model"}]}"#;
+        write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        socket.flush().unwrap();
+    });
+    (endpoint, server)
+}
+
+fn mock_chat_models_server(request_count: usize) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let body = r#"{"object":"list","data":[{"id":"mock-chat","object":"model"},{"id":"mock-chat-large","object":"model"},{"id":"mock-chat-mini","object":"model"}]}"#;
+        for _ in 0..request_count {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 1024];
+            loop {
+                let count = socket.read(&mut buffer).unwrap();
+                assert_ne!(count, 0, "provider request ended before its headers");
+                request.extend_from_slice(&buffer[..count]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            assert!(String::from_utf8_lossy(&request).starts_with("GET /v1/models HTTP/1.1"));
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+            socket.flush().unwrap();
+        }
+    });
+    (endpoint, server)
+}
+
+fn mount_catalog_view(
+    test_cx: &mut gpui::TestAppContext,
+    data: RuntimeProjectData,
+    target: SeatViewTarget,
+    seat_view: hull_core::SeatView,
+) -> (Entity<SeatView>, &mut gpui::VisualTestContext) {
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data, seat_view)),
+            window,
+            cx,
+        )
+        .unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    (view, window)
+}
+
+fn project_seat_fixture(
+    runtime: &Runtime,
+    root: &std::path::Path,
+    executor: &tokio::runtime::Runtime,
+    project_name: &str,
+) -> (RuntimeProjectData, SeatViewTarget, hull_core::SeatView) {
+    let project = hull_core::ProjectId::new();
+    let seat = hull_core::SeatId::new();
+    executor
+        .block_on(runtime.create_project(
+            CommandId::new(),
+            project,
+            project_name.to_owned(),
+            root.to_path_buf(),
+        ))
+        .unwrap();
+    executor
+        .block_on(runtime.create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Builder".into(),
+            "worker".into(),
+        ))
+        .unwrap();
+    let seat_view = executor
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .remove(0);
+    let data = RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        project_name,
+        root.to_path_buf(),
+    );
+    (
+        data,
+        SeatViewTarget {
+            project: Some(project),
+            seat,
+        },
+        seat_view,
+    )
+}
+
 fn catalog_fixture(
     root: &std::path::Path,
     executor: &tokio::runtime::Runtime,
@@ -24,46 +143,72 @@ fn catalog_fixture(
     )
     .unwrap();
     runtime.refresh_host_provider_routes(root).unwrap();
-    let project = hull_core::ProjectId::new();
-    let seat = hull_core::SeatId::new();
-    executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Catalog".into(),
-            root.to_path_buf(),
-        ))
+    let (data, target, seat_view) = project_seat_fixture(&runtime, root, executor, "Catalog");
+    (runtime, data, target, seat_view)
+}
+
+fn scripted_model_fixture(
+    root: &std::path::Path,
+    executor: &tokio::runtime::Runtime,
+    provider: Arc<ScriptedProvider>,
+) -> (
+    Runtime,
+    RuntimeProjectData,
+    SeatViewTarget,
+    hull_core::SeatView,
+    RouteId,
+) {
+    let route_id = RouteId::from("scripted-route");
+    let provider_id = ProviderId::from("scripted-provider");
+    let runtime = Runtime::new(
+        Store::open(root.join("hull.sqlite")).unwrap(),
+        root.join("artifacts"),
+        vec![Route::new(
+            route_id.clone(),
+            provider_id.clone(),
+            "https://example.invalid/v1",
+            "fixture-model",
+            Some(hull_runtime::CredentialRef::from("test-credential")),
+        )],
+        vec![ProviderRegistration {
+            id: provider_id.clone(),
+            name: "Scripted fixture".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(route_id.clone()),
+            configured_routes: vec![route_id.clone()],
+            route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
+                id: route_id.clone(),
+                provider_id: provider_id.as_str().to_owned(),
+                credential_route: None,
+                model: "fixture-model".to_owned(),
+                provider_name: "OpenAI-compatible",
+                oauth_provider: None,
+                has_credential_metadata: true,
+            }],
+            ..Default::default()
+        })
         .unwrap();
+    let (data, target, seat_view) = project_seat_fixture(&runtime, root, executor, "Scripted");
+    (runtime, data, target, seat_view, route_id)
+}
+
+fn saved_catalog_seat(
+    runtime: &Runtime,
+    executor: &tokio::runtime::Runtime,
+    target: SeatViewTarget,
+) -> hull_core::SeatView {
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "worker".into(),
-        ))
-        .unwrap();
-    let seat_view = executor
-        .block_on(runtime.seat_view_snapshot(project, 10))
+        .block_on(runtime.seat_view_snapshot(target.project.expect("project seat target"), 10))
         .unwrap()
         .seats
-        .remove(0);
-    let data = RuntimeProjectData::for_test_with_data_dir(
-        runtime.clone(),
-        executor.handle().clone(),
-        project,
-        "Catalog",
-        root.to_path_buf(),
-    );
-    (
-        runtime,
-        data,
-        SeatViewTarget {
-            project: Some(project),
-            seat,
-        },
-        seat_view,
-    )
+        .into_iter()
+        .find(|seat| seat.seat == target.seat)
+        .expect("saved seat")
 }
 
 async fn click_catalog_candidate(
@@ -79,7 +224,13 @@ async fn click_catalog_candidate(
         .expect("model menu chip");
     window.simulate_click(chip.center(), Modifiers::default());
     window
-        .condition(picker, |picker, _| picker.open && !picker.is_loading())
+        .condition(picker, |picker, _| {
+            picker.open
+                && picker
+                    .choices()
+                    .iter()
+                    .any(|choice| choice.label == candidate && choice.disabled_reason.is_none())
+        })
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -89,10 +240,10 @@ async fn click_catalog_candidate(
             .iter()
             .find(|snapshot| {
                 snapshot.label().is_some_and(|label| {
-                    label.starts_with(candidate) && label.contains("Availability not checked")
+                    label.starts_with(candidate) && label.contains("Offered by")
                 })
             })
-            .expect("unverified catalog model row");
+            .expect("provider-discovered model row");
     });
     window.simulate_keystrokes("down down enter");
 }
@@ -152,6 +303,67 @@ async fn assert_reopens_by_keyboard(
     assert_model_chip_focused(window, view);
     window.simulate_keystrokes("space");
     window.condition(picker, |picker, _| picker.open).await;
+}
+
+#[gpui::test]
+async fn dismissing_model_menu_during_selection_load_does_not_leave_a_discovery_notice(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat_view) = catalog_fixture(root.path(), &executor, "base-model");
+    let (view, window) = mount_catalog_view(test_cx, data, target, seat_view);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+
+    let (started_sender, started_receiver) = std::sync::mpsc::channel();
+    let (release_sender, release_receiver) = std::sync::mpsc::channel();
+    let blocked_worker = executor.spawn_blocking(move || {
+        started_sender.send(()).unwrap();
+        release_receiver.recv().unwrap();
+    });
+    started_receiver.recv().unwrap();
+
+    let trigger = window
+        .debug_bounds("model-menu-trigger-button")
+        .expect("model menu trigger");
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| picker.open && picker.is_loading())
+        .await;
+    window.update(|_, cx| picker.update(cx, |picker, cx| picker.set_open(false, cx)));
+    window.condition(&picker, |picker, _| !picker.open).await;
+    assert!(window.update(|_, cx| picker.read(cx).is_loading()));
+
+    release_sender.send(()).unwrap();
+    executor.block_on(blocked_worker).unwrap();
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let picker = picker.read(cx);
+        let checking = crate::model_picker::MODEL_DISCOVERY_CHECKING;
+        assert_ne!(picker.notice(Some("Builder")).as_deref(), Some(checking));
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot.label().is_some_and(|label| label == checking)),
+            "dismissed model discovery must not leave its checking notice in the composer"
+        );
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
 }
 
 #[gpui::test]
@@ -297,48 +509,540 @@ async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::T
         .await;
 }
 
+async fn select_discovered_model(
+    window: &mut gpui::VisualTestContext,
+    picker: &Entity<crate::model_picker::ModelPicker>,
+    model: &str,
+) {
+    window
+        .condition(picker, |picker, _| {
+            picker.open
+                && picker.choices().iter().any(|choice| {
+                    choice.label == model
+                        && matches!(
+                            &choice.target,
+                            Some(crate::composer_pill::ModelChoiceTarget::Catalog { .. })
+                        )
+                })
+        })
+        .await;
+    let target = window.update(|_, cx| {
+        picker
+            .read(cx)
+            .choices()
+            .into_iter()
+            .find(|choice| choice.label == model)
+            .and_then(|choice| choice.target)
+            .expect("discovered model choice")
+    });
+    window.update(|_, cx| picker.update(cx, |picker, cx| picker.select(target, cx)));
+    window
+        .condition(picker, |picker, _| {
+            picker.status.as_deref()
+                == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+        })
+        .await;
+}
+
+async fn select_catalog_model_for_remount(
+    test_cx: &mut gpui::TestAppContext,
+    data: RuntimeProjectData,
+    target: SeatViewTarget,
+    seat: hull_core::SeatView,
+    model: &str,
+) {
+    let (view, window) = mount_catalog_view(test_cx, data, target, seat);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    let trigger = window
+        .debug_bounds("model-menu-trigger-button")
+        .expect("model menu chip");
+    window.simulate_click(trigger.center(), Modifiers::default());
+    select_discovered_model(window, &picker, model).await;
+}
+
+async fn assert_remounted_catalog_choices(
+    test_cx: &mut gpui::TestAppContext,
+    data: RuntimeProjectData,
+    target: SeatViewTarget,
+    seat: hull_core::SeatView,
+    selected_model: &str,
+) {
+    let (view, window) = mount_catalog_view(test_cx, data, target, seat);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    let trigger = window
+        .debug_bounds("model-menu-trigger-button")
+        .expect("model menu chip");
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| {
+            picker.open
+                && picker.choices().iter().any(|choice| {
+                    choice.label == selected_model
+                        && choice.selected
+                        && matches!(
+                            &choice.target,
+                            Some(crate::composer_pill::ModelChoiceTarget::Catalog { .. })
+                        )
+                })
+        })
+        .await;
+    let choices = window.update(|_, cx| picker.read(cx).choices());
+    for model in ["mock-chat", "mock-chat-large", "mock-chat-mini"] {
+        let matching = choices
+            .iter()
+            .filter(|choice| choice.label == model)
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1, "model appears once: {model}");
+        assert!(matches!(
+            &matching[0].target,
+            Some(crate::composer_pill::ModelChoiceTarget::Catalog { .. })
+        ));
+        assert_eq!(matching[0].selected, model == selected_model);
+    }
+    let first_available = choices
+        .iter()
+        .find(|choice| choice.heading.as_deref() == Some("Available models"))
+        .expect("available-model group");
+    assert_eq!(first_available.label, "mock-chat");
+}
+
 #[gpui::test]
-async fn selecting_catalog_model_saves_it_for_the_seat(test_cx: &mut gpui::TestAppContext) {
+async fn remount_after_multiple_catalog_selections_keeps_offered_models_available_once(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let models = hull_runtime::catalog_models("openai");
-    let base = models.first().unwrap().id;
-    let candidate = models.get(1).unwrap().id;
+    let (endpoint, server) = mock_chat_models_server(6);
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, first_seat) = catalog_fixture(root.path(), &executor, "mock-chat");
+    std::fs::write(
+        root.path().join("provider-routes.json"),
+        serde_json::json!({
+            "default_route": "primary",
+            "routes": [{
+                "id": "primary",
+                "provider_id": "qa-local",
+                "provider": "chat_completions",
+                "endpoint": endpoint,
+                "model": "mock-chat"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    select_catalog_model_for_remount(test_cx, data.clone(), target, first_seat, "mock-chat-large")
+        .await;
+
+    let seat = saved_catalog_seat(&runtime, &executor, target);
+    select_catalog_model_for_remount(test_cx, data.clone(), target, seat, "mock-chat-mini").await;
+    let seat = saved_catalog_seat(&runtime, &executor, target);
+    assert_remounted_catalog_choices(test_cx, data, target, seat, "mock-chat-mini").await;
+    server.join().unwrap();
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+async fn assert_saved_notice_survives_project_refresh(
+    window: &mut gpui::VisualTestContext,
+    picker: &Entity<crate::model_picker::ModelPicker>,
+    seat_name: &str,
+) {
+    let before_refresh = window.update(|_, cx| picker.read(cx).notice(Some(seat_name)));
+    assert_eq!(
+        before_refresh.as_deref(),
+        Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+    );
+    window.update(|_, cx| {
+        picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
+    });
+    window
+        .condition(picker, |picker, _| !picker.is_loading())
+        .await;
+    let after_refresh = window.update(|_, cx| picker.read(cx).notice(Some(seat_name)));
+    assert_eq!(
+        after_refresh.as_deref(),
+        Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN),
+        "a runtime project refresh preserves the saved-model notice"
+    );
+    let snapshots = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+    });
+    assert!(snapshots.iter().any(|snapshot| {
+        snapshot
+            .label()
+            .is_some_and(|label| label == crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+    }));
+}
+
+async fn wait_for_saved_model_choice(
+    window: &mut gpui::VisualTestContext,
+    picker: &Entity<crate::model_picker::ModelPicker>,
+    model: &str,
+) {
+    window
+        .condition(picker, |picker, _| {
+            picker.label() == model
+                && picker.status.as_deref()
+                    == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+        })
+        .await;
+}
+
+async fn generate_seat_model_test_turn(
+    runtime: Runtime,
+    target: SeatViewTarget,
+    task: hull_core::TaskId,
+    prompt: &'static str,
+) -> Result<(), hull_runtime::RuntimeError> {
+    runtime
+        .generate_with_seat_model_selection(
+            hull_core::RunId::new(),
+            task,
+            hull_core::Scope::new(target.project.expect("project seat target"), None, None)
+                .expect("valid project scope"),
+            target.seat,
+            vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: prompt.to_owned(),
+                }],
+            )],
+            Some(32),
+            None,
+        )
+        .await
+}
+
+struct PendingModelFailureFixture {
+    runtime: Runtime,
+    target: SeatViewTarget,
+    task: hull_core::TaskId,
+    executor: tokio::runtime::Runtime,
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+fn pending_model_failure_fixture(
+    root: &std::path::Path,
+    executor: tokio::runtime::Runtime,
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+) -> (
+    PendingModelFailureFixture,
+    RuntimeProjectData,
+    hull_core::SeatView,
+) {
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("Hull replied")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let (runtime, data, target, _, route_id) = scripted_model_fixture(root, &executor, provider);
+    let project = target.project.expect("project seat target");
+    let task = hull_core::TaskId::new();
+    executor
+        .block_on(runtime.create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Notice failure".to_owned(),
+            target.seat,
+        ))
+        .unwrap();
+    executor
+        .block_on(runtime.request_seat_model_change(
+            CommandId::new(),
+            project,
+            target.seat,
+            0,
+            hull_core::SeatModelTarget::Explicit(
+                hull_core::SeatModelRoute::new(route_id.as_str()).unwrap(),
+            ),
+        ))
+        .unwrap();
+    let seat = saved_catalog_seat(&runtime, &executor, target);
+    (
+        PendingModelFailureFixture {
+            runtime,
+            target,
+            task,
+            executor,
+            started,
+            release,
+        },
+        data,
+        seat,
+    )
+}
+
+async fn assert_failed_model_change_notice(
+    window: &mut gpui::VisualTestContext,
+    picker: &Entity<crate::model_picker::ModelPicker>,
+) {
+    window
+        .condition(picker, |picker, _| !picker.is_loading())
+        .await;
+    let notice = window.update(|_, cx| picker.read(cx).notice(Some("Builder")));
+    assert!(
+        notice
+            .as_deref()
+            .is_some_and(|notice| notice.starts_with("Couldn't change the model.")),
+        "failed model change must replace the saved notice; got {notice:?}"
+    );
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot
+                    .label()
+                    .is_some_and(|label| { label.contains("Couldn't change the model.") }))
+        );
+    });
+}
+
+async fn save_host_default_during_active_turn(
+    window: &mut gpui::VisualTestContext,
+    picker: &Entity<crate::model_picker::ModelPicker>,
+    fixture: &PendingModelFailureFixture,
+) -> tokio::task::JoinHandle<Result<(), hull_runtime::RuntimeError>> {
+    let active_turn = fixture.executor.spawn(generate_seat_model_test_turn(
+        fixture.runtime.clone(),
+        fixture.target,
+        fixture.task,
+        "Hold the current route",
+    ));
+    fixture
+        .executor
+        .block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                fixture.started.notified(),
+            )
+            .await
+        })
+        .expect("the active provider turn starts");
+    window.update(|_, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.select(
+                crate::composer_pill::ModelChoiceTarget::Configured(
+                    hull_core::SeatModelTarget::HostDefault,
+                ),
+                cx,
+            );
+        });
+    });
+    window
+        .condition(picker, |picker, _| {
+            picker.status.as_deref()
+                == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+        })
+        .await;
+    let project = fixture.target.project.expect("project seat target");
+    assert_eq!(
+        fixture
+            .executor
+            .block_on(
+                fixture
+                    .runtime
+                    .seat_model_selection(project, fixture.target.seat)
+            )
+            .unwrap()
+            .selection
+            .outcome,
+        Some(hull_core::SeatModelSelectionOutcome::Pending)
+    );
+    active_turn
+}
+
+async fn fail_pending_default_and_refresh_notice(
+    window: &mut gpui::VisualTestContext,
+    picker: &Entity<crate::model_picker::ModelPicker>,
+    fixture: &PendingModelFailureFixture,
+    active_turn: tokio::task::JoinHandle<Result<(), hull_runtime::RuntimeError>>,
+) {
+    let mut settings = fixture
+        .runtime
+        .active_host_provider_route_settings()
+        .unwrap()
+        .unwrap();
+    settings.default_route = None;
+    fixture
+        .runtime
+        .set_initial_host_provider_route_settings(settings)
+        .unwrap();
+    fixture.release.notify_one();
+    fixture.executor.block_on(active_turn).unwrap().unwrap();
+    let failed_turn = fixture.executor.block_on(generate_seat_model_test_turn(
+        fixture.runtime.clone(),
+        fixture.target,
+        fixture.task,
+        "Reject the unavailable pending route",
+    ));
+    assert!(failed_turn.is_err());
+    let project = fixture.target.project.expect("project seat target");
+    assert_eq!(
+        fixture
+            .executor
+            .block_on(
+                fixture
+                    .runtime
+                    .seat_model_selection(project, fixture.target.seat)
+            )
+            .unwrap()
+            .selection
+            .outcome,
+        Some(hull_core::SeatModelSelectionOutcome::Failed)
+    );
+    window.update(|_, cx| {
+        picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
+    });
+    assert_failed_model_change_notice(window, picker).await;
+}
+
+#[gpui::test]
+async fn saved_model_notice_survives_refresh_and_clears_when_a_turn_starts(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Hull replied")]));
+    let (runtime, data, target, seat_view, route_id) =
+        scripted_model_fixture(root.path(), &executor, provider.clone());
+    let (view, window) = mount_catalog_view(test_cx, data, target, seat_view);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    let route_id = route_id.as_str().to_owned();
+    window.update(|_, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.select(
+                crate::composer_pill::ModelChoiceTarget::Configured(
+                    hull_core::SeatModelTarget::Explicit(hull_core::SeatModelRoute { route_id }),
+                ),
+                cx,
+            );
+        });
+    });
+    wait_for_saved_model_choice(window, &picker, "fixture-model").await;
+    assert_saved_notice_survives_project_refresh(window, &picker, "Builder").await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Hello Hull");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let send = window
+        .debug_bounds("seat-chat.send")
+        .expect("Hull composer Send control");
+    window.simulate_click(send.center(), Modifiers::default());
+    window
+        .condition(&view, |_, _| provider.request_count() == 1)
+        .await;
+    assert!(window.update(|_, cx| {
+        picker.read(cx).notice(Some("Builder")).as_deref()
+            != Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+    }));
+    window
+        .condition(&view, |view, _| {
+            !view.composer_sending && matches!(&view.current_run, Ok(None))
+        })
+        .await;
+    assert_eq!(provider.request_count(), 1);
+    assert!(window.update(|_, cx| {
+        let picker = picker.read(cx);
+        picker.status.is_none()
+            && picker.notice(Some("Builder")).as_deref()
+                != Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+    }));
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn failed_pending_refresh_replaces_the_saved_model_notice(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (fixture, data, seat) =
+        pending_model_failure_fixture(root.path(), executor, started, release);
+    let (view, window) = mount_catalog_view(test_cx, data, fixture.target, seat);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    let active_turn = save_host_default_during_active_turn(window, &picker, &fixture).await;
+    fail_pending_default_and_refresh_notice(window, &picker, &fixture, active_turn).await;
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn selecting_provider_discovered_model_saves_it_for_the_seat(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let (endpoint, server) = offered_models_server();
+    let base = "base-model";
+    let candidate = "offered-model";
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
     let (runtime, data, target, seat_view) = catalog_fixture(root.path(), &executor, base);
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = SeatView::new(
-            data.host_data(),
-            target,
-            Some((data, seat_view)),
-            window,
-            cx,
-        )
-        .unwrap();
-        SeatViewFocusHarness { view }
-    });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-    });
+    std::fs::write(
+        root.path().join("provider-routes.json"),
+        serde_json::json!({
+            "default_route": "base",
+            "routes": [{
+                "id": "base",
+                "provider_id": "fixture",
+                "provider": "chat_completions",
+                "endpoint": endpoint,
+                "model": base
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let (view, window) = mount_catalog_view(test_cx, data, target, seat_view);
     let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
     window
-        .condition(&picker, |picker, _| {
-            !picker.is_loading()
-                && picker
-                    .choices()
-                    .iter()
-                    .any(|choice| choice.label == candidate && choice.disabled_reason.is_none())
-        })
+        .condition(&picker, |picker, _| !picker.is_loading())
         .await;
     click_catalog_candidate(window, &picker, candidate).await;
-    window
-        .condition(&picker, |picker, _| picker.label() == candidate)
-        .await;
+    wait_for_saved_model_choice(window, &picker, candidate).await;
+    assert_saved_notice_survives_project_refresh(window, &picker, "Builder").await;
     assert_model_chip_focused(window, &view);
     assert_reopens_by_keyboard(window, &view, &picker).await;
     let selection = executor
@@ -347,6 +1051,7 @@ async fn selecting_catalog_model_saves_it_for_the_seat(test_cx: &mut gpui::TestA
     assert!(
         matches!(selection.current_route, hull_runtime::SeatModelRouteStatus::Configured { ref model, .. } if model == candidate)
     );
+    server.join().unwrap();
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();

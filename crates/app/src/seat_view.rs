@@ -768,6 +768,9 @@ impl SeatView {
         let target = self.target;
         self.current_run = Ok(Some(run));
         self.stream_run = Some(run);
+        if let Some(picker) = &self.model_picker {
+            picker.update(cx, |picker, cx| picker.turn_started(cx));
+        }
         if target.project.is_none()
             && let Some(quit) = cx.try_global::<crate::quit_warning::QuitWarningState>()
         {

@@ -84,6 +84,33 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
 }
 
 #[tokio::test]
+async fn model_discovery_uses_the_connected_route_credentials_and_returns_offered_ids() {
+    let body = r#"{"data":[{"id":"gpt-offered"},{"id":"gpt-next"}]}"#;
+    let (endpoint, received, server) = fixture("200 OK", "", body);
+    let route = route(endpoint.clone(), "openai");
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint,
+        Arc::new(FixtureCredentials),
+    );
+
+    let models = adapter
+        .list_models(&route, CancellationToken::new())
+        .await
+        .expect("connected route lists offered models");
+    let request = received.recv().expect("provider request captured");
+    server.join().expect("fixture joins");
+
+    assert_eq!(models, ["gpt-offered", "gpt-next"]);
+    assert!(request.starts_with("GET /v1/models HTTP/1.1"));
+    assert!(
+        request
+            .to_ascii_lowercase()
+            .contains("authorization: bearer fixture-key")
+    );
+}
+
+#[tokio::test]
 async fn flat_response_error_event_preserves_safe_rate_limit_reason() {
     let body = sse(&json!({
         "type": "error",
