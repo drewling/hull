@@ -2,8 +2,7 @@
 //! represented honestly instead of turning a failed query into an empty section.
 
 use super::{
-    ProjectLoadError, ProjectRecoveryIssue, ProjectRootRecoveryOutcome, ReadAdmission,
-    RuntimeProjectData,
+    ProjectLoadError, ProjectRecoveryIssue, ProjectRootRecoveryOutcome, RuntimeProjectData,
 };
 use hull_core::WorkSnapshot;
 use hull_core::{ProjectId, SeatViewSnapshot};
@@ -106,10 +105,8 @@ impl RuntimeProjectData {
         &self,
         selection: super::ProjectSelection,
     ) -> ProjectHomeLoadOutcome {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return ProjectHomeLoadOutcome::busy(selection),
-            ReadAdmission::Closed => return ProjectHomeLoadOutcome::stopped(selection),
+        let Some(guard) = self.tracker.begin_when_available().await else {
+            return ProjectHomeLoadOutcome::stopped(selection);
         };
         let runtime = self.runtime.clone();
         let project_contexts = self.project_contexts.clone();
@@ -119,20 +116,22 @@ impl RuntimeProjectData {
             let cached_issue = project_contexts.recovery_issue(project).await;
             load_project_home_sources(runtime, selection, project, cached_issue).await
         });
-        task.await.unwrap_or_else(|error| {
-            ProjectHomeLoadOutcome::task_failed(selection, std::sync::Arc::new(error))
-        })
+        tokio_util::task::AbortOnDropHandle::new(task)
+            .await
+            .unwrap_or_else(|error| {
+                ProjectHomeLoadOutcome::task_failed(selection, std::sync::Arc::new(error))
+            })
     }
 
     pub async fn load_mission_usage(
         &self,
         mission: hull_core::MissionId,
     ) -> Result<hull_core::UsageTotals, ProjectLoadError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
-        };
+        let guard = self
+            .tracker
+            .begin_when_available()
+            .await
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         let project = self.project;
         self.executor
@@ -319,23 +318,6 @@ async fn load_project_home_sources(
 }
 
 impl ProjectHomeLoadOutcome {
-    fn busy(selection: super::ProjectSelection) -> Self {
-        Self {
-            selection,
-            roster: Err(ProjectLoadError::Busy),
-            seat_view: Err(ProjectLoadError::Busy),
-            mission_tree: Err(ProjectLoadError::Busy),
-            active_work: Err(ProjectLoadError::Busy),
-            completed_work: Err(ProjectLoadError::Busy),
-            lead_designation: Err(ProjectLoadError::Busy),
-            needs_you: Err(ProjectLoadError::Busy),
-            folder_issue: None,
-            folder_health_confirmed: false,
-            recovery_issue: None,
-            mcp_failures: None,
-        }
-    }
-
     fn stopped(selection: super::ProjectSelection) -> Self {
         Self {
             selection,

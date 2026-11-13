@@ -6,7 +6,7 @@ pub(super) fn active_work_seat_snapshot_is_current(
     latest: Option<ActiveWorkSeatFreshness>,
 ) -> bool {
     match candidate {
-        Ok(candidate) => latest.is_none_or(|latest| candidate.cursor >= latest.cursor),
+        Ok(candidate) => latest.is_none_or(|latest| candidate.observed_at >= latest.observed_at),
         Err(ViewError::Unknown) | Err(ViewError::Unavailable) | Err(ViewError::Unsupported) => {
             latest.is_none()
         }
@@ -27,13 +27,6 @@ pub(super) fn carry_active_work_seat_facts(
     current: &ProjectActiveWorkSnapshot,
 ) {
     copy_active_work_seat_facts(incoming, current);
-}
-
-pub(super) fn update_active_work_seat_facts(
-    current: &mut ProjectActiveWorkSnapshot,
-    incoming: &ProjectActiveWorkSnapshot,
-) {
-    copy_active_work_seat_facts(current, incoming);
 }
 
 fn copy_active_work_seat_facts(

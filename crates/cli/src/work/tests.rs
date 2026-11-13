@@ -29,21 +29,28 @@ async fn work_list_continues_beyond_one_run_lookup_batch() {
         }
         transaction.commit().expect("commit task fixture");
     }
-    let result = super::work_list(&runtime, project, None)
-        .await
-        .expect("list tasks beyond one batch");
-    let works = result["works"].as_array().expect("work list");
-    let actual: std::collections::BTreeSet<_> = works
-        .iter()
-        .map(|work| {
+    let mut after: Option<String> = None;
+    let mut actual = std::collections::BTreeSet::new();
+    let mut count = 0;
+    loop {
+        let result = super::work_list(&runtime, project, None, after.as_deref())
+            .await
+            .expect("list tasks beyond one batch");
+        let works = result["works"].as_array().expect("work list");
+        count += works.len();
+        actual.extend(works.iter().map(|work| {
             assert!(work["run"].is_null());
             (
                 work["task"].as_str().expect("task ID").to_owned(),
                 work["title"].as_str().expect("task title").to_owned(),
             )
-        })
-        .collect();
-    assert_eq!(works.len(), expected.len(), "no duplicate or missing tasks");
+        }));
+        after = result["next_after"].as_str().map(str::to_owned);
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(count, expected.len(), "no duplicate or missing tasks");
     assert_eq!(actual, expected);
     runtime
         .shutdown(ShutdownMode::Drain)

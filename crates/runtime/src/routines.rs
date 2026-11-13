@@ -267,7 +267,8 @@ impl Runtime {
             + Send
             + 'static,
     {
-        self.store_call(move |store| action(&store, project)).await
+        self.store_change(Some(project), None, move |store| action(&store, project))
+            .await
     }
 
     /// Reads one bounded, immutable-ID page for the scheduler.
@@ -413,9 +414,11 @@ impl Runtime {
             input.definition.work.payload.clone(),
         )
         .await?;
-        self.store_call(move |store| store.create_routine(input))
-            .await?;
-        self.inner.routine_scheduler_changed.notify_one();
+        let project = input.definition.scope.project();
+        self.store_change(Some(project), None, move |store| {
+            store.create_routine(input)
+        })
+        .await?;
         Ok(())
     }
 
@@ -433,9 +436,11 @@ impl Runtime {
             input.definition.work.payload.clone(),
         )
         .await?;
-        self.store_call(move |store| store.create_routine_for_lead(input, run, owner))
-            .await?;
-        self.inner.routine_scheduler_changed.notify_one();
+        let project = input.definition.scope.project();
+        self.store_change(Some(project), None, move |store| {
+            store.create_routine_for_lead(input, run, owner)
+        })
+        .await?;
         Ok(())
     }
 
@@ -449,19 +454,23 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
+        let project = input.definition.scope.project();
         let receipt = verify_then_submit_if_not_cancelled(
             cancellation,
             self.verify_routine_payload(
                 input.definition.scope.project(),
                 input.definition.work.payload.clone(),
             ),
-            || self.store_call(move |store| store.create_routine_for_seat(input, run, owner)),
+            || {
+                self.store_change(Some(project), None, move |store| {
+                    store.create_routine_for_seat(input, run, owner)
+                })
+            },
         )
         .await?;
         let Some(()) = receipt else {
             return Ok(None);
         };
-        self.inner.routine_scheduler_changed.notify_one();
         Ok(Some(()))
     }
 
@@ -479,9 +488,9 @@ impl Runtime {
             input.definition.work.payload.clone(),
         )
         .await?;
-        self.store_call(move |store| store.edit_routine(input))
+        let project = input.definition.scope.project();
+        self.store_change(Some(project), None, move |store| store.edit_routine(input))
             .await?;
-        self.inner.routine_scheduler_changed.notify_one();
         Ok(())
     }
 
@@ -494,9 +503,8 @@ impl Runtime {
         input: SetRoutinePausedInput,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.set_routine_paused(input))
+        self.store_change(None, None, move |store| store.set_routine_paused(input))
             .await?;
-        self.inner.routine_scheduler_changed.notify_one();
         Ok(())
     }
 
@@ -506,9 +514,8 @@ impl Runtime {
     /// Returns an error when Runtime is shutting down or Store rejects the revision transition.
     pub async fn delete_routine(&self, input: DeleteRoutineInput) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.delete_routine(input))
+        self.store_change(None, None, move |store| store.delete_routine(input))
             .await?;
-        self.inner.routine_scheduler_changed.notify_one();
         Ok(())
     }
 
@@ -521,9 +528,11 @@ impl Runtime {
         input: DeleteOwnRoutineInput,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.delete_own_routine(input))
-            .await?;
-        self.inner.routine_scheduler_changed.notify_one();
+        let project = input.project;
+        self.store_change(Some(project), None, move |store| {
+            store.delete_own_routine(input)
+        })
+        .await?;
         Ok(())
     }
 
@@ -582,7 +591,6 @@ impl Runtime {
                     store.run_routine_now(input, project)
                 })
                 .await?;
-            self.inner.routine_scheduler_changed.notify_one();
             return Ok(outcome);
         }
         self.verify_routine_payload(project, item.definition.work.payload)
@@ -592,7 +600,6 @@ impl Runtime {
                 store.run_routine_now(input, project)
             })
             .await?;
-        self.inner.routine_scheduler_changed.notify_one();
         Ok(outcome)
     }
 

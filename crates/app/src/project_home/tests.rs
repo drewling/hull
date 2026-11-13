@@ -57,7 +57,6 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
         project,
         hull_core::EventCursor::new(10),
         Ok(hull_runtime::ActiveWorkSeatFreshness {
-            cursor: hull_core::EventCursor::new(40),
             observed_at: hull_core::Timestamp::now(),
         }),
         task,
@@ -66,13 +65,15 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
     ));
 
     let mut home = ProjectHomeModel::new(selection, "Project");
-    assert!(home.apply_event_sections(&newest_work, true));
+    assert!(home.apply_event_sections(&newest_work));
     for (cursor, freshness, title) in [
         (
             11,
             Ok(hull_runtime::ActiveWorkSeatFreshness {
-                cursor: hull_core::EventCursor::new(39),
-                observed_at: hull_core::Timestamp::now(),
+                observed_at: hull_core::Timestamp::from_utc(
+                    hull_core::Timestamp::now().as_utc() - jiff::SignedDuration::from_secs(60),
+                )
+                .unwrap(),
             }),
             "Renamed work",
         ),
@@ -95,7 +96,7 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
             title,
             Vec::new(),
         ));
-        assert!(home.apply_event_sections(&outcome, true));
+        assert!(home.apply_event_sections(&outcome));
     }
 
     let ProjectHomeSection::Ready(active_work) = &home.active_work else {
@@ -110,13 +111,12 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
 
 fn snapshot(
     project: ProjectId,
-    cursor: hull_core::EventCursor,
+    _cursor: hull_core::EventCursor,
     usages: Vec<hull_core::UsageTotals>,
 ) -> SeatViewSnapshot {
     use hull_core::{ExecutionState, LastActivity, SeatAttention, ViewError};
     SeatViewSnapshot {
         project,
-        cursor,
         observed_at: hull_core::Timestamp::now(),
         availability: Ok(()),
         seats: usages
@@ -173,20 +173,19 @@ fn home_outcome(
 
 fn empty_active_work(
     project: ProjectId,
-    work_cursor: hull_core::EventCursor,
+    _work_cursor: hull_core::EventCursor,
 ) -> ProjectActiveWorkSnapshot {
     ProjectActiveWorkSnapshot {
         project,
         items: Vec::new(),
         has_more: false,
-        work_cursor,
         seat_snapshot: Err(ViewError::Unknown),
     }
 }
 
 fn active_work_with_seats(
     project: ProjectId,
-    work_cursor: hull_core::EventCursor,
+    _work_cursor: hull_core::EventCursor,
     seat_snapshot: Result<hull_runtime::ActiveWorkSeatFreshness, ViewError>,
     task: hull_core::TaskId,
     title: &str,
@@ -229,7 +228,6 @@ fn active_work_with_seats(
             }),
         }],
         has_more: false,
-        work_cursor,
         seat_snapshot,
     }
 }
@@ -250,7 +248,6 @@ fn queued_work_is_waiting_not_idle_and_unknown_pages_do_not_claim_idle() {
         project,
         Default::default(),
         Ok(hull_runtime::ActiveWorkSeatFreshness {
-            cursor: Default::default(),
             observed_at: hull_core::Timestamp::now(),
         }),
         hull_core::TaskId::new(),

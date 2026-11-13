@@ -1,7 +1,6 @@
 use super::work_snapshot::load_cancellation;
 use super::{
-    ProjectId, Scope, SeatId, Store, StoreError, TaskId, current_cursor, parse_id,
-    validate_project_exists,
+    ProjectId, Scope, SeatId, Store, StoreError, TaskId, parse_id, validate_project_exists,
 };
 use hull_core::{PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkPage};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -9,7 +8,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 impl Store {
     /// Reads all project tasks with a pending obligation or a persisted running run.
     ///
-    /// Scope, cancellation, and pending-obligation facts and `work_cursor` are
+    /// Scope, cancellation, and pending-obligation facts are
     /// read in one SQLite transaction. A task without a persisted `WorkSnapshot` has unavailable
     /// scope rather than an inferred project-only scope. Complete reads set `has_more` to false.
     ///
@@ -24,7 +23,6 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, project)?;
-            let work_cursor = current_cursor(&transaction)?;
             let task_rows = {
                 let mut statement = transaction.prepare(
                     "SELECT t.id,t.title
@@ -63,7 +61,6 @@ impl Store {
                 project,
                 items,
                 has_more: false,
-                work_cursor,
             })
         })
     }

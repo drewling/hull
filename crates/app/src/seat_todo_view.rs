@@ -90,26 +90,8 @@ impl SeatTodoView {
         self.load(window, cx);
     }
 
-    pub(crate) fn apply_projection(
-        &mut self,
-        target: SeatViewTarget,
-        result: Result<TodoPlan, ProjectLoadError>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.target != target {
-            return;
-        }
-        self.load_generation = self.load_generation.wrapping_add(1);
-        self.load_task.take();
-        let preserve_expansion = !matches!(self.state, TodoPlanLoadState::Loading);
-        let expanded = self.expanded;
-        self.apply_result(result);
-        if preserve_expansion {
-            self.expanded = expanded;
-        }
-        self.schedule_plan_measurement(window, cx);
-        cx.notify();
+    pub(crate) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.load(window, cx);
     }
 
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {

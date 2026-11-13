@@ -2,6 +2,7 @@
 
 pub mod away;
 pub mod context;
+pub mod decision_history;
 pub mod events;
 pub mod ids;
 pub mod mcp;
@@ -25,6 +26,9 @@ pub use away::{
     AwayPolicyRevision, BriefingItem, BriefingKind, PresenceMode, SetPresenceInput,
 };
 pub use context::{RunContext, RunTarget};
+pub use decision_history::{
+    DecisionActivity, DecisionActivityKind, DecisionHistoryPage, DecisionOverride, DecisionRecord,
+};
 pub use events::{
     Actor, DecisionBlockerPin, DecisionSnapshot, DomainEvent, EventEnvelope, JournalScope, RunState,
 };
@@ -44,10 +48,9 @@ pub use paths::{
 };
 pub use project::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, PodRecord, ProjectCreationOutcome,
-    ProjectLeadDesignation, ProjectLeadState, ProjectListChangePage, ProjectListItem,
-    ProjectListPage, ProjectListSnapshot, ProjectMission, ProjectMissionSnapshot, ProjectRecord,
-    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, ProjectSlice, RenamePodInput,
-    RenameSeatInput, SeatRecord, SetSeatPodInput,
+    ProjectLeadDesignation, ProjectLeadState, ProjectListItem, ProjectListPage, ProjectMission,
+    ProjectMissionSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage,
+    ProjectSlice, RenamePodInput, RenameSeatInput, SeatRecord, SetSeatPodInput,
 };
 pub use routine_commands::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
@@ -78,8 +81,8 @@ pub use user_profile::{
 pub use voice::{InvalidTranscriptText, TranscriptText};
 pub use work::{
     CreateProjectLeadWorkInput, CreateWorkInput, PendingWorkObligations,
-    ProjectActiveWorkCandidate, ProjectActiveWorkPage, TaskState, WorkCancellationRecord,
-    WorkEvidenceRecord, WorkOutcomeRecord, WorkSnapshot,
+    ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectWorkItem, ProjectWorkPage, TaskState,
+    WorkCancellationRecord, WorkEvidenceRecord, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use workflows::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,

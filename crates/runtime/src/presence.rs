@@ -41,7 +41,7 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         input.actor = Actor::User;
         let previous = self.store_call(|store| store.away_policy()).await?;
-        self.store_call(move |store| store.set_presence(input))
+        self.store_change(None, None, move |store| store.set_presence(input))
             .await?;
         if previous.mode != hull_core::PresenceMode::Away
             && input.mode == hull_core::PresenceMode::Away

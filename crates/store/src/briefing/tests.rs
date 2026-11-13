@@ -162,7 +162,7 @@ fn completion_rejects_more_evidence_than_readers_support_without_mutating_task()
     assert_eq!(after.state, crate::TaskState::Pending);
     assert!(after.evidence.is_empty());
     assert!(after.completion.is_none());
-    assert_eq!(after.cursor, before.cursor);
+    assert_eq!(after, before);
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn completion_rejects_oversized_evidence_before_mutating_task() {
     assert_eq!(after.state, crate::TaskState::Pending);
     assert!(after.evidence.is_empty());
     assert!(after.completion.is_none());
-    assert_eq!(after.cursor, before.cursor);
+    assert_eq!(after, before);
 }
 
 #[test]
@@ -337,6 +337,59 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
 }
 
 #[test]
+fn returned_briefing_marks_truncated_blocker_and_keeps_its_interval_preview() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("truncated-blocker.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "waiting", "/project".as_ref())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, owner, "owner", "worker")
+        .unwrap();
+    let task = create_work(&store, project, owner);
+    let interval = AwayIntervalId::new();
+    set_interval_presence(
+        &store,
+        interval,
+        AwayPolicyRevision::FIRST,
+        PresenceMode::Away,
+    );
+    store
+        .set_task_blocked(CommandId::new(), task, owner, Some("x".repeat(700)))
+        .unwrap();
+    set_interval_presence(
+        &store,
+        interval,
+        AwayPolicyRevision::new(2).unwrap(),
+        PresenceMode::Present,
+    );
+    store
+        .set_task_blocked(CommandId::new(), task, owner, None)
+        .unwrap();
+    drop(store);
+    let store = Store::open(&database).unwrap();
+    let briefing = store
+        .away_briefing(AwayBriefingInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+        })
+        .unwrap();
+    let item = briefing
+        .items
+        .iter()
+        .find(|item| item.task == Some(task))
+        .unwrap();
+    let reason = item.reason.as_deref().unwrap();
+    assert!(reason.starts_with(&"x".repeat(512)));
+    assert!(reason.contains("see the seat transcript for the full text"));
+    assert!(!reason.contains(&"x".repeat(513)));
+}
+
+#[test]
 fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("waiting.sqlite3")).unwrap();
@@ -359,20 +412,15 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
             Some("waiting during interval".into()),
         )
         .unwrap();
-    let blocked = store
+    store
         .set_task_blocked(CommandId::new(), task, owner, Some("waiting".into()))
         .unwrap();
-    let first_blocked_cursor = blocked.last_cursor.unwrap();
-    let unblocked = store
+    store
         .set_task_blocked(CommandId::new(), task, owner, None)
         .unwrap();
-    let unblocked_cursor = unblocked.last_cursor.unwrap();
-    let blocked_again = store
+    store
         .set_task_blocked(CommandId::new(), task, owner, Some("waiting again".into()))
         .unwrap();
-    let blocked_cursor = blocked_again.last_cursor.unwrap();
-    assert!(first_blocked_cursor < unblocked_cursor);
-    assert!(unblocked_cursor < blocked_cursor);
     let interval = AwayIntervalId::new();
     set_interval_presence(
         &store,
@@ -380,13 +428,6 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
         AwayPolicyRevision::FIRST,
         PresenceMode::Away,
     );
-    let start_cursor = store
-        .with_connection(|connection| {
-            let transaction = connection.transaction()?;
-            let (_, interval) = load_presence(&transaction, Some(interval))?;
-            Ok(interval.unwrap().start_cursor)
-        })
-        .unwrap();
     let briefing = store
         .away_briefing(AwayBriefingInput {
             interval,
@@ -406,8 +447,6 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     assert_eq!(carried.reason.as_deref(), Some("waiting again"));
     let carried_id = carried.id.clone();
     let carried_at = carried.occurred_at;
-
-    assert!(unblocked_cursor < start_cursor);
 
     store
         .set_task_blocked(CommandId::new(), interval_task, owner, None)

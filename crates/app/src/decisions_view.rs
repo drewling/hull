@@ -460,18 +460,26 @@ impl DecisionsView {
 
     pub(crate) fn refresh_external_projects(
         &mut self,
-        changed_projects: &[ProjectId],
+        changed_projects: Option<&[ProjectId]>,
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<bool> {
         if let Some(snapshot) = self
             .state
             .selected()
-            .filter(|snapshot| changed_projects.contains(&snapshot.request.scope.project()))
+            .filter(|snapshot| {
+                changed_projects
+                    .is_none_or(|projects| projects.contains(&snapshot.request.scope.project()))
+            })
             .cloned()
         {
             self.reconcile_decision(&snapshot, cx);
         }
-        self.confirmation = None;
+        if self.confirmation.take().is_some() {
+            self.state.answer_status = Some(
+                "This question may have changed while you were confirming. Review it before answering."
+                    .into(),
+            );
+        }
         self.confirmation_focus = ConfirmationFocusState::Idle;
         let (completion, receiver) = oneshot::channel();
         self.reload_with_completion(false, Some(completion), cx);

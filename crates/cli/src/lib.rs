@@ -105,6 +105,7 @@ pub enum CliCommand {
     },
     WorkList {
         project: Option<String>,
+        after: Option<String>,
     },
     WorkAccept {
         task: String,
@@ -235,9 +236,10 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
-        CliCommand::WorkList { project: selected } => {
-            work::work_list(runtime, project, selected.as_deref()).await
-        }
+        CliCommand::WorkList {
+            project: selected,
+            after,
+        } => work::work_list(runtime, project, selected.as_deref(), after.as_deref()).await,
         CliCommand::WorkAccept {
             task,
             project: selected,
@@ -273,19 +275,14 @@ async fn load_host_routes(data_dir: &Path) -> Result<hull_runtime::HostProviderR
 }
 
 async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
-    let snapshot = runtime.snapshot(project).await?;
+    let work = runtime.project_work_page(project, None, 1).await?;
     let seats = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
     let wakes = runtime
         .pending_wakes_due(project, Timestamp::now(), ROSTER_LIMIT)
         .await?;
     Ok(json!({
         "project": project,
-        "event_cursor": snapshot.cursor,
-        "tasks": snapshot
-            .tasks
-            .iter()
-            .filter(|task| task.state != hull_core::TaskState::Completed && task.state != hull_core::TaskState::Cancelled)
-            .count(),
+        "tasks": work.pending_count,
         "seats": seats.seats.len(),
         "running_seats": seats.seats.iter().filter(|seat| seat.execution == hull_core::ExecutionState::Running).count(),
         "due_wakes": wakes.len(),
