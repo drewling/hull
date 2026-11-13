@@ -1,4 +1,4 @@
-use crate::{Actor, ArtifactRef, DecisionId, EventCursor, ProjectId, RunId, TaskId};
+use crate::{Actor, ArtifactRef, DecisionId, ProjectId, RunId, TaskId};
 use serde::{Deserialize, Serialize};
 
 crate::ids::revision!(AwayPolicyRevision);
@@ -32,14 +32,12 @@ pub struct AwayInterval {
     pub id: crate::AwayIntervalId,
     pub policy_revision: AwayPolicyRevision,
     pub started_at: crate::Timestamp,
-    pub start_cursor: EventCursor,
     pub ended: Option<AwayIntervalEnd>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AwayIntervalEnd {
     pub returned_at: crate::Timestamp,
-    pub end_cursor: EventCursor,
     pub policy_revision: AwayPolicyRevision,
 }
 
@@ -75,7 +73,6 @@ pub struct AwayBriefingInput {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AwayBriefing {
     pub interval: crate::AwayIntervalId,
-    pub high_water: EventCursor,
     pub items: Vec<BriefingItem>,
 }
 
