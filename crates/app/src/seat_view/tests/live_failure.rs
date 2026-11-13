@@ -2,6 +2,17 @@ use super::*;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
+#[test]
+fn changed_project_root_failure_explains_how_to_recover() {
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::ProjectRootChanged,
+    )));
+    assert_eq!(
+        notice.as_deref(),
+        Some("Project folder changed or is unavailable. Reopen it before trying again.")
+    );
+}
+
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,

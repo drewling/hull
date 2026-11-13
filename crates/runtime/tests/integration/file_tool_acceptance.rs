@@ -167,6 +167,34 @@ async fn replaced_project_root_cannot_redirect_tools_outside_the_project() {
 }
 
 #[cfg(unix)]
+async fn generate_after_root_change(
+    acceptance: &FileAcceptance,
+    run: RunId,
+) -> Result<(), hull_runtime::RuntimeError> {
+    acceptance
+        .runtime
+        .generate(
+            CommandId::new(),
+            acceptance.owner,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(acceptance.project), acceptance.task)),
+                route: acceptance.route_id.clone(),
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "inspect project".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn replaced_project_root_is_rejected_before_loading_instructions_or_calling_provider() {
     use std::os::unix::fs::symlink;
@@ -181,30 +209,33 @@ async fn replaced_project_root_is_rejected_before_loading_instructions_or_callin
     )
     .unwrap();
     symlink(&outside, &acceptance.project_root).unwrap();
-    let result = acceptance
+    let result = generate_after_root_change(&acceptance, acceptance.run).await;
+    assert!(matches!(
+        result,
+        Err(hull_runtime::RuntimeError::ProjectRootChanged)
+    ));
+    let record = acceptance
         .runtime
-        .generate(
-            acceptance.command_id,
-            acceptance.owner,
-            hull_runtime::SeatMessageExecution {
-                run: acceptance.run,
-                work: Some((Scope::of_project(acceptance.project), acceptance.task)),
-                route: acceptance.route_id.clone(),
-                max_output_tokens: Some(64),
-            },
-            vec![Message::new(
-                acceptance.message_id,
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "inspect project".into(),
-                }],
-            )],
-            None,
-        )
-        .await;
-    assert!(result.is_err());
+        .run_record(Some(acceptance.project), acceptance.run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, hull_core::RunState::Failed);
     assert_eq!(acceptance.provider.request_count(), 0);
     assert!(!outside.join(FILE_PATH).exists());
+    fs::remove_file(&acceptance.project_root).unwrap();
+    fs::rename(
+        acceptance.root.path().join("original-project"),
+        &acceptance.project_root,
+    )
+    .unwrap();
+    generate_after_root_change(&acceptance, RunId::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(acceptance.project_root.join(FILE_PATH)).unwrap(),
+        FILE_CONTENT
+    );
     acceptance
         .runtime
         .shutdown(ShutdownMode::Drain)

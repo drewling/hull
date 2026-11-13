@@ -54,9 +54,9 @@ impl Runtime {
             .project
             .root;
         self.blocking_call(move || {
-            Ok(std::fs::canonicalize(root)
+            Ok(hull_store::validate_project_root(&root)
                 .ok()
-                .map(|root| ToolRegistration::skill_for_project(project, &root, user_root)))
+                .map(|()| ToolRegistration::skill_for_project(project, &root, user_root)))
         })
         .await
         .ok()
@@ -65,18 +65,17 @@ impl Runtime {
 
     pub(super) async fn skill_model_index(&self, project: ProjectId) -> Option<String> {
         let registration = self.project_skill_registration(project).await?;
-        let ToolBackend::Skill {
-            project_root: registered_project_root,
-            user_root,
-        } = registration.backend
-        else {
+        let ToolBackend::Skill { user_root, .. } = registration.backend else {
             return None;
         };
-        let roster = self.project_roster_internal(project, 1).await.ok()?;
-        let project_root = registered_project_root
-            .filter(|(registered_project, _)| *registered_project == project)
-            .map_or(roster.project.root, |(_, root)| root);
+        let project_root = self
+            .project_roster_internal(project, 1)
+            .await
+            .ok()?
+            .project
+            .root;
         self.blocking_call(move || {
+            hull_store::validate_project_root(&project_root).map_err(|_| crate::RuntimeError::InvalidProjectRoot)?;
             let mut index =
                 SkillRegistry::discover(Some(&project_root), user_root.as_deref()).model_index();
             if user_root.is_none() {
