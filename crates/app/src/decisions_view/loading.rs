@@ -270,6 +270,7 @@ impl DecisionsView {
         let project = snapshot.request.scope.project();
         let projects = self.state.authorized_projects.clone();
         let data = self.data.clone();
+        let window_handle = self.window_handle;
         let Some(request) = self.state.begin_reconciliation(decision) else {
             return;
         };
@@ -279,10 +280,17 @@ impl DecisionsView {
                 .await
                 .map_err(|error| read_error(&error).to_owned());
             // The view or window may already be closed.
-            this.update(cx, |this, cx| {
-                if this.state.finish_reconciliation(decision, request, result) {
-                    cx.notify();
-                }
+            cx.update_window(window_handle, |_, window, app| {
+                this.update(app, |this, cx| {
+                    let selected = this.state.selected;
+                    if this.state.finish_reconciliation(decision, request, result) {
+                        if this.state.selected != selected {
+                            this.invalidate_review_link_activation();
+                            this.sync_answer_editor(window, cx);
+                        }
+                        cx.notify();
+                    }
+                })
             })
             .ok();
         })
