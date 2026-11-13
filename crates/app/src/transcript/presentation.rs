@@ -654,7 +654,7 @@ fn render_plain_message_row(
         render_inbox_question_details(result, expanded, cx)
     } else {
         research_result.as_ref().map_or_else(
-            || render_message_content(key, &body, role, render_context),
+            || render_message_content(key, &body, role, display_role, render_context),
             |result| render_research_result_details(result, expanded, cx),
         )
     };
@@ -1197,7 +1197,7 @@ fn render_compaction_summary_content(
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let Some(summary_view) = compaction_summary_view(text) else {
-        return render_message_content(key, text, "Summary", context);
+        return render_message_content(key, text, "Summary", "Summary", context);
     };
 
     let cx = context.cx;

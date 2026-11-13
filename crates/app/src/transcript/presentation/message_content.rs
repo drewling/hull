@@ -109,6 +109,7 @@ pub(super) fn render_message_content(
     key: TranscriptMessageKey,
     body: &str,
     role: &str,
+    display_role: &str,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let mut message_content = div()
@@ -165,8 +166,13 @@ pub(super) fn render_message_content(
             }
             TranscriptSegment::Text(_) => {}
             TranscriptSegment::Code(code) => {
-                message_content =
-                    message_content.child(render_code_block(key, code_index, code, role, context));
+                message_content = message_content.child(render_code_block(
+                    key,
+                    code_index,
+                    code,
+                    display_role,
+                    context,
+                ));
                 code_index += 1;
             }
         }
@@ -274,6 +280,7 @@ fn render_code_viewport(
             .role(gpui::Role::Group)
             .aria_label(code_region_accessibility_label(role, code_index))
             .aria_description("Use Left and Right Arrow keys to scroll this code block.")
+            .test_support()
             .border_1()
             .border_color(border_color)
             .on_key_down(move |event, window, cx| {
