@@ -317,8 +317,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-07 New work: move scheduling into lead chat**, high, simplify, M
 - Merges: UX-07.
-- Evidence: Cmd-N and Schedule now use lead chat and the separate modal is removed. The one-off scheduler proof exercises Runtime wake dispatch but not the mounted app wake consumer.
-- How: verify the one-off path through the app wake consumer, preserve project drafts, provider recovery and no-replay behavior, and obtain native design acceptance.
+- Evidence: The separate modal is gone; Cmd-N opens the project lead and Schedule is in the lead composer. Runtime one-off proof uses a ScriptedProvider and public scheduler admission/dispatch (#3172, #3181, #3183, #3182).
+- How: A Schedule created from the project-lead composer fires through the mounted app wake consumer, observed natively with a scripted run in the app or a real provider.
 - Depends on: P2-47.
 
 **P3-09 "What Hull has learned" becomes a Settings section**, high, simplify, M

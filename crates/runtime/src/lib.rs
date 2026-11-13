@@ -182,12 +182,11 @@ use hull_store::{SnapshotWithCursor, WakeState, WakeStopReason};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
 use seat_messages::{QueuedSeatMessage, QueuedSeatMessages, SeatKey};
-use skills::SkillRegistry;
 #[cfg(test)]
 use std::fs;
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicUsize},
@@ -449,50 +448,6 @@ impl Runtime {
         Ok(clock
             .as_ref()
             .map_or_else(Timestamp::now, |clock| clock.now()))
-    }
-
-    /// Discovers the project's command and skill shortcuts from the shared on-disk registry.
-    ///
-    /// The project root comes from the durable project record, so callers cannot accidentally
-    /// discover commands for a different workspace than the selected project.
-    ///
-    /// # Errors
-    /// Returns a Store or Runtime error if the project roster cannot be read.
-    pub async fn command_registry(
-        &self,
-        project: ProjectId,
-        user_root: Option<&Path>,
-    ) -> Result<commands::CommandRegistry, RuntimeError> {
-        let roster = self.project_roster(project, 1).await?;
-        let project_root = roster.project.root;
-        Self::discover_command_registry(Some(project_root), user_root.map(Path::to_path_buf)).await
-    }
-
-    /// Discovers user-level commands and skills without granting access to a project root.
-    ///
-    /// # Errors
-    /// Returns an error if the discovery worker fails.
-    pub async fn host_command_registry(
-        &self,
-        user_root: Option<&Path>,
-    ) -> Result<commands::CommandRegistry, RuntimeError> {
-        Self::discover_command_registry(None, user_root.map(Path::to_path_buf)).await
-    }
-
-    async fn discover_command_registry(
-        project_root: Option<PathBuf>,
-        user_root: Option<PathBuf>,
-    ) -> Result<commands::CommandRegistry, RuntimeError> {
-        tokio::task::spawn_blocking(move || {
-            let skills = SkillRegistry::discover(project_root.as_deref(), user_root.as_deref());
-            commands::CommandRegistry::discover(
-                project_root.as_deref(),
-                user_root.as_deref(),
-                &skills,
-            )
-        })
-        .await
-        .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)
     }
 
     async fn store_call<T, F>(&self, operation: F) -> Result<T, RuntimeError>
