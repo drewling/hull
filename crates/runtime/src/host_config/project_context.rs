@@ -4,11 +4,7 @@ use crate::{Runtime, RuntimeError, ToolRegistration};
 use hull_core::{ContentHash, ProjectId};
 #[cfg(test)]
 use std::sync::atomic::Ordering;
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::HashMap, path::Path, sync::Arc};
 use tokio::sync::Mutex as AsyncMutex;
 
 pub(crate) struct ProjectContextRegistrationGate {
@@ -76,7 +72,18 @@ impl Runtime {
         let _registration = registration_gate.lock_and_observe_contention().await;
         #[cfg(not(test))]
         let _registration = registration_gate.lock.lock().await;
-        let root = self.canonical_project_root(project).await?;
+        let root = self
+            .pin_registered_project_root(project)
+            .await
+            .map_err(|error| match error {
+                RuntimeError::ProjectRootChanged => {
+                    OpenHostRuntimeError::ProjectRoot(std::io::Error::other(error))
+                }
+                RuntimeError::Store(error) => OpenHostRuntimeError::Store(error),
+                error => OpenHostRuntimeError::Runtime(error),
+            })?
+            .path()
+            .to_path_buf();
         let existing_root = self
             .inner
             .project_host_contexts
@@ -147,29 +154,6 @@ impl Runtime {
         let gate = Arc::new(ProjectContextRegistrationGate::new());
         gates.insert(project, Arc::downgrade(&gate));
         gate
-    }
-
-    async fn canonical_project_root(
-        &self,
-        project: ProjectId,
-    ) -> Result<PathBuf, OpenHostRuntimeError> {
-        let roster = self
-            .project_roster(project, 1)
-            .await
-            .map_err(|error| match error {
-                RuntimeError::Store(error) => OpenHostRuntimeError::Store(error),
-                error => OpenHostRuntimeError::Runtime(error),
-            })?;
-        let stored_root = roster.project.root;
-        self.blocking_call(move || {
-            let root = hull_store::validate_project_root(&stored_root)
-                .map(|()| stored_root)
-                .map_err(std::io::Error::other);
-            Ok(root)
-        })
-        .await
-        .map_err(OpenHostRuntimeError::Runtime)?
-        .map_err(OpenHostRuntimeError::ProjectRoot)
     }
 
     fn project_tools(

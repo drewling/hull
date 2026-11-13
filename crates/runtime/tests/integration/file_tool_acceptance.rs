@@ -10,6 +10,313 @@ use hull_store::Store;
 use std::{fs, sync::Arc};
 
 #[cfg(unix)]
+fn file_read_provider() -> ScriptedProvider {
+    ScriptedProvider::new(vec![
+        tool_turn(
+            "read",
+            "project.read_file",
+            serde_json::json!({"path":"file.txt"}),
+        ),
+        text_turn("done"),
+    ])
+}
+
+#[cfg(unix)]
+fn file_read_runtime(
+    scratch: &std::path::Path,
+    project: ProjectId,
+    root: &std::path::Path,
+    provider: Arc<ScriptedProvider>,
+    route: &RouteId,
+) -> Runtime {
+    let provider_id = ProviderId::from("root-read-provider");
+    Runtime::new_with_tools(
+        Store::open(scratch.join("store.sqlite")).unwrap(),
+        scratch.join("artifacts"),
+        vec![file_route(route, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+        vec![ToolRegistration::project_file_read(project, root)],
+        None,
+    )
+    .unwrap()
+}
+
+#[cfg(unix)]
+async fn generate_project_read(
+    runtime: &Runtime,
+    project: ProjectId,
+    owner: SeatId,
+    task: TaskId,
+    route: RouteId,
+) -> Result<(), hull_runtime::RuntimeError> {
+    runtime
+        .generate(
+            CommandId::new(),
+            owner,
+            hull_runtime::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route,
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "read file".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reopened_runtime_pins_saved_root_before_its_first_read() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("file.txt"), "trusted").unwrap();
+    let provider = Arc::new(file_read_provider());
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let route = RouteId::from("reopen-root");
+    let open_runtime =
+        || file_read_runtime(scratch.path(), project, &root, provider.clone(), &route);
+    let first = open_runtime();
+    create_file_project_and_task(&first, project, task, owner, root.clone()).await;
+    first.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(first);
+    let reopened = open_runtime();
+    reopened.pin_project_roots().await.unwrap();
+    fs::rename(&root, scratch.path().join("original-project")).unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("file.txt"), "outside secret").unwrap();
+    generate_project_read(&reopened, project, owner, task, route)
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        let messages = format!("{:?}", requests.last().unwrap().messages);
+        assert!(messages.contains("invalid_project_root"), "{messages}");
+        assert!(!messages.contains("outside secret"));
+    });
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn async_runtime_startup_pins_saved_project_roots() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let provider = Arc::new(file_read_provider());
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let route = RouteId::from("async-root");
+    let first = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route);
+    create_file_project_and_task(&first, project, task, owner, root.clone()).await;
+    first.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(first);
+    let provider_id = ProviderId::from("root-read-provider");
+    let reopened = Runtime::new_with_mcp_servers(
+        Store::open(scratch.path().join("store.sqlite")).unwrap(),
+        scratch.path().join("artifacts"),
+        vec![file_route(&route, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+        vec![ToolRegistration::project_file_read(project, &root)],
+        vec![],
+        None,
+    )
+    .await
+    .unwrap();
+    fs::rename(&root, scratch.path().join("original-project")).unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("file.txt"), "outside secret").unwrap();
+    generate_project_read(&reopened, project, owner, task, route)
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        let messages = format!("{:?}", requests.last().unwrap().messages);
+        assert!(messages.contains("invalid_project_root"), "{messages}");
+        assert!(!messages.contains("outside secret"));
+    });
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn unregistered_project_root_does_not_bind_on_first_tool_call() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("file.txt"), "must not read").unwrap();
+    let provider = Arc::new(file_read_provider());
+    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
+    let observer = store.clone();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let route = RouteId::from("unregistered-root");
+    let provider_id = ProviderId::from("unregistered-root");
+    let runtime = Runtime::new_with_tools(
+        store,
+        scratch.path().join("artifacts"),
+        vec![file_route(&route, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+        vec![ToolRegistration::project_file_read(project, &root)],
+        None,
+    )
+    .unwrap();
+    observer
+        .create_project(
+            CommandId::new(),
+            project,
+            "external",
+            &fs::canonicalize(&root).unwrap(),
+        )
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_task(CommandId::new(), project, task, "read".into(), seat)
+        .await
+        .unwrap();
+    generate_project_read(&runtime, project, seat, task, route)
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        let messages = format!("{:?}", requests.last().unwrap().messages);
+        assert!(messages.contains("invalid_project_root"), "{messages}");
+        assert!(!messages.contains("must not read"));
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn imported_project_pins_root_before_its_first_tool_call() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    fs::create_dir_all(root.join(".hull")).unwrap();
+    fs::write(root.join("lead.md"), "trusted lead instructions").unwrap();
+    let project = ProjectId::new();
+    let lead = SeatId::new();
+    let task = TaskId::new();
+    let manifest = format!(
+        r#"{{"version":1,"project":{{"id":"{project}","name":"Portable"}},"project_lead_seat_id":"{lead}","seats":[{{"id":"{lead}","name":"Lead","role":"lead","instructions":"lead.md"}}]}}"#
+    );
+    fs::write(root.join(".hull/project.json"), manifest).unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "read",
+            "project.read_file",
+            serde_json::json!({"path":"file.txt"}),
+        ),
+        text_turn("done"),
+    ]));
+    let route = RouteId::from("imported-root");
+    let runtime = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route);
+    runtime
+        .import_project_folder(root.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    runtime
+        .create_task(CommandId::new(), project, task, "read".into(), lead)
+        .await
+        .unwrap();
+    fs::rename(&root, scratch.path().join("original-project")).unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("lead.md"), "trusted lead instructions").unwrap();
+    fs::write(root.join("file.txt"), "outside secret").unwrap();
+    generate_project_read(&runtime, project, lead, task, route)
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        let messages = format!("{:?}", requests.last().unwrap().messages);
+        assert!(messages.contains("invalid_project_root"), "{messages}");
+        assert!(!messages.contains("outside secret"));
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn project_read_rejects_same_path_directory_replacement_after_registration() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("file.txt"), "original").unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "read",
+                "project.read_file",
+                serde_json::json!({"path":"file.txt"}),
+            ),
+            text_turn("done"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let route = RouteId::from("root-identity");
+    let runtime = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route);
+    create_file_project_and_task(&runtime, project, task, seat, root.clone()).await;
+    let generation = generate_project_read(&runtime, project, seat, task, route);
+    let replace_root = async {
+        started.notified().await;
+        fs::rename(&root, scratch.path().join("original-project")).unwrap();
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("file.txt"), "outside secret").unwrap();
+        release.notify_one();
+        started.notified().await;
+        release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(generation, replace_root)
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    provider.requests(|requests| {
+        let conversation = format!("{:?}", requests.last().unwrap().messages);
+        assert!(
+            conversation.contains("invalid_project_root"),
+            "{conversation}"
+        );
+        assert!(!conversation.contains("outside secret"));
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,

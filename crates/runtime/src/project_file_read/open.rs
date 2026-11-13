@@ -1,5 +1,6 @@
 //! Descriptor-relative traversal rejects symlink replacements at every path component.
 use super::{RuntimeError, project_read_cause};
+use crate::project_root::BoundProjectRoot;
 use hull_core::ProjectRelativePath;
 use std::{fs::File, path::Path};
 
@@ -29,76 +30,59 @@ pub(crate) fn open_for_review(
 
 #[cfg(unix)]
 fn open_inner(root: &Path, relative: &ProjectRelativePath) -> Result<File, OpenFailure> {
-    use std::{
-        ffi::CString,
-        fs::OpenOptions,
-        os::{
-            fd::{AsRawFd, FromRawFd},
-            unix::fs::OpenOptionsExt,
-        },
-    };
-    hull_store::validate_project_root(root).map_err(|error| OpenFailure {
-        error: project_read_cause(std::io::Error::other(error)),
+    let root = BoundProjectRoot::open(root.to_path_buf()).map_err(|error| OpenFailure {
+        error,
         review: ReviewFileOpenFailure::CouldNotOpen,
     })?;
-    let mut directory = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(root)
+    open_bound_inner(&root, relative)
+}
+
+pub(super) fn open_bound(
+    root: &BoundProjectRoot,
+    relative: &ProjectRelativePath,
+) -> Result<File, RuntimeError> {
+    open_bound_inner(root, relative).map_err(|failure| failure.error)
+}
+
+fn open_bound_inner(
+    root: &BoundProjectRoot,
+    relative: &ProjectRelativePath,
+) -> Result<File, OpenFailure> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let (directory, name) = root
+        .open_parent(relative, false)
         .map_err(|error| OpenFailure {
             error: project_read_cause(error),
             review: ReviewFileOpenFailure::CouldNotOpen,
         })?;
-    let mut components = relative.as_str().split('/').peekable();
-    while let Some(component) = components.next() {
-        let last = components.peek().is_none();
-        let name = CString::new(component).map_err(|error| OpenFailure {
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
+    // SAFETY: name is NUL-terminated and directory owns a live descriptor.
+    let descriptor = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), flags) };
+    if descriptor < 0 {
+        let error = std::io::Error::last_os_error();
+        let review = if error.kind() == std::io::ErrorKind::NotFound {
+            ReviewFileOpenFailure::MissingTarget
+        } else {
+            ReviewFileOpenFailure::CouldNotOpen
+        };
+        return Err(OpenFailure {
             error: project_read_cause(error),
-            review: ReviewFileOpenFailure::CouldNotOpen,
-        })?;
-        let flags = libc::O_RDONLY
-            | libc::O_NOFOLLOW
-            | libc::O_CLOEXEC
-            | if last {
-                libc::O_NONBLOCK
-            } else {
-                libc::O_DIRECTORY
-            };
-        // SAFETY: name is NUL-terminated and directory owns a live descriptor.
-        let descriptor = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), flags) };
-        if descriptor < 0 {
-            let error = std::io::Error::last_os_error();
-            let review = if last && error.kind() == std::io::ErrorKind::NotFound {
-                ReviewFileOpenFailure::MissingTarget
-            } else {
-                ReviewFileOpenFailure::CouldNotOpen
-            };
-            return Err(OpenFailure {
-                error: project_read_cause(error),
-                review,
-            });
-        }
-        // SAFETY: successful openat returns a fresh descriptor transferred to File exactly once.
-        let file = unsafe { File::from_raw_fd(descriptor) };
-        if last {
-            let metadata = file.metadata().map_err(|error| OpenFailure {
-                error: project_read_cause(error),
-                review: ReviewFileOpenFailure::CouldNotOpen,
-            })?;
-            if !metadata.is_file() {
-                return Err(OpenFailure {
-                    error: RuntimeError::ArtifactWrite,
-                    review: ReviewFileOpenFailure::CouldNotOpen,
-                });
-            }
-            return Ok(file);
-        }
-        directory = file;
+            review,
+        });
     }
-    Err(OpenFailure {
-        error: RuntimeError::ArtifactWrite,
+    // SAFETY: successful openat returns a fresh descriptor transferred to File exactly once.
+    let file = unsafe { File::from_raw_fd(descriptor) };
+    let metadata = file.metadata().map_err(|error| OpenFailure {
+        error: project_read_cause(error),
         review: ReviewFileOpenFailure::CouldNotOpen,
-    })
+    })?;
+    if !metadata.is_file() {
+        return Err(OpenFailure {
+            error: RuntimeError::ArtifactWrite,
+            review: ReviewFileOpenFailure::CouldNotOpen,
+        });
+    }
+    Ok(file)
 }
 
 #[cfg(all(test, unix))]
@@ -106,6 +90,35 @@ mod tests {
     use super::{ReviewFileOpenFailure, open_for_review};
     use hull_core::ProjectRelativePath;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn opened_project_root_does_not_follow_a_later_symlink_replacement() {
+        use std::io::Read;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("project");
+        let outside = scratch.path().join("outside");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(root.join("file.txt"), "original").unwrap();
+        fs::write(outside.join("file.txt"), "outside").unwrap();
+        let bound = super::BoundProjectRoot::open(fs::canonicalize(&root).unwrap()).unwrap();
+        fs::rename(&root, scratch.path().join("moved")).unwrap();
+        symlink(&outside, &root).unwrap();
+        let path = ProjectRelativePath::new("file.txt").unwrap();
+        let mut file = super::open_bound(&bound, &path).unwrap();
+        let mut text = String::new();
+        file.read_to_string(&mut text).unwrap();
+        assert_eq!(text, "original");
+        assert_eq!(
+            fs::read_to_string(outside.join("file.txt")).unwrap(),
+            "outside"
+        );
+        let nested = ProjectRelativePath::new("new/child/file.txt").unwrap();
+        bound.open_parent(&nested, true).unwrap();
+        assert!(scratch.path().join("moved/new/child").is_dir());
+        assert!(!outside.join("new").exists());
+    }
 
     #[test]
     fn review_open_distinguishes_missing_target_from_missing_parent() {
