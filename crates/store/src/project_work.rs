@@ -1,11 +1,11 @@
 use super::{
-    Actor, CommandId, CommitReceipt, DomainEvent, EventCursor, ProjectId, Scope, SeatId, Store,
-    StoreError, Timestamp, append_event, parse_id, parse_timestamp, project_receipt,
-    timestamp_text, validate_project_exists,
+    Actor, CommandId, CommitReceipt, DomainEvent, ProjectId, Scope, SeatId, Store, StoreError,
+    Timestamp, append_event, parse_id, parse_timestamp, project_receipt, timestamp_text,
+    validate_project_exists,
 };
 use hull_core::{
-    PodRecord, ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster,
-    ProjectSeatCursor, ProjectSeatPage, SeatRecord,
+    PodRecord, ProjectListItem, ProjectListPage, ProjectRecord, ProjectRoster, ProjectSeatCursor,
+    ProjectSeatPage, SeatRecord,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
@@ -99,35 +99,6 @@ impl Store {
         })
     }
 
-    /// Reads a bounded page and the journal high-water from the same SQLite snapshot.
-    ///
-    /// Consumers can subscribe strictly after `cursor` without missing a project-list mutation
-    /// committed between the page read and subscription.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the limit or offset is invalid, or if reading the database fails.
-    pub fn project_list_snapshot(
-        &self,
-        offset: usize,
-        limit: usize,
-    ) -> Result<ProjectListSnapshot, StoreError> {
-        let (query_limit, query_offset, next_offset) = Self::project_list_bounds(offset, limit)?;
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let page = Self::read_project_list_page(
-                &transaction,
-                query_limit,
-                query_offset,
-                next_offset,
-                limit,
-            )?;
-            let cursor = super::current_cursor(&transaction)?;
-            transaction.commit()?;
-            Ok(ProjectListSnapshot { page, cursor })
-        })
-    }
     fn project_list_bounds(offset: usize, limit: usize) -> Result<(i64, i64, usize), StoreError> {
         if limit == 0 || limit > super::MAX_PROJECT_LIST_LIMIT {
             return Err(StoreError::LimitExceeded);

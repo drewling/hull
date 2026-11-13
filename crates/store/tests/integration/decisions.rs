@@ -610,40 +610,6 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
     assert!(next.next_before_id.is_none());
 }
 
-#[test]
-fn shared_project_feed_invalidates_decisions_and_seat_name_resolution() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
-    let baseline = store.project_list_snapshot(0, 10).unwrap();
-
-    store
-        .create_seat(
-            CommandId::new(),
-            project,
-            SeatId::new(),
-            "Newly visible seat",
-            "worker",
-        )
-        .unwrap();
-    let request = request(project, requester, task, item);
-    store
-        .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
-            actor: Actor::Seat(requester),
-            owner,
-            request,
-        })
-        .unwrap();
-
-    let page = store
-        .project_list_changes_after(baseline.cursor, 20)
-        .unwrap();
-    assert_eq!(page.changed_projects, Vec::new());
-    assert_eq!(page.changed_decision_projects, vec![project]);
-    assert_eq!(page.changed_seat_name_projects, vec![project]);
-    assert!(!page.has_more);
-    assert_ne!(page.high_water, EventCursor::ZERO);
-}
-
 fn review_link_fixture() -> (ArtifactRef, Vec<ReviewLink>) {
     let artifact = ArtifactRef {
         path: ProjectRelativePath::new("build/report.txt").unwrap(),

@@ -1,6 +1,6 @@
 use super::{
-    Actor, ArtifactRef, CommandId, Deserialize, DomainEvent, EventCursor, OptionalExtension,
-    ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
+    Actor, ArtifactRef, CommandId, Deserialize, DomainEvent, OptionalExtension, ProjectId, RunId,
+    Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
     TransactionBehavior, append_event, params, parse_id,
 };
 use hull_core::{
@@ -76,20 +76,6 @@ pub(super) fn validate_seat_scope(
     }
 }
 
-fn current_event_cursor(
-    transaction: &Transaction<'_>,
-    project: Option<ProjectId>,
-) -> Result<EventCursor, StoreError> {
-    let cursor: i64 = transaction.query_row(
-        "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id IS ?1",
-        [project.map(|project| project.to_string())],
-        |row| row.get(0),
-    )?;
-    Ok(EventCursor::new(u64::try_from(cursor).map_err(
-        |source| StoreError::caused(StoreError::MalformedRecord, source),
-    )?))
-}
-
 pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
     timestamp.to_string()
 }
@@ -134,7 +120,6 @@ fn seat_view_snapshot_in_transaction(
     if !project_exists {
         return Err(StoreError::ProjectNotFound);
     }
-    let cursor = current_event_cursor(transaction, Some(project))?;
     let count: i64 = transaction.query_row(
         "SELECT COUNT(*) FROM seats WHERE project_id=?1",
         [project.to_string()],
@@ -165,7 +150,6 @@ fn seat_view_snapshot_in_transaction(
     }
     Ok(SeatViewSnapshot {
         project,
-        cursor,
         observed_at,
         availability: Ok(()),
         seats,

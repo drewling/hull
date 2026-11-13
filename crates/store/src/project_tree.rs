@@ -1,7 +1,7 @@
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, DecisionSnapshot, EventCursor, MissionId, ProjectId, ProjectMission,
-    ProjectMissionSnapshot, ProjectSlice, SliceId,
+    Actor, DecisionSnapshot, MissionId, ProjectId, ProjectMission, ProjectMissionSnapshot,
+    ProjectSlice, SliceId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::collections::HashMap;
@@ -10,7 +10,7 @@ impl Store {
     /// Reads the project's mission tree and current user-routed open-decision counts atomically.
     ///
     /// Mission and slice order follows their durable insertion order. Counts are derived from the
-    /// latest decision snapshot at the returned project cursor, so answered or rerouted decisions
+    /// latest decision snapshot in the same transaction, so answered or rerouted decisions
     /// do not remain visible after a restart.
     ///
     /// # Errors
@@ -35,15 +35,6 @@ impl Store {
                 return Err(StoreError::ProjectNotFound);
             }
 
-            let cursor = transaction.query_row(
-                "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",
-                [project.to_string()],
-                |row| row.get::<_, i64>(0),
-            )?;
-            let cursor = EventCursor::new(
-                u64::try_from(cursor)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            );
             let mut missions = load_missions(&transaction, project)?;
             let counts = load_needs_you_counts(&transaction, project)?;
             for mission in &mut missions {
@@ -58,11 +49,7 @@ impl Store {
                 mission.needs_you_count = mission_count;
             }
             transaction.commit()?;
-            Ok(ProjectMissionSnapshot {
-                project,
-                cursor,
-                missions,
-            })
+            Ok(ProjectMissionSnapshot { project, missions })
         })
     }
 }

@@ -1,6 +1,4 @@
-use crate::{
-    EventCursor, Message, PodId, ProjectId, RunId, SeatId, TaskId, Timestamp, UsageTotals,
-};
+use crate::{Message, PodId, ProjectId, RunId, SeatId, TaskId, Timestamp, UsageTotals};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,20 +68,18 @@ pub struct SeatView {
     pub usage: UsageTotals,
 }
 
-/// Complete project seat projection and the durable event cursor from one coherent snapshot.
+/// Complete project seat projection from one coherent snapshot.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatViewSnapshot {
     pub project: ProjectId,
-    pub cursor: EventCursor,
     pub observed_at: Timestamp,
     /// Seats are authoritative only when this is `Ok(())`.
     pub availability: Result<(), ViewError>,
     pub seats: Vec<SeatView>,
 }
 
-/// Opaque continuation for a stable, bounded transcript read. The high-water sequence and event
-/// cursor are fixed by the first page, so later transcript commits do not shift an in-progress
-/// pagination session.
+/// Opaque continuation for a stable, bounded transcript read. The high-water sequence is fixed
+/// by the first page, so later transcript commits do not shift an in-progress pagination session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptCursor {
     // Matches RunContext: None is the project-free Hull lead.
@@ -91,7 +87,6 @@ pub struct TranscriptCursor {
     run: RunId,
     after_sequence: Option<u64>,
     high_water_sequence: u64,
-    snapshot_cursor: EventCursor,
 }
 
 impl TranscriptCursor {
@@ -101,14 +96,12 @@ impl TranscriptCursor {
         run: RunId,
         after_sequence: Option<u64>,
         high_water_sequence: u64,
-        snapshot_cursor: EventCursor,
     ) -> Self {
         Self {
             project,
             run,
             after_sequence,
             high_water_sequence,
-            snapshot_cursor,
         }
     }
 
@@ -131,11 +124,6 @@ impl TranscriptCursor {
     pub const fn high_water_sequence(self) -> u64 {
         self.high_water_sequence
     }
-
-    #[must_use]
-    pub const fn snapshot_cursor(self) -> EventCursor {
-        self.snapshot_cursor
-    }
 }
 
 /// Durable transcript message stored for a run and sequence.
@@ -154,7 +142,6 @@ pub struct TranscriptPage {
     /// None for the project-free Hull lead.
     pub project: Option<ProjectId>,
     pub run: RunId,
-    pub snapshot_cursor: EventCursor,
     pub high_water_sequence: Option<u64>,
     pub records: Vec<crate::TranscriptRecord>,
     pub next_cursor: Option<TranscriptCursor>,
