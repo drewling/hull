@@ -1,5 +1,6 @@
 use super::*;
-use crate::runtime_data::test_support;
+use crate::{runtime_data::test_support, seat_view::SeatViewTarget};
+use futures_util::FutureExt as _;
 use hull_core::{CommandId, LastActivity, SeatId};
 use hull_runtime::ShutdownMode;
 
@@ -178,25 +179,55 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
         futures_util::future::Either::Left((Ok(()), _)) => server.join().unwrap(),
         _ => panic!("local provider did not finish"),
     }
-    let snapshots = crate::notification_test_support::wait_for_rendered_view(
-        window,
-        std::time::Duration::from_secs(10),
-        |items| {
-            let lead = items.iter().find(|item| {
-                item.label().is_some_and(|label| {
-                    label.starts_with("Copy message ") && label.ends_with(" from Lead")
-                })
-            });
-            lead.is_some_and(|lead| {
-                items.iter().any(|item| {
+    let snapshots =
+        std::panic::AssertUnwindSafe(crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(10),
+            |items| {
+                let lead = items.iter().find(|item| {
                     item.label().is_some_and(|label| {
-                        label.starts_with("Copy message ") && label.ends_with(" from Hull")
-                    }) && item.bounds().origin.y > lead.bounds().origin.y
+                        label.starts_with("Copy message ") && label.ends_with(" from Lead")
+                    })
+                });
+                lead.is_some_and(|lead| {
+                    items.iter().any(|item| {
+                        item.label().is_some_and(|label| {
+                            label.starts_with("Copy message ") && label.ends_with(" from Hull")
+                        }) && item.bounds().origin.y > lead.bounds().origin.y
+                    })
                 })
-            })
-        },
-    )
-    .await;
+            },
+        ))
+        .catch_unwind()
+        .await;
+    let snapshots = match snapshots {
+        Ok(snapshots) => snapshots,
+        Err(_) => {
+            let (labels, host, destination, roster) = window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let labels = gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .filter_map(|item| item.label().map(str::to_owned))
+                    .collect::<Vec<_>>();
+                let shell = shell.read(cx);
+                (
+                    labels,
+                    shell.host_runtime_data().unwrap(),
+                    format!("{:?}", shell.destination),
+                    format!("{:?}", shell.snapshot.seats),
+                )
+            });
+            let runs = host
+                .load_seat_transcript_runs(SeatViewTarget {
+                    project: None,
+                    seat: SeatId::HULL_LEAD,
+                })
+                .await;
+            panic!(
+                "live chain did not render: destination={destination}; roster={roster}; labels={labels:?}; durable_hull_runs={runs:?}"
+            );
+        }
+    };
     let lead_copy = snapshots
         .iter()
         .find(|item| {
