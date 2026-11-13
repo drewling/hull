@@ -81,8 +81,8 @@ pub use user_profile::{
 pub use voice::{InvalidTranscriptText, TranscriptText};
 pub use work::{
     CreateProjectLeadWorkInput, CreateWorkInput, PendingWorkObligations,
-    ProjectActiveWorkCandidate, ProjectActiveWorkPage, TaskState, WorkCancellationRecord,
-    WorkEvidenceRecord, WorkOutcomeRecord, WorkSnapshot,
+    ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectWorkItem, ProjectWorkPage, TaskState,
+    WorkCancellationRecord, WorkEvidenceRecord, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use workflows::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
