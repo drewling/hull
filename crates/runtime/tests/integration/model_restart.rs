@@ -134,7 +134,7 @@ fn catalog_request(
         seat,
         expected_revision: 0,
         source_route: RouteId::from("base"),
-        model: "gpt-6.1-sol".into(),
+        model: "scripted-model".into(),
         route_source: settings.route_source.unwrap(),
     }
 }
@@ -281,7 +281,32 @@ async fn assert_catalog_applied_on_next_turn(
 }
 
 #[tokio::test]
-async fn catalog_selection_creates_route_and_survives_restart() {
+async fn runtime_discovers_models_from_a_configured_provider_route() {
+    let root = tempfile::tempdir().unwrap();
+    let route_id = RouteId::from("connected-openai");
+    let settings = HostProviderRouteSettings {
+        route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
+            id: route_id.clone(),
+            provider_id: "scripted".to_owned(),
+            credential_route: None,
+            model: "configured-model".to_owned(),
+            provider_name: "OpenAI",
+            oauth_provider: None,
+            has_credential_metadata: true,
+        }],
+        configured_routes: vec![route_id.clone()],
+        ..HostProviderRouteSettings::default()
+    };
+    let runtime = open_scripted_catalog_runtime(root.path(), settings);
+
+    let discovered = runtime.discover_route_models(route_id).await.unwrap();
+
+    assert_eq!(discovered, ["scripted-model"]);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn discovered_model_selection_creates_route_and_survives_restart() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("provider-routes.json"), r#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna"}]}"#).unwrap();
     let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
@@ -302,7 +327,7 @@ async fn catalog_selection_creates_route_and_survives_restart() {
     let created = settings_after
         .route_summaries
         .iter()
-        .find(|route| route.model == "gpt-6.1-sol")
+        .find(|route| route.model == "scripted-model")
         .unwrap();
     assert_eq!(created.credential_route, Some(RouteId::from("base")));
     assert_eq!(

@@ -1,5 +1,5 @@
 use super::route_config::read_route_config;
-use super::{HostProviderConfigError, ProviderKind, RouteId, read_routes, write_atomically};
+use super::{HostProviderConfigError, RouteId, read_routes, write_atomically};
 use hull_core::{ContentHash, SourceRevision};
 use std::path::Path;
 
@@ -29,16 +29,6 @@ pub(crate) fn ensure_catalog_route(
         .find(|route| route.id == base_id.as_str())
         .filter(|route| route.credential_route.is_none())
         .ok_or(HostProviderConfigError::Invalid)?;
-    let provider = match base.provider {
-        ProviderKind::Openai => "openai",
-        ProviderKind::Anthropic => "anthropic",
-        ProviderKind::Openrouter | ProviderKind::ChatCompletions => {
-            return Err(HostProviderConfigError::Invalid);
-        }
-    };
-    if hull_providers::model_info_for(provider, model).is_none() {
-        return Err(HostProviderConfigError::Invalid);
-    }
     let oauth = match base.auth.unwrap_or(super::RouteAuth::ApiKey) {
         super::RouteAuth::OpenaiSiwc => Some(super::AuthProvider::OpenAi),
         super::RouteAuth::AnthropicSubscriptionOauth => Some(super::AuthProvider::Anthropic),

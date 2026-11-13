@@ -58,6 +58,31 @@ pub fn catalog_models(provider: &str) -> Vec<&'static hull_providers::ModelInfo>
 }
 
 impl Runtime {
+    /// Lists model identifiers offered by one configured provider route.
+    ///
+    /// # Errors
+    /// Returns an error when route configuration, authentication, or provider discovery fails.
+    pub async fn discover_route_models(
+        &self,
+        route_id: RouteId,
+    ) -> Result<Vec<String>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let registry = self.route_registry_snapshot()?;
+        let route = registry
+            .routes
+            .get(&route_id)
+            .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
+        let adapter = registry
+            .providers
+            .get(&route.provider)
+            .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
+        adapter
+            .adapter
+            .list_models(route, tokio_util::sync::CancellationToken::new())
+            .await
+            .map_err(RuntimeError::Provider)
+    }
+
     /// Creates or reuses the catalog route, refreshes configuration, and saves the seat selection.
     /// A failed selection can leave an unused route, but never automatically repeats a turn.
     ///

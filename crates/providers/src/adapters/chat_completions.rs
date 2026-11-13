@@ -106,6 +106,51 @@ impl ChatCompletionsAdapter {
 }
 
 impl Provider for ChatCompletionsAdapter {
+    fn list_models(
+        &self,
+        route: &crate::Route,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<Vec<String>, ProviderError>> {
+        let client = self.client.clone();
+        let provider_id = self.provider_id.clone();
+        let base_url = self.base_url.clone();
+        let credentials = self.credentials.clone();
+        let route = route.clone();
+        Box::pin(async move {
+            if route.provider != provider_id || route.endpoint().trim_end_matches('/') != base_url {
+                return Err(ProviderError::UnsupportedCapability);
+            }
+            if cancellation.is_cancelled() {
+                return Err(ProviderError::Cancelled);
+            }
+            let mut request = client?.get(format!("{base_url}/models"));
+            if let Some(credentials) = credentials {
+                let credential_ref = route
+                    .credential
+                    .as_ref()
+                    .ok_or(ProviderError::Authentication)?;
+                let secret = credentials
+                    .resolve(credential_ref)
+                    .map_err(super::AuthError::into_provider_error)?;
+                request = request.bearer_auth(secret.expose());
+            }
+            let response = send_cancellable(request, &cancellation).await?;
+            let value = super::shared::response_json_bounded(
+                checked_response(response, &cancellation).await?,
+                &cancellation,
+            )
+            .await?;
+            let models = value
+                .get("data")
+                .and_then(Value::as_array)
+                .ok_or(ProviderError::Protocol)?;
+            Ok(models
+                .iter()
+                .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
+                .collect())
+        })
+    }
+
     fn stream(
         &self,
         request: ProviderRequest,

@@ -43,6 +43,7 @@ pub(crate) struct ModelPicker {
     generation: u64,
     selection: Option<SeatModelSelectionView>,
     settings: Option<HostProviderRouteSettings>,
+    discovered_models: Vec<(hull_runtime::RouteId, String)>,
     pub open: bool,
     pub menu: ModelMenuState,
     loading: bool,
@@ -62,6 +63,7 @@ impl ModelPicker {
             generation: 0,
             selection: None,
             settings: None,
+            discovered_models: Vec::new(),
             open: false,
             menu: std::rc::Rc::default(),
             loading: false,
@@ -98,6 +100,7 @@ impl ModelPicker {
         self.seat = seat;
         self.selection = None;
         self.settings = None;
+        self.discovered_models.clear();
         self.open = false;
         self.saving = false;
         self.refresh_after_save = false;
@@ -151,6 +154,9 @@ impl ModelPicker {
 
     fn reload_selection(&mut self, inspect_credentials: bool, cx: &mut Context<Self>) {
         self.credential_notice = None;
+        if inspect_credentials {
+            self.discovered_models.clear();
+        }
         if !self.open {
             *self.menu.borrow_mut() = None;
         }
@@ -171,7 +177,21 @@ impl ModelPicker {
         self.settings = settings.as_ref().ok().cloned();
         let generation = self.generation;
         let data = self.data.clone();
+        let discovery_routes = settings
+            .as_ref()
+            .ok()
+            .filter(|_| inspect_credentials)
+            .map(|settings| {
+                settings
+                    .route_summaries
+                    .iter()
+                    .filter(|route| route.oauth_provider.is_none() || route.has_credential_metadata)
+                    .map(|route| route.id.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         cx.spawn(async move |this, cx| {
+            let discovery_data = data.clone();
             let selection = match complete_before_timeout(
                 data.seat_model_selection(seat),
                 cx.background_executor().timer(Duration::from_secs(10)),
@@ -210,12 +230,48 @@ impl ModelPicker {
                             None
                         }
                     };
+                    if inspect_credentials
+                        && !discovery_routes.is_empty()
+                        && observation_target.is_some()
+                    {
+                        this.status = Some("Checking connected provider models…".to_owned());
+                    }
                     this.sync_open_menu(cx);
                     cx.notify();
                     observation_target
                 })
                 .ok()
                 .flatten();
+            if !discovery_routes.is_empty() && observation_target.is_some() {
+                let (discovered_models, failed) = complete_before_timeout(
+                    async {
+                        let mut discovered = Vec::new();
+                        let mut failed = false;
+                        for route in discovery_routes {
+                            match discovery_data.discover_route_models(route.clone()).await {
+                                Ok(models) => discovered
+                                    .extend(models.into_iter().map(|model| (route.clone(), model))),
+                                Err(_) => failed = true,
+                            }
+                        }
+                        (discovered, failed)
+                    },
+                    cx.background_executor().timer(Duration::from_secs(30)),
+                )
+                .await
+                .unwrap_or_default();
+                this.update(cx, |this, cx| {
+                    if this.generation != generation {
+                        return;
+                    }
+                    this.discovered_models = discovered_models;
+                    this.status = failed
+                        .then(|| "Could not check one or more connected providers.".to_owned());
+                    this.sync_open_menu(cx);
+                    cx.notify();
+                })
+                .ok();
+            }
             if let Some((selection, settings)) = observation_target {
                 let observation = complete_before_timeout(
                     data.observe_seat_model_credentials(seat),
@@ -372,7 +428,15 @@ impl ModelPicker {
             return Vec::new();
         }
         let mut choices = self.settings.as_ref().map_or_else(Vec::new, |settings| {
-            choices::choices(settings, self.selection.as_ref(), self.include_catalog)
+            let mut choices =
+                choices::choices(settings, self.selection.as_ref(), self.include_catalog);
+            if self.include_catalog {
+                choices.extend(choices::discovered_choices(
+                    settings,
+                    &self.discovered_models,
+                ));
+            }
+            choices
         });
         if self.loading || self.saving || self.selection.is_none() {
             for choice in &mut choices {

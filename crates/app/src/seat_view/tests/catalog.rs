@@ -1,5 +1,22 @@
 use super::*;
 
+fn offered_models_server() -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut request = [0; 2048];
+        let _ = socket.read(&mut request).unwrap();
+        let body = r#"{"data":[{"id":"offered-model"}]}"#;
+        write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        socket.flush().unwrap();
+    });
+    (endpoint, server)
+}
+
 fn catalog_fixture(
     root: &std::path::Path,
     executor: &tokio::runtime::Runtime,
@@ -79,7 +96,13 @@ async fn click_catalog_candidate(
         .expect("model menu chip");
     window.simulate_click(chip.center(), Modifiers::default());
     window
-        .condition(picker, |picker, _| picker.open && !picker.is_loading())
+        .condition(picker, |picker, _| {
+            picker.open
+                && picker
+                    .choices()
+                    .iter()
+                    .any(|choice| choice.label == candidate && choice.disabled_reason.is_none())
+        })
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -89,10 +112,10 @@ async fn click_catalog_candidate(
             .iter()
             .find(|snapshot| {
                 snapshot.label().is_some_and(|label| {
-                    label.starts_with(candidate) && label.contains("Availability not checked")
+                    label.starts_with(candidate) && label.contains("Offered by")
                 })
             })
-            .expect("unverified catalog model row");
+            .expect("provider-discovered model row");
     });
     window.simulate_keystrokes("down down enter");
 }
@@ -298,18 +321,36 @@ async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
-async fn selecting_catalog_model_saves_it_for_the_seat(test_cx: &mut gpui::TestAppContext) {
+async fn selecting_provider_discovered_model_saves_it_for_the_seat(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let models = hull_runtime::catalog_models("openai");
-    let base = models.first().unwrap().id;
-    let candidate = models.get(1).unwrap().id;
+    let (endpoint, server) = offered_models_server();
+    let base = "base-model";
+    let candidate = "offered-model";
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
     let (runtime, data, target, seat_view) = catalog_fixture(root.path(), &executor, base);
+    std::fs::write(
+        root.path().join("provider-routes.json"),
+        serde_json::json!({
+            "default_route": "base",
+            "routes": [{
+                "id": "base",
+                "provider_id": "fixture",
+                "provider": "chat_completions",
+                "endpoint": endpoint,
+                "model": base
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(
             data.host_data(),
@@ -327,13 +368,7 @@ async fn selecting_catalog_model_saves_it_for_the_seat(test_cx: &mut gpui::TestA
     });
     let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
     window
-        .condition(&picker, |picker, _| {
-            !picker.is_loading()
-                && picker
-                    .choices()
-                    .iter()
-                    .any(|choice| choice.label == candidate && choice.disabled_reason.is_none())
-        })
+        .condition(&picker, |picker, _| !picker.is_loading())
         .await;
     click_catalog_candidate(window, &picker, candidate).await;
     window
@@ -347,6 +382,7 @@ async fn selecting_catalog_model_saves_it_for_the_seat(test_cx: &mut gpui::TestA
     assert!(
         matches!(selection.current_route, hull_runtime::SeatModelRouteStatus::Configured { ref model, .. } if model == candidate)
     );
+    server.join().unwrap();
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
