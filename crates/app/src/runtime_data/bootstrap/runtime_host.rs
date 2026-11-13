@@ -104,7 +104,6 @@ impl RuntimeHost {
                     #[cfg(test)]
                     event_page_wait_started: Arc::new(Mutex::new(None)),
                     #[cfg(test)]
-                    event_subscribed_cursor: Arc::new(Mutex::new(None)),
                     #[cfg(test)]
                     fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     #[cfg(test)]

@@ -1,6 +1,4 @@
-use super::{
-    EventCursor, ProjectRuntimeContexts, ReadTracker, RuntimeHostData, RuntimeProjectData,
-};
+use super::{ProjectRuntimeContexts, ReadTracker, RuntimeHostData, RuntimeProjectData};
 use hull_core::ProjectId;
 use hull_runtime::{AnswerDecisionInput, HostProviderRouteSettings, Runtime, Store};
 use std::{
@@ -185,16 +183,6 @@ impl RuntimeProjectData {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
     }
 
-    pub(crate) fn observe_event_subscriptions_for_test(
-        &self,
-        sender: tokio::sync::mpsc::UnboundedSender<EventCursor>,
-    ) {
-        *self
-            .event_subscribed_cursor
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
-    }
-
     pub(crate) fn fail_next_event_page_for_test(&self) {
         self.fail_next_event_page
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -251,7 +239,6 @@ impl RuntimeHostData {
             executor,
             route_settings,
             event_page_wait_started: Arc::new(Mutex::new(None)),
-            event_subscribed_cursor: Arc::new(Mutex::new(None)),
             fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             event_projection_barrier: Arc::new(Mutex::new(None)),
             event_apply_result: Arc::new(Mutex::new(None)),

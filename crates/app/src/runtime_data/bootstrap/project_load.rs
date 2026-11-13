@@ -1,4 +1,3 @@
-use hull_core::ProjectListSnapshot;
 use hull_core::{CommandId, ProjectId, Scope, SeatViewSnapshot};
 use hull_runtime::RuntimeError;
 use std::sync::Arc;
@@ -100,11 +99,6 @@ impl From<RuntimeError> for ProjectLoadError {
 pub struct ProjectLoadOutcome {
     pub selection: ProjectSelection,
     pub result: Result<SeatViewSnapshot, ProjectLoadError>,
-}
-
-pub struct ProjectListSnapshotLoadOutcome {
-    pub offset: usize,
-    pub result: Result<ProjectListSnapshot, ProjectLoadError>,
 }
 
 #[derive(Debug)]
