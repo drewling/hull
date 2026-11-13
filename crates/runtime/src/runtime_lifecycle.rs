@@ -315,7 +315,7 @@ impl Runtime {
     }
 
     async fn wait_for_store_calls(&self) {
-        self.inner.store_workers.wait_for_idle().await;
+        self.inner.store_workers.wait().await;
     }
 }
 
