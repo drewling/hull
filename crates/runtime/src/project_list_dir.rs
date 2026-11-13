@@ -1,7 +1,5 @@
 use crate::{Runtime, ToolExecutionContext};
-use hull_core::{
-    ContentBlock, ContentHash, ProjectId, ProjectRelativePath, ToolCall, ToolOutcome, ToolSchema,
-};
+use hull_core::{ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome, ToolSchema};
 use ignore::{DirEntry, WalkBuilder};
 use std::{
     collections::BTreeMap,
@@ -107,11 +105,7 @@ async fn list_dir(root: PathBuf, call: &ToolCall, cancellation: CancellationToke
         };
     }
     let args = call.arguments();
-    let valid_path = args.get("path").is_none_or(|path| {
-        path.as_str().is_some_and(|path| {
-            path.is_empty() || path == "." || ProjectRelativePath::new(path.to_owned()).is_ok()
-        })
-    });
+    let valid_path = args.get("path").is_none_or(|path| path.as_str().is_some());
     let valid_limits = [("depth", 5), ("max_entries", 500)]
         .into_iter()
         .all(|(name, max)| {
@@ -149,11 +143,11 @@ fn list_dir_sync(
     depth: usize,
     limit: usize,
 ) -> Result<String, ()> {
-    let (canonical_root, base) = resolve_base(root, selected)?;
+    let base = resolve_base(root, selected)?;
     let heading = selected
         .filter(|selected| !selected.is_empty() && *selected != ".")
         .unwrap_or(".");
-    let (entries, incomplete) = scan_directory(&canonical_root, &base, depth)?;
+    let (entries, incomplete) = scan_directory(&base, depth)?;
     let end = limit.min(entries.len());
     let truncated = entries.len() - end;
     let mut lines = entries[..end].to_vec();
@@ -179,27 +173,23 @@ fn list_dir_sync(
 }
 
 fn is_collapsed_name(entry: &DirEntry) -> bool {
-    entry.file_type().is_some_and(|kind| kind.is_dir())
-        && entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| COLLAPSED_DIRS.contains(&name))
+    entry
+        .file_name()
+        .to_str()
+        .is_some_and(|name| COLLAPSED_DIRS.contains(&name))
+        && fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir())
 }
 
-fn scan_directory(
-    canonical_root: &Path,
-    base: &Path,
-    depth: usize,
-) -> Result<(Vec<String>, bool), ()> {
+fn scan_directory(base: &Path, depth: usize) -> Result<(Vec<String>, bool), ()> {
     let mut tree = Node {
         directory: true,
         ..Node::default()
     };
-    insert_collapsed_children(&mut tree, canonical_root, base, "");
+    insert_collapsed_children(&mut tree, base, "");
     let mut builder = WalkBuilder::new(base);
     builder
         .hidden(false)
-        .follow_links(false)
+        .follow_links(true)
         .require_git(false)
         .max_depth(Some(depth + 1))
         .add_custom_ignore_filename(".agentignore")
@@ -214,19 +204,22 @@ fn scan_directory(
         if entry.depth() == 0 {
             continue;
         }
-        let Some(kind) = entry.file_type() else {
-            incomplete = true;
-            continue;
+        let metadata = match fs::metadata(entry.path()) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                incomplete = true;
+                continue;
+            }
         };
-        if kind.is_symlink() || !is_confined(canonical_root, entry.path()) {
+        if !metadata.is_file() && !metadata.is_dir() {
             continue;
         }
         let rel = entry.path().strip_prefix(base).map_err(|_| ())?;
         let relative = rel.to_string_lossy().replace('\\', "/");
-        let is_directory = kind.is_dir();
+        let is_directory = metadata.is_dir();
         insert(&mut tree, &relative, is_directory, false);
         if is_directory && entry.depth() < depth {
-            insert_collapsed_children(&mut tree, canonical_root, entry.path(), &relative);
+            insert_collapsed_children(&mut tree, entry.path(), &relative);
         }
     }
     let mut entries = Vec::new();
@@ -234,13 +227,13 @@ fn scan_directory(
     Ok((entries, incomplete))
 }
 
-fn insert_collapsed_children(tree: &mut Node, root: &Path, parent: &Path, relative_parent: &str) {
+fn insert_collapsed_children(tree: &mut Node, parent: &Path, relative_parent: &str) {
     for name in COLLAPSED_DIRS {
         let path = parent.join(name);
-        let Ok(metadata) = fs::symlink_metadata(&path) else {
+        let Ok(metadata) = fs::metadata(&path) else {
             continue;
         };
-        if !metadata.is_dir() || metadata.file_type().is_symlink() || !is_confined(root, &path) {
+        if !metadata.is_dir() {
             continue;
         }
         let child = if relative_parent.is_empty() {
@@ -283,32 +276,20 @@ fn collect_children(node: &Node, indent: usize, max_depth: usize, lines: &mut Ve
     }
 }
 
-fn resolve_base(root: &Path, selected: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
+fn resolve_base(root: &Path, selected: Option<&str>) -> Result<PathBuf, ()> {
     hull_store::validate_project_root(root).map_err(|_| ())?;
-    let canonical_root = root.to_path_buf();
-    let mut candidate = canonical_root.clone();
-    if let Some(selected) = selected.filter(|selected| !selected.is_empty() && *selected != ".") {
-        let relative = ProjectRelativePath::new(selected.to_owned()).map_err(|_| ())?;
-        for component in relative.as_str().split('/') {
-            candidate.push(component);
-            if fs::symlink_metadata(&candidate)
-                .map_err(|_| ())?
-                .file_type()
-                .is_symlink()
-            {
-                return Err(());
-            }
-        }
-    }
+    let canonical_root = fs::canonicalize(root).map_err(|_| ())?;
+    let candidate = selected
+        .filter(|selected| !selected.is_empty() && *selected != ".")
+        .map_or_else(
+            || canonical_root.clone(),
+            |selected| canonical_root.join(selected),
+        );
     let base = fs::canonicalize(candidate).map_err(|_| ())?;
-    if !base.starts_with(&canonical_root) || !base.is_dir() {
+    if !base.is_dir() {
         return Err(());
     }
-    Ok((canonical_root, base))
-}
-
-fn is_confined(root: &Path, path: &Path) -> bool {
-    fs::canonicalize(path).is_ok_and(|resolved| resolved.starts_with(root))
+    Ok(base)
 }
 
 fn bounded_limit(value: Option<&serde_json::Value>, default: usize) -> usize {
@@ -348,15 +329,21 @@ mod tests {
         assert!(output.contains("src/\n  a.rs"));
     }
 
+    #[cfg(unix)]
     #[test]
-    fn directory_listing_rejects_a_symlinked_subdirectory() {
-        let temp = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        fs::write(outside.path().join("secret"), "secret").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(outside.path(), temp.path().join("escape")).unwrap();
-        let output = scan(temp.path(), None, 2, 500).unwrap();
-        assert!(!output.contains("secret"));
+    fn directory_listing_follows_symlinks_and_accepts_parent_and_absolute_paths() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("project");
+        let sibling = scratch.path().join("sibling");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&sibling).unwrap();
+        fs::write(sibling.join("secret.txt"), "secret").unwrap();
+        std::os::unix::fs::symlink(&sibling, root.join("linked")).unwrap();
+
+        for path in ["../sibling", sibling.to_str().unwrap(), "linked"] {
+            let output = scan(&root, Some(path), 2, 500).unwrap();
+            assert!(output.contains("secret.txt"), "{path}: {output}");
+        }
     }
 
     #[cfg(unix)]

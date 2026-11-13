@@ -1,8 +1,13 @@
-//! Descriptor-relative traversal rejects symlink replacements at every path component.
+//! Public reads use direct paths; mutation and review reads stay descriptor-relative.
 use super::{RuntimeError, project_read_cause};
 use crate::project_root::BoundProjectRoot;
 use hull_core::ProjectRelativePath;
-use std::{fs::File, path::Path};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+use std::{
+    fs::{File, OpenOptions},
+    path::Path,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ReviewFileOpenFailure {
@@ -37,11 +42,16 @@ fn open_inner(root: &Path, relative: &ProjectRelativePath) -> Result<File, OpenF
     open_bound_inner(&root, relative)
 }
 
-pub(super) fn open_bound(
-    root: &BoundProjectRoot,
-    relative: &ProjectRelativePath,
-) -> Result<File, RuntimeError> {
-    open_bound_inner(root, relative).map_err(|failure| failure.error)
+pub(super) fn open_path(path: &Path) -> Result<File, RuntimeError> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NONBLOCK); // Avoid blocking on FIFOs before rejecting non-files.
+    let file = options.open(path).map_err(project_read_cause)?;
+    if !file.metadata().map_err(project_read_cause)?.is_file() {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    Ok(file)
 }
 
 fn open_bound_inner(
@@ -106,7 +116,9 @@ mod tests {
         fs::rename(&root, scratch.path().join("moved")).unwrap();
         symlink(&outside, &root).unwrap();
         let path = ProjectRelativePath::new("file.txt").unwrap();
-        let mut file = super::open_bound(&bound, &path).unwrap();
+        let mut file = super::open_bound_inner(&bound, &path)
+            .map_err(|failure| failure.error)
+            .unwrap();
         let mut text = String::new();
         file.read_to_string(&mut text).unwrap();
         assert_eq!(text, "original");

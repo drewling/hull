@@ -25,13 +25,9 @@ pub(super) fn validate_tool_backend(
         ToolBackend::ProjectShell => validate_project_shell_arguments(call.arguments()),
         ToolBackend::ProjectGrep { project, .. } | ToolBackend::ProjectGlob { project, .. } => {
             let arguments = call.arguments();
-            let path_is_valid = arguments.get("path").is_none_or(|path| {
-                path.as_str().is_some_and(|path| {
-                    path.is_empty()
-                        || path == "."
-                        || ProjectRelativePath::new(path.to_owned()).is_ok()
-                })
-            });
+            let path_is_valid = arguments
+                .get("path")
+                .is_none_or(|path| path.as_str().is_some());
             let safe_pattern = |field: &str| {
                 arguments
                     .get(field)
@@ -124,8 +120,19 @@ pub(super) fn validate_tool_backend(
                 Err(RuntimeError::InvalidToolArguments)
             }
         }
-        ToolBackend::ProjectFileRead { project, .. }
-        | ToolBackend::ProjectFileWrite { project, .. }
+        ToolBackend::ProjectFileRead { project, .. } => {
+            if context.project() != Some(*project)
+                || call
+                    .arguments()
+                    .get("path")
+                    .and_then(serde_json::Value::as_str)
+                    .is_none()
+            {
+                return Err(RuntimeError::InvalidToolArguments);
+            }
+            Ok(())
+        }
+        ToolBackend::ProjectFileWrite { project, .. }
         | ToolBackend::ProjectEdit { project, .. } => {
             if context.project() != Some(*project)
                 || ProjectRelativePath::new(

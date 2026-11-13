@@ -1,6 +1,6 @@
 //! Newest-first path globbing with a caller-selected result window.
-use super::{compile_relative_glob, is_confined_file, relative_display, resolve_base, walker};
-use std::path::Path;
+use super::{compile_relative_glob, relative_display, resolve_base, walker};
+use std::{fs, path::Path};
 
 pub(super) fn glob_sync(
     root: &Path,
@@ -17,22 +17,21 @@ pub(super) fn glob_sync(
             incomplete = true;
             continue;
         };
-        let Some(kind) = entry.file_type() else {
-            incomplete = true;
-            continue;
+        let metadata = match fs::metadata(entry.path()) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                incomplete = true;
+                continue;
+            }
         };
-        if !kind.is_file() || kind.is_symlink() || !is_confined_file(&canonical_root, entry.path())
-        {
+        if !metadata.is_file() {
             continue;
         }
-        let relative = relative_display(&canonical_root, entry.path());
+        let relative = relative_display(&canonical_root, &base, entry.path());
         if !matcher.is_match(&relative) {
             continue;
         }
-        let modified = entry
-            .metadata()
-            .ok()
-            .and_then(|metadata| metadata.modified().ok());
+        let modified = metadata.modified().ok();
         incomplete |= modified.is_none();
         matched_files.push((modified, relative));
     }
