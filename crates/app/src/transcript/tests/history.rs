@@ -373,7 +373,7 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
                 MessageId::new(),
                 Role::Assistant,
                 vec![ContentBlock::Text {
-                    text: "Host response".into(),
+                    text: "Host response\n\n```\nlet answer = 42;\n```".into(),
                 }],
             ),
         )
@@ -411,10 +411,20 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
         }
         executor.block_on(async { tokio::task::yield_now().await });
     }
-    window.update(|_, cx| {
+    window.update(|window, cx| {
         let view = view.read(cx);
         assert!(view.error.is_none(), "history load failed: {:?}", view.error);
         assert!(view.rows.iter().any(|row| matches!(&row.kind, TranscriptRowKind::Block(block)
-            if block.message.content().iter().any(|content| matches!(content, ContentBlock::Text { text } if text == "Host response")))));
+            if block.message.content().iter().any(|content| matches!(content, ContentBlock::Text { text } if text.starts_with("Host response"))))));
+        window.draw(cx).clear(cx);
+        assert!(gpui_kit::base::test_support::snapshots(window).iter().any(|item| {
+            item.label().is_some_and(|label| label.starts_with("Copy message ") && label.ends_with(" from Hull"))
+        }), "saved Hull response must identify Hull as its sender");
+        assert!(gpui_kit::base::test_support::snapshots(window).iter().any(|item| {
+            item.label() == Some("Copy code block 1 from Hull")
+        }), "code copy must identify Hull as its sender");
+        assert!(gpui_kit::base::test_support::snapshots(window).iter().any(|item| {
+            item.label() == Some("Code block 1 from Hull")
+        }), "code region must identify Hull as its sender");
     });
 }

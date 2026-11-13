@@ -100,6 +100,7 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) expanded_message_details: &'a HashSet<TranscriptMessageKey>,
     pub(super) expanded_tool_calls: &'a HashSet<(TranscriptMessageKey, ToolCallId)>,
     pub(super) tool_pairs: &'a TranscriptToolPairs,
+    pub(super) hull_chat: bool,
     pub(super) window: &'a Window,
     pub(super) find: Option<&'a super::super::find::FindResults>,
 }
@@ -108,6 +109,7 @@ pub(super) fn render_message_content(
     key: TranscriptMessageKey,
     body: &str,
     role: &str,
+    display_role: &str,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let mut message_content = div()
@@ -164,8 +166,13 @@ pub(super) fn render_message_content(
             }
             TranscriptSegment::Text(_) => {}
             TranscriptSegment::Code(code) => {
-                message_content =
-                    message_content.child(render_code_block(key, code_index, code, role, context));
+                message_content = message_content.child(render_code_block(
+                    key,
+                    code_index,
+                    code,
+                    display_role,
+                    context,
+                ));
                 code_index += 1;
             }
         }
@@ -273,6 +280,7 @@ fn render_code_viewport(
             .role(gpui::Role::Group)
             .aria_label(code_region_accessibility_label(role, code_index))
             .aria_description("Use Left and Right Arrow keys to scroll this code block.")
+            .test_support()
             .border_1()
             .border_color(border_color)
             .on_key_down(move |event, window, cx| {
@@ -340,12 +348,17 @@ fn code_copy_accessibility_label(role: &str, code_index: usize) -> String {
     format!("Copy code block {} from {role}", code_index + 1)
 }
 
-pub(super) fn render_provisional(text: &str, cx: &gpui::App) -> impl IntoElement {
+pub(super) fn render_provisional(text: &str, hull_chat: bool, cx: &gpui::App) -> impl IntoElement {
     let theme = cx.hull_theme();
+    let (label, status) = if hull_chat {
+        ("Hull responding", "Hull · responding")
+    } else {
+        ("Assistant responding", "Assistant · responding")
+    };
     div()
         .id("transcript-provisional")
         .role(gpui::Role::Status)
-        .aria_label("Assistant responding")
+        .aria_label(label)
         .w_full()
         .flex()
         .flex_col()
@@ -357,7 +370,7 @@ pub(super) fn render_provisional(text: &str, cx: &gpui::App) -> impl IntoElement
                 .text_size(px(crate::theme::META_SIZE))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
-                .child("Assistant · responding"),
+                .child(status),
         )
         .child(
             div()
