@@ -35,12 +35,26 @@ async fn empty_hull_chat_invites_a_conversation(test_cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+async fn durable_event_during_empty_descriptor_read_loads_the_new_run(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    held_descriptor_read_reloads_new_run(test_cx, false).await;
+}
+
+#[gpui::test]
+async fn durable_event_during_existing_descriptor_read_keeps_both_runs(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    held_descriptor_read_reloads_new_run(test_cx, true).await;
+}
+
 #[expect(
     clippy::too_many_lines,
-    reason = "The real Runtime run, held descriptor snapshot, and visible reload form one regression journey."
+    reason = "The real Runtime runs, held descriptor snapshot, and visible reload form one regression journey."
 )]
-async fn durable_event_during_descriptor_read_reloads_the_new_run(
+async fn held_descriptor_read_reloads_new_run(
     test_cx: &mut gpui::TestAppContext,
+    with_prior_run: bool,
 ) {
     use hull_runtime::{
         ProviderId, ProviderRegistration, Route, RouteId, SeatMessageExecution,
@@ -63,7 +77,11 @@ async fn durable_event_during_descriptor_read_reloads_the_new_run(
         vec![ProviderRegistration {
             id: ProviderId::from("fixture"),
             name: "fixture".into(),
-            adapter: Arc::new(ScriptedProvider::new(vec![text_turn("late result")])),
+            adapter: Arc::new(ScriptedProvider::new(if with_prior_run {
+                vec![text_turn("earlier result"), text_turn("late result")]
+            } else {
+                vec![text_turn("late result")]
+            })),
         }],
     )
     .unwrap();
@@ -74,6 +92,8 @@ async fn durable_event_during_descriptor_read_reloads_the_new_run(
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = hull_core::TaskId::new();
+    let prior_task = hull_core::TaskId::new();
+    let prior_run = RunId::new();
     let seat_snapshot = executor.block_on(async {
         runtime
             .create_project(CommandId::new(), project, "Race".into(), root.path().into())
@@ -89,6 +109,39 @@ async fn durable_event_during_descriptor_read_reloads_the_new_run(
             )
             .await
             .unwrap();
+        if with_prior_run {
+            runtime
+                .create_task(
+                    CommandId::new(),
+                    project,
+                    prior_task,
+                    "Earlier work".into(),
+                    seat,
+                )
+                .await
+                .unwrap();
+            runtime
+                .generate(
+                    CommandId::new(),
+                    seat,
+                    SeatMessageExecution {
+                        run: prior_run,
+                        work: Some((hull_core::Scope::of_project(project), prior_task)),
+                        route: RouteId::from("local"),
+                        max_output_tokens: Some(32),
+                    },
+                    vec![Message::new(
+                        MessageId::new(),
+                        Role::User,
+                        vec![ContentBlock::Text {
+                            text: "Earlier task".into(),
+                        }],
+                    )],
+                    None,
+                )
+                .await
+                .unwrap();
+        }
         runtime
             .create_task(CommandId::new(), project, task, "Work".into(), seat)
             .await
@@ -157,9 +210,14 @@ async fn durable_event_during_descriptor_read_reloads_the_new_run(
     release.send(()).unwrap();
     let timeout = window.executor().timer(std::time::Duration::from_secs(5));
     let visible = window.condition(&view, |view, _| {
-        view.rows
-            .iter()
-            .any(|row| row.run == run && message_text(row.message()).contains("late result"))
+        (!with_prior_run
+            || view.rows.iter().any(|row| {
+                row.run == prior_run && message_text(row.message()).contains("earlier result")
+            }))
+            && view
+                .rows
+                .iter()
+                .any(|row| row.run == run && message_text(row.message()).contains("late result"))
     });
     assert!(
         matches!(

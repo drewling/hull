@@ -24,14 +24,17 @@ impl TranscriptView {
                 match result {
                     Ok(descriptors) => {
                         this.apply_run_descriptors(descriptors, cx);
-                        let selected = this
-                            .run
-                            .filter(|run| {
-                                this.loaded_runs
-                                    .iter()
-                                    .any(|loaded| loaded.metadata.run == *run)
-                            })
-                            .or_else(|| this.run_descriptors.first().map(|item| item.run));
+                        let selected =
+                            this.run_descriptors
+                                .first()
+                                .map(|item| item.run)
+                                .or_else(|| {
+                                    this.run.filter(|run| {
+                                        this.loaded_runs
+                                            .iter()
+                                            .any(|loaded| loaded.metadata.run == *run)
+                                    })
+                                });
                         if let Some(run) = selected {
                             this.run = Some(run);
                             if !this
