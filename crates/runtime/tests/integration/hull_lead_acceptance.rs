@@ -34,10 +34,6 @@ async fn host_message_rejects_previous_uuid_when_store_selects_another_seat() {
     drop(store);
     let alternate = SeatId::new();
     let connection = rusqlite::Connection::open(&path).unwrap();
-    // Schema 91 still fixes this identity; simulate the schema-92 seat in scratch data.
-    connection
-        .execute_batch("PRAGMA ignore_check_constraints=ON")
-        .unwrap();
     connection
         .execute(
             "UPDATE seats SET id=?1 WHERE project_id IS NULL AND role='lead'",
@@ -774,6 +770,54 @@ async fn ask_hull_to_contact_project(runtime: &Runtime) {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn noncanonical_hull_identity_chats_and_messages_a_project_lead() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("store.sqlite");
+    drop(Store::open(&path).unwrap());
+    let alternate = SeatId::new();
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute(
+            "UPDATE seats SET id=?1 WHERE project_id IS NULL AND role='lead'",
+            [alternate.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+    let host = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"to": "Garden lead", "text": "Please help"}),
+        ),
+        text_turn("Delegated"),
+    ]));
+    let lead = Arc::new(ScriptedProvider::new(vec![text_turn("Ready to help")]));
+    let garden = garden_with_providers(root.path(), host, lead.clone()).await;
+    assert_eq!(garden.runtime.hull_seat_id(), alternate);
+    let mut admitted = garden.runtime.subscribe_run_admitted();
+    ask_hull_to_contact_project(&garden.runtime).await;
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.project == Some(garden.project) {
+                break event;
+            }
+        }
+    })
+    .await
+    .expect("the project lead must receive the noncanonical Hull message");
+    assert_eq!(event.owner, garden.lead);
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    lead.requests(|requests| {
+        assert!(format!("{:?}", requests[0].messages).contains("Please help"));
+    });
+    drop(garden);
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.hull_seat_id(), alternate);
+    assert!(!reopened.host_chat_history().unwrap().is_empty());
 }
 
 #[tokio::test]
