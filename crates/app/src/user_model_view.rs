@@ -8,7 +8,24 @@ use gpui::{Context, FocusHandle, Task, Window};
 use hull_core::{EventId, UserProfileSnapshot};
 use std::collections::HashMap;
 
-use crate::runtime_data::{RuntimeProjectData, user_model::ProfileChange};
+use crate::runtime_data::{
+    RuntimeProjectData,
+    user_model::{ProfileChange, ProfileChangeError},
+};
+
+fn profile_change_error_copy(error: ProfileChangeError) -> String {
+    match error {
+        ProfileChangeError::Closing => "Hull is closing. Reopen it to retry.".to_owned(),
+        ProfileChangeError::Runtime(error) => error.to_string(),
+        ProfileChangeError::RebuildRoute(error) => {
+            format!("Profile saved, but it could not be rebuilt: {error}")
+        }
+        ProfileChangeError::Rebuild(error) => format!("Profile saved; rebuild failed: {error}"),
+        ProfileChangeError::ExecutorStopped => {
+            "Hull stopped before the profile change finished.".to_owned()
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Confirmation {
@@ -220,7 +237,7 @@ impl UserModelView {
             // The view may have closed while the mutation was running.
             this.update(cx, |this, cx| {
                 this.busy = false;
-                this.notice = result.err();
+                this.notice = result.err().map(profile_change_error_copy);
                 this.reload(cx);
             })
             .ok();
