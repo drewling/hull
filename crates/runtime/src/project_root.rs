@@ -35,11 +35,31 @@ impl BoundProjectRoot {
                 _ => return Err(RuntimeError::ProjectRootChanged),
             }
         }
-        Ok(Self { path, directory })
+        Ok(Self::from_opened(path, directory))
+    }
+
+    pub(crate) fn from_opened(path: PathBuf, directory: File) -> Self {
+        Self { path, directory }
     }
 
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub(crate) fn verify_current(&self) -> Result<(), RuntimeError> {
+        let current = Self::open(self.path.clone())?;
+        let expected = self
+            .directory
+            .metadata()
+            .map_err(|_| RuntimeError::ProjectRootChanged)?;
+        let actual = current
+            .directory
+            .metadata()
+            .map_err(|_| RuntimeError::ProjectRootChanged)?;
+        if (expected.dev(), expected.ino()) != (actual.dev(), actual.ino()) {
+            return Err(RuntimeError::ProjectRootChanged);
+        }
+        Ok(())
     }
 
     pub(crate) fn directory(&self) -> &File {
@@ -145,22 +165,7 @@ impl Runtime {
         if let Some(root) = cached {
             let root = root.ok_or(RuntimeError::ProjectRootChanged)?;
             let saved = root.clone();
-            self.blocking_call(move || {
-                let current = BoundProjectRoot::open(saved.path.clone())?;
-                let expected = saved
-                    .directory
-                    .metadata()
-                    .map_err(|_| RuntimeError::ProjectRootChanged)?;
-                let actual = current
-                    .directory
-                    .metadata()
-                    .map_err(|_| RuntimeError::ProjectRootChanged)?;
-                if (expected.dev(), expected.ino()) != (actual.dev(), actual.ino()) {
-                    return Err(RuntimeError::ProjectRootChanged);
-                }
-                Ok(())
-            })
-            .await?;
+            self.blocking_call(move || saved.verify_current()).await?;
             return Ok(root);
         }
         Err(RuntimeError::ProjectRootChanged)
