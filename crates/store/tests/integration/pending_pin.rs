@@ -8,6 +8,100 @@ use hull_store::{GenerateAdmissionOptions, NewRun, PendingMessage, StoreError};
 #[test]
 #[expect(
     clippy::too_many_lines,
+    reason = "Verify sender and recipient authority and cancellation through one cross-project message."
+)]
+fn cross_project_pending_message_requires_a_live_owner_and_valid_target() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let source = ProjectId::new();
+    let target = ProjectId::new();
+    let sender = SeatId::new();
+    let recipient = SeatId::new();
+    let source_root = directory.path().join("source");
+    let target_root = directory.path().join("target");
+    store
+        .create_project(CommandId::new(), source, "Source", &source_root)
+        .unwrap();
+    store
+        .create_project(CommandId::new(), target, "Target", &target_root)
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), source, sender, "Sender", "worker")
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), target, recipient, "Recipient", "worker")
+        .unwrap();
+    let source_task = TaskId::new();
+    store
+        .create_task(CommandId::new(), source, source_task, "Send", sender)
+        .unwrap();
+    let new_run = |id| NewRun {
+        id,
+        target: RunTarget::Project {
+            project: source,
+            task: source_task,
+        },
+        seat: sender,
+        route_id: "route".into(),
+        model: "model".into(),
+    };
+    let run = RunId::new();
+    store.begin_run(&new_run(run)).unwrap();
+    let task = TaskId::new();
+    let pending = PendingMessage {
+        id: MessageId::new(),
+        seat: recipient,
+        work: Some((target, task)),
+        from_seat: sender,
+        text: "hello".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+    };
+    let work = CreateWorkInput {
+        command_id: CommandId::new(),
+        task,
+        scope: Scope::of_project(target),
+        title: "hello".into(),
+        outcome: "hello".into(),
+        done_condition: "Done".into(),
+        owner: recipient,
+        source_revision: None,
+    };
+    let mut forged = pending.clone();
+    forged.from_seat = recipient;
+    assert!(
+        store
+            .insert_pending_message_for_run(&forged, Some(&work), None, run)
+            .is_err()
+    );
+    let mut wrong_target = pending.clone();
+    wrong_target.seat = sender;
+    assert!(
+        store
+            .insert_pending_message_for_run(&wrong_target, Some(&work), None, run)
+            .is_err()
+    );
+    store
+        .finish_run(run, hull_core::RunState::Cancelled, sender, None)
+        .unwrap();
+    assert!(
+        store
+            .insert_pending_message_for_run(&pending, Some(&work), None, run)
+            .is_err()
+    );
+    assert!(store.pending_messages(Some(target)).unwrap().is_empty());
+    assert!(store.work_snapshot(target, task, 1).is_err());
+    let active = RunId::new();
+    store.begin_run(&new_run(active)).unwrap();
+    store
+        .insert_pending_message_for_run(&pending, Some(&work), None, active)
+        .unwrap();
+    assert_eq!(store.pending_messages(Some(target)).unwrap(), vec![pending]);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
     reason = "The test follows rollback, rename, and repin behavior for pending messages."
 )]
 fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
@@ -192,7 +286,7 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
             other_task,
             Actor::User,
             1,
-            other_artifact,
+            &other_artifact,
         )
         .unwrap();
     assert!(matches!(

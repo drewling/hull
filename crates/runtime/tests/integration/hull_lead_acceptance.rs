@@ -1070,6 +1070,10 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         }
         let listed = format!("{:?}", requests[1].messages);
         assert!(listed.contains("Garden"), "{listed}");
+        assert!(
+            listed.contains("lead_id") && listed.contains(&lead.to_string()),
+            "{listed}"
+        );
         let after_send = format!("{:?}", requests[2].messages);
         assert!(
             after_send.contains("Message accepted for delivery to Garden lead"),

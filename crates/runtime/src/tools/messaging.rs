@@ -6,7 +6,7 @@ use crate::{
 use hull_core::CreateWorkInput;
 use hull_core::{
     Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp, ToolCall,
-    ToolOutcome,
+    ToolOutcome, ToolSchema,
 };
 use hull_store::PendingMessage;
 use serde::Deserialize;
@@ -41,27 +41,44 @@ mod tests;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SendMessageArguments {
-    to: String,
+    to: Option<String>,
+    project_id: Option<ProjectId>,
+    seat_id: Option<SeatId>,
     text: String,
+}
+
+pub(crate) struct SendSeatMessageInput<'a> {
+    pub project: Option<ProjectId>,
+    pub from_seat: SeatId,
+    pub to: &'a str,
+    pub target: Option<(ProjectId, SeatId)>,
+    pub content: (String, Option<String>),
+    pub run: Option<RunId>,
+}
+
+pub(crate) fn tool_schema() -> ToolSchema {
+    schema(
+        "send_message",
+        serde_json::json!({
+            "type": "object",
+            "description": "Send a message to another seat. Use to for a teammate or Hull; Hull can also address a project lead by name. For any project seat specify project_id and seat_id together. Successful calls create new messages; wait for a reply rather than resending.",
+            "properties": {
+                "to": {"type": "string", "description": "A teammate, Hull, or `<project name> lead`."},
+                "project_id": {"type": "string", "description": "Target project ID, together with seat_id."},
+                "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
+                "text": {"type": "string", "description": "The message."}
+            },
+            "required": ["text"],
+            "additionalProperties": false
+        }),
+    )
 }
 
 impl ToolRegistration {
     /// Registers `send_message`, which every seat uses to reach another seat in its project.
     #[must_use]
     pub fn project_send_message(project: ProjectId) -> Self {
-        let schema = schema(
-            "send_message",
-            serde_json::json!({
-                "type": "object",
-                "description": "Send a new message to another seat in this project, such as its lead or Hull. Each successful call creates a new message; wait for a reply instead of sending the same request again. An idle seat starts a turn with it; a busy seat gets it at its next turn. Replies arrive as messages: the receiver calls send_message back.",
-                "properties": {
-                    "to": {"type": "string", "description": "The name of a seat in this project."},
-                    "text": {"type": "string", "description": "The message."}
-                },
-                "required": ["to", "text"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = tool_schema();
         Self {
             backend: ToolBackend::ProjectSendMessage { project },
             schema,
@@ -69,6 +86,10 @@ impl ToolRegistration {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep recipient validation and delivery outcomes together for the model."
+)]
 pub(crate) async fn send_message(
     runtime: &Runtime,
     context: ToolExecutionContext,
@@ -82,16 +103,33 @@ pub(crate) async fn send_message(
         return tool_error("invalid_message", "`text` must not be empty.");
     }
     let project = context.run.project();
-    if context.run.owner == SeatId::HULL_LEAD && arguments.to.trim().eq_ignore_ascii_case("hull") {
+    let target = match (
+        arguments.project_id,
+        arguments.seat_id,
+        arguments.to.as_deref(),
+    ) {
+        (Some(project), Some(seat), None) => Some((project, seat)),
+        (None, None, Some(to)) if !to.trim().is_empty() => None,
+        _ => {
+            return tool_error(
+                "invalid_message",
+                "Provide either `to` or both `project_id` and `seat_id`.",
+            );
+        }
+    };
+    let to = arguments.to.as_deref().unwrap_or("the selected seat");
+    if context.run.owner == SeatId::HULL_LEAD && to.trim().eq_ignore_ascii_case("hull") {
         return tool_error("unknown_recipient", "Hull cannot send itself a message.");
     }
     match runtime
-        .send_seat_message(
+        .send_seat_message(SendSeatMessageInput {
             project,
-            context.run.owner,
-            &arguments.to,
-            (arguments.text, None),
-        )
+            from_seat: context.run.owner,
+            to,
+            target,
+            content: (arguments.text, None),
+            run: Some(context.run.run),
+        })
         .await
     {
         Ok(Some((seat, task))) => {
@@ -104,25 +142,14 @@ pub(crate) async fn send_message(
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: format!(
-                        "Message accepted for delivery to {} (seat {seat}{task}). {reply}Do not resend while waiting for a reply.",
-                        arguments.to
+                        "Message accepted for delivery to {to} (seat {seat}{task}). {reply}Do not resend while waiting for a reply."
                     ),
                 }],
             }
         }
         Ok(None) => tool_error(
             "unknown_recipient",
-            if project.is_some() {
-                format!(
-                    "No seat named `{}` in this project, or the name matches more than one.",
-                    arguments.to
-                )
-            } else {
-                format!(
-                    "No project lead matches `{}`. Use list_projects and address `<project name> lead`.",
-                    arguments.to
-                )
-            },
+            format!("No unique recipient matches `{to}`."),
         ),
         Err(SendMessageFailure::BeforePersistence) => {
             tool_error("send_failed", "The message was not saved.")
@@ -145,28 +172,36 @@ impl Runtime {
     /// sender's project (or "hull"), or, for the Hull lead, a project's lead.
     pub(crate) async fn send_seat_message(
         &self,
-        project: Option<ProjectId>,
-        from_seat: SeatId,
-        to: &str,
-        content: (String, Option<String>),
+        input: SendSeatMessageInput<'_>,
     ) -> Result<Option<(SeatId, Option<TaskId>)>, SendMessageFailure> {
-        let (text, display_text) = content;
-        let recipient = match project {
-            _ if to.trim().eq_ignore_ascii_case("hull") => Some((None, SeatId::HULL_LEAD)),
-            Some(project) => {
-                let seats = self.seat_view_snapshot(project, 500).await?.seats;
-                let mut matches = seats
-                    .iter()
-                    .filter(|seat| seat.display_name.eq_ignore_ascii_case(to.trim()));
-                match (matches.next(), matches.next()) {
-                    (Some(target), None) => Some((Some(project), target.seat)),
-                    _ => None,
+        let SendSeatMessageInput {
+            project,
+            from_seat,
+            to,
+            target,
+            content: (text, display_text),
+            run,
+        } = input;
+        let recipient = if let Some((project, seat)) = target {
+            Some((Some(project), seat))
+        } else {
+            match project {
+                _ if to.trim().eq_ignore_ascii_case("hull") => Some((None, SeatId::HULL_LEAD)),
+                Some(project) => {
+                    let seats = self.seat_view_snapshot(project, 500).await?.seats;
+                    let mut matches = seats
+                        .iter()
+                        .filter(|seat| seat.display_name.eq_ignore_ascii_case(to.trim()));
+                    match (matches.next(), matches.next()) {
+                        (Some(target), None) => Some((Some(project), target.seat)),
+                        _ => None,
+                    }
                 }
+                None => self
+                    .project_lead_named(to)
+                    .await?
+                    .map(|(project, seat)| (Some(project), seat)),
             }
-            None => self
-                .project_lead_named(to)
-                .await?
-                .map(|(project, seat)| (Some(project), seat)),
         };
         let Some((project, seat)) = recipient else {
             return Ok(None);
@@ -203,7 +238,11 @@ impl Runtime {
         };
         let stored = message.clone();
         self.store_change(project, None, move |store| {
-            store.insert_pending_message(&stored, work.as_ref(), input.as_ref())
+            if let Some(run) = run {
+                store.insert_pending_message_for_run(&stored, work.as_ref(), input.as_ref(), run)
+            } else {
+                store.insert_pending_message(&stored, work.as_ref(), input.as_ref())
+            }
         })
         .await
         .map_err(|error| SendMessageFailure::from_persistence(&error))?;
@@ -328,28 +367,8 @@ impl Runtime {
         recipient_project: Option<ProjectId>,
         from_seat: SeatId,
     ) -> Result<(String, String), RuntimeError> {
-        if from_seat == SeatId::HULL_LEAD {
-            return Ok(("Hull, the Hull lead".to_owned(), "Hull".to_owned()));
-        }
-        if let Some(project) = recipient_project {
-            let seats = self.seat_view_snapshot(project, 500).await?.seats;
-            let name = seats
-                .iter()
-                .find(|candidate| candidate.seat == from_seat)
-                .map_or_else(
-                    || from_seat.to_string(),
-                    |sender| sender.display_name.clone(),
-                );
-            return Ok((format!("{name} (a teammate on this project)"), name));
-        }
-        let label = self
-            .store_call(move |store| store.seat_label(from_seat))
-            .await?;
-        Ok(match label {
-            Some((name, Some(project))) => (format!("{name} on {project}"), name),
-            Some((name, None)) => (name.clone(), name),
-            None => (from_seat.to_string(), from_seat.to_string()),
-        })
+        self.store_call(move |store| store.message_sender_label(recipient_project, from_seat))
+            .await
     }
 
     /// Starts the seat's turn and returns once the message is part of it.

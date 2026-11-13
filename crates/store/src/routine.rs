@@ -1,9 +1,8 @@
 mod reads;
 
 use super::{
-    Actor, DomainEvent, ProjectId, Store, StoreError, Timestamp, TransactionBehavior, append_event,
-    parse_id, parse_timestamp, validate_project_exists, validate_scope_parents,
-    validate_seat_membership,
+    ProjectId, Store, StoreError, Timestamp, TransactionBehavior, parse_id, parse_timestamp,
+    validate_project_exists, validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
@@ -213,14 +212,10 @@ impl Store {
         let project = input.definition.scope.project();
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let actor = match authority {
-                RoutineCreationAuthority::User => Actor::User,
-                RoutineCreationAuthority::Seat { run, seat } => {
-                    super::validate_run_owner(&transaction, run, project, seat)?;
-                    validate_seat_membership(&transaction, project, seat)?;
-                    Actor::Seat(seat)
-                }
-            };
+            if let RoutineCreationAuthority::Seat { run, seat } = authority {
+                super::validate_run_owner(&transaction, run, project, seat)?;
+                validate_seat_membership(&transaction, project, seat)?;
+            }
             if input.definition.revision != RoutineRevision::FIRST || !input.definition.enabled {
                 return Err(StoreError::InvalidRoutine);
             }
@@ -246,14 +241,6 @@ impl Store {
                     encoded,
                     timestamp_text(now),
                 ],
-            )?;
-            append_event(
-                &transaction,
-                &input.definition.scope,
-                actor,
-                DomainEvent::RoutineCreated {
-                    definition: input.definition.clone(),
-                },
             )?;
             transaction.commit()?;
             Ok(())
@@ -316,14 +303,6 @@ impl Store {
                     i64::try_from(input.expected_revision.get())
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
-            )?;
-            append_event(
-                &transaction,
-                &input.definition.scope,
-                Actor::User,
-                DomainEvent::RoutineRevisionCreated {
-                    definition: input.definition.clone(),
-                },
             )?;
             transaction.commit()?;
             Ok(())
@@ -394,20 +373,6 @@ impl Store {
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
             )?;
-            let event = if input.paused {
-                DomainEvent::RoutinePaused {
-                    routine: input.routine,
-                    revision: input.expected_revision,
-                    paused_at: input.paused_at,
-                }
-            } else {
-                DomainEvent::RoutineResumed {
-                    routine: input.routine,
-                    revision: input.expected_revision,
-                    resumed_at: input.paused_at,
-                }
-            };
-            append_event(&transaction, &record.definition.scope, Actor::User, event)?;
             transaction.commit()?;
             Ok(())
         })
@@ -444,16 +409,6 @@ impl Store {
                     i64::try_from(input.expected_revision.get())
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
-            )?;
-            append_event(
-                &transaction,
-                &record.definition.scope,
-                Actor::User,
-                DomainEvent::RoutineDeleted {
-                    routine: input.routine,
-                    revision: input.expected_revision,
-                    deleted_at: input.deleted_at,
-                },
             )?;
             transaction.commit()?;
             Ok(())
@@ -498,16 +453,6 @@ impl Store {
                     i64::try_from(input.expected_revision.get())
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
-            )?;
-            append_event(
-                &transaction,
-                &record.definition.scope,
-                Actor::Seat(input.seat),
-                DomainEvent::RoutineDeleted {
-                    routine: input.routine,
-                    revision: input.expected_revision,
-                    deleted_at,
-                },
             )?;
             transaction.commit()?;
             Ok(())

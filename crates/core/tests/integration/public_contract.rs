@@ -1,6 +1,6 @@
 use hull_core::{
-    ContentBlock, ContentHash, EventCursor, Message, MessageId, ProjectRelativePath,
-    ProviderCallId, Role, RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord,
+    ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, ProviderCallId, Role,
+    RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord,
 };
 use serde_json::json;
 
@@ -122,11 +122,6 @@ fn content_hash_computes_canonical_sha256_for_schema_bytes() {
         hash.as_str(),
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
-}
-
-#[test]
-fn event_cursor_checks_overflow() {
-    assert!(EventCursor::new(u64::MAX).next().is_none());
 }
 
 #[test]

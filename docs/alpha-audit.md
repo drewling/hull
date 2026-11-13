@@ -137,8 +137,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-04 Replace the fat event journal with a slim activity log and real columns**, high, rewrite, XL
 - Merges: STORE-03, STORE-19, STORE-22, STORE-30, STORE-M6, ARCH-02.
-- Evidence: there are 41 tables, 54 DomainEvent variants and 130 `append_event` sites. Full Message and outcome payloads are duplicated into events (`transcript.rs:49-63`, EffectSettled, UsageRecorded). CHECK constraints `json_extract` scope and actor and hardcode the lead UUID (`current_schema.sql:31-45`, `:174-191`, `:240`, `:271`). The briefing replays payload JSON (`briefing.rs:81-113`, `projection.rs:343`). One Mutex<Connection> serialises O(history) reads ahead of every write.
-- How: replace one table group at a time behind the Runtime API, in the order effects/runs, work, decisions, routines, user model. Each PR moves the data its readers borrow from events into columns, then removes its event variants. End state: the roughly 19 tables in section 2, plus `activity(id, at, project_id, seat_id, kind, ref_id, summary_json)` for briefing and history only. The briefing is three queries (activity in the window, decisions the lead answered, open items). Identify the Hull lead by `project_id IS NULL AND role='lead'` with a partial unique index. Lower the mutex-hold warning to 100ms in debug, and add one 50k-event test asserting that `transcript_page`, `away_policy` and history load in under 20ms. Gate with the CREATE TABLE ratchet.
+- Evidence: `seats` still hardcodes the Hull lead UUID in a CHECK constraint, and Store and Runtime use the fixed ID to identify the project-free lead.
+- How: identify the Hull lead by `project_id IS NULL AND role='lead'` with a partial unique index. Preserve host-run and seat scope validation.
 - Depends on: P2-03. The table-group items below run inside this.
 
 **P2-05 Hull chat becomes a seat on the shared harness (app switch)**, blocker, rewrite, M
