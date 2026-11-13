@@ -142,10 +142,9 @@ impl AppShell {
                     return;
                 }
                 if let Ok(provision) = result {
-                    let cursor = shell.project_event_progress.applied_cursor();
                     shell.request_project_home_load(cx);
                     if let Some(home) = shell.project_home.as_mut() {
-                        home.record_restored_lead(provision.designation, cursor);
+                        home.record_restored_lead(provision.designation);
                     }
                     cx.notify();
                 } else {

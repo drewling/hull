@@ -112,6 +112,10 @@ impl SeatTodoView {
         cx.notify();
     }
 
+    pub(crate) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.load(window, cx);
+    }
+
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let data = self.data.clone();
         let target = self.target;

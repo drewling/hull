@@ -43,10 +43,10 @@ impl AppShell {
                 }) else {
                     break;
                 };
-                if let Some((data, generation, window)) = refresh
+                if let Some((data, window)) = refresh
                     && this
                         .update(cx, |shell, cx| {
-                            shell.refresh_change_home(data, generation, window, cx);
+                            shell.refresh_change_home(data, window, cx);
                         })
                         .is_err()
                 {
@@ -114,7 +114,6 @@ impl AppShell {
     fn refresh_change_home(
         &mut self,
         data: RuntimeProjectData,
-        generation: u64,
         window: gpui::AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
@@ -126,7 +125,7 @@ impl AppShell {
             // Dropping the previous task prevents an older load applying after this one.
             cx.update_window(window, |_, window, app| {
                 this.update(app, |shell, cx| {
-                    shell.apply_run_change_home((project, generation), &outcome, window, cx);
+                    shell.apply_run_change_home(project, &outcome, window, cx);
                     drop(shell.project_home_task.take());
                 })
                 .ok();
@@ -140,7 +139,7 @@ impl AppShell {
         project: Option<ProjectId>,
         decision: Option<hull_core::DecisionId>,
         cx: &mut Context<Self>,
-    ) -> Option<(RuntimeProjectData, u64, gpui::AnyWindowHandle)> {
+    ) -> Option<(RuntimeProjectData, gpui::AnyWindowHandle)> {
         self.refresh_inbox_count(cx);
         let projects = project.map(|project| [project]);
         if let Some(inbox) = &self.inbox {
@@ -167,14 +166,14 @@ impl AppShell {
         if project.is_some_and(|project| data.project() != project) {
             return None;
         }
-        Some((data, self.project_event_generation, self.window_handle))
+        Some((data, self.window_handle))
     }
 
     fn refresh_run_change(
         &mut self,
         change: Option<hull_runtime::RunChange>,
         cx: &mut Context<Self>,
-    ) -> Option<(RuntimeProjectData, u64, gpui::AnyWindowHandle)> {
+    ) -> Option<(RuntimeProjectData, gpui::AnyWindowHandle)> {
         let selected = self.seat_view_target.zip(self.seat_view.as_ref());
         let host = self.hull_conversation.as_ref().map(|view| {
             (
@@ -212,22 +211,20 @@ impl AppShell {
                 view.refresh_after_run_terminal_event(project, cx)
             });
         }
-        Some((data, self.project_event_generation, self.window_handle))
+        Some((data, self.window_handle))
     }
 
     fn apply_run_change_home(
         &mut self,
-        identity: (ProjectId, u64),
+        project: ProjectId,
         outcome: &crate::runtime_data::ProjectHomeLoadOutcome,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (project, generation) = identity;
-        if self.project_event_generation != generation
-            || self
-                .runtime_data
-                .as_ref()
-                .is_none_or(|data| data.project() != project)
+        if self
+            .runtime_data
+            .as_ref()
+            .is_none_or(|data| data.project() != project)
         {
             return;
         }
@@ -247,7 +244,12 @@ impl AppShell {
             home.apply_event_sections(outcome, true);
         }
         self.apply_project_event_seat_snapshot(snapshot);
+        self.refresh_completed_work(cx);
         self.sync_seat_view(window, cx);
+        if let Some(view) = &self.seat_view {
+            view.update(cx, |view, cx| view.refresh_project_state(window, cx));
+        }
+        self.finish_pending_lead_chat(project, window, cx);
         cx.notify();
     }
 }
