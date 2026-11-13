@@ -149,11 +149,9 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
                 project,
                 seat,
                 1,
-                selected,
-                Some(SeatModelTarget::HostDefault),
+                &selected,
+                Some(&SeatModelTarget::HostDefault),
                 SeatModelSelectionOutcome::Pending,
-                CommandId::new(),
-                Actor::System,
             )?;
             transaction.commit()?;
             Ok(())
