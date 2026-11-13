@@ -45,6 +45,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
                 "additionalProperties": false
             }),
         ),
+        crate::project_list_dir::schema(),
         super::messaging::tool_schema(),
     ]
 }
@@ -124,6 +125,9 @@ async fn execute(
     match call.name() {
         "list_projects" => list_projects(runtime).await,
         "answer_decision" => super::away_decision::answer(runtime, call).await,
+        "project.list_dir" => {
+            crate::project_list_dir::targeted(runtime, context, call, cancellation).await
+        }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
         "skill" => {
             let Some(crate::ToolBackend::Skill {
