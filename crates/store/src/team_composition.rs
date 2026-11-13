@@ -60,9 +60,10 @@ impl Store {
                 transaction.commit()?;
                 return Ok(());
             }
+            let name = input.name;
             transaction.execute(
                 "UPDATE seats SET name=?1 WHERE id=?2 AND project_id=?3",
-                params![input.name, seat_id, project_id],
+                params![name, seat_id, project_id],
             )?;
             transaction.commit()?;
             Ok(())
@@ -132,12 +133,13 @@ impl Store {
             if same_name {
                 return Err(StoreError::PodNameAlreadyExists);
             }
+            let name = input.name;
             transaction.execute(
                 "INSERT INTO pods(id,project_id,name,created_at) VALUES (?1,?2,?3,?4)",
                 params![
                     input.pod.to_string(),
                     input.project.to_string(),
-                    input.name,
+                    name,
                     timestamp_text(created_at),
                 ],
             )?;
@@ -208,9 +210,10 @@ impl Store {
             if same_name {
                 return Err(StoreError::PodNameAlreadyExists);
             }
+            let name = input.name;
             transaction.execute(
                 "UPDATE pods SET name=?1 WHERE id=?2 AND project_id=?3",
-                params![input.name, pod_id, project_id],
+                params![name, pod_id, project_id],
             )?;
             transaction.commit()?;
             Ok(())

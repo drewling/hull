@@ -198,7 +198,7 @@ impl Store {
         task: TaskId,
         actor: Actor,
         expected_revision: u64,
-        artifact: ArtifactRef,
+        artifact: &ArtifactRef,
     ) -> Result<(), StoreError> {
         if actor != Actor::User {
             return Err(StoreError::WorkNotAuthorized);
@@ -236,7 +236,7 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             let revision = current_revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
-            let artifact_json = serde_json::to_string(&artifact)?;
+            let artifact_json = serde_json::to_string(artifact)?;
             transaction.execute(
                 "UPDATE tasks SET execution_input_revision=?3,execution_input_json=?4 WHERE id=?1 AND project_id=?2",
                 params![

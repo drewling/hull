@@ -3,10 +3,10 @@ pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, DomainEvent, EventCursor, Message,
-    MissionId, ProjectId, ProjectRelativePath, RunContext, RunId, RunState, Scope, SeatId,
-    SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId,
-    Timestamp, WakeId,
+    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, Message, MissionId, ProjectId,
+    ProjectRelativePath, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute,
+    SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp,
+    WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 pub use seat_context::ChatHistory;
@@ -19,7 +19,6 @@ use thiserror::Error;
 mod away;
 mod briefing;
 mod decision;
-mod events;
 mod generation_admission;
 mod pending_messages;
 mod persistence;
@@ -59,7 +58,6 @@ pub use decision::{
     DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionRecord,
     StopRunWithDecisionInput,
 };
-pub(crate) use events::append_event;
 pub use generation_admission::{
     GenerateAdmission, GenerateAdmissionOptions, WakeGenerateAdmission,
 };
@@ -106,7 +104,7 @@ pub(crate) use work_validation::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 90;
+pub const CURRENT_SCHEMA_VERSION: i64 = 91;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -345,11 +343,6 @@ struct StoreInner {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CommitReceipt {
-    pub last_cursor: Option<EventCursor>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WakeIntent {
     pub id: WakeId,
     pub project: ProjectId,
@@ -395,13 +388,18 @@ impl Store {
         let hold_started = Instant::now();
         let result = operation(&mut connection);
         let held_for = hold_started.elapsed();
-        if held_for >= Duration::from_secs(1) {
+        let warning_after = if cfg!(debug_assertions) {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_secs(1)
+        };
+        if held_for >= warning_after {
             let caller = std::panic::Location::caller();
             tracing::warn!(
                 held_for = ?held_for,
                 caller_file = caller.file(),
                 caller_line = caller.line(),
-                "Store connection mutex held for at least one second"
+                "Store connection mutex held longer than expected"
             );
         }
         result
@@ -430,12 +428,6 @@ fn normalize_project_name(name: &str) -> Result<String, StoreError> {
         return Err(StoreError::InvalidProjectName);
     }
     Ok(name.to_owned())
-}
-
-fn project_receipt(cursor: Option<EventCursor>) -> CommitReceipt {
-    CommitReceipt {
-        last_cursor: cursor,
-    }
 }
 
 fn to_sql_conversion_error(error: StoreError) -> rusqlite::Error {
