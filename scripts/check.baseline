@@ -16,7 +16,7 @@ fake_provider 13
 files_over_600 31
 for_test_fn 3
 foreign_identity 1
-generation_counter 7
+generation_counter 6
 legacy 5
 mod_rs 0
 model_literals 0
