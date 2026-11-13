@@ -1,6 +1,7 @@
+use crate::project_file_write::atomic_replace_project_file;
 use crate::{Runtime, RuntimeError};
 use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunContext};
-use hull_store::{ProjectFileWriteError, ProjectMutationAfterImage, atomic_replace_project_file};
+use hull_store::{ProjectFileWriteError, ProjectMutationAfterImage};
 use std::{
     io::{Cursor, Read, Seek},
     path::PathBuf,

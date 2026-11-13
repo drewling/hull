@@ -5,7 +5,7 @@ clippy:disallowed_methods 31
 clippy:fn_params_excessive_bools 40
 clippy:indexing_slicing 153
 clippy:struct_excessive_bools 18
-clippy:too_many_arguments 127
+clippy:too_many_arguments 125
 clippy:too_many_lines 319
 command_id_new 151
 const_max 87
@@ -16,7 +16,7 @@ fake_provider 13
 files_over_600 31
 for_test_fn 3
 foreign_identity 1
-generation_counter 9
+generation_counter 7
 legacy 5
 mod_rs 0
 model_literals 0
