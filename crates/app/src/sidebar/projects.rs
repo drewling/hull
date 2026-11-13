@@ -359,11 +359,7 @@ mod tests {
             ))
             .expect("project is created outside the sidebar");
         executor
-            .block_on(runtime.rename_project(
-                CommandId::new(),
-                selected,
-                "Renamed elsewhere".to_owned(),
-            ))
+            .block_on(runtime.rename_project(selected, "Renamed elsewhere".to_owned()))
             .expect("project is renamed outside the sidebar");
         test_cx
             .condition(&sidebar, |sidebar, _| {
