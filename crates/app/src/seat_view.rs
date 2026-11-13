@@ -833,6 +833,13 @@ impl SeatView {
         cx.notify();
     }
 
+    pub(crate) fn provider_settings_changed(&mut self, cx: &mut Context<Self>) {
+        // A previous refresh may have read before the completed connection action.
+        drop(self.provider_recovery_task.take());
+        self.provider_recovery_busy = false;
+        self.run_provider_settings_refresh(false, cx);
+    }
+
     fn run_provider_settings_refresh(&mut self, restore_focus: bool, cx: &mut Context<Self>) {
         if self.provider_recovery_busy {
             return;
