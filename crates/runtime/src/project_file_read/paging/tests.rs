@@ -1,11 +1,11 @@
 use super::*;
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, path::Path};
 
 fn page(root: &Path, path: &str, arguments: &Value) -> Result<Value, PageError> {
     let request = Request::parse(arguments)?;
     let page = read(
-        &fs::canonicalize(root).unwrap(),
+        &BoundProjectRoot::open(fs::canonicalize(root).unwrap()).unwrap(),
         &ProjectRelativePath::new(path.to_owned()).unwrap(),
         &request,
         &CancellationToken::new(),
@@ -160,7 +160,7 @@ fn paged_reads_reject_symlinks_and_nonregular_files() {
     let request = Request::parse(&json!({"offset":0})).unwrap();
     assert!(matches!(
         read(
-            root.path(),
+            &BoundProjectRoot::open(fs::canonicalize(root.path()).unwrap()).unwrap(),
             &ProjectRelativePath::new("linked/secret.txt".to_owned()).unwrap(),
             &request,
             &CancellationToken::new()
