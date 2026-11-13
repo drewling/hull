@@ -43,3 +43,4 @@
 - After changing Store project-root semantics, check App test fixtures for multiple projects sharing a root.
 - When a composer status accessibility label includes both notice and error, assert notice containment and test the recovery control's actual click separately.
 - For rig send payloads with apostrophes or backticks, use a heredoc rather than single-quoting the payload or interpolating backticks.
+- Record native UI evidence only after confirming the exact states and artifact with the reviewer; never attribute an unverified interaction to them.
