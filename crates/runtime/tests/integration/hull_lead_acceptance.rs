@@ -151,6 +151,121 @@ async fn garden_with_providers(
     }
 }
 
+async fn ask_hull_to_contact_project(runtime: &Runtime) {
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Ask the project lead for help".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("hull-route"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn hull_message_provisions_an_uninitialized_project_lead() {
+    use hull_core::ProjectLeadState;
+    let root = tempfile::tempdir().unwrap();
+    let host = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"to": "Unstaffed lead", "text": "Please help"}),
+        ),
+        text_turn("Delegated"),
+        text_turn("Ready to help"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(Vec::new()));
+    let garden = garden_with_providers(root.path(), host, lead_provider).await;
+    let project_root = root.path().join("unstaffed");
+    std::fs::create_dir_all(&project_root).unwrap();
+    let project = ProjectId::new();
+    garden
+        .runtime
+        .create_project(CommandId::new(), project, "Unstaffed".into(), project_root)
+        .await
+        .unwrap();
+    assert_eq!(
+        garden
+            .runtime
+            .project_lead_designation(project)
+            .await
+            .unwrap()
+            .state,
+        ProjectLeadState::Uninitialized
+    );
+    let mut admitted = garden.runtime.subscribe_run_admitted();
+    ask_hull_to_contact_project(&garden.runtime).await;
+    let received = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.project == Some(project) {
+                break event;
+            }
+        }
+    })
+    .await
+    .expect("the new project lead must receive the message");
+    let designation = garden
+        .runtime
+        .project_lead_designation(project)
+        .await
+        .unwrap();
+    assert_eq!(designation.state, ProjectLeadState::Designated);
+    assert_eq!(designation.seat, Some(received.owner));
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn hull_message_does_not_restore_a_revoked_project_lead() {
+    let root = tempfile::tempdir().unwrap();
+    let host = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"to": "Garden lead", "text": "Please help"}),
+        ),
+        text_turn("Cannot delegate"),
+    ]));
+    let garden = garden_with_providers(
+        root.path(),
+        host.clone(),
+        Arc::new(ScriptedProvider::new(Vec::new())),
+    )
+    .await;
+    garden
+        .runtime
+        .revoke_project_lead(garden.project, garden.lead)
+        .await
+        .unwrap();
+    ask_hull_to_contact_project(&garden.runtime).await;
+    let designation = garden
+        .runtime
+        .project_lead_designation(garden.project)
+        .await
+        .unwrap();
+    assert_eq!(designation.state, hull_core::ProjectLeadState::Revoked);
+    assert!(designation.seat.is_none());
+    host.requests(|requests| {
+        assert!(requests.iter().flat_map(|request| &request.messages).flat_map(Message::content).any(|block| {
+            matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "unknown_recipient"))
+        }));
+    });
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
