@@ -23,7 +23,7 @@ use hull_core::ProjectListItem;
 use crate::away::footer::AwayFooterState;
 use crate::decisions::InboxCountState;
 use crate::runtime_data::RuntimeHostData;
-use crate::theme::{ActiveHullTheme as _, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH};
+use crate::theme::{ActiveHullTheme as _, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, spacing};
 
 /// What the shell does for the sidebar: open a row, run a project command, or refresh the Inbox
 /// count when the project list changed.
@@ -280,6 +280,7 @@ impl Sidebar {
             .flex_col()
             .flex_shrink_0()
             .bg(theme.surface)
+            .pt(px(spacing::XS))
             .border_r_1()
             .border_color(theme.border)
             .child(rows::hull_chat_row(window, cx, true, props, &weak))
