@@ -8,7 +8,7 @@ impl RuntimeProjectData {
         &self,
         seat: hull_core::SeatView,
         text: String,
-        instruction: Option<String>,
+        message: Message,
         run: RunId,
     ) -> Result<SeatMessageResult, String> {
         let text = text.trim().to_owned();
@@ -24,18 +24,16 @@ impl RuntimeProjectData {
             return Ok(SeatMessageResult::Compacted);
         }
         if !matches!(&seat.current_task, Ok(Some(_))) {
-            return self.start_seat_work(seat, text, instruction, run).await;
+            return self.start_seat_work(seat, text, message, run).await;
         }
 
-        self.send_active_task_message(seat, text, instruction, run)
-            .await
+        self.send_active_task_message(seat, message, run).await
     }
 
     async fn send_active_task_message(
         &self,
         seat: hull_core::SeatView,
-        text: String,
-        instruction: Option<String>,
+        message: Message,
         run: RunId,
     ) -> Result<SeatMessageResult, String> {
         let Ok(Some(task)) = seat.current_task else {
@@ -60,11 +58,7 @@ impl RuntimeProjectData {
         let input = DeliverSeatMessageInput {
             command_id: CommandId::new(),
             seat: seat.seat,
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                message_blocks(instruction, text),
-            ),
+            message,
             execution: SeatMessageExecution {
                 run,
                 work: Some((work.scope, task_id)),
