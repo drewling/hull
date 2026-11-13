@@ -274,7 +274,7 @@ impl InboxState {
                     };
                     // A refresh never transfers text to another question.
                     if !self.answer_in_flight {
-                        self.select_internal(next, false);
+                        self.select_internal(next, next.is_some());
                     }
                 }
                 self.next = page.next_after_id;
@@ -480,6 +480,21 @@ impl InboxState {
         match result {
             Ok(Some(snapshot)) => {
                 self.reconciliation_unknown.remove(&decision);
+                if self.selected() == Some(&snapshot) {
+                    self.answer_status = None;
+                    return true;
+                }
+                if self.direct_detail_id != Some(decision)
+                    && self.filter != DecisionInboxFilter::Answered
+                    && snapshot.request.state != DecisionState::Open
+                {
+                    self.rows.retain(|row| row.request.id != decision);
+                    self.handling_rows.retain(|row| row.request.id != decision);
+                    self.preserve_selected_load = None;
+                    let next = self.ordered_visible_ids().first().copied();
+                    self.select_internal(next, true);
+                    return true;
+                }
                 if self.direct_detail_id == Some(decision) {
                     self.direct_detail = Some(snapshot);
                 } else if let Some(row) =

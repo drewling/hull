@@ -9,7 +9,7 @@ fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn st
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("declared-cancellation.sqlite3");
     let store = Store::open(&database).unwrap();
-    let project = create_project(&store, "Declared cancellation project");
+    let project = create_project(&store, directory.path(), "Declared cancellation project");
     let owner = SeatId::new();
     let task = TaskId::new();
     store

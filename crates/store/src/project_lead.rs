@@ -264,15 +264,6 @@ fn read_designation(
     Ok(ProjectLeadDesignation { state, seat })
 }
 
-pub(super) fn lead_matches(
-    connection: &Connection,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<bool, StoreError> {
-    let designation = read_designation(connection, project)?;
-    Ok(designation.state == ProjectLeadState::Designated && designation.seat == Some(seat))
-}
-
 fn validate_member(
     connection: &Connection,
     project: ProjectId,

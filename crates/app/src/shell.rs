@@ -77,6 +77,12 @@ use crate::user_model_view::UserModelView;
 pub(in crate::shell) use destination_navigation::AppDestination;
 use destination_navigation::initial_destination;
 
+enum ProjectCommandOutcome {
+    Saved,
+    Created(ProjectId),
+    AlreadyExists(ProjectId),
+}
+
 #[derive(Clone)]
 struct RuntimeHostGlobal(Arc<RuntimeHost>);
 

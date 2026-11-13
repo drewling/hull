@@ -13,7 +13,7 @@ fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
     shell
 }
 
-fn failed_login_launch(
+fn initialized_scratch_launch(
     test_cx: &mut gpui::TestAppContext,
     root: &Path,
     shell: &Path,
@@ -25,6 +25,87 @@ fn failed_login_launch(
         ));
     });
     scratch_launch(root, shell)
+}
+
+fn failed_login_launch(
+    test_cx: &mut gpui::TestAppContext,
+    root: &Path,
+    shell: &Path,
+) -> crate::launch::AppLaunch {
+    initialized_scratch_launch(test_cx, root, shell)
+}
+
+#[gpui::test]
+async fn provider_connection_completion_refreshes_open_hull_composer(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = failed_login_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Connect")),
+    )
+    .await;
+    let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    window.simulate_input("draft stays here");
+    let route_path = hull_runtime::host_provider_routes_path(root.path());
+    let route = r#"{"default_route":"local","routes":[{"id":"local","provider_id":"ollama","provider":"chat_completions","preset":"ollama","model":"llama3.2:latest"}]}"#;
+    std::fs::write(&route_path, route).unwrap();
+    emit_connection_completion(window, &shell);
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Send message"))
+        },
+    )
+    .await;
+    std::fs::remove_file(&route_path).unwrap();
+    emit_connection_completion(window, &shell);
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Connect")),
+    )
+    .await;
+    std::fs::write(&route_path, route).unwrap();
+    emit_connection_completion(window, &shell);
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Send message"))
+        },
+    )
+    .await;
+}
+
+fn emit_connection_completion(
+    window: &mut gpui::VisualTestContext,
+    shell: &gpui::Entity<AppShell>,
+) {
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        let settings = shell.read(cx).settings_view.clone().unwrap();
+        settings.update(cx, |_, cx| {
+            cx.emit(crate::settings_view::SettingsEvent::ProviderChanged);
+            cx.emit(crate::settings_view::SettingsEvent::ReturnToContext);
+        });
+    });
 }
 
 #[gpui::test]
@@ -84,6 +165,61 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
     assert_first_project_in_hull(window, &shell);
     window
         .condition(&chat, |chat, cx| !chat.showing_open_folder(cx))
+        .await;
+}
+
+#[gpui::test]
+async fn adding_an_open_folder_selects_it_and_shows_a_notice(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("existing-project");
+    std::fs::create_dir(&folder).unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, cx| {
+            shell.destination_restore_finished
+                && shell.sidebar.read(cx).has_no_projects()
+                && shell.hull_conversation.is_some()
+        })
+        .await;
+    let data = window.update(|_, cx| shell.read(cx).host_runtime_data().unwrap());
+    let existing_project = hull_core::ProjectId::new();
+    let project_root = folder.clone();
+    assert_eq!(
+        data.submit_project_command(move |runtime| async move {
+            runtime
+                .create_project(
+                    hull_core::CommandId::new(),
+                    existing_project,
+                    "Existing project".to_owned(),
+                    project_root,
+                )
+                .await
+        })
+        .await
+        .unwrap(),
+        hull_core::ProjectCreationOutcome::Created(existing_project)
+    );
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.create_project_from_root(folder.clone(), cx)
+        });
+    });
+    window
+        .condition(&shell, |shell, _| {
+            shell.project_command_task.is_none()
+                && shell.destination == super::AppDestination::HullConversation
+                && shell
+                    .runtime_data
+                    .as_ref()
+                    .is_some_and(|data| data.project() == existing_project)
+                && shell
+                    .portable_import_notice
+                    .as_ref()
+                    .is_some_and(|notice| notice.message == "This folder is already open.")
+        })
         .await;
 }
 

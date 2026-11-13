@@ -6,14 +6,16 @@ use hull_core::{
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
-fn create_roster(store: &Store, project: ProjectId, seats: &[SeatId]) {
+fn create_roster(
+    store: &Store,
+    root_parent: &std::path::Path,
+    project: ProjectId,
+    seats: &[SeatId],
+) {
+    let root = root_parent.join(format!("project-{project}"));
+    std::fs::create_dir_all(&root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Roster",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), project, "Roster", &root)
         .unwrap();
     for seat in seats {
         store
@@ -49,7 +51,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
     let first = SeatId::new();
     let second = SeatId::new();
     let store = Store::open(&database).unwrap();
-    create_roster(&store, project, &[first, second]);
+    create_roster(&store, directory.path(), project, &[first, second]);
     let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
 
     let snapshot = store.seat_view_snapshot(project, 10).unwrap();
@@ -107,7 +109,7 @@ fn seat_execution_is_derived_from_its_runs() -> Result<(), StoreError> {
     let store = Store::open(directory.path().join("hull.sqlite3"))?;
     let project = ProjectId::new();
     let seat = SeatId::new();
-    create_roster(&store, project, &[seat]);
+    create_roster(&store, directory.path(), project, &[seat]);
     let view = |store: &Store| -> Result<_, StoreError> {
         Ok(store.seat_view_snapshot(project, 10)?.seats[0].clone())
     };
@@ -165,7 +167,7 @@ fn usage_totals_sum_by_seat_and_mission_and_keep_unpriced_responses_visible() {
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
     let (first, second) = (SeatId::new(), SeatId::new());
-    create_roster(&store, project, &[first, second]);
+    create_roster(&store, directory.path(), project, &[first, second]);
     let (first_mission, second_mission) = (MissionId::new(), MissionId::new());
     let first_run = start_usage_attempt(&store, project, first);
     let second_run = start_usage_attempt(&store, project, second);
@@ -231,8 +233,8 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     let other_project = ProjectId::new();
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
-    create_roster(&store, project, &[seat]);
-    create_roster(&store, other_project, &[SeatId::new()]);
+    create_roster(&store, directory.path(), project, &[seat]);
+    create_roster(&store, directory.path(), other_project, &[SeatId::new()]);
 
     let (run, attempt) = start_usage_attempt(&store, project, seat);
     let message = |sequence: u64| {

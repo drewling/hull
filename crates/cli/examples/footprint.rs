@@ -89,14 +89,19 @@ async fn seed(data: &Path, seat_count: usize) -> Result<(), Box<dyn Error>> {
         Vec::new(),
         Vec::new(),
     )?;
-    runtime
+    let project = match runtime
         .create_project(
             CommandId::new(),
             project,
             "Footprint sample".into(),
             workspace,
         )
-        .await?;
+        .await?
+    {
+        hull_core::ProjectCreationOutcome::Created(project)
+        | hull_core::ProjectCreationOutcome::AlreadyExists(project) => project,
+    };
+    fs::write(data.join("project-id"), format!("{project}\n"))?;
     runtime.shutdown(ShutdownMode::Drain).await?;
 
     // Opening through the production CLI bootstrap creates the real default Lead seat.

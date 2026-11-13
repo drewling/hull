@@ -185,6 +185,14 @@ impl NativeSearchContext {
 pub trait RuntimeTool: Send + Sync {
     fn schema(&self) -> &ToolSchema;
 
+    fn project_scope(&self) -> Option<ProjectId> {
+        None
+    }
+
+    fn validate(&self, _context: &RunContext, _call: &ToolCall) -> bool {
+        true
+    }
+
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -232,10 +240,6 @@ pub(crate) enum ToolBackend {
         root: PathBuf,
     },
     ProjectGlob {
-        project: ProjectId,
-        root: PathBuf,
-    },
-    ProjectListDir {
         project: ProjectId,
         root: PathBuf,
     },
@@ -367,7 +371,8 @@ pub struct ProcessLimits {
 impl ToolRegistration {
     pub(crate) fn project_scope(&self) -> Option<ProjectId> {
         match &self.backend {
-            ToolBackend::Host(_) | ToolBackend::ProjectShell => None,
+            ToolBackend::Host(tool) => tool.project_scope(),
+            ToolBackend::ProjectShell => None,
             ToolBackend::Skill { project_root, .. } => {
                 project_root.as_ref().map(|(project, _)| *project)
             }
@@ -376,7 +381,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectEdit { project, .. }
             | ToolBackend::ProjectGrep { project, .. }
             | ToolBackend::ProjectGlob { project, .. }
-            | ToolBackend::ProjectListDir { project, .. }
             | ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::ProjectCreatePod { project }
             | ToolBackend::ProjectCreateSeat { project }

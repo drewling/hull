@@ -119,7 +119,7 @@ fn seat_todo_plan_survives_reopen() {
 }
 
 #[test]
-fn project_lead_plan_read_requires_lead_and_hides_foreign_seats() {
+fn project_member_plan_read_checks_run_owner_and_hides_foreign_seats() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -127,20 +127,19 @@ fn project_lead_plan_read_requires_lead_and_hides_foreign_seats() {
     let worker = SeatId::new();
     let foreign_seat = SeatId::new();
     let lead = SeatId::new();
+    let project_root = directory.path().join(format!("project-{project}"));
+    let foreign_root = directory.path().join(format!("project-{foreign_project}"));
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&foreign_root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Lead plan",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), project, "Lead plan", &project_root)
         .unwrap();
     store
         .create_project(
             CommandId::new(),
             foreign_project,
             "Foreign plan",
-            std::path::Path::new("/project"),
+            &foreign_root,
         )
         .unwrap();
     store
@@ -173,8 +172,15 @@ fn project_lead_plan_read_requires_lead_and_hides_foreign_seats() {
         Err(StoreError::SeatNotFound)
     ));
     let worker_run = active_run(&store, project, worker);
+    assert_eq!(
+        store
+            .get_seat_todo_plan_for_project_lead(worker_run, worker, project, lead)
+            .unwrap()
+            .seat,
+        lead
+    );
     assert!(matches!(
-        store.get_seat_todo_plan_for_project_lead(worker_run, worker, project, worker),
-        Err(StoreError::TodoNotAuthorized)
+        store.get_seat_todo_plan_for_project_lead(worker_run, lead, project, worker),
+        Err(StoreError::WrongOwner)
     ));
 }

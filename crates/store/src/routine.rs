@@ -162,7 +162,6 @@ fn persist_occurrence_transition(
 #[derive(Clone, Copy)]
 enum RoutineCreationAuthority {
     User,
-    Lead { run: RunId, seat: SeatId },
     Seat { run: RunId, seat: SeatId },
 }
 
@@ -175,25 +174,23 @@ impl Store {
         self.create_routine_inner(input, RoutineCreationAuthority::User)
     }
 
-    /// Persists a routine only while the creating run remains owned by the designated project lead.
+    /// Persists a routine for a verified project run owner.
     ///
     /// # Errors
-    /// Returns an error when the routine is invalid, the run is not owned by the active project
-    /// lead, or persistence fails.
+    /// Returns an error when the routine, run owner or target is invalid, or persistence fails.
     pub fn create_routine_for_lead(
         &self,
         input: CreateRoutineInput,
         run: RunId,
         seat: SeatId,
     ) -> Result<(), StoreError> {
-        self.create_routine_inner(input, RoutineCreationAuthority::Lead { run, seat })
+        self.create_routine_inner(input, RoutineCreationAuthority::Seat { run, seat })
     }
 
-    /// Persists a routine only when it targets the seat that owns the creating run.
+    /// Persists a routine created by a project member's live run.
     ///
     /// # Errors
-    /// Returns an error when the run is not owned by the seat, the routine targets another seat,
-    /// or routine validation or persistence fails.
+    /// Returns an error when the run owner or target membership is invalid, or persistence fails.
     pub fn create_routine_for_seat(
         &self,
         input: CreateRoutineInput,
@@ -218,20 +215,9 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let actor = match authority {
                 RoutineCreationAuthority::User => Actor::User,
-                RoutineCreationAuthority::Lead { run, seat } => {
-                    super::team_composition::validate_lead_mutation(
-                        &transaction,
-                        project,
-                        Actor::Seat(seat),
-                        Some((run, seat)),
-                    )?;
-                    Actor::Seat(seat)
-                }
                 RoutineCreationAuthority::Seat { run, seat } => {
                     super::validate_run_owner(&transaction, run, project, seat)?;
-                    if input.definition.target != seat {
-                        return Err(StoreError::WrongOwner);
-                    }
+                    validate_seat_membership(&transaction, project, seat)?;
                     Actor::Seat(seat)
                 }
             };

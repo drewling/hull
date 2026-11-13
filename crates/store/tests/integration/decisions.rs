@@ -481,13 +481,10 @@ fn setup() -> (TempDir, Store, ProjectId, SeatId, TaskId, TaskId, SeatId) {
     let requester = SeatId::new();
     let task = TaskId::new();
     let item = TaskId::new();
+    let root = directory.path().join("project");
+    std::fs::create_dir_all(&root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Decision project",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), project, "Decision project", &root)
         .unwrap();
     store
         .create_seat(CommandId::new(), project, requester, "Requester", "worker")
@@ -878,15 +875,17 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
 
 #[test]
 fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
+    let (directory, store, project, requester, task, item, owner) = setup();
     let foreign_project = ProjectId::new();
     let foreign_seat = SeatId::new();
+    let foreign_root = directory.path().join(format!("project-{foreign_project}"));
+    std::fs::create_dir_all(&foreign_root).unwrap();
     store
         .create_project(
             CommandId::new(),
             foreign_project,
             "Foreign project",
-            std::path::Path::new("/project"),
+            &foreign_root,
         )
         .unwrap();
     store
@@ -1059,22 +1058,24 @@ fn inbox_pages_continue_after_the_last_decision_id() {
 
 #[test]
 fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
+    let (directory, store, project, requester, task, item, owner) = setup();
     let mut projects = vec![project];
     let mut decision_scopes = vec![(project, requester, task, item, owner)];
     for index in 0..2 {
-        let scope = create_inbox_project_scope(&store, index);
+        let scope = create_inbox_project_scope(&store, directory.path(), index);
         projects.push(scope.0);
         decision_scopes.push(scope);
     }
     for index in 0..498 {
         let other = ProjectId::new();
+        let root = directory.path().join(format!("project-{other}"));
+        std::fs::create_dir_all(&root).unwrap();
         store
             .create_project(
                 CommandId::new(),
                 other,
                 &format!("Inbox scope {index}"),
-                std::path::Path::new("/project"),
+                &root,
             )
             .unwrap();
         projects.push(other);
@@ -1180,18 +1181,21 @@ fn inbox_page_respects_changed_authorized_membership(
 
 fn create_inbox_project_scope(
     store: &Store,
+    root_parent: &std::path::Path,
     index: usize,
 ) -> (ProjectId, SeatId, TaskId, TaskId, SeatId) {
     let project = ProjectId::new();
     let requester = SeatId::new();
     let task = TaskId::new();
     let item = TaskId::new();
+    let root = root_parent.join(format!("project-{project}"));
+    std::fs::create_dir_all(&root).unwrap();
     store
         .create_project(
             CommandId::new(),
             project,
             &format!("Decision project {index}"),
-            std::path::Path::new("/project"),
+            &root,
         )
         .unwrap();
     store

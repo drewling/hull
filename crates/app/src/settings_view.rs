@@ -27,6 +27,7 @@ mod providers;
 
 pub(crate) enum SettingsEvent {
     RetryRuntime,
+    ProviderChanged,
     ReturnToContext,
 }
 

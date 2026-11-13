@@ -458,13 +458,14 @@ impl RuntimeHostData {
             .await
     }
 
-    pub async fn submit_project_command<F, Fut>(
+    pub async fn submit_project_command<T, F, Fut>(
         &self,
         operation: F,
-    ) -> Result<(), ProjectCommandError>
+    ) -> Result<T, ProjectCommandError>
     where
+        T: Send + 'static,
         F: FnOnce(Runtime) -> Fut,
-        Fut: std::future::Future<Output = Result<(), RuntimeError>> + Send + 'static,
+        Fut: std::future::Future<Output = Result<T, RuntimeError>> + Send + 'static,
     {
         let runtime = self.runtime.clone();
         self.executor

@@ -10,21 +10,15 @@ fn active_work_lists_all_work_for_the_project() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     let other_project = ProjectId::new();
+    let project_root = directory.path().join(format!("project-{project}"));
+    let other_root = directory.path().join(format!("project-{other_project}"));
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&other_root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Hull",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), project, "Hull", &project_root)
         .unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            other_project,
-            "Other",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), other_project, "Other", &other_root)
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "implementer")

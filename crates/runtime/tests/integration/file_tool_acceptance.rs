@@ -354,6 +354,127 @@ fn file_route(route_id: &RouteId, provider_id: &ProviderId) -> Route {
     )
 }
 
+#[tokio::test]
+async fn directory_listing_cannot_access_another_project() {
+    let root = tempfile::tempdir().unwrap();
+    let protected = root.path().join("protected");
+    fs::create_dir(&protected).unwrap();
+    fs::write(protected.join("private-name.txt"), "private").unwrap();
+    let protected_project = ProjectId::new();
+    let other_project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let observer = store.clone();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("foreign-list", "project.list_dir", serde_json::json!({})),
+        text_turn("finished"),
+        tool_turn("own-list", "project.list_dir", serde_json::json!({})),
+        text_turn("listed"),
+    ]));
+    let route_id = RouteId::from("list-route");
+    let provider_id = ProviderId::from("list-provider");
+    let runtime = Runtime::new_with_tools(
+        store,
+        root.path().join("artifacts"),
+        vec![file_route(&route_id, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+        hull_runtime::host_tool_registrations(protected_project, &protected, root.path()),
+        None,
+    )
+    .unwrap();
+    create_file_project_and_task(&runtime, other_project, task, owner).await;
+    runtime
+        .generate(
+            CommandId::new(),
+            owner,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((Scope::new(other_project, None, None).unwrap(), task)),
+                route: route_id.clone(),
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "list files".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    let transcript = observer.transcripts_for_run(run).unwrap();
+    assert!(transcript.iter().flat_map(|record| record.message.content()).any(|block| {
+        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Denied { reason } if reason == "tool is not authorized for this project"))
+    }), "{transcript:?}");
+    assert!(!format!("{transcript:?}").contains("private-name.txt"));
+    let own_task = TaskId::new();
+    let own_seat = SeatId::new();
+    let own_run = RunId::new();
+    runtime
+        .create_project(
+            CommandId::new(),
+            protected_project,
+            "Protected".into(),
+            protected,
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            protected_project,
+            own_seat,
+            "Owner".into(),
+            "implementer".into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_task(
+            CommandId::new(),
+            protected_project,
+            own_task,
+            "list files".into(),
+            own_seat,
+        )
+        .await
+        .unwrap();
+    runtime
+        .generate(
+            CommandId::new(),
+            own_seat,
+            hull_runtime::SeatMessageExecution {
+                run: own_run,
+                work: Some((Scope::new(protected_project, None, None).unwrap(), own_task)),
+                route: route_id,
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "list files".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    let own_transcript = observer.transcripts_for_run(own_run).unwrap();
+    assert!(own_transcript.iter().flat_map(|record| record.message.content()).any(|block| {
+        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("private-name.txt")))))
+    }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 async fn create_file_project_and_task(
     runtime: &Runtime,
     project: ProjectId,
