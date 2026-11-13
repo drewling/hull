@@ -467,9 +467,6 @@ impl AppShell {
         if self.destination == AppDestination::Routines {
             return self.render_routines_content(cx);
         }
-        if self.destination == AppDestination::UserModel {
-            return render_user_model_content(self.user_model_view.as_ref(), cx);
-        }
         if self.destination == AppDestination::Settings {
             return self.settings_view.as_ref().map_or_else(
                 || {
@@ -623,27 +620,4 @@ impl AppShell {
             .into_any_element()
         }
     }
-}
-
-fn render_user_model_content(
-    view: Option<&gpui::Entity<UserModelView>>,
-    cx: &gpui::App,
-) -> gpui::AnyElement {
-    view.map_or_else(
-        || {
-            empty_state(
-                "What Hull has learned unavailable",
-                "Connect Hull to see what it has learned.",
-                cx,
-            )
-            .into_any_element()
-        },
-        |view| {
-            div()
-                .flex_1()
-                .h_full()
-                .child(view.clone())
-                .into_any_element()
-        },
-    )
 }
