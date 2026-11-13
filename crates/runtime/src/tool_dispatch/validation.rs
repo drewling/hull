@@ -14,11 +14,16 @@ pub(super) fn validate_tool_backend(
     call: &ToolCall,
 ) -> Result<(), RuntimeError> {
     match backend {
-        ToolBackend::Host(_) | ToolBackend::Skill { .. } => Ok(()),
+        ToolBackend::Host(tool) => {
+            if tool.validate(context, call) {
+                Ok(())
+            } else {
+                Err(RuntimeError::InvalidToolArguments)
+            }
+        }
+        ToolBackend::Skill { .. } => Ok(()),
         ToolBackend::ProjectShell => validate_project_shell_arguments(call.arguments()),
-        ToolBackend::ProjectGrep { project, .. }
-        | ToolBackend::ProjectGlob { project, .. }
-        | ToolBackend::ProjectListDir { project, .. } => {
+        ToolBackend::ProjectGrep { project, .. } | ToolBackend::ProjectGlob { project, .. } => {
             let arguments = call.arguments();
             let path_is_valid = arguments.get("path").is_none_or(|path| {
                 path.as_str().is_some_and(|path| {
@@ -54,9 +59,6 @@ pub(super) fn validate_tool_backend(
                 }
                 ToolBackend::ProjectGlob { .. } => {
                     safe_pattern("pattern") && integer_in("head_limit", 1, 250)
-                }
-                ToolBackend::ProjectListDir { .. } => {
-                    integer_in("depth", 1, 5) && integer_in("max_entries", 1, 500)
                 }
                 _ => false,
             };
