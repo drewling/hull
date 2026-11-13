@@ -2,6 +2,7 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::{ProjectId, ProjectRelativePath};
 use std::{
+    collections::HashMap,
     ffi::CString,
     fs::File,
     io,
@@ -83,6 +84,26 @@ fn open_directory(parent: &File, name: &CString, create: bool) -> io::Result<Fil
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
+pub(crate) fn pin_saved_roots(
+    store: &hull_store::Store,
+) -> Result<HashMap<ProjectId, Option<Arc<BoundProjectRoot>>>, RuntimeError> {
+    let mut roots = HashMap::new();
+    let mut offset = 0;
+    loop {
+        let page = store.list_projects(offset, 500)?;
+        for project in page.projects {
+            roots.insert(
+                project.id,
+                BoundProjectRoot::open(project.root).ok().map(Arc::new),
+            );
+        }
+        match page.next_offset {
+            Some(next) => offset = next,
+            None => return Ok(roots),
+        }
+    }
+}
+
 impl Runtime {
     pub(crate) async fn bound_project_root(
         &self,
@@ -96,6 +117,7 @@ impl Runtime {
             .get(&project)
             .cloned();
         if let Some(root) = cached {
+            let root = root.ok_or(RuntimeError::ProjectRootChanged)?;
             let saved = root.clone();
             self.blocking_call(move || {
                 let current = BoundProjectRoot::open(saved.path.clone())?;
@@ -125,6 +147,10 @@ impl Runtime {
             .project_roots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Ok(roots.entry(project).or_insert(root).clone())
+        roots
+            .entry(project)
+            .or_insert(Some(root))
+            .clone()
+            .ok_or(RuntimeError::ProjectRootChanged)
     }
 }

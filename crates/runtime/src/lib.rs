@@ -336,7 +336,7 @@ struct RuntimeInner {
         HashMap<ProjectId, std::sync::Weak<host_config::ProjectContextRegistrationGate>>,
     >,
     project_write_locks: Mutex<HashMap<ProjectId, Arc<AsyncMutex<()>>>>,
-    project_roots: Mutex<HashMap<ProjectId, Arc<project_root::BoundProjectRoot>>>,
+    project_roots: Mutex<HashMap<ProjectId, Option<Arc<project_root::BoundProjectRoot>>>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
     store_workers: Arc<store_workers::StoreWorkerPool>,

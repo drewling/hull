@@ -149,7 +149,7 @@ impl Runtime {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .entry(bound_project)
-                .or_insert(root);
+                .or_insert(Some(root));
             if matches!(outcome, hull_core::ProjectCreationOutcome::Created(_)) {
                 drop(inner.changes.send(crate::RuntimeChange::Data {
                     project: None,
