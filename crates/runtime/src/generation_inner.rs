@@ -60,7 +60,6 @@ impl Runtime {
             }
         };
         let generation_activation::GenerationActivation {
-            _tool_activity,
             run,
             mut attempt,
             scope,

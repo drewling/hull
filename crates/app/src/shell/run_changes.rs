@@ -215,15 +215,19 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Option<(RuntimeProjectData, gpui::AnyWindowHandle)> {
         let selected = self.seat_view_target.zip(self.seat_view.as_ref());
-        let host = self.hull_conversation.as_ref().map(|view| {
-            (
-                SeatViewTarget {
-                    project: None,
-                    seat: hull_core::SeatId::HULL_LEAD,
-                },
-                view,
-            )
-        });
+        let host = self
+            .hull_conversation
+            .as_ref()
+            .zip(self.host_runtime_data())
+            .map(|(view, data)| {
+                (
+                    SeatViewTarget {
+                        project: None,
+                        seat: data.hull_seat_id(),
+                    },
+                    view,
+                )
+            });
         for (target, view) in selected.into_iter().chain(host) {
             if !change.is_none_or(|change| {
                 change.project == target.project && change.owner == target.seat

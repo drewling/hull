@@ -311,12 +311,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: recapture with `scripts/ui-capture/dev.sh` in the order Hull chat with delegation, seat with tool rows and a diff, Inbox, palette. Put the build SHA in the caption.
 - Depends on: P3-01 to P3-05.
 
-**P3-14 Configurable idle setting (GOAL 11 gap)**, medium, fix, S
-- Merges: none (gap recorded in the RT-08 review).
-- Evidence: GOAL 11 asks for configurable idle shutdown. Seats have no per-seat process after turn end; the active run is released immediately. `SeatView.last_activity` derives from UUIDv7 run start as a best-effort display value and is not lifecycle authority.
-- How: keep this open until there is a real per-seat resource to release, such as a per-seat provider or MCP session, or the owner rules that turn-end release meets GOAL 11. Do not add a setting that cannot shut anything down.
-- Depends on: owner ruling or a real per-seat resource.
-
 **P3-16 Model picker lists what the connected provider offers**, high, fix, M
 - Evidence: the seat picker is Auto plus one entry per route in `provider-routes.json` (`model_picker/choices.rs`), and the default file seeds one model per provider, so a signed-in user sees two.
 - How: list each connected provider's models (`providers/src/catalog.rs` plus its list endpoint when it has one); picking one not in the file adds it. Per-seat model stays the one manual team control (DECISIONS; not the P3-07 New Work picker). Accept: the seat menu lists the provider's models, a pick applies at the next turn and survives restart.
