@@ -1,5 +1,4 @@
 mod bootstrap;
-mod project_events;
 pub(crate) use bootstrap::AnswerSubmissionError;
 pub(crate) use bootstrap::TodoPlanLoadState;
 #[cfg(test)]
@@ -15,4 +14,3 @@ pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
     RuntimeHostData, RuntimeProjectData,
 };
-pub(crate) use project_events::valid_project_event_page;

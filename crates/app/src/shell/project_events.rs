@@ -1,153 +1,15 @@
 use super::*;
-use gpui::SystemNotification;
-use hull_core::EventCursor;
 
-struct ProjectEventProjection<'a> {
-    project: ProjectId,
-    generation: u64,
-    snapshot: &'a hull_core::SeatViewSnapshot,
-    home: &'a crate::runtime_data::ProjectHomeLoadOutcome,
-    page: &'a hull_runtime::EventPage,
-}
-
-#[derive(Default)]
-pub(super) struct ProjectEventProgress {
-    acknowledged_cursor: Option<EventCursor>,
-    applied_cursor: Option<EventCursor>,
-}
-
-enum DecisionNotificationEffect {
-    Show(SystemNotification),
-    Dismiss(String),
-}
-
-fn decision_notification_effect(
-    event: &hull_core::DomainEvent,
-) -> Option<DecisionNotificationEffect> {
-    use hull_core::{Actor, DecisionHopState, DecisionState, DomainEvent};
-
-    let (snapshot, can_notify) = match event {
-        DomainEvent::DecisionCreated { snapshot }
-        | DomainEvent::DecisionRouteAdvanced { snapshot, .. } => (snapshot, true),
-        DomainEvent::DecisionAnswered { snapshot, .. } => (snapshot.as_ref(), false),
-        DomainEvent::DecisionCancelled { snapshot, .. } => (snapshot, false),
-        _ => return None,
-    };
-    let tag = format!(
-        "hull-decision-{}-{}",
-        snapshot.request.scope.project(),
-        snapshot.request.id
-    );
-    let waiting_for_user = can_notify
-        && snapshot.request.state == DecisionState::Open
-        && snapshot
-            .request
-            .current_hop
-            .and_then(|hop| usize::try_from(hop).ok())
-            .and_then(|hop| snapshot.request.route.get(hop))
-            .is_some_and(|hop| hop.holder == Actor::User && hop.state == DecisionHopState::Current);
-
-    if waiting_for_user {
-        Some(DecisionNotificationEffect::Show(SystemNotification {
-            tag: tag.into(),
-            title: "Hull needs your input".into(),
-            body: "A decision is waiting for your answer. Open Hull to review it.".into(),
-            actions: Vec::new(),
-        }))
-    } else {
-        Some(DecisionNotificationEffect::Dismiss(tag))
-    }
-}
-
-/// Reads the project and decision back out of a tag made by `decision_notification_effect`.
 pub(super) fn parse_decision_notification_tag(
     tag: &str,
 ) -> Option<(hull_core::ProjectId, hull_core::DecisionId)> {
     let ids = tag.strip_prefix("hull-decision-")?;
-    // A UUID is 36 characters: `<project>-<decision>`.
     let (project, decision) = ids.split_at_checked(36)?;
     let decision = decision.strip_prefix('-')?;
     Some((
         hull_core::ProjectId::from_uuid(project.parse().ok()?),
         hull_core::DecisionId::from_uuid(decision.parse().ok()?),
     ))
-}
-
-impl ProjectEventProgress {
-    pub(super) fn seed(&mut self, cursor: EventCursor) {
-        self.acknowledged_cursor = Some(cursor);
-        if self.applied_cursor.is_none() {
-            self.applied_cursor = Some(cursor);
-        }
-    }
-
-    pub(super) fn applied_cursor(&self) -> Option<EventCursor> {
-        self.applied_cursor
-    }
-
-    pub(super) fn resume_cursor(&self, fallback: EventCursor) -> EventCursor {
-        self.acknowledged_cursor.unwrap_or(fallback)
-    }
-
-    pub(super) fn try_apply_projection(&mut self, cursor: EventCursor) -> bool {
-        if !crate::project_home::projection_cursor_is_current(cursor, self.applied_cursor) {
-            return false;
-        }
-        self.applied_cursor = Some(cursor);
-        true
-    }
-
-    pub(super) fn acknowledge(&mut self, cursor: EventCursor) {
-        if self
-            .acknowledged_cursor
-            .is_none_or(|acknowledged| cursor >= acknowledged)
-        {
-            self.acknowledged_cursor = Some(cursor);
-        }
-    }
-}
-
-fn project_event_decision_changes(
-    project: ProjectId,
-    events: &[hull_core::EventEnvelope],
-) -> Vec<hull_core::DecisionId> {
-    events
-        .iter()
-        .filter(|envelope| envelope.scope.project() == Some(project))
-        .filter_map(|envelope| match &envelope.event {
-            hull_core::DomainEvent::DecisionCreated { snapshot }
-            | hull_core::DomainEvent::DecisionRouteAdvanced { snapshot, .. }
-            | hull_core::DomainEvent::DecisionCancelled { snapshot, .. } => {
-                Some(snapshot.request.id)
-            }
-            hull_core::DomainEvent::DecisionAnswered { snapshot, .. } => Some(snapshot.request.id),
-            _ => None,
-        })
-        .collect()
-}
-
-fn home_projection_covers_page(
-    outcome: &crate::runtime_data::ProjectHomeLoadOutcome,
-    project: ProjectId,
-    page_cursor: EventCursor,
-) -> bool {
-    outcome.selection.project() == project
-        && outcome.seat_view.as_ref().is_ok_and(|snapshot| {
-            snapshot.project == project
-                && snapshot.availability == Ok(())
-                && snapshot.cursor >= page_cursor
-        })
-        && outcome
-            .roster
-            .as_ref()
-            .is_ok_and(|roster| roster.project.id == project && roster.cursor >= page_cursor)
-        && outcome
-            .mission_tree
-            .as_ref()
-            .is_ok_and(|snapshot| snapshot.project == project && snapshot.cursor >= page_cursor)
-        && outcome.active_work.as_ref().is_ok_and(|snapshot| {
-            snapshot.project == project && snapshot.work_cursor >= page_cursor
-        })
 }
 
 impl AppShell {
@@ -188,255 +50,103 @@ impl AppShell {
         self.project_home = Some(home);
         self.refresh_selected_mission_usage(cx);
         let project_name = data.project_name().to_owned();
-        let event_generation = self.project_event_generation;
         let window_handle = self.window_handle;
+        drop(self.project_home_task.take());
         self.project_home_task = Some(cx.spawn(async move |this, cx| {
             if ensure_project_context && data.ensure_project_context().await.is_err() {
                 tracing::warn!("Could not open project context before loading its home");
             }
-            loop {
-                let mut changes = data.subscribe_changes();
-                let outcome = data.load_project_home(selection).await;
-                #[cfg(test)]
-                tests::wait_for_request(selection.project(), tests::RequestKind::Home).await;
-                let applied = cx.update_window(window_handle, |_, window, app| {
-                    match data.changes_since(&mut changes) {
-                        Ok(true) => return false,
-                        Ok(false) => {}
-                        Err(_) => {
-                            this.update(app, |shell, cx| {
-                                shell.new_work_notice = Some(
-                                    "Updates are unavailable. Reopen Hull to refresh.".to_owned(),
-                                );
-                                drop(shell.project_home_task.take());
-                                cx.notify();
-                            })
-                            .ok();
-                            return true;
-                        }
-                    }
-                    this.update(app, |shell, cx| {
-                        let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
-                        let snapshot_cursor = seat_snapshot
+            let outcome = data.load_project_home(selection).await;
+            #[cfg(test)]
+            tests::wait_for_request(selection.project(), tests::RequestKind::Home).await;
+            // A dropped task or released window no longer owns this projection.
+            cx.update_window(window_handle, |_, window, app| {
+                this.update(app, |shell, cx| {
+                    let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
+                    let current = shell.runtime_data.as_ref().map(RuntimeProjectData::project)
+                        == Some(selection.project())
+                        && shell
+                            .project_home
                             .as_ref()
-                            .filter(|snapshot| snapshot.project == selection.project())
-                            .map(|snapshot| snapshot.cursor);
-                        let selection_is_current = shell.project_event_generation
-                            == event_generation
-                            && shell.runtime_data.as_ref().map(RuntimeProjectData::project)
-                                == Some(selection.project())
-                            && shell
-                                .project_home
-                                .as_ref()
-                                .is_some_and(|model| model.selection == selection);
-                        let apply_home_projection =
-                            crate::project_home::home_seat_snapshot_is_current(
-                                snapshot_cursor,
-                                shell.project_event_progress.applied_cursor(),
-                            );
-                        let apply_completed_work = shell.completed_work_task.is_none()
-                            && shell.project_home.as_ref().is_some_and(|home| {
-                                matches!(home.completed_work, ProjectHomeSection::Loading)
-                            });
-                        if selection_is_current
-                            && apply_completed_work
-                            && let Some(model) = shell.project_home.as_mut()
-                            && model.completed_work_offset == 0
-                            && model.accepting_work.is_none()
-                        {
-                            model.completed_work = match &outcome.completed_work {
-                                Ok(work) => ProjectHomeSection::Ready(work.clone()),
-                                Err(error) => ProjectHomeSection::Failed(error.clone()),
-                            };
-                        }
-                        if selection_is_current
-                            && let Some(model) = shell.project_home.as_mut()
-                            && model.apply_sections(outcome, apply_home_projection)
-                        {
-                            if apply_home_projection {
-                                let selected_seat = shell
-                                    .selected_index
-                                    .and_then(|index| shell.snapshot.seats.get(index))
-                                    .map(|seat| seat.seat);
-                                shell.snapshot = if let Some(snapshot) = seat_snapshot {
-                                    if let Some(cursor) = snapshot_cursor {
-                                        shell.project_event_progress.try_apply_projection(cursor);
-                                    }
-                                    SeatRoster::from_runtime(project_name.clone(), snapshot)
-                                } else {
-                                    SeatRoster::load_error(project_name.clone())
-                                };
-                                shell.selected_index = selected_seat.and_then(|id| {
-                                    shell.snapshot.seats.iter().position(|seat| seat.seat == id)
-                                });
-                                shell.rail_index = shell
-                                    .selected_index
-                                    .unwrap_or(0)
-                                    .min(shell.snapshot.seats.len().saturating_sub(1));
-                            }
-                            #[cfg(feature = "offscreen-capture")]
-                            crate::offscreen_capture::CaptureScenario::initialize_project_home(
-                                shell.project_home.as_mut(),
-                                cx,
-                            );
-                            drop(shell.project_home_task.take());
-                            cx.notify();
-                        }
-                        if let (Some(cursor), Some(data)) =
-                            (snapshot_cursor, shell.runtime_data.clone())
-                            && data.project() == selection.project()
-                            && shell.project_event_generation == event_generation
-                            && shell.project_event_task.is_none()
-                        {
-                            let cursor = shell.project_event_progress.resume_cursor(cursor);
-                            shell.start_project_event_consumer(data, cursor, event_generation, cx);
-                        }
-                        shell.sync_seat_view(window, cx);
-                        if shell.pending_lead_chat == Some((selection.project(), shell.destination))
-                        {
-                            shell.pending_lead_chat = None;
-                            if shell
-                                .runtime_data
-                                .as_ref()
-                                .is_none_or(|data| data.project() != selection.project())
-                            {
-                                return;
-                            }
-                            if shell.project_home.as_ref().is_some_and(|home| {
-                                matches!(
-                                    home.lead_designation,
-                                    crate::project_home::ProjectHomeSection::Loading
-                                )
-                            }) {
-                                shell.pending_lead_command = None;
-                                shell.show_lead_notice(
-                                    "The project lead could not be loaded. Try again.",
-                                    cx,
-                                );
-                            } else {
-                                shell.open_lead_chat(window, cx);
-                            }
-                        }
-                    })
-                    .ok();
-                    true
-                });
-                if !matches!(applied, Ok(false)) {
-                    break;
-                }
-            }
+                            .is_some_and(|model| model.selection == selection);
+                    if !current {
+                        return;
+                    }
+                    if shell.completed_work_task.is_none()
+                        && let Some(model) = shell.project_home.as_mut()
+                        && model.completed_work_offset == 0
+                        && model.accepting_work.is_none()
+                        && matches!(model.completed_work, ProjectHomeSection::Loading)
+                    {
+                        model.completed_work = match &outcome.completed_work {
+                            Ok(work) => ProjectHomeSection::Ready(work.clone()),
+                            Err(error) => ProjectHomeSection::Failed(error.clone()),
+                        };
+                    }
+                    if let Some(model) = shell.project_home.as_mut()
+                        && model.apply_sections(outcome, true)
+                    {
+                        let selected_seat = shell
+                            .selected_index
+                            .and_then(|index| shell.snapshot.seats.get(index))
+                            .map(|seat| seat.seat);
+                        shell.snapshot = seat_snapshot.map_or_else(
+                            || SeatRoster::load_error(project_name.clone()),
+                            |snapshot| SeatRoster::from_runtime(project_name.clone(), snapshot),
+                        );
+                        shell.selected_index = selected_seat.and_then(|id| {
+                            shell.snapshot.seats.iter().position(|seat| seat.seat == id)
+                        });
+                        shell.rail_index = shell
+                            .selected_index
+                            .unwrap_or(0)
+                            .min(shell.snapshot.seats.len().saturating_sub(1));
+                        #[cfg(feature = "offscreen-capture")]
+                        crate::offscreen_capture::CaptureScenario::initialize_project_home(
+                            shell.project_home.as_mut(),
+                            cx,
+                        );
+                        drop(shell.project_home_task.take());
+                        cx.notify();
+                    }
+                    shell.sync_seat_view(window, cx);
+                    shell.finish_pending_lead_chat(selection.project(), window, cx);
+                })
+                .ok();
+            })
+            .ok();
         }));
         cx.notify();
     }
 
-    fn start_project_event_consumer(
+    pub(super) fn finish_pending_lead_chat(
         &mut self,
-        data: RuntimeProjectData,
-        cursor: EventCursor,
-        generation: u64,
+        project: ProjectId,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let project = data.project();
-        let window_handle = self.window_handle;
-        self.project_event_progress.seed(cursor);
-        self.project_event_task = Some(cx.spawn(async move |this, cx| {
-            let mut cursor = cursor;
-            'consumer: loop {
-                let Ok(subscription) = data.subscribe_project_events(cursor) else {
-                    if data.wait_for_project_event_retry().await.is_err() {
-                        break 'consumer;
-                    }
-                    continue 'consumer;
-                };
-                let Ok((mut subscription, page)) = data.next_project_event_page(subscription).await
-                else {
-                    if data.wait_for_project_event_retry().await.is_err() {
-                        break 'consumer;
-                    }
-                    continue 'consumer;
-                };
-                if !valid_project_event_page(&page, project, subscription.cursor()) {
-                    break 'consumer;
-                }
-
-                let (home_outcome, mut changes) = loop {
-                    let selection = ProjectSelection::new(project, CommandId::new());
-                    let changes = data.subscribe_changes();
-                    let outcome = data.load_project_home(selection).await;
-                    #[cfg(test)]
-                    data.wait_event_projection_barrier_for_test().await;
-                    if home_projection_covers_page(&outcome, project, page.next_cursor) {
-                        break (outcome, changes);
-                    }
-                    if data.wait_for_project_event_retry().await.is_err() {
-                        break 'consumer;
-                    }
-                };
-                let Ok(snapshot) = &home_outcome.seat_view else {
-                    break 'consumer;
-                };
-                let projection = ProjectEventProjection {
-                    project,
-                    generation,
-                    snapshot,
-                    home: &home_outcome,
-                    page: &page,
-                };
-                let applied = cx.update_window(window_handle, |_, window, app| {
-                    match data.changes_since(&mut changes) {
-                        Ok(true) => return None,
-                        Ok(false) => {}
-                        Err(_) => {
-                            return Some(this.update(app, |shell, cx| {
-                                shell.new_work_notice = Some(
-                                    "Updates are unavailable. Reopen Hull to refresh.".to_owned(),
-                                );
-                                cx.notify();
-                                false
-                            }));
-                        }
-                    }
-                    Some(this.update(app, |shell, cx| {
-                        shell.apply_project_event_snapshot(&projection, window, cx)
-                    }))
-                });
-                if matches!(applied, Ok(None)) {
-                    continue 'consumer;
-                }
-                #[cfg(test)]
-                data.report_event_apply_for_test(matches!(applied, Ok(Some(Ok(true)))));
-                if !matches!(applied, Ok(Some(Ok(true)))) {
-                    break 'consumer;
-                }
-                if !subscription.acknowledge(page.next_cursor) {
-                    break 'consumer;
-                }
-                cursor = page.next_cursor;
-                let cursor_saved = this.update(cx, |shell, _| {
-                    if shell.project_event_generation != generation
-                        || shell
-                            .runtime_data
-                            .as_ref()
-                            .is_none_or(|data| data.project() != project)
-                    {
-                        return false;
-                    }
-                    shell.project_event_progress.acknowledge(cursor);
-                    true
-                });
-                if !matches!(cursor_saved, Ok(true)) {
-                    break 'consumer;
-                }
-            }
-            // The view or window may already be closed.
-            this.update(cx, |shell, cx| {
-                if shell.project_event_generation == generation {
-                    shell.project_event_task = None;
-                    cx.notify();
-                }
-            })
-            .ok();
-        }));
+        if self.pending_lead_chat != Some((project, self.destination)) {
+            return;
+        }
+        self.pending_lead_chat = None;
+        if self
+            .runtime_data
+            .as_ref()
+            .is_none_or(|data| data.project() != project)
+        {
+            return;
+        }
+        if self.project_home.as_ref().is_some_and(|home| {
+            matches!(
+                home.lead_designation,
+                crate::project_home::ProjectHomeSection::Loading
+            )
+        }) {
+            self.pending_lead_command = None;
+            self.show_lead_notice("The project lead could not be loaded. Try again.", cx);
+        } else {
+            self.open_lead_chat(window, cx);
+        }
     }
 
     pub(super) fn refresh_selected_mission_usage(&mut self, cx: &mut Context<Self>) {
@@ -468,13 +178,12 @@ impl AppShell {
         if !self.mission_usage_refresh.request() {
             return;
         }
-
         let selection = model.selection;
         let generation = model.begin_mission_usage_load(mission);
         let destination_generation = self.destination_generation;
         self.mission_usage_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_mission_usage(mission).await;
-            // The view or window may already be closed.
+            // The view may have been closed.
             this.update(cx, |shell, cx| {
                 let is_current = shell.destination_generation == destination_generation
                     && shell.destination.scope().is_some_and(|current| {
@@ -487,8 +196,7 @@ impl AppShell {
                         model.apply_mission_usage(&selection, mission, generation, result)
                     });
                 drop(shell.mission_usage_task.take());
-                let refresh_again = shell.mission_usage_refresh.finish();
-                if refresh_again {
+                if shell.mission_usage_refresh.finish() {
                     shell.refresh_selected_mission_usage(cx);
                 }
                 if applied {
@@ -498,120 +206,6 @@ impl AppShell {
             .ok();
         }));
         cx.notify();
-    }
-
-    fn refresh_inbox_for_project_events(
-        &mut self,
-        project: ProjectId,
-        events: &[hull_core::EventEnvelope],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let changed_decisions = project_event_decision_changes(project, events);
-        if !changed_decisions.is_empty() {
-            self.refresh_inbox_count(cx);
-            if let Some(view) = &self.seat_view {
-                view.update(cx, |view, cx| {
-                    view.refresh_questions(Some(&changed_decisions), cx)
-                });
-            }
-            if let Some(inbox) = &self.inbox {
-                inbox.update(cx, |inbox, cx| {
-                    inbox.refresh_external(&changed_decisions, window, cx);
-                });
-            }
-        }
-    }
-
-    fn apply_project_event_snapshot(
-        &mut self,
-        projection: &ProjectEventProjection<'_>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let ProjectEventProjection {
-            project,
-            generation,
-            snapshot,
-            home: _,
-            page,
-        } = projection;
-        let current_project = self.runtime_data.as_ref().map(RuntimeProjectData::project);
-        if current_project != Some(*project)
-            || self.project_event_generation != *generation
-            || snapshot.project != *project
-            || snapshot.cursor < page.next_cursor
-            || snapshot.seats.iter().any(|seat| seat.project != *project)
-        {
-            return false;
-        }
-        let projection_is_current = self
-            .project_event_progress
-            .try_apply_projection(snapshot.cursor);
-        if let Some(home) = self.project_home.as_mut() {
-            home.apply_event_sections(projection.home, projection_is_current);
-        }
-        self.refresh_completed_work(cx);
-        if projection_is_current {
-            self.apply_project_event_seat_snapshot(snapshot);
-        }
-
-        for envelope in &page.events {
-            match decision_notification_effect(&envelope.event) {
-                Some(DecisionNotificationEffect::Show(notification))
-                    if window.is_window_active() =>
-                {
-                    cx.dismiss_system_notification(&notification.tag);
-                }
-                Some(DecisionNotificationEffect::Show(notification)) => {
-                    cx.show_system_notification(notification);
-                }
-                Some(DecisionNotificationEffect::Dismiss(tag)) => {
-                    cx.dismiss_system_notification(&tag);
-                }
-                None => {}
-            }
-        }
-
-        self.refresh_inbox_for_project_events(*project, &page.events, window, cx);
-
-        if let Some(view) = &self.seat_view {
-            view.update(cx, |view, cx| {
-                view.refresh_model_selection(&page.events, cx);
-            });
-        }
-        self.apply_project_event_selected_seat(projection, window, cx);
-        cx.notify();
-        true
-    }
-
-    fn apply_project_event_selected_seat(
-        &mut self,
-        projection: &ProjectEventProjection<'_>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Plan edits go to the view, so it must match the selection first.
-        self.sync_seat_view(window, cx);
-        if let (Some(target), Some(view)) = (self.seat_view_target, &self.seat_view) {
-            view.update(cx, |view, cx| {
-                // The plan strip loads its own plan on target change; later edits arrive
-                // in the event itself.
-                let replaced = projection.page.events.iter().rev().find_map(|envelope| {
-                    match &envelope.event {
-                        hull_core::DomainEvent::SeatTodoPlanReplaced { plan }
-                            if plan.seat == target.seat =>
-                        {
-                            Some(plan.clone())
-                        }
-                        _ => None,
-                    }
-                });
-                if let Some(plan) = replaced {
-                    view.apply_todo_plan(target, Ok(plan), window, cx);
-                }
-            });
-        }
     }
 
     pub(super) fn apply_project_event_seat_snapshot(
@@ -636,7 +230,6 @@ impl AppShell {
             .selected_index
             .unwrap_or(0)
             .min(self.snapshot.seats.len().saturating_sub(1));
-
         if let Some(home) = self.project_home.as_mut() {
             home.apply_seat_snapshot(snapshot);
         }

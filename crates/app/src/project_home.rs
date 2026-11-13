@@ -312,11 +312,7 @@ impl ProjectHomeModel {
         self.role_for_seat(project, seat).map(str::to_owned)
     }
 
-    pub(crate) fn record_restored_lead(
-        &mut self,
-        designation: ProjectLeadDesignation,
-        _cursor: Option<hull_core::EventCursor>,
-    ) {
+    pub(crate) fn record_restored_lead(&mut self, designation: ProjectLeadDesignation) {
         self.lead_designation = ProjectHomeSection::Ready(designation);
         self.lead_restore = ProjectLeadRestoreState::Idle;
     }
@@ -420,8 +416,7 @@ impl ProjectHomeModel {
             }
             Ok(_) | Err(_) => false,
         };
-        let mut roster_context =
-            self.apply_roster_projection(roster, apply_metadata);
+        let mut roster_context = self.apply_roster_projection(roster, apply_metadata);
         if apply_seat_view {
             self.apply_seat_view_projection(seat_view, &mut roster_context);
         }
@@ -581,10 +576,7 @@ impl ProjectHomeModel {
         };
     }
 
-    fn apply_needs_you(
-        &mut self,
-        needs_you: Result<usize, ProjectLoadError>,
-    ) {
+    fn apply_needs_you(&mut self, needs_you: Result<usize, ProjectLoadError>) {
         self.needs_you = match needs_you {
             Ok(count) => ProjectHomeSection::Ready(count),
             Err(error) => ProjectHomeSection::Failed(error),
