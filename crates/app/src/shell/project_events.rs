@@ -1,5 +1,25 @@
 use super::*;
 
+pub(super) fn project_changed(
+    changes: &mut tokio::sync::broadcast::Receiver<hull_runtime::RuntimeChange>,
+    project: ProjectId,
+) -> Result<bool, ()> {
+    loop {
+        match changes.try_recv() {
+            Ok(hull_runtime::RuntimeChange::Data {
+                project: changed, ..
+            }) if changed.is_none_or(|id| id == project) => return Ok(true),
+            Ok(hull_runtime::RuntimeChange::Run(change)) if change.project == Some(project) => {
+                return Ok(true);
+            }
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => return Ok(true),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => return Ok(false),
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => return Err(()),
+        }
+    }
+}
+
 pub(super) fn parse_decision_notification_tag(
     tag: &str,
 ) -> Option<(hull_core::ProjectId, hull_core::DecisionId)> {
@@ -63,12 +83,19 @@ impl AppShell {
             // A dropped task or released window no longer owns this projection.
             cx.update_window(window_handle, |_, window, app| {
                 this.update(app, |shell, cx| {
-                    if matches!(
-                        changes.try_recv(),
-                        Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_))
-                    ) {
-                        shell.refresh_change_home(data.clone(), window_handle, cx);
-                        return;
+                    match project_changed(&mut changes, selection.project()) {
+                        Ok(true) => {
+                            shell.refresh_change_home(data.clone(), window_handle, cx);
+                            return;
+                        }
+                        Ok(false) => {}
+                        Err(()) => {
+                            shell.new_work_notice =
+                                Some("Updates are unavailable. Reopen Hull to refresh.".to_owned());
+                            drop(shell.project_home_task.take());
+                            cx.notify();
+                            return;
+                        }
                     }
                     let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
                     let current = shell.runtime_data.as_ref().map(RuntimeProjectData::project)
