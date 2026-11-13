@@ -22,12 +22,13 @@ const MAX_ATTEMPT_FAILURE_DETAIL_CHARS: usize = 1_024;
 // This persisted text comes from ProviderError::Display, which must stay free of credentials,
 // request or response bodies, and secret-bearing URLs.
 pub(super) fn provider_failure_detail(error: Option<&RuntimeError>) -> Option<String> {
-    let RuntimeError::Provider(error) = error? else {
-        return None;
+    let message = match error? {
+        RuntimeError::Provider(error) => error.to_string(),
+        RuntimeError::ProjectRootChanged => RuntimeError::ProjectRootChanged.to_string(),
+        _ => return None,
     };
     Some(
-        error
-            .to_string()
+        message
             .chars()
             .take(MAX_ATTEMPT_FAILURE_DETAIL_CHARS)
             .collect(),

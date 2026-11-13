@@ -113,6 +113,8 @@ pub enum RuntimeError {
     InvalidDecisionReadContext,
     #[error("project root must resolve to an existing directory")]
     InvalidProjectRoot,
+    #[error("Project folder changed or is unavailable. Reopen it before trying again.")]
+    ProjectRootChanged,
     #[error("command is not a project-list mutation")]
     InvalidProjectCommand,
     #[error("project file undo failed: {0}")]

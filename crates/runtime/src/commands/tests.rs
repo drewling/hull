@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::skills::SkillRegistry;
+use crate::{skills::SkillRegistry, tests::canonical_tempfile as tempfile};
 
 fn write(root: &Path, relative: &str, body: &str) -> PathBuf {
     let path = root.join(relative);

@@ -285,15 +285,7 @@ pub(crate) async fn load_prompt_instructions(
     seat_source: Option<&SourceRevision>,
 ) -> Result<LoadedPromptInstructions, RuntimeError> {
     let root = match project_root {
-        Some(root) => {
-            let root = tokio::fs::canonicalize(root)
-                .await
-                .map_err(context_source_error)?;
-            if !root.is_dir() {
-                return Err(RuntimeError::ContextSourceUnavailable);
-            }
-            Some(root)
-        }
+        Some(root) => Some(root.to_path_buf()),
         None if seat_source.is_some() => return Err(RuntimeError::ContextSourceUnavailable),
         None => None,
     };
@@ -326,16 +318,21 @@ pub(crate) async fn load_prompt_instructions(
 
     if let Some(data_dir) = user_data_dir {
         let path = data_dir.join("AGENTS.md");
-        if let Some(loaded) = load_instruction_path(&path, data_dir, &mut byte_budget).await? {
-            if loaded.truncated {
-                diagnostics.push(truncation_diagnostic(&loaded.path));
+        if path_exists(&path).await? {
+            let boundary = tokio::fs::canonicalize(data_dir)
+                .await
+                .map_err(context_source_error)?;
+            if let Some(loaded) = load_instruction_path(&path, &boundary, &mut byte_budget).await? {
+                if loaded.truncated {
+                    diagnostics.push(truncation_diagnostic(&loaded.path));
+                }
+                layers.push(layer(
+                    PromptLayerKind::GlobalInstructions,
+                    Some(loaded.path),
+                    loaded.text,
+                    loaded.truncated,
+                ));
             }
-            layers.push(layer(
-                PromptLayerKind::GlobalInstructions,
-                Some(loaded.path),
-                loaded.text,
-                loaded.truncated,
-            ));
         }
     } else {
         diagnostics.push(
@@ -450,7 +447,7 @@ async fn project_root(runtime: &Runtime, project: &ProjectRecord) -> Result<Path
     runtime
         .blocking_call(move || {
             hull_store::validate_project_root(&root)
-                .map_err(|_| RuntimeError::ContextSourceUnavailable)?;
+                .map_err(|_| RuntimeError::ProjectRootChanged)?;
             Ok(root)
         })
         .await
@@ -474,10 +471,7 @@ async fn load_instruction_path(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(context_source_error(error)),
     };
-    let canonical_boundary = tokio::fs::canonicalize(boundary)
-        .await
-        .map_err(context_source_error)?;
-    if !canonical.starts_with(&canonical_boundary) {
+    if !canonical.starts_with(boundary) {
         return Err(RuntimeError::ContextSourceUnavailable);
     }
     read_instruction_file(canonical, None, budget)
@@ -491,14 +485,11 @@ async fn load_project_instruction_source(
     expected_hash: &ContentHash,
     budget: &mut usize,
 ) -> Result<LoadedText, RuntimeError> {
-    let boundary = tokio::fs::canonicalize(root)
-        .await
-        .map_err(context_source_error)?;
-    let candidate = boundary.join(relative.as_str());
+    let candidate = root.join(relative.as_str());
     let canonical = tokio::fs::canonicalize(candidate)
         .await
         .map_err(context_source_error)?;
-    if !canonical.starts_with(&boundary) {
+    if !canonical.starts_with(root) {
         return Err(RuntimeError::ContextSourceUnavailable);
     }
     read_instruction_file(canonical, Some(expected_hash), budget).await
