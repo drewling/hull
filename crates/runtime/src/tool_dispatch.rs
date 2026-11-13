@@ -263,16 +263,9 @@ impl Runtime {
         let tool_execution_context = execution_context.clone();
         let outcome = if cancellation.is_cancelled() && !is_mcp {
             ToolOutcome::Cancelled
-        } else if let ToolBackend::ProjectFileRead { project, root } = &registration.backend {
+        } else if let ToolBackend::ProjectFileRead { project, .. } = &registration.backend {
             match self
-                .project_file_read(
-                    *project,
-                    root.clone(),
-                    context,
-                    tool_round,
-                    &call,
-                    cancellation,
-                )
+                .project_file_read(*project, context, tool_round, &call, cancellation)
                 .await
             {
                 Ok(outcome) => outcome,

@@ -11,6 +11,86 @@ use std::{fs, sync::Arc};
 
 #[cfg(unix)]
 #[tokio::test]
+async fn project_read_rejects_same_path_directory_replacement_after_registration() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("file.txt"), "original").unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "read",
+                "project.read_file",
+                serde_json::json!({"path":"file.txt"}),
+            ),
+            text_turn("done"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let route = RouteId::from("root-identity");
+    let provider_id = ProviderId::from("root-identity");
+    let runtime = Runtime::new_with_tools(
+        Store::open(scratch.path().join("store.sqlite")).unwrap(),
+        scratch.path().join("artifacts"),
+        vec![file_route(&route, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+        vec![ToolRegistration::project_file_read(project, &root)],
+        None,
+    )
+    .unwrap();
+    create_file_project_and_task(&runtime, project, task, seat, root.clone()).await;
+    let generation = runtime.generate(
+        CommandId::new(),
+        seat,
+        hull_runtime::SeatMessageExecution {
+            run: RunId::new(),
+            work: Some((Scope::of_project(project), task)),
+            route,
+            max_output_tokens: Some(64),
+        },
+        vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "read file".into(),
+            }],
+        )],
+        None,
+    );
+    let replace_root = async {
+        started.notified().await;
+        fs::rename(&root, scratch.path().join("original-project")).unwrap();
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("file.txt"), "outside secret").unwrap();
+        release.notify_one();
+        started.notified().await;
+        release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(generation, replace_root)
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    provider.requests(|requests| {
+        let conversation = format!("{:?}", requests.last().unwrap().messages);
+        assert!(conversation.contains("file_read_failed"), "{conversation}");
+        assert!(!conversation.contains("outside secret"));
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Exercise every project filesystem tool through one replaced-root turn."

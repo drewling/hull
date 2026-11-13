@@ -132,12 +132,24 @@ impl Runtime {
                 if !canonical.is_dir() || canonical.to_str().is_none() {
                     return Err(RuntimeError::InvalidProjectRoot);
                 }
-                Ok(canonical)
+                let bound =
+                    std::sync::Arc::new(crate::project_root::BoundProjectRoot::open(canonical)?);
+                Ok(bound)
             })
             .await?;
         let inner = self.inner.clone();
         self.store_call(move |store| {
-            let outcome = store.create_project(command_id, project, &name, &root)?;
+            let outcome = store.create_project(command_id, project, &name, root.path())?;
+            let bound_project = match outcome {
+                hull_core::ProjectCreationOutcome::Created(id)
+                | hull_core::ProjectCreationOutcome::AlreadyExists(id) => id,
+            };
+            inner
+                .project_roots
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(bound_project)
+                .or_insert(root);
             if matches!(outcome, hull_core::ProjectCreationOutcome::Created(_)) {
                 drop(inner.changes.send(crate::RuntimeChange::Data {
                     project: None,
