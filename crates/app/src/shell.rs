@@ -39,6 +39,8 @@ mod chrome_tests;
 mod helpers;
 mod key_handling;
 mod palette_events;
+#[cfg(test)]
+mod rail_focus_tests;
 mod render;
 mod seat_selection;
 mod sidebar_events;
@@ -109,6 +111,7 @@ pub struct AppShell {
     settings_view: Option<gpui::Entity<crate::settings_view::SettingsView>>,
     settings_subscription: Option<gpui::Subscription>,
     new_work_notice: Option<String>,
+    data_reset_notice: Option<String>,
     lead_notice_task: Option<(String, Task<()>)>,
     pending_lead_chat: Option<(ProjectId, AppDestination)>,
     pending_lead_command: Option<String>,
@@ -252,7 +255,7 @@ impl AppShell {
         self.start_destination_restore(provider_data.clone(), cx);
         if let Some(backup) = host.data_reset() {
             let notice = format!("Previous Hull data is preserved in the data folder as {backup}.");
-            self.new_work_notice = Some(notice);
+            self.data_reset_notice = Some(notice);
         }
         self.runtime_host = Some(host);
         self.start_run_change_consumer(&provider_data, cx);
@@ -383,6 +386,7 @@ impl AppShell {
             settings_view: None,
             settings_subscription: None,
             new_work_notice: None,
+            data_reset_notice: None,
             lead_notice_task: None,
             pending_lead_chat: None,
             pending_lead_command: None,

@@ -25,6 +25,7 @@ pub(crate) use self::fixtures::block_on_without_tokio;
 mod project_and_host;
 mod project_events;
 mod read_admission;
+mod routine_scheduling;
 mod seat_messages;
 mod seat_tool_dispatch;
 mod user_profile;

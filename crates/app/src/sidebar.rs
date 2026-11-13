@@ -12,9 +12,9 @@ pub(crate) use projects::load_consistent_project_window;
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement,
-    Render, Styled, Task, WeakEntity, Window, WindowAppearance, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Render, ScrollHandle, Styled, Task, WeakEntity, Window, WindowAppearance, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::menu::PopupMenu;
 use hull_core::ProjectId;
@@ -23,7 +23,7 @@ use hull_core::ProjectListItem;
 use crate::away::footer::AwayFooterState;
 use crate::decisions::InboxCountState;
 use crate::runtime_data::RuntimeHostData;
-use crate::theme::{ActiveHullTheme as _, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH};
+use crate::theme::{ActiveHullTheme as _, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, spacing};
 
 /// What the shell does for the sidebar: open a row, run a project command, or refresh the Inbox
 /// count when the project list changed.
@@ -117,6 +117,7 @@ pub(crate) struct Sidebar {
     switcher_open: bool,
     width: f32,
     props: Option<SidebarProps>,
+    seat_focus_handles: Vec<FocusHandle>,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -137,6 +138,7 @@ impl Sidebar {
             switcher_open: false,
             width: SIDEBAR_WIDTH,
             props: None,
+            seat_focus_handles: Vec::new(),
         }
     }
 
@@ -177,6 +179,26 @@ impl Sidebar {
         self.props = Some(props);
     }
 
+    pub(crate) fn move_focused_seat(
+        &self,
+        down: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let current = self
+            .seat_focus_handles
+            .iter()
+            .position(|focus| focus.is_focused(window))?;
+        let last = self.seat_focus_handles.len().saturating_sub(1);
+        let target = if down {
+            current.saturating_add(1).min(last)
+        } else {
+            current.saturating_sub(1)
+        };
+        self.seat_focus_handles.get(target)?.focus(window, cx);
+        Some(target)
+    }
+
     pub(crate) fn set_switcher_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.switcher_open = open;
         cx.notify();
@@ -212,6 +234,7 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.seat_focus_handles.clear();
         let theme = cx.hull_theme();
         let width = if props.overlay {
             SIDEBAR_WIDTH
@@ -243,10 +266,11 @@ impl Sidebar {
             .w_full()
             .flex()
             .flex_col()
-            .child(rows::away_footer(props.away, false, &weak, cx))
+            .child(rows::away_footer(props.away, &weak, cx))
             .child(rows::settings_row(
                 props.active == Active::Settings,
                 false,
+                None,
                 &weak,
                 cx,
             ));
@@ -264,18 +288,17 @@ impl Sidebar {
         let weak = cx.weak_entity();
         let focus = Focus::new(props, true);
         let roster_focus = focus.roster && !underlay;
-        let footer = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .pb(px(crate::theme::spacing::SM))
-            .child(rail::away_footer(props.away, &weak, cx))
-            .child(rows::settings_row(
-                props.active == Active::Settings,
-                true,
-                &weak,
-                cx,
-            ));
+        let handles = RailFocusHandles::new(window, cx);
+        let footer = rail::footer(
+            props.away,
+            props.active == Active::Settings,
+            &weak,
+            &handles,
+            cx,
+        );
+        let (seat_list, seat_focus_handles) =
+            rail::seat_list(props, roster_focus, &handles.seat_scroll, window, cx);
+        self.seat_focus_handles = seat_focus_handles;
         let sidebar = div()
             .w(px(SIDEBAR_RAIL_WIDTH))
             .h_full()
@@ -283,14 +306,70 @@ impl Sidebar {
             .flex_col()
             .flex_shrink_0()
             .bg(theme.surface)
+            .pt(px(spacing::XS))
             .border_r_1()
             .border_color(theme.border)
             .child(rows::hull_chat_row(window, cx, true, props, &weak))
-            .child(rail::inbox_button(props.active == Active::Inbox, cx))
-            .child(rail::seat_list(props, roster_focus, &weak))
+            .child(rail::inbox_button(
+                props.active == Active::Inbox,
+                &handles.inbox,
+                cx,
+            ))
+            .child(seat_list)
             .child(div().flex_1())
             .child(footer);
-        sidebar.into_any_element()
+        if underlay {
+            sidebar.into_any_element()
+        } else {
+            sidebar
+                .track_focus(&props.roster_focus)
+                .tab_group()
+                .tab_stop(false)
+                .into_any_element()
+        }
+    }
+}
+
+struct RailFocusHandles {
+    pub(super) seat_scroll: ScrollHandle,
+    pub(super) inbox: FocusHandle,
+    pub(super) away: FocusHandle,
+    pub(super) briefing: FocusHandle,
+    pub(super) settings: FocusHandle,
+}
+
+impl RailFocusHandles {
+    fn new(window: &mut Window, cx: &mut Context<Sidebar>) -> Self {
+        Self {
+            seat_scroll: window
+                .use_keyed_state("seat-rail-scroll", cx, |_, _| ScrollHandle::new())
+                .read(cx)
+                .clone(),
+            inbox: window
+                .use_keyed_state("rail-inbox-focus", cx, |_, cx| {
+                    cx.focus_handle().tab_stop(true)
+                })
+                .read(cx)
+                .clone(),
+            away: window
+                .use_keyed_state("rail-away-focus", cx, |_, cx| {
+                    cx.focus_handle().tab_stop(true)
+                })
+                .read(cx)
+                .clone(),
+            briefing: window
+                .use_keyed_state("rail-briefing-focus", cx, |_, cx| {
+                    cx.focus_handle().tab_stop(true)
+                })
+                .read(cx)
+                .clone(),
+            settings: window
+                .use_keyed_state("rail-settings-focus", cx, |_, cx| {
+                    cx.focus_handle().tab_stop(true)
+                })
+                .read(cx)
+                .clone(),
+        }
     }
 }
 

@@ -8,6 +8,7 @@ use hull_core::{
     ToolSchema,
 };
 use hull_providers::{ProviderFuture, ProviderId, RouteId};
+use std::path::Path;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},

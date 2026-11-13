@@ -119,6 +119,8 @@ impl SeatView {
             |path| path.display().to_string(),
         );
         Button::new(("seat-command-suggestion", index))
+            .w_full()
+            .justify_start()
             .ghost()
             .label(label)
             .tooltip(source_path)
