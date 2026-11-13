@@ -96,6 +96,7 @@ CREATE TABLE activity(
     summary_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(summary_json))
 );
 CREATE INDEX activity_by_project_id ON activity(project_id,id);
+CREATE INDEX activity_by_project_reference ON activity(project_id,ref_id,id);
 CREATE TABLE away_intervals(
     id TEXT PRIMARY KEY,
     started_at TEXT NOT NULL,
