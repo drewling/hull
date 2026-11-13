@@ -1,8 +1,7 @@
 use crate::{
-    ActiveRun, DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route, RunAdmitted,
-    RunReservation, Runtime, RuntimeError, ToolDispatchMode,
-    generation_admission::PreparedGenerationAdmission, generation_payload::GenerateInnerInput,
-    generation_setup::PreparedGenerationRoutes,
+    ActiveRun, DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route, RunAdmitted, Runtime,
+    RuntimeError, ToolDispatchMode, generation_admission::PreparedGenerationAdmission,
+    generation_payload::GenerateInnerInput, generation_setup::PreparedGenerationRoutes,
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunContext, RunId, Scope, SeatId,
@@ -76,11 +75,10 @@ pub(super) async fn activate_prepared(
     } else {
         crate::tools::host::HULL_LEAD_PROMPT
     });
-    let reservation = reserve_run(runtime, run)?;
     let attempt = AttemptId::FIRST;
     runtime.inner.tool_activity.set_attempt(run, attempt);
     let tool_activity = runtime.inner.tool_activity.finish_guard(run);
-    register_active_run(runtime, run, reservation, active_run.clone())?;
+    register_active_run(runtime, run, active_run.clone())?;
     // A recipient can cancel immediately after this notification.
     drop(runtime.inner.admitted.send(RunAdmitted {
         project: scope.as_ref().map(Scope::project),
@@ -144,28 +142,9 @@ pub(super) fn transcript_without_builtin_prompt(transcript_history: &[Message]) 
         .collect()
 }
 
-fn reserve_run(runtime: &Runtime, run: RunId) -> Result<RunReservation, RuntimeError> {
-    {
-        let mut reservations = runtime
-            .inner
-            .reservations
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        if !reservations.insert(run) {
-            return Err(RuntimeError::RunNotActive);
-        }
-    }
-    runtime.inner.changed.notify_waiters();
-    Ok(RunReservation {
-        inner: runtime.inner.clone(),
-        run,
-    })
-}
-
 fn register_active_run(
     runtime: &Runtime,
     run: RunId,
-    reservation: RunReservation,
     active_run: Arc<ActiveRun>,
 ) -> Result<(), RuntimeError> {
     {
@@ -180,7 +159,6 @@ fn register_active_run(
         active.insert(run, active_run);
     }
     runtime.inner.changed.notify_waiters();
-    drop(reservation);
     Ok(())
 }
 
