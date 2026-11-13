@@ -25,6 +25,7 @@ pub struct WakeGenerateAdmission {
 pub enum WakeAdmissionTarget {
     Host {
         source_run: hull_core::RunId,
+        context: String,
     },
     Project {
         input: ArtifactRef,
@@ -98,8 +99,8 @@ impl Store {
                     (WakeAdmissionTarget::Project { .. }, Some((project, task))) => {
                         admit_wake(&transaction, wake, project, task, owner)?;
                     }
-                    (WakeAdmissionTarget::Host { source_run }, None) => {
-                        admit_host_wake(&transaction, wake.wake, *source_run, owner)?;
+                    (WakeAdmissionTarget::Host { .. }, None) => {
+                        admit_host_wake(&transaction, wake, owner, initial_user_turn)?;
                     }
                     _ => return Err(StoreError::WakeNotEligible),
                 }
@@ -201,10 +202,41 @@ fn consume_pending_message(
 
 fn admit_host_wake(
     transaction: &rusqlite::Transaction<'_>,
-    wake: WakeId,
-    source_run: hull_core::RunId,
+    wake: &WakeGenerateAdmission,
     owner: SeatId,
+    initial_user_turn: Option<&Message>,
 ) -> Result<(), StoreError> {
+    let WakeAdmissionTarget::Host {
+        source_run,
+        context,
+    } = &wake.target
+    else {
+        return Err(StoreError::WakeNotEligible);
+    };
+    let cancelled = serde_json::from_str::<serde_json::Value>(context)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .is_some_and(|kind| kind == "cancelled");
+    let expected = if cancelled {
+        format!("Ask-user cancellation metadata (no answer):\n{context}")
+    } else {
+        format!(
+            "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
+        )
+    };
+    if initial_user_turn.is_none_or(|message| {
+        message.role() != hull_core::Role::User
+            || message.display_text().is_some()
+            || message.sender_label().is_some()
+            || !matches!(message.content(), [hull_core::ContentBlock::Text { text }] if text == &expected)
+    }) {
+        return Err(StoreError::WakeNotEligible);
+    }
     seat_view::validate_seat_scope(transaction, None, owner)?;
     let valid: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM wake_intents w JOIN decisions d ON d.decision_id=w.decision_id
@@ -212,12 +244,14 @@ fn admit_host_wake(
            AND w.source_run_id=?3 AND w.state='pending' AND w.stop_reason IS NULL
            AND (w.next_attempt_at IS NULL OR w.next_attempt_at<=?4)
            AND d.project_id IS NULL AND d.state='answered' AND d.source_run_id=w.source_run_id
-           AND d.requester_seat_id=w.target_seat AND d.source_call_id IS NOT NULL)",
+           AND d.requester_seat_id=w.target_seat AND d.source_call_id IS NOT NULL
+           AND w.continuation_context=?5)",
         params![
-            wake.to_string(),
+            wake.wake.to_string(),
             owner.to_string(),
             source_run.to_string(),
-            Timestamp::now().to_string()
+            Timestamp::now().to_string(),
+            context,
         ],
         |row| row.get(0),
     )?;

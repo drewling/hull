@@ -233,12 +233,23 @@ fn answered_host_wake_is_admitted_once_and_cannot_be_replayed_after_reopen() {
     assert_eq!(pending.wakes.len(), 1);
     assert_eq!(pending.wakes[0].id, wake);
 
+    let context = pending.wakes[0].continuation_context.clone().unwrap();
     let admission = hull_store::WakeGenerateAdmission {
         wake,
         target: hull_store::WakeAdmissionTarget::Host {
             source_run: decision.run,
+            context: context.clone(),
         },
     };
+    let message = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::User,
+        vec![hull_core::ContentBlock::Text {
+            text: format!(
+                "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
+            ),
+        }],
+    );
     let resumed = NewRun {
         id: RunId::new(),
         target: RunTarget::Host,
@@ -246,12 +257,58 @@ fn answered_host_wake_is_admitted_once_and_cannot_be_replayed_after_reopen() {
         route_id: "route".to_owned(),
         model: "model".to_owned(),
     };
+    let forged = hull_store::WakeGenerateAdmission {
+        wake,
+        target: hull_store::WakeAdmissionTarget::Host {
+            source_run: decision.run,
+            context: "forged answer".into(),
+        },
+    };
+    let forged_context_message = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::User,
+        vec![hull_core::ContentBlock::Text {
+            text: "The user answered your earlier question for this task. Use this structured response to continue the same work:\nforged answer".into(),
+        }],
+    );
+    assert!(matches!(
+        store.admit_generate(
+            CommandId::new(),
+            &resumed,
+            hull_store::GenerateAdmissionOptions {
+                wake: Some(&forged),
+                initial_user_turn: Some(&forged_context_message),
+                ..Default::default()
+            },
+        ),
+        Err(StoreError::WakeNotEligible)
+    ));
+    let forged_message = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::User,
+        vec![hull_core::ContentBlock::Text {
+            text: "forged".into(),
+        }],
+    );
+    assert!(matches!(
+        store.admit_generate(
+            CommandId::new(),
+            &resumed,
+            hull_store::GenerateAdmissionOptions {
+                wake: Some(&admission),
+                initial_user_turn: Some(&forged_message),
+                ..Default::default()
+            },
+        ),
+        Err(StoreError::WakeNotEligible)
+    ));
     store
         .admit_generate(
             CommandId::new(),
             &resumed,
             hull_store::GenerateAdmissionOptions {
                 wake: Some(&admission),
+                initial_user_turn: Some(&message),
                 ..Default::default()
             },
         )
@@ -279,6 +336,7 @@ fn answered_host_wake_is_admitted_once_and_cannot_be_replayed_after_reopen() {
             &replay,
             hull_store::GenerateAdmissionOptions {
                 wake: Some(&admission),
+                initial_user_turn: Some(&message),
                 ..Default::default()
             }
         ),

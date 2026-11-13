@@ -71,7 +71,10 @@ pub(super) async fn answer_inbox(
         note: None,
     };
     let continuation_wake = (decision.blocker_pin.is_some()
-        || (decision.source_run.is_some() && decision.request.origin.task.is_some())
+        || (matches!(
+            decision.source,
+            Some(hull_core::DecisionSource::ToolCall { .. })
+        ) && decision.request.origin.task.is_some())
         || matches!(
             &answer.payload,
             DecisionResponsePayload::ResolveBlock { .. }

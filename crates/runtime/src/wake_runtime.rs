@@ -471,7 +471,10 @@ impl Runtime {
             effort: input.effort,
             wake_admission: Some(hull_store::WakeGenerateAdmission {
                 wake,
-                target: hull_store::WakeAdmissionTarget::Host { source_run },
+                target: hull_store::WakeAdmissionTarget::Host {
+                    source_run,
+                    context: context.to_owned(),
+                },
             }),
             tool_dispatch: ToolDispatchMode::Enabled,
             route_registry: Some(registry),
