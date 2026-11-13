@@ -30,7 +30,7 @@ impl Store {
     )]
     pub fn defer_wake(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         wake: WakeId,
         seat: SeatId,
         expected_revision: u64,
@@ -39,7 +39,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let wake_project: Option<String> = transaction
+            let wake_project: Option<Option<String>> = transaction
                 .query_row(
                     "SELECT project_id FROM wake_intents WHERE id=?1",
                     [wake.to_string()],
@@ -47,13 +47,13 @@ impl Store {
                 )
                 .optional()?;
             let wake_project = wake_project.ok_or(StoreError::WakeNotEligible)?;
-            if parse_id::<ProjectId>(&wake_project)? != project {
+            if wake_project.as_deref().map(parse_id::<ProjectId>).transpose()? != project {
                 return Err(StoreError::ProjectNotFound);
             }
             let row: Option<(String, i64)> = transaction
                 .query_row(
-                    "SELECT target_seat,revision FROM wake_intents WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL",
-                    params![wake.to_string(), project.to_string()],
+                    "SELECT target_seat,revision FROM wake_intents WHERE id=?1 AND project_id IS ?2 AND state='pending' AND stop_reason IS NULL",
+                    params![wake.to_string(), project.map(|id| id.to_string())],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
@@ -74,10 +74,10 @@ impl Store {
                 .ok_or(StoreError::MalformedRecord)?;
             let changed = transaction.execute(
                 "UPDATE wake_intents SET attempts=attempts+1,next_attempt_at=?3,last_failure=?4,revision=?5
-                 WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL AND revision=?6",
+                 WHERE id=?1 AND project_id IS ?2 AND state='pending' AND stop_reason IS NULL AND revision=?6",
                 params![
                     wake.to_string(),
-                    project.to_string(),
+                    project.map(|id| id.to_string()),
                     next_attempt_at.to_string(),
                     wake_failure_text(failure),
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
@@ -104,7 +104,7 @@ impl Store {
     )]
     pub fn stop_wake(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         wake: WakeId,
         seat: SeatId,
         expected_revision: u64,
@@ -112,7 +112,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let wake_project: Option<String> = transaction
+            let wake_project: Option<Option<String>> = transaction
                 .query_row(
                     "SELECT project_id FROM wake_intents WHERE id=?1",
                     [wake.to_string()],
@@ -120,13 +120,13 @@ impl Store {
                 )
                 .optional()?;
             let wake_project = wake_project.ok_or(StoreError::WakeNotEligible)?;
-            if parse_id::<ProjectId>(&wake_project)? != project {
+            if wake_project.as_deref().map(parse_id::<ProjectId>).transpose()? != project {
                 return Err(StoreError::ProjectNotFound);
             }
             let row: Option<(String, i64, String, Option<String>)> = transaction
                 .query_row(
-                    "SELECT target_seat,revision,state,stop_reason FROM wake_intents WHERE id=?1 AND project_id=?2",
-                    params![wake.to_string(), project.to_string()],
+                    "SELECT target_seat,revision,state,stop_reason FROM wake_intents WHERE id=?1 AND project_id IS ?2",
+                    params![wake.to_string(), project.map(|id| id.to_string())],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?;
@@ -150,10 +150,10 @@ impl Store {
                 .ok_or(StoreError::MalformedRecord)?;
             let changed = transaction.execute(
                 "UPDATE wake_intents SET stop_reason=?3,revision=?4
-                 WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL AND revision=?5",
+                 WHERE id=?1 AND project_id IS ?2 AND state='pending' AND stop_reason IS NULL AND revision=?5",
                 params![
                     wake.to_string(),
-                    project.to_string(),
+                    project.map(|id| id.to_string()),
                     wake_stop_reason_text(reason),
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     i64::try_from(expected_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
