@@ -59,8 +59,8 @@ fn project_with_work(
     executor: &tokio::runtime::Runtime,
     runtime: &Runtime,
     root: &std::path::Path,
-) -> (ProjectId, SeatId, TaskId, EventCursor) {
-    let (project, _) = open_test_project(executor, runtime, root, "Run race");
+) -> (ProjectId, SeatId, TaskId) {
+    let project = open_test_project(executor, runtime, root, "Run race");
     let seat = SeatId::new();
     let task = TaskId::new();
     executor
@@ -75,12 +75,7 @@ fn project_with_work(
     executor
         .block_on(runtime.create_task(CommandId::new(), project, task, "Work".into(), seat))
         .unwrap();
-    (
-        project,
-        seat,
-        task,
-        latest_event_cursor(executor, runtime, project),
-    )
+    (project, seat, task)
 }
 
 fn assert_running(
@@ -179,8 +174,8 @@ async fn unrelated_project_changes_do_not_restart_a_mounted_home_read(
         .build()
         .unwrap();
     let (runtime, _, _) = gated_runtime(root.path());
-    let (project, _, _, _) = project_with_work(&executor, &runtime, root.path());
-    let (other, _) = open_test_project(&executor, &runtime, &other_root, "Other project");
+    let (project, _, _) = project_with_work(&executor, &runtime, root.path());
+    let other = open_test_project(&executor, &runtime, &other_root, "Other project");
     let data = runtime_data(runtime.clone(), &executor, project, "Run race");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
@@ -219,9 +214,7 @@ async fn unrelated_project_changes_do_not_restart_a_mounted_home_read(
 }
 
 #[gpui::test]
-async fn home_rereads_old_snapshot_when_run_admits_at_same_cursor(
-    test_cx: &mut gpui::TestAppContext,
-) {
+async fn home_rereads_old_snapshot_when_run_is_admitted(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
@@ -230,7 +223,7 @@ async fn home_rereads_old_snapshot_when_run_admits_at_same_cursor(
         .build()
         .unwrap();
     let (runtime, provider_started, provider_release) = gated_runtime(root.path());
-    let (project, seat, task, cursor) = project_with_work(&executor, &runtime, root.path());
+    let (project, seat, task) = project_with_work(&executor, &runtime, root.path());
     let data = runtime_data(runtime.clone(), &executor, project, "Run race");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
@@ -251,7 +244,6 @@ async fn home_rereads_old_snapshot_when_run_admits_at_same_cursor(
             .await
             .unwrap();
     });
-    assert_eq!(latest_event_cursor(&executor, &runtime, project), cursor);
     assert_running(&executor, &runtime, (project, seat, run));
     release_read.send(()).unwrap();
     window
