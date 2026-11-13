@@ -282,7 +282,6 @@ impl Runtime {
                 changed: tokio::sync::Notify::new(),
                 routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
                 routine_scheduler_task: Mutex::new(None),
-                routine_scheduler_clock: Mutex::new(None),
                 active_public_operations: AtomicUsize::new(0),
                 admission_gate: Mutex::new(()),
                 shell_tasks: Arc::new(shell::ShellTasks::default()),

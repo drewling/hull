@@ -170,10 +170,7 @@ fn route_settings(route: RouteId) -> HostProviderRouteSettings {
 }
 
 async fn prepare_due_wake(fixture: &RoutineProofFixture, routine: RoutineId) -> WakeIntent {
-    let now = fixture
-        .runtime
-        .scheduler_now()
-        .expect("read scheduler wall clock");
+    let now = Timestamp::now();
     let candidate = fixture
         .runtime
         .prepare_scheduled_occurrence(fixture.project, routine, now)

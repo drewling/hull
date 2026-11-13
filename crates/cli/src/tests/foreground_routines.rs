@@ -158,7 +158,7 @@ async fn admit_routine(
 async fn routine_wakes_idle_seat() {
     let directory = tempfile::tempdir().expect("temporary foreground data directory");
     let fixture = foreground_fixture(directory.path()).await;
-    let now = fixture.runtime.scheduler_now().expect("read Runtime time");
+    let now = Timestamp::now();
     let scheduled_at =
         Timestamp::from_utc(now.as_utc() - jiff::SignedDuration::from_secs(1)).unwrap();
     let routine = create_routine(
@@ -184,11 +184,7 @@ async fn routine_wakes_idle_seat() {
     assert_eq!(
         fixture
             .runtime
-            .pending_wakes_due(
-                fixture.project,
-                fixture.runtime.scheduler_now().expect("read Runtime time"),
-                16,
-            )
+            .pending_wakes_due(fixture.project, Timestamp::now(), 16,)
             .await
             .expect("read pending routine wakes"),
         Vec::new()
@@ -206,7 +202,7 @@ async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
     let fixture = foreground_fixture(directory.path()).await;
     let mut retry_after = HashMap::new();
 
-    let scheduled_at = fixture.runtime.scheduler_now().expect("read Runtime time");
+    let scheduled_at = Timestamp::now();
     let before_due =
         Timestamp::from_utc(scheduled_at.as_utc() - jiff::SignedDuration::from_secs(1)).unwrap();
     let routine = create_routine(
@@ -253,11 +249,7 @@ async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
     assert_eq!(
         fixture
             .runtime
-            .pending_wakes_due(
-                fixture.project,
-                fixture.runtime.scheduler_now().expect("read Runtime time"),
-                16,
-            )
+            .pending_wakes_due(fixture.project, Timestamp::now(), 16,)
             .await
             .expect("read pending routine wakes"),
         Vec::new()

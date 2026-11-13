@@ -56,18 +56,7 @@ pub(super) async fn run(
             // host route snapshot is only a compatibility fallback, not a prerequisite or a
             // source of request limits for scheduled work.
             let route = routes.default_route;
-            let scan_now = match context.runtime.scheduler_now() {
-                Ok(now) => now,
-                Err(error) => {
-                    report_runtime_error(
-                        Severity::Warning,
-                        Some(project),
-                        "wake_scan_clock",
-                        &error,
-                    );
-                    continue;
-                }
-            };
+            let scan_now = Timestamp::now();
             match scan_due_wakes(&context.runtime, project, route, scan_now, &mut stop).await {
                 Ok((ScanOutcome::Complete, report)) => {
                     tracing::debug!(%project, dispatched = report.dispatched, "completed due-wake scan");
@@ -162,7 +151,7 @@ async fn handle_dispatch_error(
         return;
     }
 
-    let failed_at = runtime.scheduler_now().unwrap_or_else(|_| Timestamp::now());
+    let failed_at = Timestamp::now();
     match runtime
         .defer_wake_failure(wake.clone(), WakeFailure::Transient, failed_at)
         .await
