@@ -17,6 +17,30 @@ fn offered_models_server() -> (String, std::thread::JoinHandle<()>) {
     (endpoint, server)
 }
 
+fn mount_catalog_view(
+    test_cx: &mut gpui::TestAppContext,
+    data: RuntimeProjectData,
+    target: SeatViewTarget,
+    seat_view: hull_core::SeatView,
+) -> (Entity<SeatView>, &mut gpui::VisualTestContext) {
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data, seat_view)),
+            window,
+            cx,
+        )
+        .unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    (view, window)
+}
+
 fn catalog_fixture(
     root: &std::path::Path,
     executor: &tokio::runtime::Runtime,
@@ -351,21 +375,7 @@ async fn selecting_provider_discovered_model_saves_it_for_the_seat(
     )
     .unwrap();
     runtime.refresh_host_provider_routes(root.path()).unwrap();
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = SeatView::new(
-            data.host_data(),
-            target,
-            Some((data, seat_view)),
-            window,
-            cx,
-        )
-        .unwrap();
-        SeatViewFocusHarness { view }
-    });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-    });
+    let (view, window) = mount_catalog_view(test_cx, data, target, seat_view);
     let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
     window
         .condition(&picker, |picker, _| !picker.is_loading())
