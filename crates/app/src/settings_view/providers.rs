@@ -421,6 +421,9 @@ impl ProviderProfiles {
                 cx.notify();
                 true
             });
+            // Even an error or a removed row may follow a completed credential change.
+            this.update(cx, |_, cx| cx.emit(super::SettingsEvent::ProviderChanged))
+                .ok();
             if updated.unwrap_or(false) {
                 let focus = if matches!(action, ProfileAction::RetryRoutes) {
                     &route_retry_focus

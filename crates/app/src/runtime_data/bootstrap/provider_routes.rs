@@ -19,14 +19,6 @@ impl RuntimeHostData {
             .runtime
             .active_host_provider_route_settings()
             .map_err(|_| "Provider settings could not be refreshed. Try again.".to_owned())?;
-        #[cfg(test)]
-        if active
-            .as_ref()
-            .is_some_and(|settings| settings.default_route.is_none())
-            && self.route_settings.default_route.is_some()
-        {
-            return Ok(self.route_settings.clone());
-        }
         Ok(active.unwrap_or_else(|| self.route_settings.clone()))
     }
 
@@ -60,5 +52,64 @@ impl RuntimeHostData {
             .map(|(_, defaults)| *defaults)
             .unwrap_or_default();
         Ok(ResolvedStartRoute { route, defaults })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hull_core::ProjectId;
+    use hull_runtime::{ConfiguredRouteSummary, RouteId, Runtime, ShutdownMode, Store};
+
+    #[test]
+    fn active_empty_routes_override_stale_cached_routes() {
+        let root = tempfile::tempdir().expect("test data directory");
+        let runtime = Runtime::new(
+            Store::open(root.path().join("hull.sqlite")).expect("test Store opens"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("Runtime starts");
+        runtime
+            .set_initial_host_provider_route_settings(HostProviderRouteSettings::default())
+            .expect("empty live route settings are installed");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test executor starts");
+
+        let stale_route = RouteId::from("stale-route");
+        let cached_settings = HostProviderRouteSettings {
+            default_route: Some(stale_route.clone()),
+            configured_routes: vec![stale_route.clone()],
+            route_summaries: vec![ConfiguredRouteSummary {
+                id: stale_route,
+                provider_id: "stale-provider".into(),
+                credential_route: None,
+                model: "stale-model".into(),
+                provider_name: "OpenAI",
+                oauth_provider: None,
+                has_credential_metadata: true,
+            }],
+            ..HostProviderRouteSettings::default()
+        };
+        let mut data = crate::runtime_data::bootstrap::RuntimeProjectData::for_test_with_data_dir(
+            runtime.clone(),
+            executor.handle().clone(),
+            ProjectId::new(),
+            "Live provider settings",
+            root.path().to_path_buf(),
+        );
+        data.host.route_settings = cached_settings;
+
+        assert_eq!(
+            data.model_route_settings()
+                .expect("active route settings load"),
+            HostProviderRouteSettings::default()
+        );
+        executor
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .expect("Runtime drains after live settings read");
     }
 }

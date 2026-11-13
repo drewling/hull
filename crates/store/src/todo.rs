@@ -56,14 +56,12 @@ impl Store {
         })
     }
 
-    /// Reads another seat's plan for the active project lead.
+    /// Reads another project member's plan for a live run owner.
     ///
-    /// Run ownership, lead authorization, target membership, and plan loading share one read
-    /// transaction so a transfer cannot produce a mixed authorization snapshot.
+    /// Run ownership, membership, and plan loading share one read transaction.
     ///
     /// # Errors
-    /// Returns `TodoNotAuthorized` for a non-lead owner or project mismatch, `SeatNotFound`
-    /// for a target outside the project, or a storage/projection error.
+    /// Returns an error for an invalid run owner or target, or a storage/projection error.
     pub fn get_seat_todo_plan_for_project_lead(
         &self,
         run: RunId,
@@ -74,9 +72,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             crate::validate_run_owner(&transaction, run, project, owner)?;
-            if !crate::project_lead::lead_matches(&transaction, project, owner)? {
-                return Err(StoreError::TodoNotAuthorized);
-            }
+            crate::validate_project_seat(&transaction, project, owner)?;
             crate::validate_project_seat(&transaction, project, target_seat)?;
             let plan = load_plan(&transaction, project, target_seat)?;
             transaction.commit()?;

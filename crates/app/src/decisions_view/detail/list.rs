@@ -341,8 +341,12 @@ impl DecisionsView {
 
     fn render_list_status(&self, mut list: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        let forced_stale = cfg!(feature = "offscreen-capture")
-            && std::env::var_os("HULL_INBOX_CAPTURE_STALE").is_some();
+        #[cfg(feature = "offscreen-capture")]
+        let forced_stale = cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .is_some_and(|scenario| scenario.inbox_stale);
+        #[cfg(not(feature = "offscreen-capture"))]
+        let forced_stale = false;
         let stale = !self.state.rows.is_empty()
             && (self.state.status == InboxStatus::Failed || forced_stale);
         let message = if forced_stale && stale {

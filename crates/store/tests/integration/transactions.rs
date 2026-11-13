@@ -7,15 +7,12 @@ mod host_run;
 mod run_cancellation;
 mod run_records;
 
-fn create_project(store: &Store) -> ProjectId {
+fn create_project(store: &Store, root_parent: &std::path::Path) -> ProjectId {
     let project = ProjectId::new();
+    let root = root_parent.join(format!("project-{project}"));
+    std::fs::create_dir_all(&root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Transaction project",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), project, "Transaction project", &root)
         .expect("project should be created");
     project
 }

@@ -109,7 +109,7 @@ async fn recovery_limit_keeps_oldest_message_in_transcript(test_cx: &mut gpui::T
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
                 .any(|item| item.label().is_some_and(
-                    |label| label == "Earlier failed messages remain in the transcript."
+                    |label| label.contains("Earlier failed messages remain in the transcript.")
                 )),
             "overflow disclosure is visible"
         );

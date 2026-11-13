@@ -222,33 +222,24 @@ fn project_list_reflects_cross_project_updates() {
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let first = ProjectId::new();
     let second = ProjectId::new();
+    let first_root = directory.path().join(format!("project-{first}"));
+    let second_root = directory.path().join(format!("project-{second}"));
+    std::fs::create_dir_all(&first_root).unwrap();
+    std::fs::create_dir_all(&second_root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            first,
-            "First",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), first, "First", &first_root)
         .unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            second,
-            "Second",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), second, "Second", &second_root)
         .unwrap();
     let baseline = store.list_projects(0, 10).unwrap();
     assert_eq!(baseline.projects.len(), 2);
 
     let third = ProjectId::new();
+    let third_root = directory.path().join(format!("project-{third}"));
+    std::fs::create_dir_all(&third_root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            third,
-            "Third",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), third, "Third", &third_root)
         .unwrap();
     store
         .create_seat(

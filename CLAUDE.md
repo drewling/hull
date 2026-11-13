@@ -6,6 +6,14 @@
 - Before gating a shared-module import to tests, inspect child modules that import it through the parent.
 - Gate even targeted Clippy on host load before starting it; printing the load does not prevent overload.
 - Check whether each Runtime project argument is optional before passing it to a scoped invalidation API.
+- When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
+- Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause.
+- Check the actual Runtime tool denial outcome before asserting a cross-project rejection code.
+- Verify a worktree path from an old queue item still exists before running git commands against it.
+- Setting CARGO_TARGET_DIR does not select the source tree; verify pwd is the assigned worktree before formatting or checking.
+- Keep capture launch-time environment scrubbing even after an input is retired, so inherited legacy variables cannot leak.
+- Inspect edited Rust struct fields and initializers for required separators before continuing.
+- Check the actual TestSupport snapshot fields before asserting accessibility state; a missing disabled flag is not equivalent to false.
 - A focusable gpui-component Button does not itself guarantee Enter or Space activation; test and wire keyboard activation for new controls.
 - Build and run with scratch HOME, but use the owner's HOME only for the signing command so macOS can find the existing development keychain.
 - When deleting a journal event, update count-based assertions as well as direct variant matches and keep the underlying behavior checks.
@@ -41,3 +49,11 @@
 - GPUI tracked focus handles are not tab stops by default; set `.tab_stop(true)` for keyboard traversal, and focusable `HullRow` clicks need explicit Enter/Space activation because `KeyUpEvent` lacks `KeyDownEvent` fields.
 - After any merge that prints a conflict or lock error, run git status and search for conflict markers before committing; never commit with -a blindly.
 - Derive seat-arrow movement from the actually focused seat row, not a stale rail index or the whole roster focus group.
+- Keep project-root test fixtures under their TempDir; do not synthesize /project-id paths on the host.
+- On macOS, use uptime for load gates and make a failed load query abort before starting a heavy command.
+- After changing helper signatures or adding shell-local types, search nested-module call sites and export paths before compiling.
+- Use Copy IDs directly; check their trait derives before adding clone calls.
+- After changing Store project-root semantics, check App test fixtures for multiple projects sharing a root.
+- When a composer status accessibility label includes both notice and error, assert notice containment and test the recovery control's actual click separately.
+- For rig send payloads with apostrophes or backticks, use a heredoc rather than single-quoting the payload or interpolating backticks.
+- Record native UI evidence only after confirming the exact states and artifact with the reviewer; never attribute an unverified interaction to them.

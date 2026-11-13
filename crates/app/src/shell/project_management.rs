@@ -100,9 +100,18 @@ impl AppShell {
                 match outcome {
                     PortableProjectFolderOutcome::NotDefined => {
                         let (project, name) = project_creation_from_root(&root);
-                        let selection = (project, name.clone(), preserve_hull);
+                        let selection = (name.clone(), preserve_hull);
                         shell.submit_project_command(
-                            move |runtime| async move { runtime.create_project(CommandId::new(), project, name, root).await },
+                            move |runtime| async move {
+                                Ok(match runtime.create_project(CommandId::new(), project, name, root).await? {
+                                    hull_core::ProjectCreationOutcome::Created(project) => {
+                                        ProjectCommandOutcome::Created(project)
+                                    }
+                                    hull_core::ProjectCreationOutcome::AlreadyExists(project) => {
+                                        ProjectCommandOutcome::AlreadyExists(project)
+                                    }
+                                })
+                            },
                             Some(selection), cx,
                         );
                     }
@@ -276,6 +285,7 @@ impl AppShell {
                 runtime
                     .rename_project(CommandId::new(), project, name)
                     .await
+                    .map(|()| ProjectCommandOutcome::Saved)
             },
             None,
             cx,
@@ -285,11 +295,13 @@ impl AppShell {
     pub(super) fn submit_project_command<F, Fut>(
         &mut self,
         operation: F,
-        select_created: Option<(ProjectId, String, bool)>,
+        select_created: Option<(String, bool)>,
         cx: &mut Context<Self>,
     ) where
         F: FnOnce(hull_runtime::Runtime) -> Fut + 'static,
-        Fut: std::future::Future<Output = Result<(), hull_runtime::RuntimeError>> + Send + 'static,
+        Fut: std::future::Future<Output = Result<ProjectCommandOutcome, hull_runtime::RuntimeError>>
+            + Send
+            + 'static,
     {
         let Some(data) = self.host_runtime_data() else {
             self.project_notice = Some("Hull is not connected".to_owned());
@@ -305,8 +317,8 @@ impl AppShell {
             this.update(cx, |shell, cx| {
                 shell.project_command_task = None;
                 match result {
-                    Ok(()) => {
-                        if let Some((project, name, preserve_hull)) = select_created {
+                    Ok(ProjectCommandOutcome::Created(project)) => {
+                        if let Some((name, preserve_hull)) = select_created {
                             shell.reset_project_event_consumer();
                             if let Some(data) = shell.host_runtime_data() {
                                 shell.runtime_data = Some(data.for_project(project, name));
@@ -322,6 +334,26 @@ impl AppShell {
                         }
                         shell.request_project_list(cx);
                     }
+                    Ok(ProjectCommandOutcome::AlreadyExists(existing_project)) => {
+                        if let Some((requested_name, preserve_hull)) = select_created {
+                            let existing_name = shell.project_name(existing_project, cx);
+                            let name = if existing_name.is_empty() {
+                                requested_name
+                            } else {
+                                existing_name
+                            };
+                            shell.switch_project(existing_project, name, preserve_hull, cx);
+                            shell.request_project_list(cx);
+                            shell.portable_import_notice = Some(PortableImportNotice {
+                                message: "This folder is already open.".to_owned(),
+                                choose_folder: false,
+                            });
+                        } else {
+                            shell.project_notice =
+                                Some("Could not save project changes. Try again.".to_owned());
+                        }
+                    }
+                    Ok(ProjectCommandOutcome::Saved) => shell.request_project_list(cx),
                     Err(_) => {
                         shell.project_notice =
                             Some("Could not save project changes. Try again.".to_owned());

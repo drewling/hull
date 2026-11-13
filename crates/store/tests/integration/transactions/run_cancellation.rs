@@ -4,7 +4,7 @@ use super::*;
 fn cancelling_a_running_run_ends_it_once() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
-    let project = create_project(&store);
+    let project = create_project(&store, directory.path());
     let owner = SeatId::new();
     let (_, _, new_run) = create_run(&store, project, owner);
     let run = new_run.id;
@@ -43,8 +43,8 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("activity.sqlite3");
     let store = Store::open(&path).unwrap();
-    let project = create_project(&store);
-    let foreign_project = create_project(&store);
+    let project = create_project(&store, directory.path());
+    let foreign_project = create_project(&store, directory.path());
     let owner = SeatId::new();
     let foreign_owner = SeatId::new();
     let (_, _, before) = create_run(&store, project, owner);
@@ -95,7 +95,7 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
 fn only_the_run_owner_can_finish_it() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
-    let project = create_project(&store);
+    let project = create_project(&store, directory.path());
     let owner = SeatId::new();
     let (_, _, new_run) = create_run(&store, project, owner);
     let run = new_run.id;
@@ -114,7 +114,7 @@ fn only_the_run_owner_can_finish_it() {
 fn route_switch_cannot_restart_an_interrupted_run_while_its_seat_is_busy() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
-    let project = create_project(&store);
+    let project = create_project(&store, directory.path());
     let owner = SeatId::new();
     let (_, _, first) = create_run(&store, project, owner);
     let first_id = first.id;

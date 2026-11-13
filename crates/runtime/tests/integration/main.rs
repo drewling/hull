@@ -17,6 +17,7 @@ mod profile_competing;
 mod profile_context;
 mod profile_resume;
 mod profile_shutdown;
+mod project_creation;
 mod project_roster_acceptance;
 mod route_fallback;
 mod routine_work_acceptance;

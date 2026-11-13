@@ -22,14 +22,16 @@ fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRu
     LeadRunAuthority { run }
 }
 
-fn create_lead_project(store: &Store, project: ProjectId, lead: SeatId) {
+fn create_lead_project(
+    store: &Store,
+    root_parent: &std::path::Path,
+    project: ProjectId,
+    lead: SeatId,
+) {
+    let root = root_parent.join(format!("project-{project}"));
+    std::fs::create_dir_all(&root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Lead authority test",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), project, "Lead authority test", &root)
         .unwrap();
     store
         .ensure_project_lead(CommandId::new(), project, lead)
@@ -50,31 +52,31 @@ fn lead_slice_input(
 }
 
 #[test]
-fn revoked_lead_cannot_mutate_pod() {
+fn non_designated_member_can_create_a_pod() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
     let project = ProjectId::new();
     let lead = SeatId::new();
-    create_lead_project(&store, project, lead);
-    let authority = lead_run_authority(&store, project, lead);
+    create_lead_project(&store, directory.path(), project, lead);
+    let worker = SeatId::new();
     store
-        .revoke_project_lead(CommandId::new(), project, lead)
+        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
         .unwrap();
-    assert!(matches!(
-        store.create_pod_for_lead(
+    let authority = lead_run_authority(&store, project, worker);
+    store
+        .create_pod_for_lead(
             CreatePodInput {
                 command_id: CommandId::new(),
                 project,
                 pod: PodId::new(),
                 name: "Late pod".to_owned(),
-                actor: Actor::Seat(lead),
+                actor: Actor::Seat(worker),
             },
             authority.run,
-            lead,
-        ),
-        Err(StoreError::ProjectLeadUnavailable)
-    ));
-    assert_eq!(store.project_roster(project, 10).unwrap().pods, Vec::new());
+            worker,
+        )
+        .unwrap();
+    assert_eq!(store.project_roster(project, 10).unwrap().pods.len(), 1);
 }
 
 #[test]
@@ -84,7 +86,7 @@ fn lead_mission_creation_persists_after_store_reopen() {
     let store = Store::open(&store_path).unwrap();
     let project = ProjectId::new();
     let lead = SeatId::new();
-    create_lead_project(&store, project, lead);
+    create_lead_project(&store, directory.path(), project, lead);
     let authority = lead_run_authority(&store, project, lead);
     let mission_input = CreateMissionInput {
         command_id: CommandId::new(),
@@ -97,26 +99,6 @@ fn lead_mission_creation_persists_after_store_reopen() {
     store
         .create_mission_for_lead(mission_input.clone(), authority.run, lead)
         .unwrap();
-    let run = authority.run;
-    let seat = lead;
-    store
-        .revoke_project_lead(CommandId::new(), project, lead)
-        .unwrap();
-    assert!(matches!(
-        store.create_mission_for_lead(
-            CreateMissionInput {
-                command_id: CommandId::new(),
-                project,
-                mission: hull_core::MissionId::new(),
-                name: "Late mission".to_owned(),
-                goal: None,
-                done_condition: None,
-            },
-            run,
-            seat,
-        ),
-        Err(StoreError::ProjectLeadUnavailable)
-    ));
     drop(store);
     let store = Store::open(&store_path).unwrap();
     let snapshot = store.project_mission_snapshot(project).unwrap();
@@ -150,13 +132,15 @@ fn lead_slice_creation_checks_run_owner_and_seat_attribution() {
     let project = ProjectId::new();
     let other_project = ProjectId::new();
     let lead = SeatId::new();
-    create_lead_project(&store, project, lead);
+    create_lead_project(&store, directory.path(), project, lead);
+    let other_root = directory.path().join(format!("project-{other_project}"));
+    std::fs::create_dir_all(&other_root).unwrap();
     store
         .create_project(
             CommandId::new(),
             other_project,
             "Other project",
-            std::path::Path::new("/project"),
+            &other_root,
         )
         .unwrap();
     let mission = hull_core::MissionId::new();
@@ -195,15 +179,6 @@ fn lead_slice_creation_checks_run_owner_and_seat_attribution() {
         .expect("lead slice creation must be recorded");
     assert_eq!(event.actor, Actor::Seat(lead));
 
-    let run = authority.run;
-    let seat = lead;
-    store
-        .revoke_project_lead(CommandId::new(), project, lead)
-        .unwrap();
-    assert!(matches!(
-        store.create_slice_for_lead(lead_slice_input(project, mission, "Late slice"), run, seat),
-        Err(StoreError::ProjectLeadUnavailable)
-    ));
     drop(store);
     let store = Store::open(&store_path).unwrap();
     let snapshot = store.project_mission_snapshot(project).unwrap();
@@ -227,13 +202,15 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
     let project = ProjectId::new();
     let other_project = ProjectId::new();
     let lead = SeatId::new();
-    create_lead_project(&store, project, lead);
+    create_lead_project(&store, directory.path(), project, lead);
+    let other_root = directory.path().join(format!("project-{other_project}"));
+    std::fs::create_dir_all(&other_root).unwrap();
     store
         .create_project(
             CommandId::new(),
             other_project,
             "Other project",
-            std::path::Path::new("/project"),
+            &other_root,
         )
         .unwrap();
     let other_mission = hull_core::MissionId::new();

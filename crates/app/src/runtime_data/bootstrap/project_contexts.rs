@@ -2,6 +2,8 @@ use super::wake_consumer::runtime_diagnostics::{Severity, report_runtime_error};
 use super::{HostProviderRouteSettings, Runtime};
 use hull_core::ProjectId;
 use hull_runtime::ShutdownMode;
+#[cfg(test)]
+pub(super) mod test_support;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -95,35 +97,6 @@ impl ProjectRuntimeContexts {
         Self {
             data_dir: Some(data_dir),
             startup_project,
-            route_settings,
-            root_runtime: runtime,
-            contexts: RwLock::new(contexts),
-            archived_projects: RwLock::new(HashSet::new()),
-            recovery_issues: RwLock::new(HashMap::new()),
-            changed: Notify::new(),
-            closed: AtomicBool::new(false),
-            discovery_offset: AtomicUsize::new(0),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn for_test(
-        startup_project: ProjectId,
-        runtime: Runtime,
-        route_settings: HostProviderRouteSettings,
-    ) -> Self {
-        let mut contexts = HashMap::new();
-        contexts.insert(
-            startup_project,
-            ProjectRuntimeContext {
-                project: startup_project,
-                runtime: runtime.clone(),
-                route_settings: route_settings.clone(),
-            },
-        );
-        Self {
-            data_dir: None,
-            startup_project: Some(startup_project),
             route_settings,
             root_runtime: runtime,
             contexts: RwLock::new(contexts),
@@ -519,18 +492,20 @@ mod tests {
             } else {
                 ProjectId::new()
             };
+            let project_root = root.join(format!("project-{index}"));
+            std::fs::create_dir_all(&project_root).unwrap();
             runtime
                 .create_project(
                     CommandId::new(),
                     project,
                     format!("Project {index}"),
-                    root.clone(),
+                    project_root,
                 )
                 .await
                 .unwrap();
         }
-        let contexts = ProjectRuntimeContexts::for_test(
-            startup_project,
+        let contexts = test_support::without_data_dir(
+            Some(startup_project),
             runtime.clone(),
             HostProviderRouteSettings::default(),
         );

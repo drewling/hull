@@ -36,7 +36,8 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
     )
     .await
     .unwrap();
-    let (task, owner) = create_project_and_task(&runtime, project).await;
+    let (task, owner) =
+        create_project_and_task_at_root(&runtime, project, project_root.clone()).await;
     let command_id = CommandId::new();
     let run_id = RunId::new();
     let message_id = MessageId::new();
@@ -148,7 +149,8 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
     )
     .await
     .unwrap();
-    let (task, owner) = create_project_and_task(&runtime, project).await;
+    let (task, owner) =
+        create_project_and_task_at_root(&runtime, project, project_root.clone()).await;
     let command_id = CommandId::new();
     let run_id = RunId::new();
     let message_id = MessageId::new();

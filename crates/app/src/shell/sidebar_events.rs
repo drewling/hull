@@ -1,4 +1,4 @@
-use super::{AppDestination, AppShell, WideFocusTarget};
+use super::{AppDestination, AppShell, ProjectCommandOutcome, WideFocusTarget};
 use crate::decisions::InboxCountState;
 use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
 use crate::runtime_data::ProjectRecoveryIssue;
@@ -31,6 +31,7 @@ impl AppShell {
                         runtime
                             .archive_project(CommandId::new(), project, archived)
                             .await
+                            .map(|()| ProjectCommandOutcome::Saved)
                     },
                     None,
                     cx,

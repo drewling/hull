@@ -1,6 +1,6 @@
 //! Local slash-help dispatch. Discovery never expands or executes a command.
 
-use super::{CliError, CommandId, Path, ProjectId, Runtime, SeatId};
+use super::{CliError, Path, ProjectId, Runtime, SeatId};
 use hull_runtime::commands::{CommandKind, CommandRegistry, CommandScope};
 use serde_json::{Value, json};
 use std::{env, fs};
@@ -38,15 +38,9 @@ pub async fn open_help_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), 
     .await
     .map_err(|_| CliError("open local help: blocking worker failed".into()))??;
     let runtime = Runtime::new(store, artifacts, Vec::new(), Vec::new())?;
-    match runtime.project_roster(project, 1).await {
-        Ok(_) => {}
-        Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => {
-            runtime
-                .create_project(CommandId::new(), project, "My workspace".into(), root)
-                .await?;
-        }
-        Err(error) => return Err(error.into()),
-    }
+    let project =
+        super::runtime_setup::ensure_project_for_root(&runtime, project, "My workspace", root)
+            .await?;
     Ok((runtime, project))
 }
 
