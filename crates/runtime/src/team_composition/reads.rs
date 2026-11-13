@@ -187,8 +187,8 @@ pub(crate) async fn read_project_task_result(
             | StoreError::InvalidTransition,
         )) => {
             return ToolOutcome::Error {
-                code: "not_authorized_as_lead".into(),
-                message: "not authorized as lead".into(),
+                code: "not_authorized".into(),
+                message: "run is not authorized for this project".into(),
             };
         }
         Err(_) => {
@@ -303,8 +303,8 @@ fn project_seat_plan_result(plan: Result<hull_core::TodoPlan, RuntimeError>) -> 
             | crate::StoreError::InvalidTransition,
         )) => {
             return ToolOutcome::Error {
-                code: "not_authorized_as_lead".into(),
-                message: "not authorized as lead".into(),
+                code: "not_authorized".into(),
+                message: "run is not authorized for this project".into(),
             };
         }
         Err(_) => {
@@ -368,13 +368,13 @@ mod lead_plan_tests {
     }
 
     #[test]
-    fn stale_lead_fence_maps_to_generic_authorization_denial() {
+    fn stale_run_maps_to_generic_authorization_denial() {
         let outcome = project_seat_plan_result(Err(RuntimeError::Store(StoreError::StaleFence)));
         let ToolOutcome::Error { code, message } = outcome else {
             panic!("expected authorization error");
         };
-        assert_eq!(code, "not_authorized_as_lead");
-        assert_eq!(message, "not authorized as lead");
+        assert_eq!(code, "not_authorized");
+        assert_eq!(message, "run is not authorized for this project");
     }
 
     #[test]
