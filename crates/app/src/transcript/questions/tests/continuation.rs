@@ -282,17 +282,58 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, com
         .unwrap();
     assert_eq!(retry_wakes.len(), 1);
     assert_eq!(retry_wakes[0].id, wakes[0].id);
-    let outcome = executor
-        .block_on(runtime.dispatch_wake(WakeDispatchInput {
-            project: Some(project),
-            wake: wakes[0].clone(),
-            generate_command_id: CommandId::new(),
-            route: Some(route),
-            effort: None,
-            max_output_tokens: Some(32),
-        }))
-        .unwrap();
-    assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { .. }));
+    if completed {
+        let consumer_data = crate::runtime_data::RuntimeHostData::for_test(
+            runtime.clone(),
+            executor.handle().clone(),
+            project,
+            hull_runtime::HostProviderRouteSettings {
+                default_route: Some(route.clone()),
+                ..Default::default()
+            },
+        );
+        let mut admitted = runtime.subscribe_run_admitted();
+        let mut changes = runtime.subscribe_changes();
+        let (stop, consumer) =
+            crate::runtime_data::test_support::start_wake_consumer(&consumer_data, route.clone());
+        executor.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let next = loop {
+                    let event = admitted.recv().await.unwrap();
+                    if event.project == Some(project) && event.seat == seat {
+                        break event.run;
+                    }
+                };
+                loop {
+                    if runtime
+                        .run_record(Some(project), next)
+                        .await
+                        .unwrap()
+                        .is_some_and(|run| run.state == hull_core::RunState::Completed)
+                    {
+                        break;
+                    }
+                    changes.recv().await.unwrap();
+                }
+            })
+            .await
+            .expect("project chat wake must complete");
+            stop.send(()).unwrap();
+            consumer.await.unwrap();
+        });
+    } else {
+        let outcome = executor
+            .block_on(runtime.dispatch_wake(WakeDispatchInput {
+                project: Some(project),
+                wake: wakes[0].clone(),
+                generate_command_id: CommandId::new(),
+                route: Some(route),
+                effort: None,
+                max_output_tokens: Some(32),
+            }))
+            .unwrap();
+        assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { .. }));
+    }
     assert_eq!(provider.request_count(), if completed { 3 } else { 2 });
     let messages = provider
         .requests(|requests| requests.last().map(|request| request.messages.clone()))
