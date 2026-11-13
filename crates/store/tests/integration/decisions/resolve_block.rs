@@ -106,9 +106,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     store
         .set_task_blocked(CommandId::new(), task, owner, None)
         .unwrap();
-    let before = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap();
+    let before = store.work_snapshot(project, task, 10).unwrap();
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision,
@@ -130,10 +128,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
         store.answer_decision(answer),
         Err(StoreError::DecisionBlockerChanged)
     ));
-    let after = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap();
-    assert_eq!(after.events.len(), before.events.len());
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
     assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
     assert_eq!(
         store

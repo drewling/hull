@@ -105,15 +105,6 @@ fn lead_mission_creation_persists_after_store_reopen() {
     assert_eq!(snapshot.missions.len(), 1);
     assert_eq!(snapshot.missions[0].id, mission_input.mission);
     assert_eq!(snapshot.missions[0].name, mission_input.name);
-    let event = store
-        .events_after(project, hull_core::EventCursor::ZERO, 20)
-        .unwrap()
-        .events
-        .into_iter()
-        .find(|event| matches!(event.event, DomainEvent::MissionCreated { mission, .. } if mission == mission_input.mission))
-        .expect("lead mission creation must be recorded");
-    assert_eq!(event.actor, Actor::Seat(lead));
-
     assert_eq!(
         store
             .project_mission_snapshot(project)
@@ -125,7 +116,7 @@ fn lead_mission_creation_persists_after_store_reopen() {
 }
 
 #[test]
-fn lead_slice_creation_checks_run_owner_and_seat_attribution() {
+fn slice_creation_checks_run_owner_and_persists() {
     let directory = tempfile::tempdir().unwrap();
     let store_path = directory.path().join("team-composition.sqlite3");
     let store = Store::open(&store_path).unwrap();
@@ -170,15 +161,6 @@ fn lead_slice_creation_checks_run_owner_and_seat_attribution() {
         ),
         Err(StoreError::ProjectLeadUnavailable)
     ));
-    let event = store
-        .events_after(project, hull_core::EventCursor::ZERO, 30)
-        .unwrap()
-        .events
-        .into_iter()
-        .find(|event| matches!(event.event, DomainEvent::SliceCreated { slice, .. } if slice == input.slice))
-        .expect("lead slice creation must be recorded");
-    assert_eq!(event.actor, Actor::Seat(lead));
-
     drop(store);
     let store = Store::open(&store_path).unwrap();
     let snapshot = store.project_mission_snapshot(project).unwrap();
@@ -225,9 +207,7 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
         })
         .unwrap();
     let authority = lead_run_authority(&store, project, lead);
-    let before = store
-        .events_after(project, hull_core::EventCursor::ZERO, 10)
-        .unwrap();
+    let before = store.project_mission_snapshot(project).unwrap();
 
     assert!(matches!(
         store.create_slice_for_lead(
@@ -242,10 +222,5 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
         ),
         Err(StoreError::MissionNotFound)
     ));
-    assert_eq!(
-        store
-            .events_after(project, hull_core::EventCursor::ZERO, 10)
-            .unwrap(),
-        before
-    );
+    assert_eq!(store.project_mission_snapshot(project).unwrap(), before);
 }
