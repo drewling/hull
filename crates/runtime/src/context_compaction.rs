@@ -183,14 +183,10 @@ pub(super) fn complete_projection(
     protected_context: &[Message],
     history: &[Message],
     request_messages: &[Message],
-    current_transcript: &[Message],
+    current_transcript_ids: &HashSet<MessageId>,
     todo_nudge: Option<&Message>,
 ) -> Vec<Message> {
     let request_ids = request_messages
-        .iter()
-        .map(Message::id)
-        .collect::<HashSet<_>>();
-    let current_transcript_ids = current_transcript
         .iter()
         .map(Message::id)
         .collect::<HashSet<_>>();

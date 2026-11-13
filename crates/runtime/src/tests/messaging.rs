@@ -130,9 +130,7 @@ impl Provider for MessagingProvider {
             ContentBlock::Text { text } => Some(text.clone()),
             _ => None,
         });
-        // The runtime places a pending turn's user message after its tool-call exchange.
-        let answered_tool = request.messages().len() >= 2
-            && request.messages()[request.messages().len() - 2].role() == Role::Tool;
+        let answered_tool = last.role() == Role::Tool;
         let stream = match text.as_deref() {
             _ if answered_tool => text_stream("sent"),
             Some("start") => tool_call(

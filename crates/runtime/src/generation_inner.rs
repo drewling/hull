@@ -124,6 +124,8 @@ impl Runtime {
                     &prior_chat_history,
                     &raw_projected_transcript,
                 );
+                // Later tool rows belong after this turn's input, not before it as prior history.
+                let mut current_transcript_ids = raw_projected_transcript.iter().map(hull_core::Message::id).collect();
                 let mut todo_nudge = None;
                 if let Some(reason) = &prompt_veto {
                     final_text = format!("Prompt blocked by configured hook: {reason}");
@@ -203,7 +205,7 @@ impl Runtime {
                         &protected_context,
                         &prompt_history,
                         &messages,
-                        &raw_projected_transcript,
+                        &current_transcript_ids,
                         todo_nudge.as_ref(),
                     );
                     conversation.clone_from(&full_projection);
@@ -325,7 +327,7 @@ impl Runtime {
                                 &protected_context,
                                 &compacted_history,
                                 &messages,
-                                &raw_projected_transcript,
+                                &current_transcript_ids,
                                 todo_nudge.as_ref(),
                             );
                             let compacted_count = context_compaction::count_request_input(
@@ -504,6 +506,7 @@ impl Runtime {
                         tool_turn::ToolTurnState {
                             transcript_sequence: &mut transcript_sequence,
                             compaction_history: &mut compaction_history,
+                            current_transcript_ids: &mut current_transcript_ids,
                             conversation: &mut conversation,
                             completed_work_landing: &mut completed_work_landing,
                             provider_error: &mut provider_error,
