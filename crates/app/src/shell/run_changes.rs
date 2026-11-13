@@ -33,13 +33,13 @@ impl AppShell {
                             if let Some(data) = shell.host_runtime_data() {
                                 shell.refresh_decision_notifications(data, false, cx);
                             }
-                            shell.refresh_data_change(project, decision, window, cx)
+                            shell.refresh_data_change((project, decision), false, window, cx)
                         }
                         None => {
                             if let Some(data) = shell.host_runtime_data() {
                                 shell.refresh_decision_notifications(data, true, cx);
                             }
-                            drop(shell.refresh_data_change(None, None, window, cx));
+                            drop(shell.refresh_data_change((None, None), true, window, cx));
                             shell.refresh_run_change(None, cx)
                         }
                     })
@@ -156,22 +156,28 @@ impl AppShell {
 
     pub(super) fn refresh_data_change(
         &mut self,
-        project: Option<ProjectId>,
-        decision: Option<hull_core::DecisionId>,
+        change: (Option<ProjectId>, Option<hull_core::DecisionId>),
+        conservative: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(RuntimeProjectData, gpui::AnyWindowHandle)> {
+        let (project, decision) = change;
         self.refresh_inbox_count(cx);
         let projects = project.map(|project| [project]);
         if let Some(inbox) = &self.inbox {
-            if let Some(decision) = decision {
-                inbox.update(cx, |inbox, cx| {
-                    inbox.refresh_external(&[decision], window, cx)
-                });
-            } else {
+            if conservative {
                 drop(inbox.update(cx, |inbox, cx| {
                     inbox.refresh_external_projects(projects.as_ref().map(|ids| ids.as_slice()), cx)
                 }));
+            } else {
+                let decisions = decision.map(|decision| [decision]);
+                inbox.update(cx, |inbox, cx| {
+                    inbox.refresh_external(
+                        decisions.as_ref().map_or(&[], |ids| ids.as_slice()),
+                        window,
+                        cx,
+                    )
+                });
             }
         }
         let decisions = decision.map(|decision| [decision]);
