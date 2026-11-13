@@ -690,9 +690,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         )
         .await
         .unwrap();
-    let mut feed = runtime
-        .subscribe_project_events(project, hull_core::EventCursor::ZERO)
-        .unwrap();
+    let mut changes = runtime.subscribe_changes();
     enable_away(&runtime).await;
     let interval = runtime
         .away_policy()
@@ -702,13 +700,18 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let page = feed.next_page().await.unwrap();
-            let answered = page.events.iter().any(|event| matches!(&event.event,
-                hull_core::DomainEvent::DecisionAnswered { answer, .. } if answer.decision == decision));
-            assert!(feed.acknowledge(page.next_cursor));
-            if answered { break; }
+            if let hull_runtime::RuntimeChange::Data {
+                decision: Some(changed),
+                ..
+            } = changes.recv().await.unwrap()
+                && changed == decision
+            {
+                break;
+            }
         }
-    }).await.expect("Away should route and answer the waiting question");
+    })
+    .await
+    .expect("Away should route and answer the waiting question");
     host.requests(|requests| {
         let text = format!("{:?}", requests[2].messages);
         assert!(text.contains(&decision.to_string()));
