@@ -1,4 +1,7 @@
-use crate::{Runtime, ToolExecutionContext};
+use crate::{
+    Runtime, ToolExecutionContext,
+    filesystem_scan::{ScanBudget, ScanStep, scan_budget_description},
+};
 use hull_core::{ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome, ToolSchema};
 use ignore::{DirEntry, WalkBuilder};
 use std::{
@@ -15,12 +18,12 @@ const COLLAPSED_DIRS: [&str; 5] = [".git", "node_modules", "target", "dist", ".v
 pub(crate) fn schema() -> ToolSchema {
     let schema = serde_json::json!({
         "type": "object",
-        "description": "List a project directory. Pass project_id to select another project; otherwise use the current project.",
+        "description": "List a directory relative to the project root by default; absolute paths, parent components, and symlinks are followed. Pass project_id to select another project; otherwise use the current project. If the listing is incomplete, narrow the path and retry.",
         "properties": {
             "project_id": {"type": "string"},
-            "path": {"type": "string"},
+            "path": {"type": "string", "description": "Directory path relative to the project root unless absolute."},
             "depth": {"type": "integer"},
-            "max_entries": {"type": "integer", "description": "Maximum entries to return, from 1 to 500. The response reports omitted entries."}
+            "max_entries": {"type": "integer", "description": "Maximum entries to return, from 1 to 500. The response reports omitted entries. Scans also stop at a disclosed entry/time budget."}
         },
         "additionalProperties": false
     });
@@ -124,12 +127,16 @@ async fn list_dir(root: PathBuf, call: &ToolCall, cancellation: CancellationToke
         .map(str::to_owned);
     let depth = bounded_limit(args.get("depth"), 2).min(MAX_DEPTH);
     let limit = bounded_limit(args.get("max_entries"), DEFAULT_ENTRIES).max(1);
-    match tokio::task::spawn_blocking(move || list_dir_sync(&root, path.as_deref(), depth, limit))
-        .await
+    let scan_cancellation = cancellation.clone();
+    match tokio::task::spawn_blocking(move || {
+        list_dir_sync(&root, path.as_deref(), depth, limit, scan_cancellation)
+    })
+    .await
     {
         Ok(Ok(text)) => ToolOutcome::Success {
             content: vec![ContentBlock::Text { text }],
         },
+        Ok(Err(())) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
         _ => ToolOutcome::Error {
             code: "list_dir_failed".into(),
             message: "project directory could not be listed".into(),
@@ -142,22 +149,37 @@ fn list_dir_sync(
     selected: Option<&str>,
     depth: usize,
     limit: usize,
+    cancellation: CancellationToken,
 ) -> Result<String, ()> {
     let base = resolve_base(root, selected)?;
     let heading = selected
         .filter(|selected| !selected.is_empty() && *selected != ".")
         .unwrap_or(".");
-    let (entries, incomplete) = scan_directory(&base, depth)?;
+    let (entries, incomplete, budget_reached) = scan_directory(&base, depth, cancellation)?;
     let end = limit.min(entries.len());
     let truncated = entries.len() - end;
     let mut lines = entries[..end].to_vec();
     if truncated > 0 {
-        let guidance = if limit < DEFAULT_ENTRIES {
+        let guidance = if budget_reached {
+            "list a narrower path to see more"
+        } else if limit < DEFAULT_ENTRIES {
             "increase max_entries to see more"
         } else {
             "list a narrower path to see more"
         };
-        lines.push(format!("[{truncated} entries omitted; {guidance}]"));
+        if incomplete || budget_reached {
+            lines.push(format!(
+                "[At least {truncated} scanned entries omitted; {guidance}]"
+            ));
+        } else {
+            lines.push(format!("[{truncated} entries omitted; {guidance}]"));
+        }
+    }
+    if budget_reached {
+        lines.push(format!(
+            "[Directory listing incomplete: {}; entries may be missing. Narrow the path and retry.]",
+            scan_budget_description()
+        ));
     }
     if incomplete {
         lines.push(
@@ -180,7 +202,11 @@ fn is_collapsed_name(entry: &DirEntry) -> bool {
         && fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir())
 }
 
-fn scan_directory(base: &Path, depth: usize) -> Result<(Vec<String>, bool), ()> {
+fn scan_directory(
+    base: &Path,
+    depth: usize,
+    cancellation: CancellationToken,
+) -> Result<(Vec<String>, bool, bool), ()> {
     let mut tree = Node {
         directory: true,
         ..Node::default()
@@ -193,10 +219,19 @@ fn scan_directory(base: &Path, depth: usize) -> Result<(Vec<String>, bool), ()> 
         .require_git(false)
         .max_depth(Some(depth + 1))
         .add_custom_ignore_filename(".agentignore")
-        .sort_by_file_name(std::cmp::Ord::cmp)
         .filter_entry(|entry| !is_collapsed_name(entry));
     let mut incomplete = false;
+    let mut budget_reached = false;
+    let mut budget = ScanBudget::new(cancellation);
     for entry in builder.build() {
+        match budget.visit_entry() {
+            ScanStep::Continue => {}
+            ScanStep::LimitReached => {
+                budget_reached = true;
+                break;
+            }
+            ScanStep::Cancelled => return Err(()),
+        }
         let Ok(entry) = entry else {
             incomplete = true;
             continue;
@@ -224,7 +259,7 @@ fn scan_directory(base: &Path, depth: usize) -> Result<(Vec<String>, bool), ()> 
     }
     let mut entries = Vec::new();
     collect_children(&tree, 0, depth, &mut entries);
-    Ok((entries, incomplete))
+    Ok((entries, incomplete, budget_reached))
 }
 
 fn insert_collapsed_children(tree: &mut Node, parent: &Path, relative_parent: &str) {
@@ -309,10 +344,30 @@ mod tests {
             selected,
             depth,
             limit,
+            tokio_util::sync::CancellationToken::new(),
         )
     }
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn directory_listing_stops_when_scan_cancellation_is_requested() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("entry.txt"), "").unwrap();
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        cancellation.cancel();
+
+        assert!(
+            super::list_dir_sync(
+                &fs::canonicalize(temp.path()).unwrap(),
+                None,
+                2,
+                500,
+                cancellation,
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn directory_tree_is_sorted_folders_first_and_collapses_large_ignored_folders() {
@@ -405,16 +460,19 @@ mod tests {
     }
 
     #[test]
-    fn directory_listing_finishes_after_the_former_scan_ceiling() {
+    fn directory_listing_discloses_scan_budget_exhaustion() {
         let temp = tempfile::tempdir().unwrap();
-        let entries = 20_001;
+        let entries = crate::filesystem_scan::max_scan_entries() + 64;
         for index in 0..entries {
             fs::write(temp.path().join(format!("entry-{index:05}.txt")), "").unwrap();
         }
 
         let output = scan(temp.path(), None, 2, entries + 1).unwrap();
 
-        assert_eq!(output.lines().count(), entries + 1);
-        assert!(output.contains("entry-20000.txt"));
+        assert!(
+            output.contains("incomplete: scan budget reached"),
+            "got: {output}"
+        );
+        assert!(output.lines().count() < entries + 1);
     }
 }

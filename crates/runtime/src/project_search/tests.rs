@@ -23,6 +23,7 @@ fn grep_sync(
         context,
         mode,
         limit,
+        tokio_util::sync::CancellationToken::new(),
     )
 }
 
@@ -32,7 +33,13 @@ fn glob_sync(
     pattern: &str,
     limit: usize,
 ) -> Result<String, ()> {
-    super::glob_sync(&std::fs::canonicalize(root).unwrap(), path, pattern, limit)
+    super::glob_sync(
+        &std::fs::canonicalize(root).unwrap(),
+        path,
+        pattern,
+        limit,
+        tokio_util::sync::CancellationToken::new(),
+    )
 }
 use std::fs;
 #[cfg(unix)]
@@ -98,6 +105,31 @@ fn grep_respects_ignore_files_binary_and_result_modes() {
 }
 
 #[test]
+fn grep_and_glob_stop_when_scan_cancellation_is_requested() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("needle.txt"), "needle").unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    cancellation.cancel();
+
+    assert!(
+        super::grep_sync(
+            &root,
+            None,
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250,
+            cancellation.clone(),
+        )
+        .is_err()
+    );
+    assert!(super::glob_sync(&root, None, "*.txt", 250, cancellation).is_err());
+}
+
+#[test]
 fn grep_discloses_oversized_file_instead_of_reporting_no_matches() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("oversized.txt");
@@ -160,9 +192,9 @@ fn grep_counts_matches_past_the_former_per_file_limit() {
 }
 
 #[test]
-fn project_search_and_glob_finish_after_the_former_scan_ceiling() {
+fn project_search_and_glob_disclose_scan_budget_exhaustion() {
     let temp = tempfile::tempdir().unwrap();
-    let entries = 20_001;
+    let entries = crate::filesystem_scan::max_scan_entries() + 64;
     for index in 0..entries {
         fs::write(
             temp.path().join(format!("entry-{index:05}.txt")),
@@ -184,8 +216,16 @@ fn project_search_and_glob_finish_after_the_former_scan_ceiling() {
     .unwrap();
     let glob = glob_sync(temp.path(), None, "*.txt", entries).unwrap();
 
-    assert_eq!(grep.lines().count(), entries);
-    assert_eq!(glob.lines().count(), entries);
+    assert!(
+        grep.contains("incomplete: scan budget reached"),
+        "got: {grep}"
+    );
+    assert!(
+        glob.contains("incomplete: scan budget reached"),
+        "got: {glob}"
+    );
+    assert!(grep.lines().count() < entries);
+    assert!(glob.lines().count() < entries);
 }
 
 #[cfg(unix)]

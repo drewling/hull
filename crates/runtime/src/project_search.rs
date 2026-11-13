@@ -1,7 +1,10 @@
 mod glob_newest;
 use glob_newest::glob_sync;
 
-use crate::tools::tool_error;
+use crate::{
+    filesystem_scan::{ScanBudget, ScanStep, scan_budget_description},
+    tools::tool_error,
+};
 use globset::{GlobBuilder, GlobMatcher};
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, SearcherBuilder, sinks};
@@ -63,6 +66,7 @@ pub(super) async fn grep(
         .unwrap_or("files_with_matches")
         .to_owned();
     let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
+    let scan_cancellation = cancellation.clone();
     let result = tokio::task::spawn_blocking(move || {
         grep_sync(
             &root,
@@ -73,11 +77,13 @@ pub(super) async fn grep(
             context_lines,
             &mode,
             limit,
+            scan_cancellation,
         )
     })
     .await;
     match result {
         Ok(Ok(text)) => success(text),
+        Ok(Err(())) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
         Ok(Err(())) | Err(_) => {
             tool_error("search_failed", "project search could not be completed")
         }
@@ -111,12 +117,20 @@ pub(super) async fn glob(
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
     let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
+    let scan_cancellation = cancellation.clone();
     match tokio::task::spawn_blocking(move || {
-        glob_sync(&root, path_arg.as_deref(), &pattern, limit)
+        glob_sync(
+            &root,
+            path_arg.as_deref(),
+            &pattern,
+            limit,
+            scan_cancellation,
+        )
     })
     .await
     {
         Ok(Ok(text)) => success(text),
+        Ok(Err(())) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
         _ => tool_error("glob_failed", "project glob could not be completed"),
     }
 }
@@ -135,6 +149,7 @@ fn grep_sync(
     context_lines: usize,
     mode: &str,
     limit: usize,
+    cancellation: CancellationToken,
 ) -> Result<String, ()> {
     let (canonical_root, base) = resolve_base(root, path)?;
     let matcher = RegexMatcherBuilder::new()
@@ -151,8 +166,18 @@ fn grep_sync(
     let mut oversized_file_count = 0usize;
     let mut oversized_paths = Vec::new();
     let mut incomplete = false;
+    let mut budget_reached = false;
+    let mut budget = ScanBudget::new(cancellation);
     let walker = walker(&base);
     for entry in walker.build() {
+        match budget.visit_entry() {
+            ScanStep::Continue => {}
+            ScanStep::LimitReached => {
+                budget_reached = true;
+                break;
+            }
+            ScanStep::Cancelled => return Err(()),
+        }
         let Ok(entry) = entry else {
             incomplete = true;
             continue;
@@ -238,7 +263,11 @@ fn grep_sync(
         }
     }
     if omitted > 0 {
-        output.push(format!("[{omitted} results omitted]"));
+        if incomplete || oversized_file_count > 0 || budget_reached {
+            output.push(format!("[At least {omitted} scanned results omitted]"));
+        } else {
+            output.push(format!("[{omitted} results omitted]"));
+        }
     }
     if oversized_file_count > 0 {
         let disclosed_paths = oversized_paths
@@ -254,6 +283,12 @@ fn grep_sync(
         };
         output.push(format!(
             "[Search incomplete: skipped {oversized_file_count} file(s) larger than 1 MiB; matches may be missing. Skipped paths: {disclosed_paths}{undisclosed}]"
+        ));
+    }
+    if budget_reached {
+        output.push(format!(
+            "[Search incomplete: {}; matches may be missing. Narrow the path or pattern and retry.]",
+            scan_budget_description()
         ));
     }
     if incomplete {
