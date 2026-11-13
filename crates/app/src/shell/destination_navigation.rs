@@ -407,22 +407,31 @@ impl AppShell {
     pub(super) fn initialize_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.destination.is_inbox()
             && self.inbox.is_none()
-            && let Some(data) = self.runtime_data.clone()
+            && let Some(host) = self.host_runtime_data()
         {
             let project_scope = match self.destination {
                 AppDestination::ProjectInbox(project) => Some(project),
                 _ => None,
             };
             let filter = hull_runtime::DecisionInboxFilter::WaitingOnYou;
-            let inbox = cx.new(|cx| match project_scope {
-                Some(project) => crate::decisions_view::DecisionsView::new_scoped(
-                    data,
+            let inbox = cx.new(|cx| match self.runtime_data.clone() {
+                Some(data) => match project_scope {
+                    Some(project) => crate::decisions_view::DecisionsView::new_scoped(
+                        &data,
+                        filter,
+                        Some(project),
+                        window,
+                        cx,
+                    ),
+                    None => crate::decisions_view::DecisionsView::new(&data, filter, window, cx),
+                },
+                None => crate::decisions_view::DecisionsView::new_host(
+                    host,
                     filter,
-                    Some(project),
+                    project_scope,
                     window,
                     cx,
                 ),
-                None => crate::decisions_view::DecisionsView::new(data, filter, window, cx),
             });
             self.inbox_subscription = Some(cx.subscribe(
                 &inbox,
