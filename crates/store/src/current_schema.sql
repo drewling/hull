@@ -40,6 +40,7 @@ CREATE TABLE pending_messages(
     task_id TEXT REFERENCES tasks(id),
     from_seat TEXT NOT NULL,
     text TEXT NOT NULL,
+    display_text TEXT,
     created_at TEXT NOT NULL
 );
 CREATE TABLE pods(

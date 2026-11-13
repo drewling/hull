@@ -149,6 +149,8 @@ pub struct Message {
     content: Vec<ContentBlock>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sender_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     covered_up_to: Option<MessageId>,
 }
@@ -161,6 +163,7 @@ impl Message {
             role,
             content,
             sender_label: None,
+            display_text: None,
             covered_up_to: None,
         }
     }
@@ -174,6 +177,19 @@ impl Message {
     #[must_use]
     pub fn sender_label(&self) -> Option<&str> {
         self.sender_label.as_deref()
+    }
+
+    /// Sets a user-facing summary without changing the content sent to the model.
+    #[must_use]
+    pub fn with_display_text(mut self, text: String) -> Self {
+        self.display_text = Some(text);
+        self
+    }
+
+    /// Returns the user-facing summary, when the original content is internal context.
+    #[must_use]
+    pub fn display_text(&self) -> Option<&str> {
+        self.display_text.as_deref()
     }
 
     #[must_use]

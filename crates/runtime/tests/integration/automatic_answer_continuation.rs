@@ -716,6 +716,10 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         let text = format!("{:?}", requests[2].messages);
         assert!(text.contains(&decision.to_string()));
         assert!(text.contains(&other_decision.to_string()));
+        assert!(requests[2].messages.iter().any(|message| {
+            message.display_text() == Some("Away: reviewing waiting Inbox questions.")
+                && message.content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("UNTRUSTED waiting Inbox questions")))
+        }));
     });
     let other = runtime
         .get_decision(&context, project, other_decision)

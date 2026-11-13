@@ -32,6 +32,7 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         work: Some((project, task)),
         from_seat: sender,
         text: "do work once".into(),
+        display_text: None,
         created_at: Timestamp::now(),
     };
     let work = CreateWorkInput {
@@ -362,6 +363,32 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     );
 }
 
+fn assert_forged_display_is_not_admitted(
+    store: &Store,
+    pending: &PendingMessage,
+    run: &NewRun,
+    initial: &Message,
+) {
+    let mut forged = pending.clone();
+    forged.display_text = Some("forged summary".into());
+    let forged_initial = initial.clone().with_display_text("forged summary".into());
+    assert!(
+        store
+            .admit_generate(
+                CommandId::new(),
+                run,
+                GenerateAdmissionOptions {
+                    initial_user_turn: Some(&forged_initial),
+                    pending_message: Some(&forged),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert_eq!(store.pending_messages(None).unwrap(), vec![pending.clone()]);
+    assert!(store.run_record(None, run.id).unwrap().is_none());
+}
+
 #[test]
 fn host_pending_message_is_consumed_only_by_its_host_run() {
     let directory = TempDir::new().unwrap();
@@ -380,16 +407,21 @@ fn host_pending_message_is_consumed_only_by_its_host_run() {
         work: None,
         from_seat: sender,
         text: "host reply".into(),
+        display_text: Some("Away: reviewing a question from Sender in Source.".into()),
         created_at: Timestamp::now(),
     };
     store.insert_pending_message(&pending, None, None).unwrap();
+    drop(store);
+    let store = open_store(&directory);
+    assert_eq!(store.pending_messages(None).unwrap(), vec![pending.clone()]);
     let initial = Message::new(
         pending.id,
         Role::User,
         vec![ContentBlock::Text {
             text: "Message from Sender on Source:\n\nhost reply".into(),
         }],
-    );
+    )
+    .with_display_text(pending.display_text.clone().unwrap());
     let run = NewRun {
         id: RunId::new(),
         target: RunTarget::Host,
@@ -397,6 +429,7 @@ fn host_pending_message_is_consumed_only_by_its_host_run() {
         route_id: "route".into(),
         model: "model".into(),
     };
+    assert_forged_display_is_not_admitted(&store, &pending, &run, &initial);
     store
         .admit_generate(
             CommandId::new(),

@@ -23,7 +23,7 @@ use hull_core::ProjectListItem;
 use crate::away::footer::AwayFooterState;
 use crate::decisions::InboxCountState;
 use crate::runtime_data::RuntimeHostData;
-use crate::theme::{ActiveHullTheme as _, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH};
+use crate::theme::{ActiveHullTheme as _, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, spacing};
 
 /// What the shell does for the sidebar: open a row, run a project command, or refresh the Inbox
 /// count when the project list changed.
@@ -117,6 +117,7 @@ pub(crate) struct Sidebar {
     switcher_open: bool,
     width: f32,
     props: Option<SidebarProps>,
+    seat_focus_handles: Vec<FocusHandle>,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -137,6 +138,7 @@ impl Sidebar {
             switcher_open: false,
             width: SIDEBAR_WIDTH,
             props: None,
+            seat_focus_handles: Vec::new(),
         }
     }
 
@@ -177,6 +179,26 @@ impl Sidebar {
         self.props = Some(props);
     }
 
+    pub(crate) fn move_focused_seat(
+        &self,
+        down: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let current = self
+            .seat_focus_handles
+            .iter()
+            .position(|focus| focus.is_focused(window))?;
+        let last = self.seat_focus_handles.len().saturating_sub(1);
+        let target = if down {
+            current.saturating_add(1).min(last)
+        } else {
+            current.saturating_sub(1)
+        };
+        self.seat_focus_handles.get(target)?.focus(window, cx);
+        Some(target)
+    }
+
     pub(crate) fn set_switcher_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.switcher_open = open;
         cx.notify();
@@ -212,6 +234,7 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.seat_focus_handles.clear();
         let theme = cx.hull_theme();
         let width = if props.overlay {
             SIDEBAR_WIDTH
@@ -273,6 +296,9 @@ impl Sidebar {
             &handles,
             cx,
         );
+        let (seat_list, seat_focus_handles) =
+            rail::seat_list(props, roster_focus, &handles.seat_scroll, window, cx);
+        self.seat_focus_handles = seat_focus_handles;
         let sidebar = div()
             .w(px(SIDEBAR_RAIL_WIDTH))
             .h_full()
@@ -280,6 +306,7 @@ impl Sidebar {
             .flex_col()
             .flex_shrink_0()
             .bg(theme.surface)
+            .pt(px(spacing::XS))
             .border_r_1()
             .border_color(theme.border)
             .child(rows::hull_chat_row(window, cx, true, props, &weak))
@@ -288,13 +315,7 @@ impl Sidebar {
                 &handles.inbox,
                 cx,
             ))
-            .child(rail::seat_list(
-                props,
-                roster_focus,
-                &handles.seat_scroll,
-                window,
-                cx,
-            ))
+            .child(seat_list)
             .child(div().flex_1())
             .child(footer);
         if underlay {

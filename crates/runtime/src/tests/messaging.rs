@@ -332,6 +332,7 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
         work: Some((project, task)),
         from_seat: SeatId::HULL_LEAD,
         text: "handle once".into(),
+        display_text: None,
         created_at: Timestamp::now(),
     };
     store
@@ -412,6 +413,7 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                 work: Some((project, task)),
                 from_seat: alpha,
                 text: "ping".into(),
+                display_text: None,
                 created_at: Timestamp::now(),
             },
             Some(&hull_core::CreateWorkInput {

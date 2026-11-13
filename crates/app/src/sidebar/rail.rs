@@ -75,27 +75,34 @@ pub(super) fn seat_list(
     scroll: &ScrollHandle,
     window: &mut Window,
     context: &mut Context<Sidebar>,
-) -> impl IntoElement {
+) -> (AnyElement, Vec<FocusHandle>) {
     let seats = match &props.seats {
         super::SeatList::Ready(seats) => seats.clone(),
         _ => Vec::new(),
     };
     let (selected_seat, rail_index) = (props.selected_seat, props.rail_index);
     let in_seats = props.active == Active::Seat;
-    let rows = seats
+    let focus_handles = seats
         .iter()
-        .enumerate()
-        .map(|(index, seat)| {
-            let selected = selected_seat == Some(seat.seat);
-            let focused = ring && in_seats && rail_index == index;
-            let focus = window
+        .map(|seat| {
+            window
                 .use_keyed_state(
                     format!("seat-rail-{}-focus", seat.seat),
                     context,
                     |_, cx| cx.focus_handle().tab_stop(true),
                 )
                 .read(context)
-                .clone();
+                .clone()
+        })
+        .collect::<Vec<_>>();
+    let rows = seats
+        .iter()
+        .zip(focus_handles.iter())
+        .enumerate()
+        .map(|(index, (seat, focus))| {
+            let selected = selected_seat == Some(seat.seat);
+            let focused = ring && in_seats && rail_index == index;
+            let focus = focus.clone();
             if focus.is_focused(window) {
                 scroll.scroll_to_item(index);
             }
@@ -126,7 +133,56 @@ pub(super) fn seat_list(
         .children(rows);
     #[cfg(test)]
     let list = list.debug_selector(|| "seat-rail-list".to_owned());
-    list
+    (list.into_any_element(), focus_handles)
+}
+
+pub(super) fn seat_avatar(
+    seat: &hull_core::SeatView,
+    size: f32,
+    selected: bool,
+    keyboard_focused: bool,
+    cx: &gpui::App,
+) -> impl IntoElement + 'static {
+    let theme = cx.hull_theme();
+    let name = seat.display_name.as_str();
+    let status = app_seat_status_for_view(seat);
+    let initial = name
+        .chars()
+        .find(|character| character.is_alphanumeric())
+        .map_or_else(
+            || "?".to_owned(),
+            |character| character.to_uppercase().collect::<String>(),
+        );
+
+    div()
+        .size(px(size))
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(if selected {
+            theme.accent
+        } else if keyboard_focused {
+            theme.focus
+        } else {
+            theme.border
+        })
+        .bg(theme.raised)
+        .text_size(px(META_SIZE))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.text)
+        .child(initial)
+        .when(status == AppSeatStatus::Running, |avatar| {
+            avatar.child(
+                div()
+                    .absolute()
+                    .right(px(0.))
+                    .bottom(px(0.))
+                    .child(status_dot(status, cx)),
+            )
+        })
 }
 
 fn rail_seat_row(
@@ -136,17 +192,9 @@ fn rail_seat_row(
     focus: &FocusHandle,
     cx: &Context<Sidebar>,
 ) -> impl IntoElement + 'static {
-    let theme = cx.hull_theme();
     let name = seat.display_name.as_str();
     let status = app_seat_status_for_view(seat);
     let seat_id = seat.seat;
-    let initial = name
-        .chars()
-        .find(|character| character.is_alphanumeric())
-        .map_or_else(
-            || "?".to_owned(),
-            |character| character.to_uppercase().collect::<String>(),
-        );
     let label = format!("{name}, {} status", status.label().to_lowercase());
     let open = cx.weak_entity();
     rail_item(
@@ -154,35 +202,13 @@ fn rail_seat_row(
         label,
         selected || keyboard_focused,
         keyboard_focused,
-        div()
-            .size(px(SIDEBAR_RAIL_AVATAR_SIZE))
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .border_1()
-            .border_color(if selected {
-                theme.accent
-            } else if keyboard_focused {
-                theme.focus
-            } else {
-                theme.border
-            })
-            .bg(theme.raised)
-            .text_size(px(META_SIZE))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.text)
-            .child(initial)
-            .when(status == AppSeatStatus::Running, |avatar| {
-                avatar.child(
-                    div()
-                        .absolute()
-                        .right(px(0.))
-                        .bottom(px(0.))
-                        .child(status_dot(status, cx)),
-                )
-            }),
+        seat_avatar(
+            seat,
+            SIDEBAR_RAIL_AVATAR_SIZE,
+            selected,
+            keyboard_focused,
+            cx,
+        ),
     )
     .track_focus(focus)
     .tooltip(name.to_owned())
@@ -200,7 +226,7 @@ pub(super) fn footer(
         .w_full()
         .flex()
         .flex_col()
-        .pb(px(crate::theme::spacing::SM))
+        .pb(px(spacing::XS))
         .child(away_footer(state, weak, handles, cx))
         .child(super::rows::settings_row(
             settings_active,

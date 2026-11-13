@@ -278,6 +278,7 @@ pub const SIDEBAR_ROW_PAD_X: f32 = 12.0;
 pub const SIDEBAR_GROUP_PAD_X: f32 = 12.0;
 pub const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
 pub const SIDEBAR_RAIL_AVATAR_SIZE: f32 = 24.0;
+pub const SIDEBAR_SEAT_AVATAR_SIZE: f32 = 20.0;
 pub const SIDEBAR_STATUS_SLOT: f32 = 16.0;
 pub const SIDEBAR_STATUS_GAP: f32 = 6.0;
 pub const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 30.0;
