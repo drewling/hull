@@ -141,6 +141,8 @@ impl Composer {
     fn context_usage_control(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.status.context_usage?;
         let presentation = super::status::context_usage_presentation(state);
+        // A ring with no computable percentage (unknown or partial usage) reads as a broken control.
+        presentation.percent?;
         let theme = cx.hull_theme();
         let color = match presentation.percent {
             Some(percent) if percent >= 95 => theme.status_error,

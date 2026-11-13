@@ -12,7 +12,10 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::transcript) enum TranscriptSegment {
     Text(String),
-    Code(String),
+    Code {
+        text: String,
+        language: Option<String>,
+    },
 }
 
 pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSegment> {
@@ -22,7 +25,7 @@ pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSe
     let mut index = 0;
 
     while index < lines.len() {
-        let Some((marker, fence_length)) = opening_fence(lines[index]) else {
+        let Some((marker, fence_length, language)) = opening_fence(lines[index]) else {
             plain_text.push_str(lines[index]);
             index += 1;
             continue;
@@ -47,7 +50,10 @@ pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSe
         } else if code.ends_with('\n') {
             code.truncate(code.len() - 1);
         }
-        segments.push(TranscriptSegment::Code(code));
+        segments.push(TranscriptSegment::Code {
+            text: code,
+            language,
+        });
         index = closing + 1;
     }
 
@@ -60,7 +66,7 @@ pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSe
     segments
 }
 
-fn opening_fence(line: &str) -> Option<(u8, usize)> {
+fn opening_fence(line: &str) -> Option<(u8, usize, Option<String>)> {
     let line = line.trim_end_matches('\n').trim_end_matches('\r');
     let indentation = line.bytes().take_while(|byte| *byte == b' ').count();
     if indentation > 3 {
@@ -75,7 +81,18 @@ fn opening_fence(line: &str) -> Option<(u8, usize)> {
     if fence_length < 3 || (marker == b'`' && remainder[fence_length..].contains('`')) {
         return None;
     }
-    Some((marker, fence_length))
+    let language = remainder
+        .get(fence_length..)?
+        .split_whitespace()
+        .next()
+        .filter(|word| {
+            word.chars().all(|character| {
+                character.is_ascii_alphanumeric()
+                    || matches!(character, '+' | '-' | '_' | '.' | '#')
+            })
+        })
+        .map(str::to_owned);
+    Some((marker, fence_length, language))
 }
 
 fn closing_fence(line: &str, marker: u8, opening_length: usize) -> bool {
@@ -100,6 +117,7 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) expanded_message_details: &'a HashSet<TranscriptMessageKey>,
     pub(super) expanded_tool_calls: &'a HashSet<(TranscriptMessageKey, ToolCallId)>,
     pub(super) tool_pairs: &'a TranscriptToolPairs,
+    pub(super) hull_chat: bool,
     pub(super) window: &'a Window,
     pub(super) find: Option<&'a super::super::find::FindResults>,
 }
@@ -108,6 +126,7 @@ pub(super) fn render_message_content(
     key: TranscriptMessageKey,
     body: &str,
     role: &str,
+    display_role: &str,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let mut message_content = div()
@@ -163,9 +182,14 @@ pub(super) fn render_message_content(
                 );
             }
             TranscriptSegment::Text(_) => {}
-            TranscriptSegment::Code(code) => {
-                message_content =
-                    message_content.child(render_code_block(key, code_index, code, role, context));
+            TranscriptSegment::Code { text, language } => {
+                message_content = message_content.child(render_code_block(
+                    key,
+                    code_index,
+                    (text, language),
+                    display_role,
+                    context,
+                ));
                 code_index += 1;
             }
         }
@@ -176,10 +200,12 @@ pub(super) fn render_message_content(
 fn render_code_block(
     key: TranscriptMessageKey,
     code_index: usize,
-    code: String,
+    code: (String, Option<String>),
     role: &str,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
+    let (code, language) = code;
+    let language = language.unwrap_or_else(|| "Code".to_owned());
     let suffix = key.suffix();
     let target = TranscriptCopyTarget::Code {
         message: key,
@@ -222,10 +248,14 @@ fn render_code_block(
                 .justify_between()
                 .child(
                     div()
+                        .id(format!("transcript-code-language-{suffix}-{code_index}"))
+                        .role(gpui::Role::Label)
+                        .aria_label(language.clone())
                         .text_size(px(crate::theme::META_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(context.cx.hull_theme().text_muted)
-                        .child("Code"),
+                        .child(language)
+                        .test_support(),
                 )
                 .child(copy_action),
         )
@@ -273,6 +303,7 @@ fn render_code_viewport(
             .role(gpui::Role::Group)
             .aria_label(code_region_accessibility_label(role, code_index))
             .aria_description("Use Left and Right Arrow keys to scroll this code block.")
+            .test_support()
             .border_1()
             .border_color(border_color)
             .on_key_down(move |event, window, cx| {
@@ -340,12 +371,17 @@ fn code_copy_accessibility_label(role: &str, code_index: usize) -> String {
     format!("Copy code block {} from {role}", code_index + 1)
 }
 
-pub(super) fn render_provisional(text: &str, cx: &gpui::App) -> impl IntoElement {
+pub(super) fn render_provisional(text: &str, hull_chat: bool, cx: &gpui::App) -> impl IntoElement {
     let theme = cx.hull_theme();
+    let (label, status) = if hull_chat {
+        ("Hull responding", "Hull · responding")
+    } else {
+        ("Assistant responding", "Assistant · responding")
+    };
     div()
         .id("transcript-provisional")
         .role(gpui::Role::Status)
-        .aria_label("Assistant responding")
+        .aria_label(label)
         .w_full()
         .flex()
         .flex_col()
@@ -357,7 +393,7 @@ pub(super) fn render_provisional(text: &str, cx: &gpui::App) -> impl IntoElement
                 .text_size(px(crate::theme::META_SIZE))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
-                .child("Assistant · responding"),
+                .child(status),
         )
         .child(
             div()
