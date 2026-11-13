@@ -283,7 +283,7 @@ impl AppShell {
         self.submit_project_command(
             move |runtime| async move {
                 runtime
-                    .rename_project(CommandId::new(), project, name)
+                    .rename_project(project, name)
                     .await
                     .map(|()| ProjectCommandOutcome::Saved)
             },

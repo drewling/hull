@@ -572,7 +572,7 @@ mod tests {
             .expect("secondary project is created");
         fs::remove_dir_all(&secondary_root).expect("secondary root is removed");
         data.runtime
-            .archive_project(CommandId::new(), secondary_project, true)
+            .archive_project(secondary_project, true)
             .await
             .expect("secondary project is archived");
 
