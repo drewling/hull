@@ -180,7 +180,7 @@ async fn project_listing_includes_projects_after_the_first_page() {
             CommandId::new(),
             project,
             "First project",
-            &root.path().join("first"),
+            &std::fs::canonicalize(root.path().join("first")).unwrap(),
         )
         .unwrap();
     let mut last = project;

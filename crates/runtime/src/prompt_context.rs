@@ -95,7 +95,7 @@ impl Runtime {
                 }
                 error => error,
             })?;
-        let root = project_root(&roster.project).await?;
+        let root = project_root(self, &roster.project).await?;
         let working_directory = self
             .seat_working_directory(project, seat, Some(root.as_path()))
             .await?;
@@ -157,7 +157,7 @@ impl Runtime {
         include_skills: bool,
     ) -> Result<(Vec<Message>, Vec<String>), RuntimeError> {
         let roster = self.project_roster_internal(project, 1).await?;
-        let project_root = project_root(&roster.project).await?;
+        let project_root = project_root(self, &roster.project).await?;
         let working_directory = self
             .seat_working_directory(project, seat, Some(project_root.as_path()))
             .await?;
@@ -445,14 +445,15 @@ fn layer(
     }
 }
 
-async fn project_root(project: &ProjectRecord) -> Result<PathBuf, RuntimeError> {
-    let root = tokio::fs::canonicalize(&project.root)
+async fn project_root(runtime: &Runtime, project: &ProjectRecord) -> Result<PathBuf, RuntimeError> {
+    let root = project.root.clone();
+    runtime
+        .blocking_call(move || {
+            hull_store::validate_project_root(&root)
+                .map_err(|_| RuntimeError::ContextSourceUnavailable)?;
+            Ok(root)
+        })
         .await
-        .map_err(context_source_error)?;
-    if !root.is_dir() {
-        return Err(RuntimeError::ContextSourceUnavailable);
-    }
-    Ok(root)
 }
 
 async fn path_exists(path: &Path) -> Result<bool, RuntimeError> {

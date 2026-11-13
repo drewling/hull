@@ -320,7 +320,8 @@ fn bounded_limit(value: Option<&serde_json::Value>, default: usize) -> usize {
 }
 
 fn resolve_base(root: &Path, path: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
-    let root = fs::canonicalize(root).map_err(|_| ())?;
+    hull_store::validate_project_root(root).map_err(|_| ())?;
+    let root = root.to_path_buf();
     let mut base = root.clone();
     if let Some(path) = path.filter(|path| !path.is_empty() && *path != ".") {
         let relative = ProjectRelativePath::new(path.to_owned()).map_err(|_| ())?;

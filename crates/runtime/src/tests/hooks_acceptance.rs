@@ -369,7 +369,20 @@ async fn post_tool_use_failure_keeps_the_written_file_and_recorded_result() {
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "fixture".into(),
+            project_root.clone(),
+        )
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .create_task(CommandId::new(), project, task, "generate".into(), seat)
+        .await
+        .unwrap();
 
     generate_command(
         &runtime,
