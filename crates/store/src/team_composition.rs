@@ -1,6 +1,6 @@
 use super::{
     Actor, CommitReceipt, DomainEvent, ProjectId, RunId, Scope, SeatId, Store, StoreError,
-    Timestamp, append_event, project_lead, project_receipt, timestamp_text, validate_run_owner,
+    Timestamp, append_event, project_receipt, timestamp_text, validate_run_owner,
     validate_seat_membership,
 };
 use hull_core::{CreatePodInput, RenamePodInput, RenameSeatInput, SetSeatPodInput};
@@ -16,10 +16,10 @@ impl Store {
         self.rename_seat_inner(input, None)
     }
 
-    /// Renames a seat only while the verified run owner is the active project lead.
+    /// Renames a seat for a verified project run owner.
     ///
     /// # Errors
-    /// Returns an error if the run is not owned by the active project lead, the requested seat is
+    /// Returns an error if the run owner is invalid, the requested seat is
     /// outside the project, the name is invalid, or persistence fails.
     pub fn rename_seat_for_lead(
         &self,
@@ -38,7 +38,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_lead_mutation(&transaction, input.project, input.actor, lead_run)?;
+            validate_seat_mutation(&transaction, input.project, input.actor, lead_run)?;
             if let Actor::Seat(actor_seat) = input.actor {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
@@ -93,11 +93,10 @@ impl Store {
         self.create_pod_inner(input, None)
     }
 
-    /// Creates a pod only if the verified run owner is still the active project lead.
+    /// Creates a pod for a verified project run owner.
     ///
     /// # Errors
-    /// Returns an error if the run is not owned by the active project lead, the project lead
-    /// changed, or the command fails.
+    /// Returns an error if run ownership or project membership is invalid, or the command fails.
     pub fn create_pod_for_lead(
         &self,
         input: CreatePodInput,
@@ -116,7 +115,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_lead_mutation(&transaction, input.project, input.actor, lead_run)?;
+            validate_seat_mutation(&transaction, input.project, input.actor, lead_run)?;
             if let Actor::Seat(actor_seat) = input.actor {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
@@ -183,11 +182,10 @@ impl Store {
         self.rename_pod_inner(input, None)
     }
 
-    /// Renames a pod only if the verified run owner is still the active project lead.
+    /// Renames a pod for a verified project run owner.
     ///
     /// # Errors
-    /// Returns an error if the run is not owned by the active project lead, the project lead
-    /// changed, or the command fails.
+    /// Returns an error if run ownership or project membership is invalid, or the command fails.
     pub fn rename_pod_for_lead(
         &self,
         input: RenamePodInput,
@@ -205,7 +203,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_lead_mutation(&transaction, input.project, input.actor, lead_run)?;
+            validate_seat_mutation(&transaction, input.project, input.actor, lead_run)?;
             if let Actor::Seat(actor_seat) = input.actor {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
@@ -267,11 +265,10 @@ impl Store {
         self.set_seat_pod_inner(input, None)
     }
 
-    /// Assigns a seat only if the verified run owner is still the active project lead.
+    /// Assigns a seat for a verified project run owner.
     ///
     /// # Errors
-    /// Returns an error if the run is not owned by the active project lead, the project lead
-    /// changed, or the command fails.
+    /// Returns an error if run ownership or project membership is invalid, or the command fails.
     pub fn set_seat_pod_for_lead(
         &self,
         input: SetSeatPodInput,
@@ -289,7 +286,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_lead_mutation(&transaction, input.project, input.actor, lead_run)?;
+            validate_seat_mutation(&transaction, input.project, input.actor, lead_run)?;
             if let Actor::Seat(actor_seat) = input.actor {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
@@ -349,7 +346,7 @@ impl Store {
     }
 }
 
-pub(super) fn validate_lead_mutation(
+pub(super) fn validate_seat_mutation(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
     actor: Actor,
@@ -365,10 +362,7 @@ pub(super) fn validate_lead_mutation(
         StoreError::ProjectNotFound => StoreError::ProjectLeadUnavailable,
         error => error,
     })?;
-    if !project_lead::lead_matches(transaction, project, seat)? {
-        return Err(StoreError::ProjectLeadUnavailable);
-    }
-    Ok(())
+    validate_seat_membership(transaction, project, seat)
 }
 
 fn valid_team_name(name: &str) -> bool {
