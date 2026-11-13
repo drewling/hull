@@ -1,5 +1,4 @@
-//! The Hull lead's tools. It has no project, so it never sees project file, shell or MCP tools:
-//! it lists projects and messages their leads.
+//! Cross-project listing, messaging and Away-decision tools.
 
 use super::{schema, tool_error};
 use crate::{ContentBlock, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext};
@@ -101,7 +100,7 @@ pub(crate) async fn dispatch(
             ),
         ));
     }
-    if let Some(paths) = runtime.hook_paths_for_run(None) {
+    if let Some(paths) = runtime.hook_paths_for_run(context.run.project()) {
         match runtime
             .run_pre_tool_use_hooks(PreToolUseSpec {
                 paths: &paths,
@@ -136,7 +135,7 @@ async fn execute(
 ) -> ToolOutcome {
     match call.name() {
         "list_projects" => list_projects(runtime).await,
-        "answer_decision" => super::away_decision::answer(runtime, &context, call).await,
+        "answer_decision" => super::away_decision::answer(runtime, call).await,
         "send_message" => super::messaging::send_message(runtime, context, call).await,
         "skill" => {
             let Some(crate::ToolBackend::Skill {
@@ -188,22 +187,30 @@ impl Runtime {
     async fn project_entries(&self) -> Result<Vec<ProjectEntry>, RuntimeError> {
         self.store_call(|store| {
             let mut entries = Vec::new();
-            for project in store.list_projects(0, 500)?.projects {
-                if project.archived_at.is_some() {
-                    continue;
+            let mut offset = 0;
+            loop {
+                let page = store.list_projects(offset, 500)?;
+                for project in page.projects {
+                    if project.archived_at.is_some() {
+                        continue;
+                    }
+                    let lead = store.project_lead_designation(project.id)?.seat;
+                    let lead_seat = match lead {
+                        Some(lead) => store.seat_label(lead)?.map(|(name, _)| name),
+                        None => None,
+                    };
+                    entries.push(ProjectEntry {
+                        id: project.id,
+                        name: project.name,
+                        root: project.root,
+                        lead_seat,
+                        lead,
+                    });
                 }
-                let lead = store.project_lead_designation(project.id)?.seat;
-                let lead_seat = match lead {
-                    Some(lead) => store.seat_label(lead)?.map(|(name, _)| name),
-                    None => None,
+                let Some(next) = page.next_offset else {
+                    break;
                 };
-                entries.push(ProjectEntry {
-                    id: project.id,
-                    name: project.name,
-                    root: project.root,
-                    lead_seat,
-                    lead,
-                });
+                offset = next;
             }
             Ok(entries)
         })
