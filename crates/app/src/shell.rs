@@ -44,6 +44,7 @@ mod rail_focus_tests;
 mod render;
 mod seat_selection;
 mod sidebar_events;
+mod startup_error;
 #[cfg(test)]
 mod startup_tests;
 mod widgets;
@@ -238,7 +239,8 @@ impl AppShell {
         let root = self
             .runtime_data_dir
             .clone()
-            .map_or_else(RuntimeHost::app_data_dir, Ok)?;
+            .map_or_else(RuntimeHost::app_data_dir, Ok)
+            .map_err(startup_error::startup_error_copy)?;
         if !global.0.uses_data_dir(&root) {
             return Err("Hull is already using a different data folder.".to_owned());
         }
@@ -545,8 +547,8 @@ impl AppShell {
         let cancellation = self.startup_cancellation.clone();
         let bootstrap = cx.background_spawn(async move {
             let root = data_dir.map_or_else(RuntimeHost::app_data_dir, Ok)?;
-            let shell_path = shell_path
-                .ok_or_else(|| "Hull could not determine your login shell.".to_owned())?;
+            let shell_path =
+                shell_path.ok_or(crate::runtime_data::HostStartupIssue::LoginShellUnknown)?;
             RuntimeHost::start_at(root, shell_path, inherited_environment, cancellation)
                 .map(Arc::new)
         });
@@ -568,7 +570,8 @@ impl AppShell {
                         shell.attach_runtime_host(host, cx);
                     }
                     Err(error) => {
-                        shell.runtime_startup_error = Some(error);
+                        shell.runtime_startup_error =
+                            Some(startup_error::startup_error_copy(error));
                         shell.runtime_startup_details_expanded = false;
                         if let Some(view) = &shell.settings_view {
                             view.update(cx, |view, cx| view.set_runtime_state(None, false, cx));

@@ -30,10 +30,7 @@ pub(super) async fn update(
     let run_id = run.run;
     let tool_round = mutation.tool_round;
     project_edit::invalidate_read(runtime, project, seat, run_id, source_path.as_str());
-    let result = runtime
-        .inner
-        .store_workers
-        .call(runtime.inner.store.clone(), move |store| {
+    let result = crate::store_workers::call(&runtime.inner.store_workers, runtime.inner.store.clone(), move |store| {
             let _admission = admission;
             if cancellation.is_cancelled() {
                 return Ok(ToolOutcome::Error {

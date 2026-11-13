@@ -88,14 +88,14 @@ struct TodoPlanView<'a> {
 
 struct TodoTool {
     store: Arc<Mutex<Option<Store>>>,
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    store_workers: tokio_util::task::TaskTracker,
     changes: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
     schema: ToolSchema,
 }
 
 pub(super) fn tool_registration(
     store: Arc<Mutex<Option<Store>>>,
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    store_workers: tokio_util::task::TaskTracker,
     changes: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
 ) -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
@@ -226,7 +226,7 @@ fn has_invalid_todo_item_id(arguments: &Value) -> bool {
 
 async fn execute_todo_action(
     services: (
-        Arc<crate::store_workers::StoreWorkerPool>,
+        tokio_util::task::TaskTracker,
         Arc<Mutex<Option<Store>>>,
         tokio::sync::broadcast::Sender<crate::RuntimeChange>,
     ),
@@ -325,7 +325,7 @@ enum TodoStoreCall<T> {
 }
 
 async fn run_todo_store_call<T, F>(
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    store_workers: tokio_util::task::TaskTracker,
     store: Arc<Mutex<Option<Store>>>,
     cancellation: CancellationToken,
     operation: F,
@@ -337,7 +337,7 @@ where
     tokio::select! {
         () = cancellation.cancelled() => TodoStoreCall::Cancelled,
         result = async {
-            store_workers.call(store, operation).await
+            crate::store_workers::call(&store_workers, store, operation).await
         } => TodoStoreCall::Completed(result),
     }
 }
