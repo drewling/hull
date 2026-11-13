@@ -3,7 +3,7 @@
 ## Lessons
 - When capture reports mix artifact hashes, confirm the before and after mapping before relaying either hash.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
-- Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause; after TaskTracker wait, recheck idleness because a new task can start before the waiter resumes.
+- Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause; after TaskTracker wait, recheck idleness because a new task can start before the waiter resumes; shutdown must still drain already-accepted queued sends rather than rejecting their internal handoff.
 - Check the actual Runtime tool denial outcome before asserting a cross-project rejection code.
 - Verify a queue item's exact ID from fresh rig output before updating it.
 - Setting CARGO_TARGET_DIR does not select the source tree; verify pwd is the assigned worktree before formatting or checking.
@@ -32,7 +32,7 @@
 - In GPUI, assign a stateful element ID before applying accessibility role or label methods.
 - In mounted Hull chat tests, click the Send control when verifying reply lifecycle; simulated plain Enter may insert a newline without dispatching a send.
 - Hull Chat provider-send fixtures need a scratch data directory; RuntimeHostData::for_test has none and provider recovery blocks submission.
-- For multiline rig send and queue payloads, assign content from a separately quoted heredoc before passing it; nested heredocs inside double-quoted command substitutions can break shell parsing, and double quotes do not protect backticks.
+- For multiline rig payloads containing Markdown, use a single-quoted heredoc; double quotes do not protect backticks from shell command substitution.
 - Project-home status copy is in `shell/project_home_rendering.rs`; locate symbols before guessing module paths.
 - Close handed-off queue work through `rig queue handoff` or `handoff-and-complete` to create a successor qitem; a PR URL is evidence, not a successor ID.
 - Keep newly added mounted GPUI tests and fixture constructors within the 60-line ratchet; inspect the metric before pushing, never raise its baseline.
