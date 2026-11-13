@@ -105,6 +105,100 @@ async fn externally_answered_selected_question_leaves_waiting(cx: &mut gpui::Tes
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "Exercises a team answer in the mounted Inbox."
+)]
+async fn answered_team_question_leaves_in_progress(cx: &mut gpui::TestAppContext) {
+    use crate::runtime_data::RuntimeProjectData;
+    use hull_core::{Actor, CommandId, DecisionState, ProjectId, Scope, SeatId};
+    use hull_runtime::{CreateDecisionInput, DecisionInboxFilter, Runtime, Store};
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().expect("scratch data");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(root.path().join("inbox.sqlite")).expect("scratch store");
+    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
+        .expect("runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("executor");
+    executor
+        .block_on(runtime.create_project(
+            CommandId::new(),
+            project,
+            "Inbox".into(),
+            root.path().to_owned(),
+        ))
+        .expect("project");
+    executor
+        .block_on(runtime.create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Requester".into(),
+            "worker".into(),
+        ))
+        .expect("seat");
+    let (mut snapshot, mut answer) = crate::decisions::test_support::fixture();
+    snapshot.request.scope = Scope::of_project(project);
+    snapshot.request.origin.requester = seat;
+    snapshot.request.route[0].holder = Actor::Seat(seat);
+    answer.answer.actor = Actor::Seat(seat);
+    answer.owner = Some(seat);
+    let decision = answer.answer.decision;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(seat),
+            owner: seat,
+            request: snapshot.request,
+        })
+        .expect("question");
+    let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Inbox");
+    let answering_data = data.clone();
+    let (view, window) = cx.add_window_view(move |window, cx| {
+        DecisionsView::new(data, DecisionInboxFilter::InProgressElsewhere, window, cx)
+    });
+    window
+        .condition(&view, |view, _| view.state.selected == Some(decision))
+        .await;
+    executor
+        .block_on(answering_data.answer_decision(answer))
+        .expect("team answer");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.refresh_external(&[decision], window, cx)
+        })
+    });
+    window
+        .condition(&view, |view, _| {
+            view.state.status == InboxStatus::Ready
+                && (view
+                    .state
+                    .selected()
+                    .is_some_and(|snapshot| snapshot.request.state == DecisionState::Answered)
+                    || !view.state.rows.iter().any(|row| row.request.id == decision))
+        })
+        .await;
+    window.update(|_, cx| {
+        assert!(
+            !view
+                .read(cx)
+                .state
+                .rows
+                .iter()
+                .any(|row| row.request.id == decision),
+            "answered questions must leave In progress"
+        )
+    });
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "Exercises retained Inbox content through a real Runtime outage and reload."
 )]
 async fn failed_reload_keeps_loaded_inbox_rows_and_warns(cx: &mut gpui::TestAppContext) {
