@@ -213,12 +213,17 @@ pub(super) async fn create_seat(
     let name = arguments.name;
     let created = runtime
         .store_change(Some(project), None, move |store| {
-            store.create_seat(
-                CommandId::from_uuid(call_uuid),
-                project,
-                seat,
-                &name,
-                "worker",
+            store.create_seat_for_run(
+                hull_core::CreateSeatInput {
+                    command_id: CommandId::from_uuid(call_uuid),
+                    project,
+                    seat,
+                    name,
+                    role: "worker".into(),
+                    actor: Actor::Seat(actor),
+                },
+                run,
+                owner,
             )
         })
         .await;
