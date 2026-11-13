@@ -54,10 +54,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
             .append_transcript(run, attempt, &message(sequence))
             .unwrap();
     }
-    let events_before_read = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap();
+    let wakes_before_read = store.pending_wakes(project).unwrap();
     let first = runtime
         .transcript_page(Some(project), run, None, 1, 4096)
         .await
@@ -117,11 +114,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     assert_eq!(content_second.high_water_sequence, Some(1));
     assert_eq!(content_second.blocks[0].sequence, 1);
     assert!(content_second.next_cursor.is_none());
-    let events_after_read = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap();
-    assert_eq!(events_after_read.events, events_before_read.events);
+    assert_eq!(store.pending_wakes(project).unwrap(), wakes_before_read);
     assert!(matches!(
         runtime
             .transcript_page(Some(ProjectId::new()), run, None, 1, 4096)

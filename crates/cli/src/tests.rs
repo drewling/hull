@@ -1,5 +1,4 @@
 use super::*;
-use hull_core::{DomainEvent, EventCursor};
 use hull_runtime::{CompactContextInput, ShutdownMode};
 
 mod foreground_routines;
@@ -36,15 +35,13 @@ async fn empty_cli_seat_send_creates_no_task() {
     .await
     .unwrap_err();
     assert!(error.to_string().contains("no task was created"));
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap();
-    assert!(
-        !events
-            .events
-            .iter()
-            .any(|event| matches!(event.event, DomainEvent::TaskCreated { .. }))
+    assert_eq!(
+        runtime
+            .project_work_page(project, None, 1)
+            .await
+            .unwrap()
+            .total_count,
+        0
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -91,15 +88,13 @@ async fn cli_compact_requires_a_target_seat_and_does_not_create_a_task() {
         .expect_err("compact must not fall through to task creation");
 
     assert!(error.to_string().to_lowercase().contains("seat"));
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap();
-    assert!(
-        !events
-            .events
-            .iter()
-            .any(|event| matches!(event.event, DomainEvent::TaskCreated { .. }))
+    assert_eq!(
+        runtime
+            .project_work_page(project, None, 1)
+            .await
+            .unwrap()
+            .total_count,
+        0
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -386,15 +381,13 @@ async fn cli_seat_send_reports_command_errors_before_creating_task() {
     .await
     .to_string();
     assert_eq!(unknown_error, "command is not available");
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap();
-    assert!(
-        !events
-            .events
-            .iter()
-            .any(|event| matches!(event.event, DomainEvent::TaskCreated { .. }))
+    assert_eq!(
+        runtime
+            .project_work_page(project, None, 1)
+            .await
+            .unwrap()
+            .total_count,
+        0
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
