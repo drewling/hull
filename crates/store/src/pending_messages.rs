@@ -18,6 +18,8 @@ pub struct PendingMessage {
     pub work: Option<(ProjectId, TaskId)>,
     pub from_seat: SeatId,
     pub text: String,
+    /// Optional user-facing summary; model-facing text remains unchanged.
+    pub display_text: Option<String>,
     pub created_at: Timestamp,
 }
 
@@ -77,7 +79,10 @@ impl Store {
                 if let Some(input) = input {
                     validate_task_input_artifact(work.scope.project(), input)?;
                     let (text, sender) = framed_pending_text(&transaction, message)?;
-                    let framed = Message::new(message.id, Role::User, vec![ContentBlock::Text { text }]);
+                    let mut framed = Message::new(message.id, Role::User, vec![ContentBlock::Text { text }]);
+                    if let Some(display) = &message.display_text {
+                        framed = framed.with_display_text(display.clone());
+                    }
                     let with_sender = WorkExecutionInputV1 {
                         version: 1,
                         messages: vec![framed.clone().with_sender_label(sender)],
@@ -101,13 +106,14 @@ impl Store {
                 }
             }
             transaction.execute(
-                "INSERT INTO pending_messages(id, seat_id, task_id, from_seat, text, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO pending_messages(id, seat_id, task_id, from_seat, text, display_text, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     message.id.to_string(),
                     message.seat.to_string(),
                     message.work.map(|(_, task)| task.to_string()),
                     message.from_seat.to_string(),
                     message.text,
+                    message.display_text,
                     timestamp_text(message.created_at),
                 ],
             )?;
@@ -158,7 +164,7 @@ impl Store {
     ) -> Result<Vec<PendingMessage>, StoreError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT pending_messages.id, pending_messages.seat_id, pending_messages.task_id, pending_messages.from_seat, pending_messages.text, pending_messages.created_at
+                "SELECT pending_messages.id, pending_messages.seat_id, pending_messages.task_id, pending_messages.from_seat, pending_messages.text, pending_messages.display_text, pending_messages.created_at
                  FROM pending_messages JOIN seats ON seats.id = pending_messages.seat_id
                  WHERE seats.project_id IS ?1
                  ORDER BY pending_messages.created_at, pending_messages.id",
@@ -170,12 +176,13 @@ impl Store {
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, String>(3)?,
                     row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, String>(6)?,
                 ))
             })?;
             let mut messages = Vec::new();
             for row in rows {
-                let (id, seat, task, from_seat, text, created_at) = row?;
+                let (id, seat, task, from_seat, text, display_text, created_at) = row?;
                 messages.push(PendingMessage {
                     id: parse_id(&id)?,
                     seat: parse_id(&seat)?,
@@ -183,6 +190,7 @@ impl Store {
                         .zip(task.as_deref().map(parse_id).transpose()?),
                     from_seat: parse_id(&from_seat)?,
                     text,
+                    display_text,
                     created_at: parse_timestamp(&created_at)?,
                 });
             }

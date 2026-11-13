@@ -98,6 +98,28 @@ fn paired_pre_tool_use_failure_remains_visible_as_safe_diagnostic() {
 }
 
 #[test]
+fn internal_context_displays_only_its_safe_summary() {
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "UNTRUSTED Inbox question {private payload}".into(),
+        }],
+    )
+    .with_display_text("Away: reviewing a question from Le\u{202e}ad in Garden.\n".into());
+    assert_eq!(
+        transcript_display_message(&message),
+        Some((
+            "You",
+            "Away: reviewing a question from Lead in Garden.".to_owned()
+        ))
+    );
+    assert!(
+        matches!(message.content(), [ContentBlock::Text { text }] if text.contains("private payload"))
+    );
+}
+
+#[test]
 fn relayed_seat_messages_show_their_sender_and_never_unsafe_text() {
     let relayed = |label: &str| {
         Message::new(
