@@ -1,12 +1,12 @@
 use super::super::{RuntimeHostData, RuntimeProjectData, SeatMessageResult};
 use hull_core::{
     CommandId, ContentHash, ProjectId, ProjectRelativePath, Recurrence, RoutineId,
-    RoutineLastRunState, RunId, SeatId, SourceRevision, Timestamp,
+    RoutineLastRunState, RunId, RunState, SeatId, SourceRevision, Timestamp,
 };
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
 use hull_runtime::{
     ConfiguredRouteSummary, CredentialRef, HostProviderRouteSettings, ProviderId,
-    ProviderRegistration, Route, RouteId, RunAdmitted, Runtime, ShutdownMode, Store,
+    ProviderRegistration, Route, RouteId, RunAdmitted, Runtime, RuntimeChange, ShutdownMode, Store,
     ToolRegistration, WakeDispatchInput, WakeDispatchOutcome, WakeIntent,
 };
 use std::{path::Path, sync::Arc, time::Duration};
@@ -225,6 +225,31 @@ async fn scheduled_admission(
     .expect("scheduled task is admitted for its target seat")
 }
 
+async fn wait_for_terminal_run(
+    changes: &mut tokio::sync::broadcast::Receiver<RuntimeChange>,
+    run: RunId,
+) -> RunState {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match changes.recv().await {
+                Ok(RuntimeChange::Run(change)) if change.run == run => {
+                    if let Some(state) = change.state
+                        && state != RunState::Running
+                    {
+                        return state;
+                    }
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    panic!("runtime change subscription closed")
+                }
+            }
+        }
+    })
+    .await
+    .expect("scheduled run reaches a terminal state")
+}
+
 async fn fire_one_off(fixture: &RoutineProofFixture, submitted_run: RunId, routine: RoutineId) {
     let mut admitted = fixture.runtime.subscribe_run_admitted();
     let wake = prepare_due_wake(fixture, routine).await;
@@ -294,6 +319,61 @@ fn lead_tool_persists_and_dispatches_one_off_routine_to_requested_project_seat()
         let routine = assert_persisted_one_off(&fixture).await;
         fire_one_off(&fixture, submitted_run, routine).await;
         assert!(fixture.provider.request_count() >= 3);
+        fixture
+            .runtime
+            .shutdown(ShutdownMode::Drain)
+            .await
+            .expect("drain routine proof runtime");
+    });
+}
+
+#[test]
+fn lead_one_off_routine_runs_through_the_app_wake_consumer_once() {
+    let fixture = RoutineProofFixture::new();
+    fixture.executor.block_on(async {
+        let mut admitted = fixture.runtime.subscribe_run_admitted();
+        let mut changes = fixture.runtime.subscribe_changes();
+        let submitted_run = RunId::new();
+        let (sent_to, result) = fixture
+            .data
+            .send_routine_intent_to_lead(
+                "Review support tickets once now".into(),
+                Some(fixture.target),
+                Some(fixture.lead),
+                submitted_run,
+            )
+            .await
+            .expect("routine intent reaches current project lead");
+        assert_eq!(sent_to, fixture.lead);
+        let SeatMessageResult::Started(started) = result else {
+            panic!("routine intent starts project-lead work");
+        };
+        assert_eq!(started.owner, fixture.lead);
+        assert_eq!(started.run, submitted_run);
+        tokio::time::timeout(Duration::from_secs(10), started.completion)
+            .await
+            .expect("project-lead tool result completes")
+            .expect("project-lead completion channel")
+            .expect("project-lead run completes");
+        let routine = assert_persisted_one_off(&fixture).await;
+        let wake = prepare_due_wake(&fixture, routine).await;
+        assert_eq!(wake.project, fixture.project);
+        assert_eq!(wake.target, fixture.target);
+
+        let contexts = fixture.data.host.project_contexts.clone();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+        // Exercise the app's production consumer path instead of dispatching through Runtime directly.
+        let consumer = tokio::spawn(super::super::wake_consumer::run(contexts, stop_rx));
+        let run = scheduled_admission(&mut admitted, fixture.project, &wake, fixture.target).await;
+        assert_ne!(run.run, submitted_run);
+        assert_eq!(
+            wait_for_terminal_run(&mut changes, run.run).await,
+            RunState::Completed
+        );
+        assert_fired_once(&fixture).await;
+        assert_eq!(fixture.provider.request_count(), 3);
+        stop_tx.send(()).expect("stop app wake consumer");
+        consumer.await.expect("app wake consumer exits cleanly");
         fixture
             .runtime
             .shutdown(ShutdownMode::Drain)
