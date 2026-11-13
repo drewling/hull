@@ -63,7 +63,7 @@ impl Runtime {
         pending_message: Option<hull_store::PendingMessage>,
     ) -> Result<SeatMessageDelivery, RuntimeError> {
         let project = input.project();
-        if project.is_none() != (input.seat == SeatId::HULL_LEAD)
+        if project.is_none() != (input.seat == self.hull_seat_id())
             || input.message.role() != Role::User
             || input.message.content().is_empty()
             || input.message.content().iter().any(|block| {

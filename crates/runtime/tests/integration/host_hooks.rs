@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ContentBlock, Message, MessageId, Role, RunId, SeatId, ToolOutcome};
+use hull_core::{CommandId, ContentBlock, Message, MessageId, Role, RunId, ToolOutcome};
 use hull_providers::RouteId;
 use hull_runtime::{
     DeliverSeatMessageInput, SeatMessageExecution, ShutdownMode, open_project_free_host_runtime,
@@ -67,7 +67,7 @@ async fn run(root: &std::path::Path, run: RunId) -> (RuntimeResult, Vec<hull_cor
     let result = runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            seat: SeatId::HULL_LEAD,
+            seat: runtime.hull_seat_id(),
             message: Message::new(
                 MessageId::new(),
                 Role::User,
@@ -172,7 +172,7 @@ async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
         sending
             .send_to_seat(DeliverSeatMessageInput {
                 command_id: CommandId::new(),
-                seat: SeatId::HULL_LEAD,
+                seat: sending.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
                     Role::User,
