@@ -1,7 +1,6 @@
 use super::{
-    Actor, ArtifactRef, CommandId, Deserialize, DomainEvent, OptionalExtension, ProjectId, RunId,
-    Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
-    TransactionBehavior, append_event, params, parse_id,
+    ArtifactRef, CommandId, Deserialize, OptionalExtension, ProjectId, RunId, SeatId, Serialize,
+    Store, StoreError, TaskId, Timestamp, Transaction, TransactionBehavior, params, parse_id,
 };
 use hull_core::{
     ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatView, SeatViewSnapshot,
@@ -210,18 +209,6 @@ fn create_native_assistant(
             role,
             timestamp_text(created_at)
         ],
-    )?;
-    let scope = Scope::new(project, None, None)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    append_event(
-        transaction,
-        &scope,
-        Actor::User,
-        DomainEvent::SeatCreated {
-            seat,
-            name: name.clone(),
-            role: role.to_owned(),
-        },
     )?;
     Ok(seat)
 }

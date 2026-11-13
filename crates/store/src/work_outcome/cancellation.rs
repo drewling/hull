@@ -1,7 +1,7 @@
 use super::{
-    Actor, ArtifactRef, AttemptId, CommandId, CommitReceipt, ProjectId, RunId, SeatId, Store,
-    StoreError, TaskId, Timestamp, increment_work_revision, parse_id, timestamp_text,
-    validate_evidence_obligation, validate_run_attempt_owner, work_scope,
+    Actor, ArtifactRef, AttemptId, CommandId, ProjectId, RunId, SeatId, Store, StoreError, TaskId,
+    Timestamp, increment_work_revision, parse_id, timestamp_text, validate_evidence_obligation,
+    validate_run_attempt_owner, work_scope,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -39,7 +39,7 @@ impl Store {
         owner: SeatId,
         reason: String,
         evidence: Vec<ArtifactRef>,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         super::validate_result(&reason, &evidence)?;
         let declaration = WorkCancellationDeclaration {
             task,
@@ -55,9 +55,9 @@ impl Store {
             let scope = work_scope(&transaction, declaration.task)?;
             let project = scope.project();
             validate_declaration(&transaction, &declaration, project)?;
-            let receipt = persist_declaration(&transaction, &declaration)?;
+            persist_declaration(&transaction, &declaration)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 }
@@ -122,7 +122,7 @@ fn validate_declaration(
 fn persist_declaration(
     transaction: &Transaction<'_>,
     declaration: &WorkCancellationDeclaration,
-) -> Result<CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
     transaction.execute(
@@ -145,6 +145,5 @@ fn persist_declaration(
         Actor::Seat(declaration.owner),
         crate::work_activity::WorkActivity::Cancelled,
     )?;
-    let receipt = CommitReceipt { last_cursor: None };
-    Ok(receipt)
+    Ok(())
 }

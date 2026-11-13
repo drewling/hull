@@ -1,7 +1,7 @@
 use super::{
-    Actor, ArtifactRef, CommandId, CommitReceipt, CreateWorkInput, DomainEvent, ProjectId, RunId,
-    Scope, SeatId, Store, StoreError, TaskId, append_event, parse_id, validate_project_exists,
-    validate_scope_parents, validate_seat_membership,
+    Actor, ArtifactRef, CommandId, CreateWorkInput, ProjectId, RunId, Scope, SeatId, Store,
+    StoreError, TaskId, parse_id, validate_project_exists, validate_scope_parents,
+    validate_seat_membership,
 };
 use hull_core::{CreateMissionInput, CreateSliceInput};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -19,7 +19,7 @@ pub struct CreateTaskWithInput {
 pub(super) fn persist_create_work(
     transaction: &rusqlite::Transaction<'_>,
     input: &CreateWorkInput,
-) -> Result<CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     validate_scope_parents(transaction, &input.scope)?;
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
     transaction.execute(
@@ -38,29 +38,17 @@ pub(super) fn persist_create_work(
             serde_json::to_string(&input.source_revision)?
         ],
     )?;
-    let last = append_event(
-        transaction,
-        &input.scope,
-        Actor::User,
-        DomainEvent::TaskCreated {
-            task: input.task,
-            title: input.title.clone(),
-        },
-    )?;
-    let receipt = CommitReceipt {
-        last_cursor: Some(last),
-    };
-    Ok(receipt)
+    Ok(())
 }
 
 impl Store {
-    /// Creates a mission in a project and records its event and receipt atomically.
+    /// Creates a mission in a project atomically.
     ///
     /// # Errors
     ///
     /// Returns an error if the replay payload conflicts, the project is missing, or persistence
     /// fails.
-    pub fn create_mission(&self, input: CreateMissionInput) -> Result<CommitReceipt, StoreError> {
+    pub fn create_mission(&self, input: CreateMissionInput) -> Result<(), StoreError> {
         self.create_mission_inner(input, None)
     }
 
@@ -73,7 +61,7 @@ impl Store {
         input: CreateMissionInput,
         run: RunId,
         seat: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.create_mission_inner(input, Some((run, seat)))
     }
 
@@ -81,51 +69,32 @@ impl Store {
         &self,
         input: CreateMissionInput,
         lead_run: Option<(RunId, SeatId)>,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let actor = match lead_run {
-                Some((run, seat)) => {
-                    super::team_composition::validate_seat_mutation(
-                        &transaction,
-                        input.project,
-                        Actor::Seat(seat),
-                        Some((run, seat)),
-                    )?;
-                    Actor::Seat(seat)
-                }
-                None => Actor::User,
-            };
+            if let Some((run, seat)) = lead_run {
+                super::team_composition::validate_seat_mutation(
+                    &transaction,
+                    input.project,
+                    Actor::Seat(seat),
+                    Some((run, seat)),
+                )?;
+            }
             validate_project_exists(&transaction, input.project)?;
+            let CreateMissionInput { name, goal, done_condition, .. } = input;
             transaction.execute(
                 "INSERT INTO missions(id,project_id,name,goal,done_condition) VALUES(?1,?2,?3,?4,?5)",
                 params![
                     input.mission.to_string(),
                     input.project.to_string(),
-                    input.name,
-                    input.goal,
-                    input.done_condition
+                    name,
+                    goal,
+                    done_condition
                 ],
             )?;
-            let scope = Scope::new(input.project, None, None)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                actor,
-                DomainEvent::MissionCreated {
-                    mission: input.mission,
-                    name: input.name,
-                    goal: input.goal,
-                    done_condition: input.done_condition,
-                },
-            )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(cursor),
-            };
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -135,7 +104,7 @@ impl Store {
     ///
     /// Returns an error if the replay payload conflicts, the parent mission is invalid, or
     /// persistence fails.
-    pub fn create_slice(&self, input: CreateSliceInput) -> Result<CommitReceipt, StoreError> {
+    pub fn create_slice(&self, input: CreateSliceInput) -> Result<(), StoreError> {
         self.create_slice_inner(input, None)
     }
 
@@ -151,7 +120,7 @@ impl Store {
         input: CreateSliceInput,
         run: RunId,
         seat: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.create_slice_inner(input, Some((run, seat)))
     }
 
@@ -159,10 +128,7 @@ impl Store {
         &self,
         input: CreateSliceInput,
         lead_run: Option<(RunId, SeatId)>,
-    ) -> Result<CommitReceipt, StoreError> {
-        let actor = lead_run
-            .as_ref()
-            .map_or(Actor::User, |(_, seat)| Actor::Seat(*seat));
+    ) -> Result<(), StoreError> {
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -188,21 +154,8 @@ impl Store {
                     input.name
                 ],
             )?;
-            let cursor = append_event(
-                &transaction,
-                &input.parent,
-                actor,
-                DomainEvent::SliceCreated {
-                    mission,
-                    slice: input.slice,
-                    name: input.name,
-                },
-            )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(cursor),
-            };
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -212,17 +165,17 @@ impl Store {
     ///
     /// Returns an error if the replay payload conflicts, scope ancestry or seat membership is
     /// invalid, or any database or serialization operation fails.
-    pub fn create_work(&self, input: CreateWorkInput) -> Result<CommitReceipt, StoreError> {
+    pub fn create_work(&self, input: CreateWorkInput) -> Result<(), StoreError> {
         self.create_work_inner(input)
     }
 
-    fn create_work_inner(&self, input: CreateWorkInput) -> Result<CommitReceipt, StoreError> {
+    fn create_work_inner(&self, input: CreateWorkInput) -> Result<(), StoreError> {
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let receipt = persist_create_work(&transaction, &input)?;
+            persist_create_work(&transaction, &input)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -239,7 +192,7 @@ impl Store {
         task: TaskId,
         title: &str,
         owner: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -261,22 +214,8 @@ impl Store {
                     owner.to_string()
                 ],
             )?;
-            let scope = Scope::new(project, None, None)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let created = append_event(
-                &transaction,
-                &scope,
-                Actor::User,
-                DomainEvent::TaskCreated {
-                    task,
-                    title: title.to_owned(),
-                },
-            )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(created),
-            };
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -288,10 +227,7 @@ impl Store {
     ///
     /// Returns an error if the replay payload conflicts, the project or artifact scope is
     /// invalid, or any database or serialization operation fails.
-    pub fn create_task_with_input(
-        &self,
-        input: CreateTaskWithInput,
-    ) -> Result<CommitReceipt, StoreError> {
+    pub fn create_task_with_input(&self, input: CreateTaskWithInput) -> Result<(), StoreError> {
         let CreateTaskWithInput {
             command_id: _,
             project,
@@ -315,20 +251,8 @@ impl Store {
                 params![task.to_string(), project.to_string(), title, None::<String>,
                     owner.to_string(), serde_json::to_string(&input)?],
             )?;
-            let created = append_event(
-                &transaction,
-                &scope,
-                Actor::User,
-                DomainEvent::TaskCreated {
-                    task,
-                    title: title.clone(),
-                },
-            )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(created),
-            };
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 

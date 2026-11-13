@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, CommandId, DomainEvent, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, RunId, Scope, SeatId,
-    TodoItem, TodoPlan, TodoPlanContent, TodoPlanError,
+    Actor, CommandId, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, RunId, SeatId, TodoItem, TodoPlan,
+    TodoPlanContent, TodoPlanError,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -74,7 +74,7 @@ impl Store {
         })
     }
 
-    /// Atomically replaces one seat's todo plan and typed journal event.
+    /// Atomically replaces one seat's todo plan.
     ///
     /// The live run owner authorizes the seat, and the expected plan revision is checked before
     /// any mutation.
@@ -120,14 +120,6 @@ impl Store {
                 revision,
                 items: input.content.items.clone(),
             };
-            let scope = Scope::new(input.project, None, None)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            crate::append_event(
-                &transaction,
-                &scope,
-                input.actor,
-                DomainEvent::SeatTodoPlanReplaced { plan: plan.clone() },
-            )?;
             transaction.execute(
                 "UPDATE seats SET todo_revision=?3,todo_items_json=?4
                  WHERE project_id=?1 AND id=?2",

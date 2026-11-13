@@ -1,6 +1,6 @@
 use super::{
-    CommitReceipt, CreateWorkInput, DomainEvent, Store, StoreError, append_event,
-    validate_run_owner, validate_scope_parents, validate_seat_membership,
+    CreateWorkInput, Store, StoreError, validate_run_owner, validate_scope_parents,
+    validate_seat_membership,
 };
 use hull_core::{ArtifactRef, CreateProjectLeadWorkInput, WakeId};
 use rusqlite::{Transaction, TransactionBehavior, params};
@@ -15,7 +15,7 @@ impl Store {
     pub fn create_project_lead_work(
         &self,
         input: &CreateProjectLeadWorkInput,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         let work = &input.work;
         let artifact = &input.execution_input;
         if work.scope.project().to_string()
@@ -35,17 +35,8 @@ impl Store {
             validate_scope_parents(&transaction, &work.scope)?;
             validate_seat_membership(&transaction, work.scope.project(), work.owner)?;
             insert_lead_work_rows(&transaction, work, artifact, input.wake)?;
-            let input_cursor = append_lead_work_events(
-                &transaction,
-                work,
-                artifact,
-                hull_core::Actor::Seat(input.owner),
-            )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(input_cursor),
-            };
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 }
@@ -77,34 +68,6 @@ fn insert_lead_work_rows(
         ],
     )?;
     Ok(())
-}
-
-fn append_lead_work_events(
-    transaction: &Transaction<'_>,
-    work: &CreateWorkInput,
-    artifact: &ArtifactRef,
-    actor: hull_core::Actor,
-) -> Result<hull_core::EventCursor, StoreError> {
-    append_event(
-        transaction,
-        &work.scope,
-        actor,
-        DomainEvent::TaskCreated {
-            task: work.task,
-            title: work.title.clone(),
-        },
-    )?;
-    let input_cursor = append_event(
-        transaction,
-        &work.scope,
-        actor,
-        DomainEvent::WorkExecutionInputPinned {
-            task: work.task,
-            revision: 1,
-            artifact: artifact.clone(),
-        },
-    )?;
-    Ok(input_cursor)
 }
 
 #[cfg(test)]
