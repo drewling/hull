@@ -355,11 +355,14 @@ fn file_route(route_id: &RouteId, provider_id: &ProviderId) -> Route {
 }
 
 #[tokio::test]
-async fn directory_listing_cannot_access_another_project() {
+async fn directory_listing_without_target_uses_the_callers_project() {
     let root = tempfile::tempdir().unwrap();
     let protected = root.path().join("protected");
     fs::create_dir(&protected).unwrap();
     fs::write(protected.join("private-name.txt"), "private").unwrap();
+    let other_root = root.path().join("other");
+    fs::create_dir(&other_root).unwrap();
+    fs::write(other_root.join("own-name.txt"), "own").unwrap();
     let protected_project = ProjectId::new();
     let other_project = ProjectId::new();
     let owner = SeatId::new();
@@ -388,7 +391,24 @@ async fn directory_listing_cannot_access_another_project() {
         None,
     )
     .unwrap();
-    create_file_project_and_task(&runtime, other_project, task, owner).await;
+    runtime
+        .create_project(CommandId::new(), other_project, "Other".into(), other_root)
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            other_project,
+            owner,
+            "Owner".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_task(CommandId::new(), other_project, task, "List".into(), owner)
+        .await
+        .unwrap();
     runtime
         .generate(
             CommandId::new(),
@@ -412,7 +432,7 @@ async fn directory_listing_cannot_access_another_project() {
         .unwrap();
     let transcript = observer.transcripts_for_run(run).unwrap();
     assert!(transcript.iter().flat_map(|record| record.message.content()).any(|block| {
-        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Denied { reason } if reason == "tool is not authorized for this project"))
+        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("own-name.txt")))))
     }), "{transcript:?}");
     assert!(!format!("{transcript:?}").contains("private-name.txt"));
     let own_task = TaskId::new();

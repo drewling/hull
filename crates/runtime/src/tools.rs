@@ -57,7 +57,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
         ToolRegistration::project_edit(project, project_root),
         ToolRegistration::project_grep(project, project_root),
         ToolRegistration::project_glob(project, project_root),
-        ToolRegistration::project_list_dir(project, project_root),
         ToolRegistration::project_apply_patch(project, project_root),
     ];
     tools.push(ToolRegistration::skill_for_project(
