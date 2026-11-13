@@ -1,6 +1,39 @@
 use super::*;
 
 #[gpui::test]
+async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext) {
+    use crate::runtime_data::test_support;
+    use hull_runtime::{DecisionInboxFilter, ShutdownMode};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (_root, _store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .expect("stop Runtime");
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window
+        .condition(&view, |view, _| view.state.status == InboxStatus::Failed)
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let retries = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter(|item| {
+                item.visible()
+                    && item.role() == Some(gpui::Role::Button)
+                    && item.label() == Some("Retry")
+            })
+            .count();
+        assert_eq!(retries, 1, "one list retry for an Inbox load error");
+    });
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Exercises a blocked Store read and a mounted history refresh together."

@@ -1,7 +1,7 @@
 use crate::{
     ArtifactRef, AttemptId, AwayPolicyEvent, DecisionAnswer, DecisionRequest, EventCursor, EventId,
-    ProjectId, ProjectRelativePath, RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope,
-    SeatId, TaskId, Timestamp, TodoPlan,
+    ProjectId, RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope, SeatId, TaskId,
+    Timestamp, TodoPlan,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -127,18 +127,6 @@ pub enum DomainEvent {
     SeatPodChanged {
         seat: SeatId,
         pod: Option<crate::PodId>,
-    },
-    SeatModelSelectionChanged {
-        seat: SeatId,
-        revision: u64,
-        current: crate::SeatModelTarget,
-        pending: Option<crate::SeatModelTarget>,
-        outcome: crate::SeatModelSelectionOutcome,
-    },
-    SeatWorkingDirectoryChanged {
-        seat: SeatId,
-        revision: u64,
-        path: Option<ProjectRelativePath>,
     },
     TaskCreated {
         task: crate::TaskId,
