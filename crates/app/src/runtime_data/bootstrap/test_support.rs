@@ -7,6 +7,10 @@ use std::{
 };
 use tokio::runtime::Handle;
 
+pub(crate) fn foreground_read_count(data: &RuntimeProjectData) -> usize {
+    data.tracker.reads.lock().unwrap().foreground
+}
+
 pub(crate) fn occupy_read_slots(data: &RuntimeProjectData) -> impl Drop {
     (0..super::MAX_ACTIVE_READS)
         .map(|_| match data.tracker.begin() {

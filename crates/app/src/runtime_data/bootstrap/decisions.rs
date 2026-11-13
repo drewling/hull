@@ -165,15 +165,15 @@ impl RuntimeHostData {
             .await
             .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                let context = DecisionReadContext::for_local_user(projects)?;
-                runtime
-                    .get_decision(&context, project, decision)
-                    .await
-                    .map(|record| record.map(|record| record.snapshot))
-            })
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            let context = DecisionReadContext::for_local_user(projects)?;
+            runtime
+                .get_decision(&context, project, decision)
+                .await
+                .map(|record| record.map(|record| record.snapshot))
+        });
+        tokio_util::task::AbortOnDropHandle::new(task)
             .await
             .map_err(super::map_join_error)?
             .map_err(ProjectLoadError::from)
@@ -192,14 +192,14 @@ impl RuntimeHostData {
             .await
             .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                let context = DecisionReadContext::for_local_user(projects)?;
-                runtime
-                    .authorized_review_link_activation(&context, project, decision, &selected)
-                    .await
-            })
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            let context = DecisionReadContext::for_local_user(projects)?;
+            runtime
+                .authorized_review_link_activation(&context, project, decision, &selected)
+                .await
+        });
+        tokio_util::task::AbortOnDropHandle::new(task)
             .await
             .map_err(super::map_join_error)?
             .map_err(ProjectLoadError::from)
@@ -218,14 +218,14 @@ impl RuntimeHostData {
             .await
             .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                let context = DecisionReadContext::for_local_user(projects)?;
-                runtime
-                    .decision_history_page(&context, project, decision, before_id, 100)
-                    .await
-            })
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            let context = DecisionReadContext::for_local_user(projects)?;
+            runtime
+                .decision_history_page(&context, project, decision, before_id, 100)
+                .await
+        });
+        tokio_util::task::AbortOnDropHandle::new(task)
             .await
             .map_err(super::map_join_error)?
             .map_err(ProjectLoadError::from)

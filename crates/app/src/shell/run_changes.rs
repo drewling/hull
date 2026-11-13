@@ -138,12 +138,19 @@ impl AppShell {
             // Dropping the previous task prevents an older load applying after this one.
             cx.update_window(window, |_, window, app| {
                 this.update(app, |shell, cx| {
-                    if matches!(
-                        changes.try_recv(),
-                        Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_))
-                    ) {
-                        shell.refresh_change_home(data.clone(), window_handle, cx);
-                        return;
+                    match super::project_events::project_changed(&mut changes, project) {
+                        Ok(true) => {
+                            shell.refresh_change_home(data.clone(), window_handle, cx);
+                            return;
+                        }
+                        Ok(false) => {}
+                        Err(()) => {
+                            shell.new_work_notice =
+                                Some("Updates are unavailable. Reopen Hull to refresh.".to_owned());
+                            drop(shell.project_home_task.take());
+                            cx.notify();
+                            return;
+                        }
                     }
                     shell.apply_run_change_home(project, &outcome, window, cx);
                     drop(shell.project_home_task.take());

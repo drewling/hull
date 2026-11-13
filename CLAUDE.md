@@ -2,7 +2,7 @@
 
 ## Lessons
 - Search all app modules, including child imports, before deleting a helper or test-gating an import.
-- Check whether each Runtime project argument is optional before passing it to a scoped invalidation API.
+- Check Runtime project argument optionality and actual emitted hint scope before writing scoped-invalidation tests.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
 - Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause.
 - Check the actual Runtime tool denial outcome before asserting a cross-project rejection code.
