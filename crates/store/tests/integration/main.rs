@@ -148,6 +148,39 @@ fn schema_79_database_is_preserved_and_reported_on_open() {
 }
 
 #[test]
+fn schema_89_is_moved_aside_and_reported_without_losing_data() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let store = Store::open(&path).unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "Preserved",
+            std::path::Path::new("/project"),
+        )
+        .unwrap();
+    drop(store);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.pragma_update(None, "user_version", 89).unwrap();
+    drop(connection);
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v89.bak"));
+    assert!(reopened.list_projects(0, 10).unwrap().projects.is_empty());
+    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v89.bak")).unwrap();
+    let preserved: String = backup
+        .query_row(
+            "SELECT name FROM projects WHERE id=?1",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(preserved, "Preserved");
+}
+
+#[test]
 fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");

@@ -1,6 +1,6 @@
 use super::{
-    Actor, AttemptId, CommandId, DomainEvent, ProjectId, ProjectRelativePath, RunId, Scope, SeatId,
-    SeatWorkingDirectory, Store, StoreError, TransactionBehavior, append_event,
+    AttemptId, CommandId, ProjectId, ProjectRelativePath, RunId, SeatId, SeatWorkingDirectory,
+    Store, StoreError, TransactionBehavior,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,6 @@ struct WorkingDirectoryChange {
     seat: SeatId,
     expected_revision: u64,
     path: Option<ProjectRelativePath>,
-    actor: Actor,
 }
 
 /// Changes a seat's working directory on behalf of one active run attempt.
@@ -71,7 +70,6 @@ impl Store {
                     seat,
                     expected_revision: input.expected_revision,
                     path: input.path,
-                    actor: Actor::Seat(seat),
                 },
             )
         })
@@ -124,19 +122,6 @@ fn set_working_directory_in_transaction(
         revision,
         path: change.path,
     };
-    let scope = Scope::new(change.project, None, None)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-
-    append_event(
-        &transaction,
-        &scope,
-        change.actor,
-        DomainEvent::SeatWorkingDirectoryChanged {
-            seat: change.seat,
-            revision,
-            path: working_directory.path.clone(),
-        },
-    )?;
     transaction.commit()?;
     Ok(working_directory)
 }
@@ -174,7 +159,7 @@ fn load_working_directory(
 #[cfg(test)]
 mod tests {
     use super::*;
-
+    use hull_core::Scope;
     use tempfile::TempDir;
 
     #[test]
@@ -258,16 +243,9 @@ mod tests {
             Err(StoreError::WrongOwner)
         ));
 
-        let event_json: String = store
-            .with_connection(|connection| {
-                Ok(connection.query_row(
-                    "SELECT payload FROM events WHERE project_id=?1 AND json_extract(payload,'$.event.kind')='seat_working_directory_changed' AND json_extract(payload,'$.event.data.seat')=?2",
-                    params![project.to_string(), seat.to_string()],
-                    |row| row.get(0),
-                )?)
-            })
-            .unwrap();
-        let event: hull_core::EventEnvelope = serde_json::from_str(&event_json).unwrap();
-        assert_eq!(event.actor, Actor::Seat(seat));
+        assert_eq!(
+            store.seat_working_directory(project, seat).unwrap(),
+            changed
+        );
     }
 }
