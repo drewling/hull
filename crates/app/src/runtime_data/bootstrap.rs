@@ -21,8 +21,8 @@ pub(crate) use decisions::AnswerSubmissionError;
 use hull_core::CreateWorkInput;
 use hull_core::ProjectListPage;
 use hull_core::{
-    Actor, AttemptId, CommandId, Message, MessageId, ProjectId, Role, RunId, RunState, Scope,
-    SeatId, SeatView as RuntimeSeatView, TaskId,
+    Actor, AttemptId, CommandId, Message, ProjectId, RunId, RunState, Scope, SeatId,
+    SeatView as RuntimeSeatView, TaskId,
 };
 use hull_runtime::StoreError;
 use hull_runtime::{
@@ -118,7 +118,9 @@ pub(crate) use project_load::ProjectCommandError;
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
 };
-use prompt_commands::{expand_registered_prompt_command, is_prompt_command, message_blocks};
+use prompt_commands::{
+    expand_registered_prompt_command, is_prompt_command, message_blocks, user_message,
+};
 
 impl RuntimeProjectData {
     pub fn project(&self) -> ProjectId {
@@ -213,7 +215,8 @@ impl RuntimeProjectData {
         } else {
             None
         };
-        self.send_seat_message_with_instruction(seat, text, instruction, run)
+        let message = user_message(instruction, text.trim().to_owned(), None);
+        self.send_seat_message_with_instruction_inner(seat, text, message, run)
             .await
     }
 
@@ -315,38 +318,28 @@ impl RuntimeProjectData {
              After it succeeds, summarize the persisted target, schedule and time zone, and next run from the tool result. \
              If creation succeeded but its saved details could not be reloaded, say that and do not create another routine."
         );
+        let display_text = format!("Schedule request: {}", text.trim());
+        let message = user_message(
+            Some(instruction),
+            text.trim().to_owned(),
+            Some(display_text),
+        );
         let result = self
-            .send_seat_message_with_instruction(seat, text, Some(instruction), run)
+            .send_seat_message_with_instruction_inner(seat, text, message, run)
             .await?;
         Ok((lead, result))
-    }
-
-    async fn send_seat_message_with_instruction(
-        &self,
-        seat: RuntimeSeatView,
-        text: String,
-        instruction: Option<String>,
-        run: RunId,
-    ) -> Result<SeatMessageResult, String> {
-        self.send_seat_message_with_instruction_inner(seat, text, instruction, run)
-            .await
     }
 
     async fn start_seat_work(
         &self,
         seat: RuntimeSeatView,
         text: String,
-        instruction: Option<String>,
+        authored_message: Message,
         run: RunId,
     ) -> Result<SeatMessageResult, String> {
         let task = TaskId::new();
         let scope = Scope::new(self.project, None, None)
             .map_err(|_| "The project scope could not be prepared for this seat.".to_owned())?;
-        let authored_message = Message::new(
-            MessageId::new(),
-            Role::User,
-            message_blocks(instruction, text.clone()),
-        );
         self.start_work_with_progress(
             WorkStartPlan {
                 create: CreateWorkInput {

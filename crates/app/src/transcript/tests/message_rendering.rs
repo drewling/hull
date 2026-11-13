@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn display_text_labels_a_user_message_without_replacing_message_content() {
+    let instruction = "The user selected Routine intent. Ask for a schedule.";
+    let label = "Schedule request: Review support tickets monthly";
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: instruction.to_owned(),
+        }],
+    )
+    .with_display_text(label.to_owned());
+
+    assert_eq!(
+        transcript_display_message(&message),
+        Some(("You", label.to_owned()))
+    );
+    assert_eq!(message_text(&message), instruction);
+}
+
+#[test]
 fn started_new_work_prompt_survives_an_empty_history_refresh() {
     let run = RunId::new();
     let task = TaskId::new();
