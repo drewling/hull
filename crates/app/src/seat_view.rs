@@ -81,6 +81,7 @@ struct PendingSentDraft {
     text: String,
     schedule: bool,
     send_generation: u64,
+    previous_failures: Vec<RunId>,
 }
 
 fn unknown_run_send_message(seat_name: &str) -> String {
@@ -734,6 +735,13 @@ impl SeatView {
         };
         let pending = self.pending_sent_drafts.remove(index);
         self.clear_submitted_draft(&pending, cx);
+        self.failed_sent_drafts
+            .retain(|(failed, _)| !pending.previous_failures.contains(&failed.run));
+        let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
+        self.transcript.update(cx, |transcript, cx| {
+            transcript.live_failure = shown;
+            cx.notify();
+        });
     }
 
     pub(crate) fn refresh_questions(
