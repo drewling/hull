@@ -1,6 +1,7 @@
 @AGENTS.md
 
 ## Lessons
+- Verify a worktree path from an old queue item still exists before running git commands against it.
 - Keep capture launch-time environment scrubbing even after an input is retired, so inherited legacy variables cannot leak.
 - Inspect edited Rust struct fields and initializers for required separators before continuing.
 - A focusable gpui-component Button does not itself guarantee Enter or Space activation; test and wire keyboard activation for new controls.
