@@ -242,10 +242,6 @@ fn save_snapshot(
         .map(|actor| serde_json::to_string(&actor))
         .transpose()?
         .unwrap_or_else(|| "null".to_owned());
-    let routed_to_seat = request.current_holder().and_then(|holder| match holder {
-        Actor::Seat(seat) => Some(seat.to_string()),
-        Actor::System | Actor::User => None,
-    });
     let (source_run, source_attempt, source_message, source_call) = match snapshot.source {
         Some(DecisionSource::Run { run, attempt }) => {
             (Some(run.to_string()), Some(attempt.get()), None, None)
@@ -264,11 +260,10 @@ fn save_snapshot(
         None => (None, None, None, None),
     };
     transaction.execute(
-        "INSERT INTO decisions(project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,routed_to_seat,current_holder_json,state,snapshot_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+        "INSERT INTO decisions(project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,current_holder_json,state,snapshot_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
          ON CONFLICT(decision_id) DO UPDATE SET
            urgency=excluded.urgency,
-           routed_to_seat=excluded.routed_to_seat,
            current_holder_json=excluded.current_holder_json, state=excluded.state,
            snapshot_json=excluded.snapshot_json",
         params![
@@ -281,7 +276,6 @@ fn save_snapshot(
             source_call,
             urgency,
             request.created_at.to_string(),
-            routed_to_seat,
             holder,
             state,
             serde_json::to_string(snapshot)?,

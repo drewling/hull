@@ -8,7 +8,6 @@ CREATE TABLE decisions(
     source_call_id TEXT,
     urgency TEXT NOT NULL CHECK(urgency IN ('urgent','normal')),
     created_at TEXT NOT NULL,
-    routed_to_seat TEXT REFERENCES seats(id),
     current_holder_json TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
     answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
