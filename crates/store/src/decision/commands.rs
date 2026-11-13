@@ -365,11 +365,11 @@ impl Store {
                     return Err(StoreError::DecisionBlockerChanged);
                 }
 
-                crate::append_event(
+                crate::work_activity::append_work_activity(
                     &transaction,
-                    &scope,
+                    pin.task,
                     answer.actor,
-                    DomainEvent::TaskUnblocked { task: pin.task },
+                    crate::work_activity::WorkActivity::Unblocked,
                 )?;
             }
             if let Some(wake) = input.continuation_wake {

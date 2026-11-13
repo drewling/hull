@@ -1,7 +1,7 @@
 use super::{
-    Actor, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId, RunId, SeatId,
-    Store, StoreError, TaskId, Timestamp, append_event, increment_work_revision, parse_id,
-    timestamp_text, validate_evidence_obligation, validate_run_attempt_owner, work_scope,
+    Actor, ArtifactRef, AttemptId, CommandId, CommitReceipt, ProjectId, RunId, SeatId, Store,
+    StoreError, TaskId, Timestamp, increment_work_revision, parse_id, timestamp_text,
+    validate_evidence_obligation, validate_run_attempt_owner, work_scope,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -55,7 +55,7 @@ impl Store {
             let scope = work_scope(&transaction, declaration.task)?;
             let project = scope.project();
             validate_declaration(&transaction, &declaration, project)?;
-            let receipt = persist_declaration(&transaction, declaration, &scope)?;
+            let receipt = persist_declaration(&transaction, declaration)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -122,7 +122,6 @@ fn validate_declaration(
 fn persist_declaration(
     transaction: &Transaction<'_>,
     declaration: WorkCancellationDeclaration,
-    scope: &hull_core::Scope,
 ) -> Result<CommitReceipt, StoreError> {
     let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
@@ -140,21 +139,12 @@ fn persist_declaration(
             serde_json::to_string(&declaration.evidence)?,
         ],
     )?;
-    let cursor = append_event(
+    crate::work_activity::append_work_activity(
         transaction,
-        scope,
+        declaration.task,
         Actor::Seat(declaration.owner),
-        DomainEvent::WorkCancellationDeclared {
-            task: declaration.task,
-            run: declaration.run,
-            attempt: declaration.attempt,
-            revision,
-            reason: declaration.reason,
-            evidence: declaration.evidence,
-        },
+        crate::work_activity::WorkActivity::Cancelled,
     )?;
-    let receipt = CommitReceipt {
-        last_cursor: Some(cursor),
-    };
+    let receipt = CommitReceipt { last_cursor: None };
     Ok(receipt)
 }
