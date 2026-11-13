@@ -100,7 +100,7 @@ The CLI and app share data.
 - `hull status`, `hull seats`, `hull projects` list state; add `--json`. In seat JSON, available projection fields use `{"Ok": value}`; unavailable fields use `{"Err": "unknown"}`, `{"Err": "unavailable"}` or `{"Err": "unsupported"}`.
 - `hull seat SEAT_ID transcript` reads one page; pass `next_cursor` to `--cursor` for the next.
 - `hull seat SEAT_ID send TEXT [--route ID] [--effort LEVEL] [--max-output-tokens N]`. Sending `/undo` rolls back the seat's latest project-file changes.
-- `hull work create [--seat ID] [--project ID] PROMPT`, `hull work list`, `hull work status TASK_ID`, `hull work accept TASK_ID` to accept a completed result.
+- `hull work create [--seat ID] [--project ID] PROMPT`, `hull work list [--project ID] [--after TASK_ID]`, `hull work status TASK_ID`, `hull work accept TASK_ID` to accept a completed result. Work lists return a bounded page and a continuation when more tasks remain.
 - `hull inbox` lists decisions; `hull inbox answer DECISION OPTION [RESPONSE]` answers one.
 - `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0). It is never installed automatically.
 

@@ -39,6 +39,23 @@ impl Runtime {
         Ok(())
     }
 
+    /// Reads a bounded live page of project tasks and coherent total/pending counts.
+    ///
+    /// Pages are independent snapshots; concurrent writes may change later pages.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is shutting down or the page cannot be read.
+    pub async fn project_work_page(
+        &self,
+        project: ProjectId,
+        after: Option<TaskId>,
+        limit: usize,
+    ) -> Result<hull_core::ProjectWorkPage, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.project_work_page(project, after, limit))
+            .await
+    }
+
     /// Reads task intent, evidence, and outcome from one Store snapshot.
     ///
     /// # Errors
