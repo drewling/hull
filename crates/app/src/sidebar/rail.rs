@@ -75,27 +75,34 @@ pub(super) fn seat_list(
     scroll: &ScrollHandle,
     window: &mut Window,
     context: &mut Context<Sidebar>,
-) -> impl IntoElement {
+) -> (AnyElement, Vec<FocusHandle>) {
     let seats = match &props.seats {
         super::SeatList::Ready(seats) => seats.clone(),
         _ => Vec::new(),
     };
     let (selected_seat, rail_index) = (props.selected_seat, props.rail_index);
     let in_seats = props.active == Active::Seat;
-    let rows = seats
+    let focus_handles = seats
         .iter()
-        .enumerate()
-        .map(|(index, seat)| {
-            let selected = selected_seat == Some(seat.seat);
-            let focused = ring && in_seats && rail_index == index;
-            let focus = window
+        .map(|seat| {
+            window
                 .use_keyed_state(
                     format!("seat-rail-{}-focus", seat.seat),
                     context,
                     |_, cx| cx.focus_handle().tab_stop(true),
                 )
                 .read(context)
-                .clone();
+                .clone()
+        })
+        .collect::<Vec<_>>();
+    let rows = seats
+        .iter()
+        .zip(focus_handles.iter())
+        .enumerate()
+        .map(|(index, (seat, focus))| {
+            let selected = selected_seat == Some(seat.seat);
+            let focused = ring && in_seats && rail_index == index;
+            let focus = focus.clone();
             if focus.is_focused(window) {
                 scroll.scroll_to_item(index);
             }
@@ -126,7 +133,7 @@ pub(super) fn seat_list(
         .children(rows);
     #[cfg(test)]
     let list = list.debug_selector(|| "seat-rail-list".to_owned());
-    list
+    (list.into_any_element(), focus_handles)
 }
 
 pub(super) fn seat_avatar(
