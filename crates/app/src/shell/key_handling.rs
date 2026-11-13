@@ -72,22 +72,17 @@ impl AppShell {
         if self.destination == AppDestination::HullConversation
             && matches!(normalized_key.as_str(), "up" | "down")
             && !event.keystroke.modifiers.modified()
-            && self.overlay_focus_handle.contains_focused(window, cx)
         {
             let moving_down = normalized_key == "down";
-            let seat_index =
-                step_roster_index(self.rail_index, self.snapshot.seats.len(), moving_down);
-            if seat_index != self.rail_index {
-                if moving_down {
-                    window.focus_next(cx);
-                } else {
-                    window.focus_prev(cx);
-                }
+            let focused_seat = self.sidebar.update(cx, |sidebar, sidebar_cx| {
+                sidebar.move_focused_seat(moving_down, window, sidebar_cx)
+            });
+            if let Some(seat_index) = focused_seat {
                 focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, seat_index);
                 cx.notify();
+                window.prevent_default();
+                return;
             }
-            window.prevent_default();
-            return;
         }
         if matches!(
             self.destination,
