@@ -4,6 +4,7 @@
 #   scripts/check                 full run (includes an extra clippy pass)
 #   scripts/check --fast          skip the clippy ratchet (local use)
 #   scripts/check --update        rewrite the baseline from the tree; commit it (counts only go down)
+# Static footprint_* baselines survive --update; the runner allows 20% added-seat RSS growth.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 base=scripts/check.baseline
@@ -83,6 +84,7 @@ metrics() {
     '^(README|AGENTS|CLAUDE|GOAL|DECISIONS)\.md$|^docs/(architecture|usage|RUST|alpha-audit)\.md$|^docs/design/|^crates/[^/]+/(README\.md$|tests/fixtures/)|^scripts/.+/README\.md$|^vendor/|^\.github/' || true)"
   printf 'docs_md_lines %s\n' "$(git ls-files '*.md' | grep -v '^vendor/' | tr '\n' '\0' | xargs -0 cat | wc -l | tr -d ' ')"
   printf 'dead_pub_fn %s\n' "$(scripts/dead-pub | wc -l | tr -d ' ')"
+  grep '^footprint_' "$base" || true
   [ "$fast" = 1 ] || scripts/lint-ratchet
 }
 over() {
