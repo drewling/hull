@@ -159,7 +159,12 @@ fn auth_hash(label: &[u8]) -> ContentHash {
     ContentHash::sha256(label)
 }
 
-async fn create_project_and_task(runtime: &Runtime, project: ProjectId) -> (TaskId, SeatId) {
+async fn create_project_and_task_at_root(
+    runtime: &Runtime,
+    project: ProjectId,
+    root: std::path::PathBuf,
+) -> (TaskId, SeatId) {
+    fs::create_dir_all(&root).unwrap();
     let task = TaskId::new();
     let owner = SeatId::new();
     runtime
@@ -167,7 +172,7 @@ async fn create_project_and_task(runtime: &Runtime, project: ProjectId) -> (Task
             CommandId::new(),
             project,
             "MCP stdio public tools".into(),
-            std::env::temp_dir(),
+            root,
         )
         .await
         .unwrap();
@@ -325,7 +330,8 @@ async fn exercise_successful_transport(
     )
     .await
     .unwrap();
-    let (task, owner) = create_project_and_task(&runtime, project).await;
+    let (task, owner) =
+        create_project_and_task_at_root(&runtime, project, temp.path().join("project")).await;
     generate_command(&runtime, project, task, owner)
         .await
         .unwrap();
@@ -529,7 +535,8 @@ async fn public_runtime_keeps_healthy_mcp_tools_when_another_server_cannot_start
     assert_eq!(failures[1].server, "invalid-tool");
     assert!(failures[1].reason.contains("invalid tool schema"));
     assert!(root.path().join("invalid-exit").exists());
-    let (task, owner) = create_project_and_task(&runtime, project).await;
+    let (task, owner) =
+        create_project_and_task_at_root(&runtime, project, project_root.clone()).await;
     generate_command(&runtime, project, task, owner)
         .await
         .unwrap();
@@ -566,7 +573,9 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
     )
     .await
     .unwrap();
-    let (task, owner) = create_project_and_task(&runtime, run_project).await;
+    let (task, owner) =
+        create_project_and_task_at_root(&runtime, run_project, temp.path().join("run-project"))
+            .await;
     let result = generate_command(&runtime, run_project, task, owner).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -603,8 +612,10 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
 // those owned sessions without asserting MCP-pool behavior or key coalescing.
 async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
+    let project_a_root = root.path().join("project-a");
+    let project_b_root = root.path().join("project-b");
+    fs::create_dir_all(&project_a_root).unwrap();
+    fs::create_dir_all(&project_b_root).unwrap();
     let project_a = ProjectId::new();
     let project_b = ProjectId::new();
     let log_a = root.path().join("project-a-calls.jsonl");
@@ -613,8 +624,8 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     let exit_b = root.path().join("project-b-exit");
     let start_a = log_a.with_extension("started");
     let start_b = log_b.with_extension("started");
-    let server_a = stdio_registration(project_a, &project_root, &log_a, &exit_a);
-    let server_b = stdio_registration(project_b, &project_root, &log_b, &exit_b);
+    let server_a = stdio_registration(project_a, &project_a_root, &log_a, &exit_a);
+    let server_b = stdio_registration(project_b, &project_b_root, &log_b, &exit_b);
     let runtime_dir = tempfile::tempdir().unwrap();
     let provider = mcp_provider(TOOL_TEXT);
     let (route, provider_registration, _) = route_and_provider(provider);
@@ -629,8 +640,10 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     )
     .await
     .expect("same tool name should be valid in different project scopes");
-    let (task_a, owner_a) = create_project_and_task(&runtime, project_a).await;
-    let (task_b, owner_b) = create_project_and_task(&runtime, project_b).await;
+    let (task_a, owner_a) =
+        create_project_and_task_at_root(&runtime, project_a, project_a_root).await;
+    let (task_b, owner_b) =
+        create_project_and_task_at_root(&runtime, project_b, project_b_root).await;
 
     generate_command(&runtime, project_a, task_a, owner_a)
         .await

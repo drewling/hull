@@ -69,13 +69,10 @@ fn roster_rejects_invalid_role_and_missing_project_without_events() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = ProjectId::new();
+    let root = directory.path().join(format!("project-{project}"));
+    std::fs::create_dir_all(&root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Hull",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), project, "Hull", &root)
         .unwrap();
 
     let seat = SeatId::new();
@@ -118,13 +115,10 @@ fn roster_rejects_invalid_role_and_missing_project_without_events() {
         Err(StoreError::ProjectNotFound)
     ));
     let other_project = ProjectId::new();
+    let other_root = directory.path().join(format!("project-{other_project}"));
+    std::fs::create_dir_all(&other_root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            other_project,
-            "Other",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), other_project, "Other", &other_root)
         .unwrap();
     assert!(matches!(
         store.create_seat(

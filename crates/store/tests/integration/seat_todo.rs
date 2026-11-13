@@ -127,20 +127,19 @@ fn project_lead_plan_read_requires_lead_and_hides_foreign_seats() {
     let worker = SeatId::new();
     let foreign_seat = SeatId::new();
     let lead = SeatId::new();
+    let project_root = directory.path().join(format!("project-{project}"));
+    let foreign_root = directory.path().join(format!("project-{foreign_project}"));
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&foreign_root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Lead plan",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), project, "Lead plan", &project_root)
         .unwrap();
     store
         .create_project(
             CommandId::new(),
             foreign_project,
             "Foreign plan",
-            std::path::Path::new("/project"),
+            &foreign_root,
         )
         .unwrap();
     store

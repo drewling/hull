@@ -188,13 +188,10 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
         (first_project, first_seat, "First worker"),
         (later_project, later_seat, "Later worker"),
     ] {
+        let project_root = root.path().join(project.as_uuid().to_string());
+        std::fs::create_dir_all(&project_root).expect("project root exists");
         executor
-            .block_on(runtime.create_project(
-                CommandId::new(),
-                project,
-                name.into(),
-                root.path().to_path_buf(),
-            ))
+            .block_on(runtime.create_project(CommandId::new(), project, name.into(), project_root))
             .expect("project");
         executor
             .block_on(runtime.create_seat(
