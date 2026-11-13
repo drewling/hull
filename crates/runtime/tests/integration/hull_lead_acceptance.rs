@@ -26,6 +26,59 @@ fn route(id: &str) -> (Route, ProviderId) {
 }
 
 #[tokio::test]
+async fn host_message_rejects_previous_uuid_when_store_selects_another_seat() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("store.sqlite");
+    let store = Store::open(&path).unwrap();
+    let previous = store.hull_seat_id();
+    drop(store);
+    let alternate = SeatId::new();
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    // Schema 91 still fixes this identity; simulate the schema-92 seat in scratch data.
+    connection
+        .execute_batch("PRAGMA ignore_check_constraints=ON")
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE seats SET id=?1 WHERE project_id IS NULL AND role='lead'",
+            [alternate.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+    let runtime = Runtime::new(
+        Store::open(&path).unwrap(),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let result = runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: previous,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "hello".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("unused"),
+                max_output_tokens: None,
+            },
+        })
+        .await;
+    assert!(matches!(
+        result,
+        Err(hull_runtime::RuntimeError::InvalidSeatMessage)
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Exercise fresh and subsequent turns with multiple tool rounds in the same conversation."
@@ -55,7 +108,7 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
         runtime
             .send_to_seat(DeliverSeatMessageInput {
                 command_id: CommandId::new(),
-                seat: SeatId::HULL_LEAD,
+                seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
                     Role::User,
@@ -389,7 +442,7 @@ async fn ask_hull_to_contact_project(runtime: &Runtime) {
     runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            seat: SeatId::HULL_LEAD,
+            seat: runtime.hull_seat_id(),
             message: Message::new(
                 MessageId::new(),
                 Role::User,
@@ -535,7 +588,7 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
     runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            seat: SeatId::HULL_LEAD,
+            seat: runtime.hull_seat_id(),
             message: Message::new(
                 MessageId::new(),
                 Role::User,
@@ -692,7 +745,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            seat: SeatId::HULL_LEAD,
+            seat: runtime.hull_seat_id(),
             message: Message::new(
                 MessageId::new(),
                 Role::User,
@@ -789,7 +842,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let event = admitted.recv().await.unwrap();
-            if event.owner == SeatId::HULL_LEAD && event.run != host_run {
+            if event.owner == runtime.hull_seat_id() && event.run != host_run {
                 break;
             }
         }
@@ -939,7 +992,7 @@ async fn concurrent_work_input_writes_preserve_the_existing_pinned_artifact() {
         id: MessageId::new(),
         seat: lead,
         work: Some((project, task)),
-        from_seat: SeatId::HULL_LEAD,
+        from_seat: runtime.hull_seat_id(),
         text: "original".into(),
         display_text: None,
         created_at: hull_core::Timestamp::now(),
@@ -1037,7 +1090,7 @@ async fn hull_lead_reads_global_instructions_on_each_turn() {
         runtime
             .send_to_seat(DeliverSeatMessageInput {
                 command_id: CommandId::new(),
-                seat: SeatId::HULL_LEAD,
+                seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
                     Role::User,
@@ -1082,13 +1135,13 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     assert!(runtime.seat_run_state(None, lead).await.is_err());
     assert!(
         runtime
-            .seat_run_state(Some(project), SeatId::HULL_LEAD)
+            .seat_run_state(Some(project), runtime.hull_seat_id())
             .await
             .is_err()
     );
     assert_eq!(
         runtime
-            .seat_run_state(None, SeatId::HULL_LEAD)
+            .seat_run_state(None, runtime.hull_seat_id())
             .await
             .unwrap(),
         None
@@ -1098,7 +1151,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            seat: SeatId::HULL_LEAD,
+            seat: runtime.hull_seat_id(),
             message: Message::new(
                 MessageId::new(),
                 Role::User,
@@ -1117,7 +1170,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         .unwrap();
     assert!(
         runtime
-            .seat_run_state(None, SeatId::HULL_LEAD)
+            .seat_run_state(None, runtime.hull_seat_id())
             .await
             .unwrap()
             .is_some()
@@ -1129,7 +1182,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         if event.owner == lead {
             delegated_task = event.task;
         }
-        if event.owner == SeatId::HULL_LEAD {
+        if event.owner == runtime.hull_seat_id() {
             assert_eq!((event.project, event.task), (None, None));
             hull_runs += 1;
         }
@@ -1207,7 +1260,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     let host_usage: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM usage WHERE project_id IS NULL AND seat_id = ?1",
-            [SeatId::HULL_LEAD.to_string()],
+            [runtime.hull_seat_id().to_string()],
             |row| row.get(0),
         )
         .unwrap();
@@ -1226,7 +1279,7 @@ async fn assert_shared_host_transcript(
 ) {
     let runtime = Runtime::new(store, root.join("artifacts"), vec![], vec![]).unwrap();
     let runs = runtime
-        .seat_transcript_runs(None, SeatId::HULL_LEAD)
+        .seat_transcript_runs(None, runtime.hull_seat_id())
         .await
         .unwrap();
     assert_eq!(runs.len(), 2);
@@ -1247,10 +1300,10 @@ async fn assert_shared_host_transcript(
     let run = runs.last().unwrap().run;
     let record = runtime.run_record(None, run).await.unwrap().unwrap();
     assert_eq!(record.context.target, hull_core::RunTarget::Host);
-    assert_eq!(record.context.owner, SeatId::HULL_LEAD);
+    assert_eq!(record.context.owner, runtime.hull_seat_id());
     assert_eq!(
         runtime
-            .latest_run_for_seat(None, SeatId::HULL_LEAD)
+            .latest_run_for_seat(None, runtime.hull_seat_id())
             .await
             .unwrap(),
         Some(runs[0].run)
@@ -1309,7 +1362,7 @@ async fn assert_scope_isolation(
     assert!(runtime.seat_transcript_runs(None, lead).await.is_err());
     assert!(
         runtime
-            .seat_transcript_runs(Some(project), SeatId::HULL_LEAD)
+            .seat_transcript_runs(Some(project), runtime.hull_seat_id())
             .await
             .is_err()
     );
@@ -1366,7 +1419,7 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
     .unwrap();
     let input = |run| DeliverSeatMessageInput {
         command_id: CommandId::new(),
-        seat: SeatId::HULL_LEAD,
+        seat: runtime.hull_seat_id(),
         message: Message::new(
             MessageId::new(),
             Role::User,
@@ -1489,7 +1542,7 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
         first_runtime
             .send_to_seat(DeliverSeatMessageInput {
                 command_id: CommandId::new(),
-                seat: SeatId::HULL_LEAD,
+                seat: first_runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
                     Role::User,
@@ -1665,7 +1718,7 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
                 assert_eq!(triage.display_text(), Some("Away: reviewing a question from Lead in Garden."));
             });
             let hull_run = runtime
-                .latest_run_for_seat(None, SeatId::HULL_LEAD)
+                .latest_run_for_seat(None, runtime.hull_seat_id())
                 .await
                 .unwrap()
                 .unwrap();
@@ -1738,7 +1791,7 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
             responder_runtime
                 .send_to_seat(DeliverSeatMessageInput {
                     command_id: CommandId::new(),
-                    seat: SeatId::HULL_LEAD,
+                    seat: responder_runtime.hull_seat_id(),
                     message: Message::new(
                         MessageId::new(),
                         Role::User,

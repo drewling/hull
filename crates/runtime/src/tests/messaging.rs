@@ -12,7 +12,7 @@ async fn send_message_reports_definite_rejection_before_persistence() {
     let context = crate::ToolExecutionContext {
         run: hull_core::RunContext {
             run: RunId::new(),
-            owner: SeatId::HULL_LEAD,
+            owner: runtime.hull_seat_id(),
             target: hull_core::RunTarget::Host,
         },
         attempt: hull_core::AttemptId::from_number(1).unwrap(),
@@ -328,7 +328,7 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
         id: MessageId::new(),
         seat,
         work: Some((project, task)),
-        from_seat: SeatId::HULL_LEAD,
+        from_seat: runtime.hull_seat_id(),
         text: "handle once".into(),
         display_text: None,
         created_at: Timestamp::now(),
