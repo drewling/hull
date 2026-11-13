@@ -460,7 +460,7 @@ async fn project_free_host_reopens_without_creating_a_project() {
     assert!(
         opened
             .runtime
-            .seat_transcript_runs(None, hull_core::SeatId::HULL_LEAD)
+            .seat_transcript_runs(None, opened.runtime.hull_seat_id())
             .await
             .unwrap()
             .is_empty()
@@ -475,7 +475,7 @@ async fn project_free_host_reopens_without_creating_a_project() {
     assert!(
         reopened
             .runtime
-            .seat_transcript_runs(None, hull_core::SeatId::HULL_LEAD)
+            .seat_transcript_runs(None, reopened.runtime.hull_seat_id())
             .await
             .unwrap()
             .is_empty()
@@ -535,7 +535,7 @@ async fn broken_project_mcp_does_not_block_host_but_explicit_entry_fails() {
     assert!(
         reopened
             .runtime
-            .seat_transcript_runs(None, hull_core::SeatId::HULL_LEAD)
+            .seat_transcript_runs(None, reopened.runtime.hull_seat_id())
             .await
             .unwrap()
             .is_empty()

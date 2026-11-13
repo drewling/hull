@@ -67,7 +67,7 @@ async fn queued_followup_does_not_hide_first_run_failure(test_cx: &mut gpui::Tes
     let data = host.data();
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();

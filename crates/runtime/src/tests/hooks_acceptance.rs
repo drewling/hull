@@ -323,6 +323,64 @@ async fn cancelling_prompt_hook_cancels_the_run_without_provider_dispatch() {
 }
 
 #[tokio::test]
+async fn cancelling_session_start_persists_the_cancelled_run() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = started.local_addr().unwrap().port();
+    let command =
+        format!("cat >/dev/null; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30");
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({"hooks":{
+            "SessionStart":[{"hooks":[{"type":"command","command":command}]}]
+        }}),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    let generation = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move {
+            generate_command(
+                &runtime,
+                CommandId::new(),
+                run,
+                task,
+                Scope::of_project(project),
+                seat,
+                MessageId::new(),
+                "cancel session hook",
+                Some(64),
+            )
+            .await
+        })
+    };
+    wait_for_hook_readiness(&started, "Session hook should start before cancellation").await;
+    runtime.cancel(run).await.unwrap();
+    assert!(matches!(
+        generation.await.unwrap(),
+        Err(RuntimeError::Provider(ProviderError::Cancelled))
+    ));
+    assert_eq!(
+        runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        RunState::Cancelled
+    );
+    assert_eq!(provider.request_count(), 0);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn session_start_preserves_context_diagnostics_and_matching_handler_count() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");

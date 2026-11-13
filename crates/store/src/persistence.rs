@@ -1,6 +1,6 @@
 use super::{
     BUSY_TIMEOUT, COORDINATOR_LOCK_RETRY_INTERVAL, COORDINATOR_LOCK_WAIT, CURRENT_SCHEMA_VERSION,
-    HULL_APPLICATION_ID, SQLITE_MIN_VERSION, Store, StoreError, StoreInner,
+    HULL_APPLICATION_ID, SQLITE_MIN_VERSION, SeatId, Store, StoreError, StoreInner, parse_id,
 };
 use fs4::{FileExt, TryLockError};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
@@ -58,7 +58,7 @@ impl Store {
             });
         }
         let (mut connection, moved_aside_as) = open_hull_database(path)?;
-        let result = (|| -> Result<(), StoreError> {
+        let result = (|| -> Result<SeatId, StoreError> {
             connection.busy_timeout(BUSY_TIMEOUT)?;
             connection.execute_batch(
                 "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
@@ -66,26 +66,40 @@ impl Store {
             initialize_schema(&mut connection)?;
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let (id, count): (Option<String>, i64) = transaction.query_row(
+                "SELECT MIN(id), COUNT(*) FROM seats WHERE project_id IS NULL AND role='lead'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let Some(id) = id.filter(|_| count == 1) else {
+                return Err(StoreError::MalformedRecord);
+            };
+            let hull_seat = parse_id(&id)?;
             crate::restart_interrupt::interrupt_unfinished(&transaction)?;
             transaction.commit()?;
-            Ok(())
+            Ok(hull_seat)
         })();
-        if let Err(source) = result {
-            return Err(match moved_aside_as {
-                Some(backup) => StoreError::DataReset {
-                    backup,
-                    source: Box::new(source),
-                },
-                None => source,
-            });
-        }
+        let hull_seat = result.map_err(|source| match moved_aside_as.as_ref() {
+            Some(backup) => StoreError::DataReset {
+                backup: backup.clone(),
+                source: Box::new(source),
+            },
+            None => source,
+        })?;
         Ok(Self {
             inner: Arc::new(StoreInner {
+                hull_seat,
                 connection: Mutex::new(connection),
                 moved_aside_as,
                 _coordinator_lock: lock,
             }),
         })
+    }
+
+    /// The unique project-free Hull seat identified when this Store was opened.
+    #[must_use]
+    pub fn hull_seat_id(&self) -> SeatId {
+        self.inner.hull_seat
     }
 
     /// Preserved database backups, including a reset interrupted before its notice was shown.
@@ -354,6 +368,66 @@ mod tests {
         assert_eq!(second_row, first_row);
         drop(second_connection);
         drop(second_store);
+    }
+
+    #[test]
+    fn bootstrap_resolves_the_project_free_lead_without_a_fixed_uuid() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        drop(Store::open(&path).unwrap());
+        let replacement = SeatId::new();
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute(
+                "UPDATE seats SET id=?1 WHERE project_id IS NULL AND role='lead'",
+                [replacement.to_string()],
+            )
+            .unwrap();
+        drop(connection);
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(reopened.hull_seat_id(), replacement);
+    }
+
+    #[test]
+    fn bootstrap_rejects_missing_hull_lead_without_replacing_data() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        drop(Store::open(&path).unwrap());
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute(
+                "DELETE FROM seats WHERE project_id IS NULL AND role='lead'",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+        assert!(matches!(
+            Store::open(&path),
+            Err(StoreError::MalformedRecord)
+        ));
+        let connection = Connection::open(&path).unwrap();
+        let count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM seats WHERE project_id IS NULL AND role='lead'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn project_free_hull_lead_is_unique() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        drop(Store::open(&path).unwrap());
+        let connection = Connection::open(&path).unwrap();
+        assert!(connection.execute(
+            "INSERT INTO seats(id, project_id, name, role, created_at) VALUES(?1, NULL, 'Duplicate', 'lead', ?2)",
+            rusqlite::params![SeatId::new().to_string(), hull_core::Timestamp::now().to_string()],
+        ).is_err());
+        drop(connection);
+        assert!(Store::open(&path).is_ok());
     }
 
     #[test]

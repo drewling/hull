@@ -36,10 +36,10 @@ fn setup(root: &std::path::Path) -> (Runtime, Arc<ScriptedProvider>) {
     (runtime, provider)
 }
 
-fn input(text: &str, run: RunId) -> DeliverSeatMessageInput {
+fn input(runtime: &Runtime, text: &str, run: RunId) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
         command_id: CommandId::new(),
-        seat: SeatId::HULL_LEAD,
+        seat: runtime.hull_seat_id(),
         message: Message::new(
             MessageId::new(),
             Role::User,
@@ -63,7 +63,7 @@ async fn host_command_expands_arguments_and_preserves_original_user_message() {
     let (runtime, provider) = setup(root.path());
     let run = RunId::new();
     runtime
-        .send_to_seat(input("/review changes", run))
+        .send_to_seat(input(&runtime, "/review changes", run))
         .await
         .unwrap();
     let request = provider.requests(|requests| requests[0].messages.clone());
@@ -106,7 +106,10 @@ async fn host_discovers_user_skill_and_pins_invoked_source_and_content() {
     assert_eq!(entry.source.as_deref(), Some(skill.as_path()));
     assert_eq!(provider.request_count(), 0);
     let run = RunId::new();
-    runtime.send_to_seat(input("/review", run)).await.unwrap();
+    runtime
+        .send_to_seat(input(&runtime, "/review", run))
+        .await
+        .unwrap();
     std::fs::write(
         &skill,
         "---\nname: review\ndescription: Updated\n---\nChanged content\n",
@@ -173,7 +176,7 @@ async fn host_model_can_load_user_skill_without_project_authority() {
     .unwrap();
     let run = RunId::new();
     runtime
-        .send_to_seat(input("Use the review skill", run))
+        .send_to_seat(input(&runtime, "Use the review skill", run))
         .await
         .unwrap();
     provider.requests(|requests| {
@@ -356,7 +359,7 @@ async fn host_command_file_reference_is_rejected_without_project_and_does_not_di
     let (runtime, provider) = setup(root.path());
     assert!(
         runtime
-            .send_to_seat(input("/review", RunId::new()))
+            .send_to_seat(input(&runtime, "/review", RunId::new()))
             .await
             .is_err()
     );

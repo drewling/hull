@@ -307,7 +307,7 @@ impl TranscriptView {
         let rows = self.rows.clone();
         let provisional_text = self.provisional_text.clone();
         let hull_chat =
-            self.target.project.is_none() && self.target.seat == hull_core::SeatId::HULL_LEAD;
+            self.target.project.is_none() && self.target.seat == self.data.hull_seat_id();
         if rows.is_empty() && !provisional_text.is_empty() {
             return div()
                 .flex_1()
