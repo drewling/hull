@@ -9,7 +9,7 @@ use globset::{GlobBuilder, GlobMatcher};
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, SearcherBuilder, sinks};
 use hull_core::{ContentBlock, ProjectId, RunContext, ToolCall, ToolOutcome};
-use ignore::WalkBuilder;
+use ignore::{DirEntry, WalkBuilder};
 use std::{
     collections::BTreeSet,
     fs,
@@ -66,28 +66,25 @@ pub(super) async fn grep(
         .unwrap_or("files_with_matches")
         .to_owned();
     let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
-    let scan_cancellation = cancellation.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        grep_sync(
-            &root,
-            path_arg.as_deref(),
-            &pattern,
-            glob_pattern.as_deref(),
-            case_insensitive,
-            context_lines,
-            &mode,
-            limit,
-            scan_cancellation,
-        )
-    })
-    .await;
-    match result {
-        Ok(Ok(text)) => success(text),
-        Ok(Err(())) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
-        Ok(Err(())) | Err(_) => {
-            tool_error("search_failed", "project search could not be completed")
-        }
-    }
+    run_scan(
+        cancellation,
+        move |scan_cancellation| {
+            grep_sync(
+                &root,
+                path_arg.as_deref(),
+                &pattern,
+                glob_pattern.as_deref(),
+                case_insensitive,
+                context_lines,
+                &mode,
+                limit,
+                scan_cancellation,
+            )
+        },
+        "search_failed",
+        "project search could not be completed",
+    )
+    .await
 }
 
 pub(super) async fn glob(
@@ -117,21 +114,37 @@ pub(super) async fn glob(
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
     let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
-    let scan_cancellation = cancellation.clone();
-    match tokio::task::spawn_blocking(move || {
-        glob_sync(
-            &root,
-            path_arg.as_deref(),
-            &pattern,
-            limit,
-            scan_cancellation,
-        )
-    })
+    run_scan(
+        cancellation,
+        move |scan_cancellation| {
+            glob_sync(
+                &root,
+                path_arg.as_deref(),
+                &pattern,
+                limit,
+                scan_cancellation,
+            )
+        },
+        "glob_failed",
+        "project glob could not be completed",
+    )
     .await
-    {
+}
+
+async fn run_scan<F>(
+    cancellation: CancellationToken,
+    scan: F,
+    failure_code: &'static str,
+    failure_message: &'static str,
+) -> ToolOutcome
+where
+    F: FnOnce(CancellationToken) -> Result<String, ()> + Send + 'static,
+{
+    let scan_cancellation = cancellation.clone();
+    match tokio::task::spawn_blocking(move || scan(scan_cancellation)).await {
         Ok(Ok(text)) => success(text),
         Ok(Err(())) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
-        _ => tool_error("glob_failed", "project glob could not be completed"),
+        _ => tool_error(failure_code, failure_message),
     }
 }
 
@@ -165,44 +178,28 @@ fn grep_sync(
     let mut omitted = 0usize;
     let mut oversized_file_count = 0usize;
     let mut oversized_paths = Vec::new();
-    let mut incomplete = false;
-    let mut budget_reached = false;
-    let mut budget = ScanBudget::new(cancellation);
-    let walker = walker(&base);
-    for entry in walker.build() {
-        match budget.visit_entry() {
-            ScanStep::Continue => {}
-            ScanStep::LimitReached => {
-                budget_reached = true;
-                break;
-            }
-            ScanStep::Cancelled => return Err(()),
-        }
-        let Ok(entry) = entry else {
-            incomplete = true;
-            continue;
-        };
+    let (incomplete, budget_reached) = walk_budgeted(&base, cancellation, |entry, incomplete| {
         let metadata = match fs::metadata(entry.path()) {
             Ok(metadata) => metadata,
             Err(_) => {
-                incomplete = true;
-                continue;
+                *incomplete = true;
+                return;
             }
         };
         if !metadata.is_file() {
-            continue;
+            return;
         }
         if glob_matcher.as_ref().is_some_and(|matcher| {
             !matcher.is_match(relative_display(&canonical_root, &base, entry.path()))
         }) {
-            continue;
+            return;
         }
         if metadata.len() > crate::MAX_PROJECT_FILE_BYTES as u64 {
             oversized_file_count += 1;
             if oversized_paths.len() < MAX_DISCLOSED_OVERSIZED_PATHS {
                 oversized_paths.push(relative_display(&canonical_root, &base, entry.path()));
             }
-            continue;
+            return;
         }
         let mut line_numbers = BTreeSet::new();
         let mut sink = sinks::UTF8(|line_number, _line: &str| {
@@ -215,11 +212,11 @@ fn grep_sync(
             .search_path(&matcher, entry.path(), &mut sink)
             .is_err()
         {
-            incomplete = true;
-            continue;
+            *incomplete = true;
+            return;
         }
         if line_numbers.is_empty() {
-            continue;
+            return;
         }
         let shown_path = relative_display(&canonical_root, &base, entry.path());
         match mode {
@@ -231,8 +228,8 @@ fn grep_sync(
             ),
             "content" => {
                 let Ok(text) = fs::read_to_string(entry.path()) else {
-                    incomplete = true;
-                    continue;
+                    *incomplete = true;
+                    return;
                 };
                 let lines: Vec<_> = text.lines().collect();
                 let mut selected = BTreeSet::new();
@@ -261,7 +258,7 @@ fn grep_sync(
             }
             _ => push_bounded(&mut output, shown_path, limit, &mut omitted),
         }
-    }
+    })?;
     if omitted > 0 {
         if incomplete || oversized_file_count > 0 || budget_reached {
             output.push(format!("[At least {omitted} scanned results omitted]"));
@@ -312,6 +309,32 @@ fn walker(base: &Path) -> WalkBuilder {
         .require_git(false)
         .add_custom_ignore_filename(".agentignore");
     builder
+}
+
+fn walk_budgeted(
+    base: &Path,
+    cancellation: CancellationToken,
+    mut visit: impl FnMut(DirEntry, &mut bool),
+) -> Result<(bool, bool), ()> {
+    let mut incomplete = false;
+    let mut budget_reached = false;
+    let mut budget = ScanBudget::new(cancellation);
+    for entry in walker(base).build() {
+        match budget.visit_entry() {
+            ScanStep::Continue => {}
+            ScanStep::LimitReached => {
+                budget_reached = true;
+                break;
+            }
+            ScanStep::Cancelled => return Err(()),
+        }
+        let Ok(entry) = entry else {
+            incomplete = true;
+            continue;
+        };
+        visit(entry, &mut incomplete);
+    }
+    Ok((incomplete, budget_reached))
 }
 
 fn compile_relative_glob(pattern: &str) -> Result<GlobMatcher, ()> {
