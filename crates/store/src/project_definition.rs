@@ -1,7 +1,6 @@
 use super::{
-    Actor, CommandId, CommitReceipt, ContentHash, DomainEvent, EventCursor, MissionId, ProjectId,
-    ProjectRelativePath, Scope, SeatId, SliceId, Store, StoreError, Timestamp, append_event,
-    normalize_project_name, parse_id,
+    CommandId, ContentHash, MissionId, ProjectId, ProjectRelativePath, SeatId, SliceId, Store,
+    StoreError, Timestamp, normalize_project_name, parse_id,
 };
 use hull_core::PodId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -54,7 +53,7 @@ pub struct ImportProjectDefinitionSlice {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ProjectDefinitionImportOutcome {
-    Created(CommitReceipt),
+    Created,
     Unchanged,
 }
 
@@ -110,18 +109,9 @@ impl Store {
             if root_in_use || any_graph_id_exists(&transaction, &input)? {
                 return Err(StoreError::ProjectDefinitionConflict);
             }
-            let last_cursor = insert_definition(
-                &transaction,
-                &input,
-                &normalized_name,
-                root_text,
-                created_at,
-            )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(last_cursor),
-            };
+            insert_definition(&transaction, &input, &normalized_name, root_text, created_at)?;
             transaction.commit()?;
-            Ok(ProjectDefinitionImportOutcome::Created(receipt))
+            Ok(ProjectDefinitionImportOutcome::Created)
         })?;
         Ok(outcome)
     }
@@ -445,25 +435,23 @@ fn insert_definition(
     name: &str,
     root: &str,
     now: Timestamp,
-) -> Result<EventCursor, StoreError> {
+) -> Result<(), StoreError> {
     let sort_order: i64 = transaction.query_row(
         "SELECT COALESCE(MAX(sort_order)+1,0) FROM projects WHERE archived_at IS NULL",
         [],
         |row| row.get(0),
     )?;
-    let scope = super::project_lead::project_scope(input.project)?;
-    insert_project(transaction, input, name, root, sort_order, now, &scope)?;
+    insert_project(transaction, input, name, root, sort_order, now)?;
     for seat in &input.seats {
-        insert_definition_seat(transaction, input, seat, now, &scope)?;
+        insert_definition_seat(transaction, input, seat, now)?;
     }
     for pod in &input.pods {
-        insert_definition_pod(transaction, input, pod, now, &scope)?;
+        insert_definition_pod(transaction, input, pod, now)?;
     }
     for mission in &input.missions {
-        insert_definition_mission(transaction, input, mission, &scope)?;
+        insert_definition_mission(transaction, input, mission)?;
     }
-    let last = designate_project_lead(transaction, input, &scope)?;
-    Ok(last)
+    designate_project_lead(transaction, input)
 }
 
 fn insert_project(
@@ -473,21 +461,12 @@ fn insert_project(
     root: &str,
     sort_order: i64,
     now: Timestamp,
-    scope: &Scope,
-) -> Result<EventCursor, StoreError> {
+) -> Result<(), StoreError> {
     transaction.execute(
         "INSERT INTO projects(id,name,created_at,root,sort_order,lead_state,lead_seat_id) VALUES(?1,?2,?3,?4,?5,'uninitialized',NULL)",
         params![input.project.to_string(), name, super::seat_view::timestamp_text(now), root, sort_order],
     )?;
-    append_event(
-        transaction,
-        scope,
-        Actor::User,
-        DomainEvent::ProjectCreated {
-            name: name.to_owned(),
-            root: input.root.clone(),
-        },
-    )
+    Ok(())
 }
 
 fn insert_definition_seat(
@@ -495,7 +474,6 @@ fn insert_definition_seat(
     input: &ImportProjectDefinition,
     seat: &ImportProjectDefinitionSeat,
     now: Timestamp,
-    scope: &Scope,
 ) -> Result<(), StoreError> {
     transaction.execute(
         "INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,?2,?3,?4,?5)",
@@ -514,16 +492,6 @@ fn insert_definition_seat(
         &seat.id.to_string(),
         &seat.instructions,
     )?;
-    append_event(
-        transaction,
-        scope,
-        Actor::User,
-        DomainEvent::SeatCreated {
-            seat: seat.id,
-            name: seat.name.clone(),
-            role: seat.role.clone(),
-        },
-    )?;
     Ok(())
 }
 
@@ -532,7 +500,6 @@ fn insert_definition_pod(
     input: &ImportProjectDefinition,
     pod: &ImportProjectDefinitionPod,
     now: Timestamp,
-    scope: &Scope,
 ) -> Result<(), StoreError> {
     transaction.execute(
         "INSERT INTO pods(id,project_id,name,created_at) VALUES(?1,?2,?3,?4)",
@@ -543,15 +510,6 @@ fn insert_definition_pod(
             super::seat_view::timestamp_text(now)
         ],
     )?;
-    append_event(
-        transaction,
-        scope,
-        Actor::User,
-        DomainEvent::PodCreated {
-            pod: pod.id,
-            name: pod.name.clone(),
-        },
-    )?;
     for member in &pod.members {
         transaction.execute(
             "UPDATE seats SET pod_id=?3 WHERE project_id=?1 AND id=?2",
@@ -561,15 +519,6 @@ fn insert_definition_pod(
                 pod.id.to_string()
             ],
         )?;
-        append_event(
-            transaction,
-            scope,
-            Actor::User,
-            DomainEvent::SeatPodChanged {
-                seat: *member,
-                pod: Some(pod.id),
-            },
-        )?;
     }
     Ok(())
 }
@@ -578,7 +527,6 @@ fn insert_definition_mission(
     transaction: &Transaction<'_>,
     input: &ImportProjectDefinition,
     mission: &ImportProjectDefinitionMission,
-    scope: &Scope,
 ) -> Result<(), StoreError> {
     transaction.execute(
         "INSERT INTO missions(id,project_id,name) VALUES(?1,?2,?3)",
@@ -597,17 +545,6 @@ fn insert_definition_mission(
             spec,
         )?;
     }
-    append_event(
-        transaction,
-        scope,
-        Actor::User,
-        DomainEvent::MissionCreated {
-            mission: mission.id,
-            name: mission.name.clone(),
-            goal: None,
-            done_condition: None,
-        },
-    )?;
     for slice in &mission.slices {
         transaction.execute(
             "INSERT INTO slices(id,project_id,mission_id,name) VALUES(?1,?2,?3,?4)",
@@ -627,16 +564,6 @@ fn insert_definition_mission(
                 spec,
             )?;
         }
-        append_event(
-            transaction,
-            scope,
-            Actor::User,
-            DomainEvent::SliceCreated {
-                mission: mission.id,
-                slice: slice.id,
-                name: slice.name.clone(),
-            },
-        )?;
     }
     Ok(())
 }
@@ -644,8 +571,7 @@ fn insert_definition_mission(
 fn designate_project_lead(
     transaction: &Transaction<'_>,
     input: &ImportProjectDefinition,
-    scope: &Scope,
-) -> Result<EventCursor, StoreError> {
+) -> Result<(), StoreError> {
     transaction.execute(
         "UPDATE projects SET lead_state='designated',lead_seat_id=?2 WHERE id=?1",
         params![
@@ -654,14 +580,7 @@ fn designate_project_lead(
         ],
     )?;
 
-    append_event(
-        transaction,
-        scope,
-        Actor::User,
-        DomainEvent::ProjectLeadDesignated {
-            seat: input.project_lead_seat_id,
-        },
-    )
+    Ok(())
 }
 
 fn insert_source(
