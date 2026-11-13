@@ -69,7 +69,6 @@ pub(crate) struct TranscriptView {
     history_reload_pending: bool,
     list: ListState,
     load_task: Option<Task<()>>,
-    request_generation: u64,
     error: Option<&'static str>,
     copied_target: Option<TranscriptCopyTarget>,
     copy_task: Option<Task<()>>,
@@ -85,7 +84,6 @@ pub(crate) struct TranscriptView {
     active_run_waiting: bool,
     tool_activity: Option<hull_runtime::ToolActivitySnapshot>,
     tool_activity_task: Option<Task<()>>,
-    tool_activity_generation: u64,
     find: Option<find::FindState>,
 }
 
@@ -453,7 +451,6 @@ impl TranscriptView {
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             load_task: None,
-            request_generation: 0,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
             copied_target: None,
@@ -470,7 +467,6 @@ impl TranscriptView {
             active_run_waiting: false,
             tool_activity: None,
             tool_activity_task: None,
-            tool_activity_generation: 0,
             find: None,
         };
         view.list.set_follow_mode(FollowMode::Tail);
@@ -509,7 +505,6 @@ impl TranscriptView {
             return;
         }
 
-        self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
         self.copied_target = None;
         self.copy_task = None;
@@ -544,7 +539,6 @@ impl TranscriptView {
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
-        self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
         self.load_history(cx);
         cx.notify();
     }
@@ -575,14 +569,13 @@ impl TranscriptView {
         );
         let target = self.target;
         let run = started.run;
-        let activity_generation = self.tool_activity_generation;
         let mut activity = started.tool_activity;
         let provisional_activity = activity
             .as_mut()
             .filter(|activity| activity.snapshot().run == run)
             .map(|activity| activity.receiver_mut().clone());
         if let Some(activity) = activity {
-            self.watch_tool_activity(activity, target, run, activity_generation, cx);
+            self.watch_tool_activity(activity, target, run, cx);
         }
         self.watch_run_stream(
             started.provisional,
@@ -603,7 +596,6 @@ impl TranscriptView {
         initial_attempt: AttemptId,
         cx: &mut Context<Self>,
     ) {
-        self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
         self.run = Some(started.run);
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
@@ -644,7 +636,6 @@ impl TranscriptView {
         self.remeasure_provisional_row();
         self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
-        self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
         self.tool_activity_task = None;
         self.tool_activity = initial_activity;
         self.active_run_waiting = self
@@ -829,7 +820,6 @@ impl TranscriptView {
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
-        self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
         self.refresh_run_content(run, cx);
     }
 
@@ -840,7 +830,6 @@ impl TranscriptView {
             self.provisional_attempt = None;
             self.tool_activity = None;
             self.tool_activity_task = None;
-            self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
             cx.notify();
         }
     }
@@ -852,7 +841,6 @@ impl TranscriptView {
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
-        self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
         self.provisional_text.clear();
         self.remeasure_provisional_row();
         self.provisional_attempt = None;
