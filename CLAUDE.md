@@ -40,3 +40,4 @@
 - On macOS, use uptime for load gates and make a failed load query abort before starting a heavy command.
 - After changing helper signatures or adding shell-local types, search nested-module call sites and export paths before compiling.
 - Use Copy IDs directly; check their trait derives before adding clone calls.
+- After changing Store project-root semantics, check App test fixtures for multiple projects sharing a root.
