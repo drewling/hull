@@ -12,7 +12,10 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::transcript) enum TranscriptSegment {
     Text(String),
-    Code(String),
+    Code {
+        text: String,
+        language: Option<String>,
+    },
 }
 
 pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSegment> {
@@ -22,7 +25,7 @@ pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSe
     let mut index = 0;
 
     while index < lines.len() {
-        let Some((marker, fence_length)) = opening_fence(lines[index]) else {
+        let Some((marker, fence_length, language)) = opening_fence(lines[index]) else {
             plain_text.push_str(lines[index]);
             index += 1;
             continue;
@@ -47,7 +50,10 @@ pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSe
         } else if code.ends_with('\n') {
             code.truncate(code.len() - 1);
         }
-        segments.push(TranscriptSegment::Code(code));
+        segments.push(TranscriptSegment::Code {
+            text: code,
+            language,
+        });
         index = closing + 1;
     }
 
@@ -60,7 +66,7 @@ pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSe
     segments
 }
 
-fn opening_fence(line: &str) -> Option<(u8, usize)> {
+fn opening_fence(line: &str) -> Option<(u8, usize, Option<String>)> {
     let line = line.trim_end_matches('\n').trim_end_matches('\r');
     let indentation = line.bytes().take_while(|byte| *byte == b' ').count();
     if indentation > 3 {
@@ -75,7 +81,18 @@ fn opening_fence(line: &str) -> Option<(u8, usize)> {
     if fence_length < 3 || (marker == b'`' && remainder[fence_length..].contains('`')) {
         return None;
     }
-    Some((marker, fence_length))
+    let language = remainder
+        .get(fence_length..)?
+        .split_whitespace()
+        .next()
+        .filter(|word| {
+            word.chars().all(|character| {
+                character.is_ascii_alphanumeric()
+                    || matches!(character, '+' | '-' | '_' | '.' | '#')
+            })
+        })
+        .map(str::to_owned);
+    Some((marker, fence_length, language))
 }
 
 fn closing_fence(line: &str, marker: u8, opening_length: usize) -> bool {
@@ -165,11 +182,11 @@ pub(super) fn render_message_content(
                 );
             }
             TranscriptSegment::Text(_) => {}
-            TranscriptSegment::Code(code) => {
+            TranscriptSegment::Code { text, language } => {
                 message_content = message_content.child(render_code_block(
                     key,
                     code_index,
-                    code,
+                    (text, language),
                     display_role,
                     context,
                 ));
@@ -183,10 +200,12 @@ pub(super) fn render_message_content(
 fn render_code_block(
     key: TranscriptMessageKey,
     code_index: usize,
-    code: String,
+    code: (String, Option<String>),
     role: &str,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
+    let (code, language) = code;
+    let language = language.unwrap_or_else(|| "Code".to_owned());
     let suffix = key.suffix();
     let target = TranscriptCopyTarget::Code {
         message: key,
@@ -229,10 +248,14 @@ fn render_code_block(
                 .justify_between()
                 .child(
                     div()
+                        .id(format!("transcript-code-language-{suffix}-{code_index}"))
+                        .role(gpui::Role::Label)
+                        .aria_label(language.clone())
                         .text_size(px(crate::theme::META_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(context.cx.hull_theme().text_muted)
-                        .child("Code"),
+                        .child(language)
+                        .test_support(),
                 )
                 .child(copy_action),
         )

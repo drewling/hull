@@ -123,7 +123,7 @@ impl TranscriptView {
                     presentation::TranscriptSegment::Text(text) => {
                         (text, role == "Assistant", None)
                     }
-                    presentation::TranscriptSegment::Code(text) => {
+                    presentation::TranscriptSegment::Code { text, .. } => {
                         let index = code_index;
                         code_index += 1;
                         (text, false, Some(index))
