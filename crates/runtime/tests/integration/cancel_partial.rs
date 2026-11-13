@@ -162,6 +162,48 @@ async fn concurrent_cancellations_publish_terminal_after_partial_transcript() {
 }
 
 #[tokio::test]
+async fn cancellation_reports_terminal_persistence_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let (runtime, provider) = runtime(root.path(), started.clone());
+    let run = RunId::new();
+    let running = runtime.clone();
+    let generation = tokio::spawn(async move { running.send_to_seat(message(run)).await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    connection.execute_batch("CREATE TRIGGER reject_cancel BEFORE UPDATE OF state ON runs WHEN NEW.state='cancelled' BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END;").unwrap();
+    assert!(runtime.cancel(run).await.is_err());
+    assert!(generation.await.unwrap().is_err());
+    assert_eq!(
+        runtime.run_record(None, run).await.unwrap().unwrap().state,
+        RunState::Running
+    );
+    assert_eq!(provider.request_count(), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_reports_failure_to_persist_cancelled_run() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let (runtime, provider) = runtime(root.path(), started.clone());
+    let run = RunId::new();
+    let running = runtime.clone();
+    let generation = tokio::spawn(async move { running.send_to_seat(message(run)).await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    connection.execute_batch("CREATE TRIGGER reject_shutdown_cancel BEFORE UPDATE OF state ON runs WHEN NEW.state='cancelled' BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END;").unwrap();
+    assert!(runtime.shutdown(ShutdownMode::CancelActive).await.is_err());
+    assert!(generation.await.unwrap().is_err());
+    assert_eq!(provider.request_count(), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn cancelled_partial_write_failure_reaches_generation_caller() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());

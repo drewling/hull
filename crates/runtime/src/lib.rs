@@ -339,7 +339,7 @@ struct RuntimeInner {
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
     store_workers: tokio_util::task::TaskTracker,
-    active: Mutex<HashMap<RunId, ActiveRun>>,
+    active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
     queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
     reservations: Mutex<HashSet<RunId>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
