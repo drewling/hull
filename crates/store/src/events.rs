@@ -105,13 +105,3 @@ fn append_event_envelope(
     )?;
     Ok(cursor)
 }
-
-pub(super) fn current_cursor(transaction: &Transaction<'_>) -> Result<EventCursor, StoreError> {
-    let cursor: i64 =
-        transaction.query_row("SELECT COALESCE(MAX(cursor),0) FROM events", [], |row| {
-            row.get(0)
-        })?;
-    Ok(EventCursor::new(u64::try_from(cursor).map_err(
-        |source| StoreError::caused(StoreError::MalformedRecord, source),
-    )?))
-}

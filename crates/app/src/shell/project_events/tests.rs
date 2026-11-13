@@ -98,25 +98,14 @@ fn open_test_project(
     runtime: &Runtime,
     root: &std::path::Path,
     name: &str,
-) -> (ProjectId, EventCursor) {
+) -> ProjectId {
     let project = ProjectId::new();
     let project_root = root.join(project.as_uuid().to_string());
     std::fs::create_dir_all(&project_root).expect("project root exists");
     executor
         .block_on(runtime.create_project(CommandId::new(), project, name.to_owned(), project_root))
         .expect("project is created in the Runtime");
-    (project, latest_event_cursor(executor, runtime, project))
-}
-
-fn latest_event_cursor(
-    executor: &tokio::runtime::Runtime,
-    runtime: &Runtime,
-    project: ProjectId,
-) -> EventCursor {
-    executor
-        .block_on(runtime.events_after(project, EventCursor::ZERO))
-        .expect("journal cursor loads")
-        .next_cursor
+    project
 }
 
 fn create_routed_decision(
@@ -427,7 +416,7 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().expect("test data directory");
     let (executor, runtime, store) = runtime_and_executor(root.path());
-    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Inbox events");
+    let project = open_test_project(&executor, &runtime, root.path(), "Inbox events");
     let first_decision =
         create_routed_decision(&executor, &runtime, &store, project, "First question");
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox events");
@@ -515,7 +504,7 @@ async fn opening_inbox_waits_for_busy_reads_instead_of_showing_an_error(
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let (executor, runtime, store) = runtime_and_executor(root.path());
-    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Inbox contention");
+    let project = open_test_project(&executor, &runtime, root.path(), "Inbox contention");
     let owner = create_inbox_count_fixture_owner(&executor, &runtime, project);
     let first = create_inbox_count_fixture_decision(&store, project, owner, "Question 0");
     for index in 1..11 {
@@ -573,7 +562,7 @@ async fn decision_notifications_baseline_deduplicate_and_rebaseline(
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let (executor, runtime, store) = runtime_and_executor(root.path());
-    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Notifications");
+    let project = open_test_project(&executor, &runtime, root.path(), "Notifications");
     let owner = create_inbox_count_fixture_owner(&executor, &runtime, project);
     create_inbox_count_fixture_decision(&store, project, owner, "Already waiting");
     let data = runtime_data(runtime.clone(), &executor, project, "Notifications").host_data();
@@ -671,7 +660,7 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     }
     let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
         .expect("Runtime starts");
-    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Global Inbox");
+    let project = open_test_project(&executor, &runtime, root.path(), "Global Inbox");
     let requester = create_inbox_count_fixture_owner(&executor, &runtime, project);
     create_inbox_count_fixture_decision(&store, project, requester, "First question");
     let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
@@ -830,7 +819,7 @@ async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestA
         .unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Inbox link");
+    let project = open_test_project(&executor, &runtime, root.path(), "Inbox link");
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox link");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
@@ -902,7 +891,7 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
         .unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Results retry");
+    let project = open_test_project(&executor, &runtime, root.path(), "Results retry");
     let data = runtime_data(runtime.clone(), &executor, project, "Results retry");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
@@ -963,7 +952,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let runtime =
         Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Completed result");
+    let project = open_test_project(&executor, &runtime, root.path(), "Completed result");
     let owner = SeatId::new();
     executor
         .block_on(runtime.create_seat(
@@ -1512,7 +1501,7 @@ async fn deferred_palette_navigation_is_cancelled_on_destination_change(
         .unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Deferred lead");
+    let project = open_test_project(&executor, &runtime, root.path(), "Deferred lead");
     let data = runtime_data(runtime, &executor, project, "Deferred lead");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
@@ -1558,8 +1547,8 @@ async fn deferred_palette_navigation_is_cancelled_on_project_change(
         .unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let (project, _) = open_test_project(&executor, &runtime, root.path(), "First");
-    let (other, _) = open_test_project(&executor, &runtime, root.path(), "Second");
+    let project = open_test_project(&executor, &runtime, root.path(), "First");
+    let other = open_test_project(&executor, &runtime, root.path(), "Second");
     let data = runtime_data(runtime, &executor, project, "First");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
@@ -1605,7 +1594,7 @@ async fn completed_work_requests_reject_stale_home_and_cancelled_pages(
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let runtime =
         Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Request races");
+    let project = open_test_project(&executor, &runtime, root.path(), "Request races");
     let task = create_race_result(&executor, &runtime, &store, project);
     let data = runtime_data(runtime.clone(), &executor, project, "Request races");
     test_cx.update(crate::theme::init_test_app);
@@ -1709,8 +1698,8 @@ async fn project_events_coalesce_result_reads_and_cancel_them_on_project_switch(
         .unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let (project_a, _) = open_test_project(&executor, &runtime, root.path(), "Project A");
-    let (project_b, _) = open_test_project(&executor, &runtime, root.path(), "Project B");
+    let project_a = open_test_project(&executor, &runtime, root.path(), "Project A");
+    let project_b = open_test_project(&executor, &runtime, root.path(), "Project B");
     let data = runtime_data(runtime.clone(), &executor, project_a, "Project A");
     let (reads_a, mut observed_a) = mpsc::unbounded_channel();
     let (reads_b, mut observed_b) = mpsc::unbounded_channel();
