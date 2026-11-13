@@ -106,17 +106,16 @@ pub(super) fn durable_counts(root: &Path) -> (i64, i64, i64, i64) {
     ).unwrap()
 }
 
-pub(super) fn assert_fixed_host_lead(root: &Path) {
+pub(super) fn assert_unique_host_lead(root: &Path) {
     let connection = rusqlite::Connection::open(root.join("data/hull.sqlite")).unwrap();
-    let (project_id, role): (Option<String>, String) = connection
+    let count: i64 = connection
         .query_row(
-            "SELECT project_id, role FROM seats WHERE id=?1",
-            [SeatId::HULL_LEAD.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            "SELECT COUNT(*) FROM seats WHERE project_id IS NULL AND role='lead'",
+            [],
+            |row| row.get(0),
         )
-        .expect("fresh store contains the fixed Hull lead seat");
-    assert_eq!(project_id, None);
-    assert_eq!(role, "lead");
+        .unwrap();
+    assert_eq!(count, 1, "fresh store contains exactly one Hull seat");
 }
 
 #[test]
@@ -214,7 +213,7 @@ fn slash_help_pipe_is_local_with_truthful_discovery_and_no_work_creation() {
     assert!(!succeeded(&output).contains("SECRET BODY NOT HELP"));
     let before = durable_counts(root.path());
     assert_eq!((before.0, before.1, before.2), (1, 0, 0));
-    assert_fixed_host_lead(root.path());
+    assert_unique_host_lead(root.path());
     let plain = command(root.path()).args(["-p", "/help"]).output().unwrap();
     assert!(succeeded(&plain).starts_with("Hull CLI slash commands"));
     for entry in entries {

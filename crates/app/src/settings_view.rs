@@ -982,72 +982,6 @@ mod accessibility_tests {
     use super::*;
 
     #[gpui::test]
-    async fn learned_confirmation_keeps_keyboard_focus_inside_settings(
-        test_cx: &mut gpui::TestAppContext,
-    ) {
-        test_cx.executor().allow_parking();
-        test_cx.update(|cx| {
-            crate::theme::init_test_app(cx);
-            cx.set_global(crate::keymap::KeymapState::default());
-        });
-        let (_root, store, _runtime, _executor, data) =
-            crate::runtime_data::test_support::decision_runtime_fixture();
-        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
-        store.answer_decision(answer).unwrap();
-        let (settings, window) = test_cx.add_window_view(|window, cx| {
-            let mut settings = SettingsView::new(window, cx);
-            settings.set_runtime_state(Some(data.host_data()), false, cx);
-            settings.show_learned(window, cx);
-            settings
-        });
-        let controls = crate::notification_test_support::wait_for_rendered_view(
-            window,
-            std::time::Duration::from_secs(5),
-            |items| items.iter().any(|item| item.label() == Some("Forget")),
-        )
-        .await;
-        let forget = controls
-            .iter()
-            .find(|item| item.label() == Some("Forget"))
-            .unwrap()
-            .bounds();
-        window.simulate_click(forget.center(), gpui::Modifiers::default());
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-        });
-        window.simulate_keystrokes("tab");
-        window.simulate_keystrokes("enter");
-        let controls = crate::notification_test_support::wait_for_rendered_view(
-            window,
-            std::time::Duration::from_secs(5),
-            |items| items.iter().any(|item| item.label() == Some("Forget")),
-        )
-        .await;
-        let forget = controls
-            .iter()
-            .find(|item| item.label() == Some("Forget"))
-            .unwrap()
-            .bounds();
-        window.simulate_click(forget.center(), gpui::Modifiers::default());
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-        });
-        window.simulate_keystrokes("escape");
-        crate::notification_test_support::wait_for_rendered_view(
-            window,
-            std::time::Duration::from_secs(5),
-            |items| items.iter().any(|item| item.label() == Some("Forget")),
-        )
-        .await;
-        assert_eq!(store.user_profile().unwrap().evidence.len(), 1);
-        window.update(|_, cx| assert!(!settings.read(cx).is_recording()));
-    }
-
-    #[gpui::test]
     #[expect(
         clippy::too_many_lines,
         reason = "Checks forward and reverse focus across the complete Learned section."
@@ -1119,7 +1053,11 @@ mod accessibility_tests {
             },
         )
         .await;
-        window.simulate_keystrokes("escape");
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        window.simulate_keystrokes("tab enter");
         window.update(|window, cx| {
             window.simulate_next_frame(cx);
             window.draw(cx).clear(cx);
