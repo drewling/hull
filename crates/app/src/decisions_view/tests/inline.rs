@@ -1,6 +1,6 @@
 use super::*;
 use crate::runtime_data::{RuntimeProjectData, test_support};
-use hull_core::{DecisionState, DomainEvent};
+use hull_core::{DecisionActivityKind, DecisionState};
 use hull_runtime::{Runtime, Store};
 
 #[gpui::test]
@@ -142,15 +142,22 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
     let history = recovered
         .block_on(data.load_decision_history(vec![project], project, decision, None))
         .unwrap();
-    let answers: Vec<_> = history
-        .events
-        .iter()
-        .filter(|event| matches!(event.event, DomainEvent::DecisionAnswered { .. }))
-        .collect();
-    assert_eq!(answers.len(), 1);
-    assert!(
-        matches!(&answers[0].event, DomainEvent::DecisionAnswered { answer, .. } if answer.command == pending.answer.command)
+    assert_eq!(
+        history
+            .items
+            .iter()
+            .filter(|item| item.kind == DecisionActivityKind::Answered)
+            .count(),
+        1
     );
+    let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let answer = recovered
+        .block_on(runtime.get_decision(&context, project, decision))
+        .unwrap()
+        .expect("answered decision remains authorized")
+        .answer
+        .expect("Runtime returns the committed answer");
+    assert_eq!(answer.command, pending.answer.command);
     window.update(|_, cx| {
         let view = view.read(cx);
         assert!(!view.state.can_answer());
@@ -281,9 +288,9 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
         .unwrap();
     assert_eq!(
         history
-            .events
+            .items
             .iter()
-            .filter(|event| matches!(event.event, DomainEvent::DecisionAnswered { .. }))
+            .filter(|item| item.kind == DecisionActivityKind::Answered)
             .count(),
         1
     );

@@ -189,10 +189,8 @@ mod tests {
             id,
             policy_revision: hull_core::AwayPolicyRevision::FIRST,
             started_at: hull_core::Timestamp::now(),
-            start_cursor: hull_core::EventCursor::new(20),
             ended: ended.then(|| hull_core::AwayIntervalEnd {
                 returned_at: hull_core::Timestamp::now(),
-                end_cursor: hull_core::EventCursor::new(42),
                 policy_revision: hull_core::AwayPolicyRevision::FIRST,
             }),
         };
