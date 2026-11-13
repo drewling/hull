@@ -8,7 +8,6 @@ impl TranscriptView {
             return;
         }
         let target = self.target;
-        let request_generation = self.request_generation;
         let data = self.data.clone();
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
@@ -16,7 +15,7 @@ impl TranscriptView {
             let result = data.load_seat_transcript_runs(target).await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
-                if this.target != target || this.request_generation != request_generation {
+                if this.target != target {
                     return;
                 }
                 this.load_task = None;
@@ -388,14 +387,13 @@ impl TranscriptView {
         let loading_next_page = cursor.is_some();
         loaded.page_load_state = loaded.page_load_state.begin_loading();
         let target = self.target;
-        let request_generation = self.request_generation;
         let data = self.data.clone();
         self.error = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_transcript_content_page(target, run, cursor).await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
-                if this.target != target || this.request_generation != request_generation {
+                if this.target != target {
                     return;
                 }
                 this.load_task = None;
