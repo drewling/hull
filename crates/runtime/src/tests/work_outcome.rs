@@ -579,6 +579,15 @@ async fn accept_completed_task(
         Some(accepted_at)
     );
     runtime.accept_task(task, Actor::User).await.unwrap();
+    let after_retry = runtime
+        .project_completed_work(project, hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE, 0)
+        .await
+        .unwrap();
+    assert_eq!(after_retry, home_results);
+    assert_eq!(
+        after_retry.iter().filter(|item| item.task == task).count(),
+        1
+    );
     assert_eq!(
         runtime
             .work_snapshot(project, task, 16)

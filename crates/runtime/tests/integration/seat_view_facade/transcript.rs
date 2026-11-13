@@ -115,6 +115,19 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     assert_eq!(content_second.blocks[0].sequence, 1);
     assert!(content_second.next_cursor.is_none());
     assert_eq!(store.pending_wakes(project).unwrap(), wakes_before_read);
+    let fresh = runtime
+        .transcript_page(Some(project), run, None, 10, 4096)
+        .await
+        .unwrap();
+    assert_eq!(
+        fresh
+            .records
+            .iter()
+            .map(|record| record.sequence)
+            .collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    assert!(fresh.next_cursor.is_none());
     assert!(matches!(
         runtime
             .transcript_page(Some(ProjectId::new()), run, None, 1, 4096)
