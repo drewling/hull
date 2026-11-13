@@ -334,11 +334,23 @@ where
     T: Send + 'static,
     F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
 {
-    tokio::select! {
-        () = cancellation.cancelled() => TodoStoreCall::Cancelled,
-        result = async {
-            crate::store_workers::call(&store_workers, store, operation).await
-        } => TodoStoreCall::Completed(result),
+    if cancellation.is_cancelled() {
+        return TodoStoreCall::Cancelled;
+    }
+    let worker_cancellation = cancellation.clone();
+    let result = crate::store_workers::call(&store_workers, store, move |store| {
+        if worker_cancellation.is_cancelled() {
+            return Err(RuntimeError::Provider(
+                hull_providers::ProviderError::Cancelled,
+            ));
+        }
+        operation(store)
+    })
+    .await;
+    if cancellation.is_cancelled() {
+        TodoStoreCall::Cancelled
+    } else {
+        TodoStoreCall::Completed(result)
     }
 }
 
