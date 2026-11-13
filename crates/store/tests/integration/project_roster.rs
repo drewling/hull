@@ -237,16 +237,12 @@ fn project_list_persists_roots_and_mutations() {
         )
         .unwrap();
 
-    store
-        .rename_project(CommandId::new(), first, "  Renamed  ")
-        .unwrap();
+    store.rename_project(first, "  Renamed  ").unwrap();
     store
         .reorder_project(CommandId::new(), third, Some(first))
         .unwrap();
 
-    store
-        .set_project_archived(CommandId::new(), second, true)
-        .unwrap();
+    store.set_project_archived(second, true).unwrap();
 
     let page = store.list_projects(0, 2).unwrap();
     assert_eq!(page.projects.len(), 2);

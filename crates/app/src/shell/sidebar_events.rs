@@ -7,7 +7,7 @@ use crate::sidebar::{
     load_consistent_project_window,
 };
 use gpui::{Context, Entity, Window};
-use hull_core::{CommandId, ProjectId};
+use hull_core::ProjectId;
 
 impl AppShell {
     pub(super) fn on_sidebar_event(
@@ -29,7 +29,7 @@ impl AppShell {
                 self.submit_project_command(
                     move |runtime| async move {
                         runtime
-                            .archive_project(CommandId::new(), project, archived)
+                            .archive_project(project, archived)
                             .await
                             .map(|()| ProjectCommandOutcome::Saved)
                     },
