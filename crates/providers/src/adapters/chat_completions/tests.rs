@@ -78,6 +78,28 @@ fn fixture(body: String) -> (String, mpsc::Receiver<String>, thread::JoinHandle<
     (endpoint, receive, thread)
 }
 
+#[tokio::test]
+async fn model_discovery_lists_models_offered_by_an_openai_compatible_route() {
+    let (endpoint, received, server) = fixture(r#"{"data":[{"id":"local-model"}]}"#.to_owned());
+    let route = Route::new(
+        RouteId::from("route"),
+        ProviderId::from("local"),
+        &endpoint,
+        "base-model",
+        None,
+    );
+
+    let models = adapter(&endpoint, false)
+        .list_models(&route, CancellationToken::new())
+        .await
+        .expect("keyless local route can list models");
+    let request = received.recv().expect("request captured");
+    server.join().expect("fixture joins");
+
+    assert_eq!(models, ["local-model"]);
+    assert!(request.starts_with("GET /v1/models HTTP/1.1"));
+}
+
 fn adapter(endpoint: &str, keyed: bool) -> ChatCompletionsAdapter {
     ChatCompletionsAdapter::new(
         ProviderId::from("local"),
