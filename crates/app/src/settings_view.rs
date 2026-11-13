@@ -103,8 +103,9 @@ impl SettingsView {
         match (data, &self.learned) {
             (Some(data), Some(view)) => view.update(cx, |view, cx| view.set_data(data, cx)),
             (Some(data), None) => {
-                self.learned =
-                    Some(cx.new(|cx| crate::user_model_view::UserModelView::new(data, cx)));
+                self.learned = Some(cx.new(|cx| {
+                    crate::user_model_view::UserModelView::new(data, self.window_handle, cx)
+                }));
             }
             (None, _) => self.learned = None,
         }

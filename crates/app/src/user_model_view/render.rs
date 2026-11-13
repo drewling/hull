@@ -16,7 +16,6 @@ impl Render for UserModelView {
                     .id("profile-notice")
                     .role(gpui::Role::Status)
                     .w_full()
-                    .px(px(spacing::SM))
                     .py(px(spacing::XS))
                     .bg(theme.raised)
                     .text_color(theme.text)
