@@ -620,9 +620,13 @@ impl DecisionsView {
                     .child(error.clone()),
             );
         }
-        if self.state.error.is_some()
+        if (self.state.error.is_some()
+            && (self.inline
+                || !matches!(
+                    self.state.status,
+                    InboxStatus::Failed | InboxStatus::Disconnected
+                )))
             || self.notices.error.is_some()
-            || (self.can_retry_selected() && !self.state.can_retry_answer())
         {
             let tooltip = inbox_shortcut_label(
                 cx.try_global::<crate::keymap::KeymapState>(),
