@@ -19,7 +19,6 @@ pub(crate) mod user_model;
 mod wake_consumer;
 pub(crate) use decisions::AnswerSubmissionError;
 use hull_core::CreateWorkInput;
-use hull_core::EventCursor;
 use hull_core::ProjectListPage;
 use hull_core::{
     Actor, AttemptId, CommandId, Message, MessageId, ProjectId, Role, RunId, RunState, Scope,
@@ -97,8 +96,6 @@ pub struct RuntimeHostData {
     #[cfg(test)]
     event_page_wait_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     #[cfg(test)]
-    event_subscribed_cursor: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<EventCursor>>>>,
-    #[cfg(test)]
     fail_next_event_page: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
     event_projection_barrier: EventProjectionBarrier,
@@ -125,11 +122,10 @@ impl std::ops::Deref for RuntimeProjectData {
     }
 }
 
-mod project_event_subscription;
 mod project_load;
 mod prompt_commands;
 mod provider_routes;
-pub(crate) use project_load::{ProjectCommandError, ProjectListSnapshotLoadOutcome};
+pub(crate) use project_load::ProjectCommandError;
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
 };
@@ -471,18 +467,6 @@ impl RuntimeHostData {
         let runtime = self.runtime.clone();
         self.run_tracked_read(async move { runtime.list_projects(offset, limit).await })
             .await
-    }
-
-    pub async fn load_project_list_snapshot(
-        &self,
-        offset: usize,
-        limit: usize,
-    ) -> ProjectListSnapshotLoadOutcome {
-        let runtime = self.runtime.clone();
-        let result = self
-            .run_tracked_read(async move { runtime.project_list_snapshot(offset, limit).await })
-            .await;
-        ProjectListSnapshotLoadOutcome { offset, result }
     }
 
     pub async fn submit_project_command<F, Fut>(

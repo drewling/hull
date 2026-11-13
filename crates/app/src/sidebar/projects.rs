@@ -1,8 +1,8 @@
 use gpui::Context;
-use hull_core::ProjectListItem;
+use hull_core::{ProjectListItem, ProjectListPage};
 
 use super::{Sidebar, SidebarEvent};
-use crate::runtime_data::{ProjectListSnapshotLoadOutcome, ProjectLoadError, RuntimeHostData};
+use crate::runtime_data::{ProjectLoadError, RuntimeHostData};
 
 pub(crate) const PROJECT_PAGE_SIZE: usize = if cfg!(test) { 2 } else { 500 };
 const PROJECT_LIST_RELOAD_ATTEMPTS: usize = 4;
@@ -52,26 +52,28 @@ impl Sidebar {
         self.loading = true;
         self.error = false;
         self.page_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = data
-                .load_project_list_snapshot(offset, PROJECT_PAGE_SIZE)
-                .await;
+            let result = data.load_projects(offset, PROJECT_PAGE_SIZE).await;
             // The view or window may already be closed.
-            this.update(cx, |sidebar, cx| sidebar.finish_page(outcome, cx))
+            this.update(cx, |sidebar, cx| sidebar.finish_page(offset, result, cx))
                 .ok();
         }));
         cx.notify();
     }
 
-    fn finish_page(&mut self, outcome: ProjectListSnapshotLoadOutcome, cx: &mut Context<Self>) {
+    fn finish_page(
+        &mut self,
+        offset: usize,
+        result: Result<ProjectListPage, ProjectLoadError>,
+        cx: &mut Context<Self>,
+    ) {
         self.loading = false;
         drop(self.page_task.take());
-        match outcome.result {
-            Ok(snapshot) => {
-                let first_page = outcome.offset == 0;
-                let page = snapshot.page;
+        match result {
+            Ok(page) => {
+                let first_page = offset == 0;
                 if first_page {
                     self.projects = page.projects;
-                } else if outcome.offset == self.projects.len() {
+                } else if offset == self.projects.len() {
                     self.projects.extend(page.projects);
                 }
                 self.next_offset = page.next_offset;
@@ -184,23 +186,17 @@ pub(crate) async fn load_consistent_project_window(
 ) -> Result<ProjectListWindow, ProjectLoadError> {
     for _ in 0..PROJECT_LIST_RELOAD_ATTEMPTS {
         let mut changes = data.subscribe_changes();
-        let first = data
-            .load_project_list_snapshot(0, PROJECT_PAGE_SIZE)
-            .await
-            .result?;
-        let mut projects = first.page.projects;
-        let mut next_offset = first.page.next_offset;
+        let first = data.load_projects(0, PROJECT_PAGE_SIZE).await?;
+        let mut projects = first.projects;
+        let mut next_offset = first.next_offset;
         while next_offset.is_some() && target_count.is_none_or(|target| projects.len() < target) {
             let Some(offset) = next_offset else { break };
-            let page = data
-                .load_project_list_snapshot(offset, PROJECT_PAGE_SIZE)
-                .await
-                .result?;
+            let page = data.load_projects(offset, PROJECT_PAGE_SIZE).await?;
             if offset != projects.len() {
                 break;
             }
-            projects.extend(page.page.projects);
-            next_offset = page.page.next_offset;
+            projects.extend(page.projects);
+            next_offset = page.next_offset;
         }
         if target_count.is_some_and(|target| projects.len() < target && next_offset.is_some()) {
             continue;
