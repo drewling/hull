@@ -1,4 +1,4 @@
-use super::rail_item;
+use super::{rail_item, seat_initials};
 use crate::theme::SIDEBAR_RAIL_BUTTON;
 use gpui::{
     AppContext as _, InteractiveElement, IntoElement, ParentElement, Render, Styled, div, px,
@@ -53,4 +53,15 @@ fn rail_destinations_share_equal_32_pixel_control_bounds(cx: &mut gpui::TestAppC
         let bounds = window.debug_bounds(id).expect("rail destination box");
         assert_eq!(bounds.size, first.size, "{id} differs from Hull rail box");
     }
+}
+
+#[test]
+fn rail_initials_stay_single_letters_until_two_seats_collide() {
+    assert_eq!(
+        seat_initials(&["Builder", "Reviewer", "Designer", "Researcher", "Lead"]),
+        ["B", "Rv", "D", "Rs", "L"]
+    );
+    assert_eq!(seat_initials(&["Builder", "Lead"]), ["B", "L"]);
+    assert_eq!(seat_initials(&["Lead", "lead"]), ["Le", "Le"]);
+    assert_eq!(seat_initials(&["", "Lead"]), ["?", "L"]);
 }
