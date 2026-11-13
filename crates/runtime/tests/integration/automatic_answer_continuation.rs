@@ -594,6 +594,7 @@ async fn worker_can_answer_away_decision_but_not_while_present() {
         }],
     )
     .unwrap();
+    runtime.pin_project_roots().await.unwrap();
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     for away in [false, true] {
         if away {

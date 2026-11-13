@@ -462,7 +462,8 @@ mod tests {
             )
             .await
             .expect("secondary project is created");
-        fs::remove_dir_all(&secondary_root).expect("secondary root is removed");
+        let moved_root = temp.path().join("moved-secondary");
+        fs::rename(&secondary_root, &moved_root).expect("secondary root is moved");
 
         let secondary = data.host_data().for_project(secondary_project, "Secondary");
         let selection = ProjectSelection::new(secondary_project, CommandId::new());
@@ -514,7 +515,7 @@ mod tests {
             Some(super::super::ProjectRecoveryIssue::RootUnavailable)
         );
         fs::remove_file(&secondary_root).expect("the invalid root fixture is removed");
-        fs::create_dir_all(&secondary_root).expect("original project root is restored");
+        fs::rename(&moved_root, &secondary_root).expect("original project root is restored");
         assert!(
             matches!(
                 secondary.retry_project_root_recovery().await,

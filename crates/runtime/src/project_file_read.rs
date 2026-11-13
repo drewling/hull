@@ -1,11 +1,8 @@
-use crate::{MAX_PROJECT_FILE_BYTES, Runtime, RuntimeError};
+use crate::{MAX_PROJECT_FILE_BYTES, Runtime, RuntimeError, project_root::BoundProjectRoot};
 use hull_core::{
     ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
 };
-use std::{
-    io::Read,
-    path::{Path, PathBuf},
-};
+use std::{io::Read, path::Path, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 mod open;
@@ -21,7 +18,7 @@ impl Runtime {
     pub(super) async fn project_file_read(
         &self,
         project: ProjectId,
-        root: PathBuf,
+        root: Arc<BoundProjectRoot>,
         context: &RunContext,
         tool_round: u64,
         call: &ToolCall,
@@ -131,27 +128,30 @@ enum DefaultProjectRead {
 
 /// Files over the size cap return their first bounded page and support versioned continuation.
 fn read_project_text_or_first_page(
-    root: &Path,
+    root: &BoundProjectRoot,
     relative: &ProjectRelativePath,
     cancellation: &CancellationToken,
 ) -> Result<DefaultProjectRead, RuntimeError> {
-    let file = open_project_file(root, relative)?;
+    let file = open::open_bound(root, relative)?;
     if file.metadata().map_err(project_read_cause)?.len() > MAX_INLINE_PROJECT_READ_BYTES {
         return Ok(
-            match paging::read(root, relative, &paging::Request::first_page(), cancellation) {
+            match paging::read_file(file, &paging::Request::first_page(), cancellation) {
                 Ok(page) => DefaultProjectRead::Page(page),
                 Err(error) => DefaultProjectRead::Failed(error.outcome()),
             },
         );
     }
-    read_project_text(root, relative).map(DefaultProjectRead::Full)
+    read_text(file).map(DefaultProjectRead::Full)
 }
 
 pub(super) fn read_project_text(
     root: &Path,
     relative: &ProjectRelativePath,
 ) -> Result<String, RuntimeError> {
-    let mut file = open_project_file(root, relative)?;
+    read_text(open_project_file(root, relative)?)
+}
+
+fn read_text(mut file: std::fs::File) -> Result<String, RuntimeError> {
     let Ok(capacity) = usize::try_from(file.metadata().map_err(project_read_cause)?.len()) else {
         return Err(RuntimeError::ArtifactWrite);
     };
@@ -176,7 +176,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = ProjectRelativePath::new("missing.txt".to_owned()).unwrap();
 
-        let error = read_project_text(directory.path(), &path).unwrap_err();
+        let error =
+            read_project_text(&fs::canonicalize(directory.path()).unwrap(), &path).unwrap_err();
 
         assert_eq!(
             error.to_string(),
@@ -214,7 +215,7 @@ mod tests {
         .unwrap();
 
         let read = read_project_text_or_first_page(
-            &fs::canonicalize(directory.path()).unwrap(),
+            &BoundProjectRoot::open(fs::canonicalize(directory.path()).unwrap()).unwrap(),
             &path,
             &CancellationToken::new(),
         )
