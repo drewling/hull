@@ -1,4 +1,5 @@
 use super::*;
+use hull_core::Scope;
 
 struct LeadRunAuthority {
     run: RunId,
