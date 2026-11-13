@@ -7,6 +7,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let mut changes = data.subscribe_changes();
+        self.refresh_decision_notifications(data.clone(), true, cx);
         self.run_change_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let change = match changes.recv().await {
@@ -27,9 +28,15 @@ impl AppShell {
                         shell.refresh_run_change(Some(change), cx)
                     }
                     Some(hull_runtime::RuntimeChange::Data { project, decision }) => {
+                        if let Some(data) = shell.host_runtime_data() {
+                            shell.refresh_decision_notifications(data, false, cx);
+                        }
                         shell.refresh_data_change(project, decision, cx)
                     }
                     None => {
+                        if let Some(data) = shell.host_runtime_data() {
+                            shell.refresh_decision_notifications(data, true, cx);
+                        }
                         drop(shell.refresh_data_change(None, None, cx));
                         shell.refresh_run_change(None, cx)
                     }
@@ -49,6 +56,61 @@ impl AppShell {
         }));
     }
 
+    fn refresh_decision_notifications(
+        &mut self,
+        data: crate::runtime_data::RuntimeHostData,
+        baseline: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if baseline {
+            self.actionable_decisions = None;
+        }
+        drop(self.decision_notification_task.take());
+        let window = self.window_handle;
+        self.decision_notification_task = Some(cx.spawn(async move |this, cx| {
+            let result = async {
+                let projects = crate::sidebar::load_consistent_project_window(&data, None).await?
+                    .projects.into_iter().map(|project| project.id).collect::<Vec<_>>();
+                let mut after = None;
+                let mut decisions = std::collections::HashSet::new();
+                loop {
+                    let page = data.load_inbox(CommandId::new(), projects.clone(),
+                        hull_runtime::DecisionInboxFilter::WaitingOnYou, after).await.result?;
+                    decisions.extend(page.decisions.into_iter().map(|snapshot| {
+                        (snapshot.request.scope.project(), snapshot.request.id)
+                    }));
+                    after = page.next_after_id;
+                    if after.is_none() { break; }
+                }
+                Ok::<_, crate::runtime_data::ProjectLoadError>(decisions)
+            }.await;
+            // A closed window no longer needs notifications.
+            cx.update_window(window, |_, window, app| {
+                this.update(app, |shell, cx| {
+                    drop(shell.decision_notification_task.take());
+                    let Ok(current) = result else { return; };
+                    if let Some(previous) = shell.actionable_decisions.replace(current.clone()) {
+                        for (project, decision) in previous.difference(&current) {
+                            cx.dismiss_system_notification(&format!("hull-decision-{project}-{decision}"));
+                        }
+                        for (project, decision) in current.difference(&previous) {
+                            let tag = format!("hull-decision-{project}-{decision}");
+                            if window.is_window_active() {
+                                cx.dismiss_system_notification(&tag);
+                            } else {
+                                cx.show_system_notification(gpui::SystemNotification {
+                                    tag: tag.into(), title: "Hull needs your input".into(),
+                                    body: "A decision is waiting for your answer. Open Hull to review it.".into(),
+                                    actions: Vec::new(),
+                                });
+                            }
+                        }
+                    }
+                }).ok();
+            }).ok();
+        }));
+    }
+
     fn refresh_change_home(
         &mut self,
         data: RuntimeProjectData,
@@ -56,49 +118,20 @@ impl AppShell {
         window: gpui::AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
-        if self.run_change_home_task.is_some() {
-            self.run_change_home_pending = true;
-            return;
-        }
+        drop(self.project_home_task.take());
         let project = data.project();
         let selection = ProjectSelection::new(project, CommandId::new());
-        self.run_change_home_task = Some(cx.spawn(async move |this, cx| {
-            loop {
-                let mut changes = data.subscribe_changes();
-                let outcome = data.load_project_home(selection).await;
-                let applied = cx.update_window(window, |_, window, app| {
-                    let pending = this
-                        .update(app, |shell, _| {
-                            std::mem::take(&mut shell.run_change_home_pending)
-                        })
-                        .unwrap_or(true);
-                    match data.changes_since(&mut changes) {
-                        Ok(true) => return false,
-                        Ok(false) if pending => return false,
-                        Ok(false) => {}
-                        Err(_) => {
-                            this.update(app, |shell, cx| {
-                                shell.new_work_notice = Some(
-                                    "Updates are unavailable. Reopen Hull to refresh.".to_owned(),
-                                );
-                                drop(shell.run_change_home_task.take());
-                                cx.notify();
-                            })
-                            .ok();
-                            return true;
-                        }
-                    }
-                    this.update(app, |shell, cx| {
-                        shell.apply_run_change_home((project, generation), &outcome, window, cx);
-                        drop(shell.run_change_home_task.take());
-                    })
-                    .ok();
-                    true
-                });
-                if !matches!(applied, Ok(false)) {
-                    break;
-                }
-            }
+        self.project_home_task = Some(cx.spawn(async move |this, cx| {
+            let outcome = data.load_project_home(selection).await;
+            // Dropping the previous task prevents an older load applying after this one.
+            cx.update_window(window, |_, window, app| {
+                this.update(app, |shell, cx| {
+                    shell.apply_run_change_home((project, generation), &outcome, window, cx);
+                    drop(shell.project_home_task.take());
+                })
+                .ok();
+            })
+            .ok();
         }));
     }
 
@@ -210,15 +243,10 @@ impl AppShell {
             cx.notify();
             return;
         };
-        let current = self
-            .project_event_progress
-            .try_apply_projection(snapshot.cursor);
         if let Some(home) = self.project_home.as_mut() {
-            home.apply_event_sections(outcome, current);
+            home.apply_event_sections(outcome, true);
         }
-        if current {
-            self.apply_project_event_seat_snapshot(snapshot);
-        }
+        self.apply_project_event_seat_snapshot(snapshot);
         self.sync_seat_view(window, cx);
         cx.notify();
     }
