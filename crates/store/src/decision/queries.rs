@@ -9,12 +9,13 @@ use rusqlite::{Transaction, params};
 
 fn load_inbox_candidates(
     transaction: &Transaction<'_>,
-    projects: &[ProjectId],
+    authorization: (&[ProjectId], bool),
     actor: Actor,
     filter: DecisionInboxFilter,
     after_id: Option<DecisionId>,
     limit: usize,
 ) -> Result<(Vec<hull_core::DecisionSnapshot>, bool), StoreError> {
+    let (projects, include_host) = authorization;
     let actor_json = serde_json::to_string(&actor)?;
     let (state, holder) = match filter {
         DecisionInboxFilter::WaitingOnYou => ("open", Some((actor_json.as_str(), true))),
@@ -29,7 +30,7 @@ fn load_inbox_candidates(
     let holder_equal = holder.map_or(0, |(_, equal)| i64::from(equal));
     let mut statement = transaction.prepare(
         "SELECT d.snapshot_json FROM decisions d
-         WHERE d.project_id IN (SELECT value FROM json_each(?1)) AND d.state=?2
+         WHERE (d.project_id IN (SELECT value FROM json_each(?1)) OR (?7=1 AND d.project_id IS NULL)) AND d.state=?2
            AND (?3 IS NULL OR (
              (CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)>(SELECT CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END FROM decisions WHERE decision_id=?3)
              OR ((CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)=(SELECT CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END FROM decisions WHERE decision_id=?3) AND d.created_at>(SELECT created_at FROM decisions WHERE decision_id=?3))
@@ -45,6 +46,7 @@ fn load_inbox_candidates(
             holder_json,
             holder_equal,
             query_limit,
+            include_host,
         ],
         |row| row.get::<_, String>(0),
     )?;
@@ -67,11 +69,12 @@ impl Store {
         &self,
         actor: Actor,
         authorized_projects: &[ProjectId],
-        project: ProjectId,
+        include_host: bool,
+        project: Option<ProjectId>,
         decision: DecisionId,
     ) -> Result<DecisionRecord, StoreError> {
-        let projects = canonical_projects(authorized_projects)?;
-        if !projects.contains(&project) {
+        let projects = canonical_projects(authorized_projects, include_host, actor)?;
+        if project.map_or(!include_host, |project| !projects.contains(&project)) {
             return Err(StoreError::DecisionNotFound);
         }
         self.with_connection(|connection| {
@@ -94,19 +97,20 @@ impl Store {
         &self,
         actor: Actor,
         authorized_projects: &[ProjectId],
+        include_host: bool,
         filter: DecisionInboxFilter,
         after_id: Option<DecisionId>,
         limit: usize,
     ) -> Result<DecisionInboxPage, StoreError> {
         validate_page_limit(limit)?;
-        let projects = canonical_projects(authorized_projects)?;
+        let projects = canonical_projects(authorized_projects, include_host, actor)?;
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_read_context(&transaction, &projects)?;
             if let Some(after_id) = after_id {
                 let exists: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM decisions WHERE decision_id=?1 AND project_id IN (SELECT value FROM json_each(?2)))",
-                    params![after_id.to_string(), serde_json::to_string(&projects)?],
+                    "SELECT EXISTS(SELECT 1 FROM decisions WHERE decision_id=?1 AND (project_id IN (SELECT value FROM json_each(?2)) OR (?3=1 AND project_id IS NULL)))",
+                    params![after_id.to_string(), serde_json::to_string(&projects)?, include_host],
                     |row| row.get(0),
                 )?;
                 if !exists {
@@ -115,7 +119,7 @@ impl Store {
             }
             let (decisions, has_more) = load_inbox_candidates(
                 &transaction,
-                &projects,
+                (&projects, include_host),
                 actor,
                 filter,
                 after_id,
@@ -141,24 +145,25 @@ impl Store {
     /// Returns an error for invalid context, an unauthorized project, or excessive limits.
     pub fn decision_history_page(
         &self,
-        _actor: Actor,
+        actor: Actor,
         authorized_projects: &[ProjectId],
-        project: ProjectId,
+        include_host: bool,
+        project: Option<ProjectId>,
         decision: DecisionId,
         before_id: Option<u64>,
         limit: usize,
     ) -> Result<DecisionHistoryPage, StoreError> {
         validate_page_limit(limit)?;
-        let projects = canonical_projects(authorized_projects)?;
-        if !projects.contains(&project) {
+        let projects = canonical_projects(authorized_projects, include_host, actor)?;
+        if project.map_or(!include_host, |project| !projects.contains(&project)) {
             return Err(StoreError::DecisionNotFound);
         }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_read_context(&transaction, &projects)?;
             let exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM decisions WHERE project_id=?1 AND decision_id=?2)",
-                params![project.to_string(), decision.to_string()],
+                "SELECT EXISTS(SELECT 1 FROM decisions WHERE project_id IS ?1 AND decision_id=?2)",
+                params![project.map(|id| id.to_string()), decision.to_string()],
                 |row| row.get(0),
             )?;
             if !exists {
@@ -174,8 +179,8 @@ impl Store {
             let before = before_id.map(i64::try_from).transpose().map_err(|_| StoreError::InvalidDecisionCursor)?;
             if let Some(before) = before {
                 let exists: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM activity WHERE id=?1 AND project_id=?2 AND ref_id=?3 AND kind LIKE 'decision_%')",
-                    params![before, project.to_string(), decision.to_string()],
+                    "SELECT EXISTS(SELECT 1 FROM activity WHERE id=?1 AND project_id IS ?2 AND ref_id=?3 AND kind LIKE 'decision_%')",
+                    params![before, project.map(|id| id.to_string()), decision.to_string()],
                     |row| row.get(0),
                 )?;
                 if !exists {
@@ -185,7 +190,7 @@ impl Store {
             let query_limit = i64::try_from(limit + 1)
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
             let mut statement = transaction.prepare(include_str!("history_page.sql"))?;
-            let rows = statement.query_map(params![project.to_string(), decision.to_string(), before, query_limit], |row| {
+            let rows = statement.query_map(params![project.map(|id| id.to_string()), decision.to_string(), before, query_limit], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?, row.get::<_, Option<String>>(4)?))
             })?;
             let mut items = Vec::new();

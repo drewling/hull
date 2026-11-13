@@ -59,7 +59,7 @@ pub use decision::{
     StopRunWithDecisionInput,
 };
 pub use generation_admission::{
-    GenerateAdmission, GenerateAdmissionOptions, WakeGenerateAdmission,
+    GenerateAdmission, GenerateAdmissionOptions, WakeAdmissionTarget, WakeGenerateAdmission,
 };
 use hull_core::{
     CreateWorkInput, TaskState, WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot,
@@ -105,7 +105,7 @@ pub(crate) use work_validation::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 91;
+pub const CURRENT_SCHEMA_VERSION: i64 = 92;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -346,9 +346,8 @@ struct StoreInner {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WakeIntent {
     pub id: WakeId,
-    pub project: ProjectId,
-    pub task: TaskId,
-    pub target: SeatId,
+    pub target: hull_core::WakeTarget,
+    pub decision: Option<hull_core::DecisionId>,
     pub state: WakeState,
     pub attempts: u32,
     pub revision: u64,

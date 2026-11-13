@@ -16,8 +16,20 @@ pub struct GenerateAdmission {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WakeGenerateAdmission {
     pub wake: WakeId,
-    pub input: ArtifactRef,
-    pub expected_source_task: Option<hull_core::TaskId>,
+    pub target: WakeAdmissionTarget,
+}
+
+/// Input validation required when consuming a host or project continuation.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WakeAdmissionTarget {
+    Host {
+        source_run: hull_core::RunId,
+    },
+    Project {
+        input: ArtifactRef,
+        expected_source_task: Option<hull_core::TaskId>,
+    },
 }
 
 /// Optional inputs persisted as part of the Generate admission transaction.
@@ -81,8 +93,16 @@ impl Store {
                 }
                 consume_pending_message(&transaction, run, pending, initial_user_turn)?;
             }
-            if let (Some(wake), Some((project, task))) = (wake, project_task) {
-                admit_wake(&transaction, wake, project, task, owner)?;
+            if let Some(wake) = wake {
+                match (&wake.target, project_task) {
+                    (WakeAdmissionTarget::Project { .. }, Some((project, task))) => {
+                        admit_wake(&transaction, wake, project, task, owner)?;
+                    }
+                    (WakeAdmissionTarget::Host { source_run }, None) => {
+                        admit_host_wake(&transaction, wake.wake, *source_run, owner)?;
+                    }
+                    _ => return Err(StoreError::WakeNotEligible),
+                }
             }
             if let (Some(seat_model_admission), Some((project, _))) = (selection, project_task) {
                 super::seat_model::validate_admission(
@@ -100,11 +120,11 @@ impl Store {
                 )?;
             }
             let context = super::runs::begin_run_in_transaction(&transaction, run)?;
-            if let (Some(wake), Some((project, _))) = (wake, project_task) {
+            if let Some(wake) = wake {
                 let changed = transaction.execute(
                     "UPDATE wake_intents SET state='delivered', attempts=attempts+1
-                     WHERE id=?1 AND project_id=?2 AND state='pending'",
-                    params![wake.wake.to_string(), project.to_string()],
+                     WHERE id=?1 AND project_id IS ?2 AND state='pending'",
+                    params![wake.wake.to_string(), project_task.map(|(project, _)| project.to_string())],
                 )?;
                 if changed != 1 {
                     return Err(StoreError::WakeNotEligible);
@@ -112,10 +132,11 @@ impl Store {
             }
             if let Some(message) = initial_user_turn {
                 transaction.execute(
-                    "INSERT INTO transcripts(run_id,sequence,attempt,created_at,message_json)
-                     VALUES(?1,1,1,?2,?3)",
+                    "INSERT INTO transcripts(run_id,sequence,attempt,message_id,created_at,message_json)
+                     VALUES(?1,1,1,?2,?3,?4)",
                     params![
                         run.id.to_string(),
+                        message.id().to_string(),
                         crate::seat_view::timestamp_text(hull_core::Timestamp::now()),
                         serde_json::to_string(message)?,
                     ],
@@ -178,6 +199,35 @@ fn consume_pending_message(
     Ok(())
 }
 
+fn admit_host_wake(
+    transaction: &rusqlite::Transaction<'_>,
+    wake: WakeId,
+    source_run: hull_core::RunId,
+    owner: SeatId,
+) -> Result<(), StoreError> {
+    seat_view::validate_seat_scope(transaction, None, owner)?;
+    let valid: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM wake_intents w JOIN decisions d ON d.decision_id=w.decision_id
+         WHERE w.id=?1 AND w.project_id IS NULL AND w.task_id IS NULL AND w.target_seat=?2
+           AND w.source_run_id=?3 AND w.state='pending' AND w.stop_reason IS NULL
+           AND (w.next_attempt_at IS NULL OR w.next_attempt_at<=?4)
+           AND d.project_id IS NULL AND d.state='answered' AND d.source_run_id=w.source_run_id
+           AND d.requester_seat_id=w.target_seat AND d.source_call_id IS NOT NULL)",
+        params![
+            wake.to_string(),
+            owner.to_string(),
+            source_run.to_string(),
+            Timestamp::now().to_string()
+        ],
+        |row| row.get(0),
+    )?;
+    if valid {
+        Ok(())
+    } else {
+        Err(StoreError::WakeNotEligible)
+    }
+}
+
 /// Checks that a pending wake is for this task and seat and that its pinned input is unchanged.
 fn admit_wake(
     transaction: &rusqlite::Transaction<'_>,
@@ -186,6 +236,13 @@ fn admit_wake(
     task: TaskId,
     owner: SeatId,
 ) -> Result<(), StoreError> {
+    let WakeAdmissionTarget::Project {
+        input,
+        expected_source_task,
+    } = &wake.target
+    else {
+        return Err(StoreError::WakeNotEligible);
+    };
     seat_view::ensure_project_active(transaction, project)?;
     let source_task = super::runs::execution_source_task_id(transaction, task, owner)?;
     let wake_row: Option<(String, String, String)> = transaction
@@ -207,7 +264,7 @@ fn admit_wake(
     if state != "pending"
         || parse_id::<TaskId>(&wake_task)? != task
         || parse_id::<SeatId>(&target)? != owner
-        || source_task != wake.expected_source_task
+        || source_task != *expected_source_task
     {
         return Err(StoreError::WakeNotEligible);
     }
@@ -221,7 +278,7 @@ fn admit_wake(
         .flatten();
     let artifact: ArtifactRef =
         serde_json::from_str(&pin.ok_or(StoreError::WorkExecutionInputNotFound)?)?;
-    if artifact != wake.input {
+    if &artifact != input {
         return Err(StoreError::WorkExecutionInputChanged);
     }
     Ok(())

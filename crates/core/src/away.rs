@@ -94,7 +94,7 @@ pub struct BriefingItem {
     /// Stable across reloads, including for items captured at the start of an Away interval.
     pub id: String,
     pub occurred_at: crate::Timestamp,
-    pub project: ProjectId,
+    pub project: Option<ProjectId>,
     pub kind: BriefingKind,
     pub task: Option<TaskId>,
     pub decision: Option<DecisionId>,

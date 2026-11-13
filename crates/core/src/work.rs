@@ -26,6 +26,21 @@ pub struct CreateProjectLeadWorkInput {
     pub wake: WakeId,
 }
 
+/// Explicit scope and seat for a durable continuation wake.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WakeTarget {
+    Host {
+        source_run: RunId,
+        seat: SeatId,
+    },
+    Project {
+        project: ProjectId,
+        task: TaskId,
+        seat: SeatId,
+    },
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskState {

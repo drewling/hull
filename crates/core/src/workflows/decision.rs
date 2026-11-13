@@ -26,13 +26,36 @@ impl DecisionScope {
     }
 }
 
-/// The exact durable assistant proposal that created a run-bound decision.
+/// The run or exact durable assistant proposal that created a decision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DecisionSource {
-    pub run: RunId,
-    pub attempt: AttemptId,
-    pub assistant_message: MessageId,
-    pub call: ToolCallId,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DecisionSource {
+    Run {
+        run: RunId,
+        attempt: AttemptId,
+    },
+    ToolCall {
+        run: RunId,
+        attempt: AttemptId,
+        assistant_message: MessageId,
+        call: ToolCallId,
+    },
+}
+
+impl DecisionSource {
+    #[must_use]
+    pub const fn run(self) -> RunId {
+        match self {
+            Self::Run { run, .. } | Self::ToolCall { run, .. } => run,
+        }
+    }
+
+    #[must_use]
+    pub const fn attempt(self) -> AttemptId {
+        match self {
+            Self::Run { attempt, .. } | Self::ToolCall { attempt, .. } => attempt,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -349,7 +372,10 @@ impl DecisionAnswer {
             return Err(DecisionError::NotCurrentHolder);
         }
         match self.origin {
-            AnswerOrigin::Manual if self.actor != current_holder => {
+            AnswerOrigin::Manual
+                if self.actor != current_holder
+                    && !(self.actor == Actor::User && request.scope == DecisionScope::Host) =>
+            {
                 return Err(DecisionError::NotCurrentHolder);
             }
             AnswerOrigin::Automatic {
@@ -549,6 +575,25 @@ mod tests {
         let other = Actor::Seat(crate::SeatId::new());
         assert_eq!(
             answer.validate_for(&request, other),
+            Err(DecisionError::NotCurrentHolder)
+        );
+    }
+
+    #[test]
+    fn local_user_can_answer_a_host_question_held_by_another_seat() {
+        let holder = Actor::Seat(crate::SeatId::new());
+        let mut request = request(holder, Vec::new());
+        let user_answer = answer(&request, Actor::User, AnswerOrigin::Manual);
+        assert_eq!(
+            user_answer.validate_for(&request, holder),
+            Err(DecisionError::NotCurrentHolder)
+        );
+        request.scope = DecisionScope::Host;
+        assert!(user_answer.validate_for(&request, holder).is_ok());
+        let other = Actor::Seat(crate::SeatId::new());
+        let answer = answer(&request, other, AnswerOrigin::Manual);
+        assert_eq!(
+            answer.validate_for(&request, holder),
             Err(DecisionError::NotCurrentHolder)
         );
     }

@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn only_the_hull_lead_has_a_project_free_run() {
+fn project_free_run_requires_an_existing_project_free_owner() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let host_run = |seat| NewRun {

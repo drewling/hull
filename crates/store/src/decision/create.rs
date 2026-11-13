@@ -4,8 +4,9 @@ use super::{
 };
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, AttemptId, CommandId, DecisionBlockerPin, DecisionHopState, DecisionQuestionKind,
-    DecisionRevision, DecisionSnapshot, DecisionState, ProjectId, RunId, TaskId,
+    Actor, CommandId, ContentBlock, DecisionBlockerPin, DecisionHopState, DecisionQuestionKind,
+    DecisionRevision, DecisionScope, DecisionSnapshot, DecisionSource, DecisionState, Role, RunId,
+    RunTarget, TaskId,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 
@@ -20,60 +21,88 @@ pub(super) fn create_decision_for_run(
     store: &Store,
     input: CreateDecisionForRunInput,
 ) -> Result<(), StoreError> {
-    let project = store.with_connection(|connection| {
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-        let project =
-            crate::validate_run_attempt_owner(&transaction, input.run, input.attempt, input.owner)?;
-        transaction.commit()?;
-        Ok(project)
-    })?;
+    let source = input.source;
     let ordinary = CreateDecisionInput {
         command_id: input.command_id,
         actor: input.actor,
         owner: input.owner,
         request: input.request,
     };
-    create_decision_inner(store, &ordinary, Some((input.run, input.attempt, project)))
+    create_decision_inner(store, &ordinary, Some(source))
 }
 
 fn create_decision_inner(
     store: &Store,
     input: &CreateDecisionInput,
-    run_binding: Option<(RunId, AttemptId, ProjectId)>,
+    run_binding: Option<DecisionSource>,
 ) -> Result<(), StoreError> {
     store.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(binding) = run_binding {
             validate_run_decision_authority(&transaction, binding, input)?;
         }
-        persist_decision_create(transaction, input, run_binding.map(|(run, _, _)| run))
+        persist_decision_create(transaction, input, run_binding)
     })
 }
 
 fn validate_run_decision_authority(
     transaction: &Transaction<'_>,
-    (run, attempt, project): (RunId, AttemptId, ProjectId),
+    source: DecisionSource,
     input: &CreateDecisionInput,
 ) -> Result<(), StoreError> {
-    crate::runs::validate_run_project(transaction, run, project)?;
-    let run_project = crate::validate_run_attempt_owner(transaction, run, attempt, input.owner)?;
-    let run_task = crate::load_run_context(transaction, run)?
-        .task()
-        .ok_or(StoreError::InvalidDecisionState)?;
-    if run_project != project
+    let DecisionSource::ToolCall {
+        run,
+        attempt,
+        assistant_message,
+        call,
+    } = source
+    else {
+        return Err(StoreError::InvalidDecisionState);
+    };
+    let record = crate::load_run(transaction, run)?;
+    crate::runs::validate_live_run(transaction, &record, input.owner)?;
+    if record.attempt != attempt
         || input.actor != Actor::Seat(input.owner)
         || input.request.origin.requester != input.owner
-        || input.request.origin.task != Some(run_task)
-        || input.request.scope != hull_core::Scope::of_project(project)
+        || input.request.id.as_uuid() != call.as_uuid()
     {
         return Err(StoreError::InvalidDecisionState);
     }
-    crate::validate_scope_parents(transaction, &input.request.scope)?;
-    crate::validate_seat_membership(transaction, project, input.owner)?;
-    for hop in &input.request.route {
-        if let Actor::Seat(seat) = hop.holder {
-            crate::validate_seat_membership(transaction, project, seat)?;
+    match (
+        record.context.target,
+        input.request.scope,
+        input.request.origin.task,
+    ) {
+        (RunTarget::Host, DecisionScope::Host, None) => {
+            crate::seat_view::validate_seat_scope(transaction, None, input.owner)?;
         }
+        (
+            RunTarget::Project { project, task },
+            DecisionScope::Project(scope),
+            Some(origin_task),
+        ) if task == origin_task && scope == hull_core::Scope::of_project(project) => {
+            crate::validate_scope_parents(transaction, &scope)?;
+            crate::validate_seat_membership(transaction, project, input.owner)?;
+        }
+        _ => return Err(StoreError::InvalidDecisionState),
+    }
+    let message_json: Option<String> = transaction
+        .query_row(
+            "SELECT message_json FROM transcripts WHERE run_id=?1 AND attempt=?2 AND message_id=?3",
+            rusqlite::params![
+                run.to_string(),
+                attempt.get(),
+                assistant_message.to_string()
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let message: hull_core::Message =
+        serde_json::from_str(&message_json.ok_or(StoreError::InvalidDecisionState)?)?;
+    if message.id() != assistant_message || message.role() != Role::Assistant
+        || !message.content().iter().any(|block| matches!(block, ContentBlock::ToolCall(proposal) if proposal.id() == call && proposal.name() == "project.ask_user"))
+    {
+        return Err(StoreError::InvalidDecisionState);
     }
     Ok(())
 }
@@ -81,7 +110,7 @@ fn validate_run_decision_authority(
 fn persist_decision_create(
     transaction: Transaction<'_>,
     input: &CreateDecisionInput,
-    source_run: Option<RunId>,
+    source: Option<DecisionSource>,
 ) -> Result<(), StoreError> {
     let request = &input.request;
     let decision_exists: bool = transaction.query_row(
@@ -107,23 +136,35 @@ fn persist_decision_create(
     {
         return Err(StoreError::InvalidDecisionState);
     }
-    crate::validate_scope_parents(&transaction, &request.scope)?;
-    crate::validate_seat_membership(
-        &transaction,
-        request.scope.project(),
-        request.origin.requester,
-    )?;
-    for hop in &request.route {
-        if let Actor::Seat(seat) = hop.holder {
-            crate::validate_seat_membership(&transaction, request.scope.project(), seat)?;
+    match request.scope {
+        DecisionScope::Host => {
+            crate::seat_view::validate_seat_scope(&transaction, None, request.origin.requester)?;
+            for hop in &request.route {
+                if let Actor::Seat(seat) = hop.holder {
+                    super::validate_decision_seat(&transaction, request.scope, seat)?;
+                }
+            }
+        }
+        DecisionScope::Project(scope) => {
+            crate::validate_scope_parents(&transaction, &scope)?;
+            crate::validate_seat_membership(
+                &transaction,
+                scope.project(),
+                request.origin.requester,
+            )?;
+            for hop in &request.route {
+                if let Actor::Seat(seat) = hop.holder {
+                    crate::validate_seat_membership(&transaction, scope.project(), seat)?;
+                }
+            }
         }
     }
-    crate::validate_seat_membership(&transaction, request.scope.project(), input.owner)?;
-    let pin = match (source_run, request.origin.task) {
+    let pin = match (source.map(DecisionSource::run), request.origin.task) {
         (Some(run), Some(task)) if run_has_source_task(&transaction, run)? => Some(
             block_source_task(&transaction, request, task, input.command_id)?,
         ),
         (Some(_), Some(_)) => None,
+        (Some(_), None) if request.scope == DecisionScope::Host => None,
         (Some(_), None) => return Err(StoreError::InvalidDecision),
         (None, _) => match (request.question_kind, request.origin.task) {
             (DecisionQuestionKind::ResolveBlock, Some(task)) => {
@@ -142,7 +183,7 @@ fn persist_decision_create(
     let snapshot = DecisionSnapshot {
         request: request.clone(),
         blocker_pin: pin,
-        source_run,
+        source,
     };
     save_snapshot(&transaction, &snapshot)?;
     super::append_decision_activity(

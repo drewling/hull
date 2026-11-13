@@ -21,6 +21,88 @@ fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) -> Result<(
 }
 
 #[test]
+fn project_free_lead_is_unique_without_a_reserved_id() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let project = ProjectId::new();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "Project",
+            std::path::Path::new("/project"),
+        )
+        .unwrap();
+    let database = rusqlite::Connection::open(&path).unwrap();
+    let lead = SeatId::new();
+    database
+        .execute(
+            "UPDATE seats SET id=?1 WHERE project_id IS NULL AND role='lead'",
+            [lead.to_string()],
+        )
+        .unwrap();
+    let saved: String = database
+        .query_row(
+            "SELECT id FROM seats WHERE project_id IS NULL AND role='lead'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, lead.to_string());
+    let run = hull_store::NewRun {
+        id: hull_core::RunId::new(),
+        target: hull_core::RunTarget::Host,
+        seat: lead,
+        route_id: "route".into(),
+        model: "model".into(),
+    };
+    store.begin_run(&run).unwrap();
+    store
+        .finish_run(run.id, hull_core::RunState::Completed, lead, None)
+        .unwrap();
+    let wrong = hull_store::NewRun {
+        id: hull_core::RunId::new(),
+        seat: SeatId::new(),
+        ..run
+    };
+    assert!(matches!(
+        store.begin_run(&wrong),
+        Err(StoreError::WrongOwner)
+    ));
+    let insert = "INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,?2,'Seat',?3,'2026-01-01T00:00:00Z')";
+    assert!(
+        database
+            .execute(
+                insert,
+                rusqlite::params![SeatId::new().to_string(), Option::<String>::None, "lead"]
+            )
+            .is_err()
+    );
+    let worker = SeatId::new();
+    database
+        .execute(
+            insert,
+            rusqlite::params![worker.to_string(), Option::<String>::None, "worker"],
+        )
+        .unwrap();
+    let worker_run = hull_store::NewRun {
+        seat: worker,
+        ..wrong
+    };
+    store.begin_run(&worker_run).unwrap();
+    store
+        .finish_run(worker_run.id, hull_core::RunState::Completed, worker, None)
+        .unwrap();
+    database
+        .execute(
+            insert,
+            rusqlite::params![SeatId::new().to_string(), project.to_string(), "lead"],
+        )
+        .unwrap();
+}
+
+#[test]
 fn project_survives_reopening() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");
@@ -142,7 +224,7 @@ fn schema_79_database_is_preserved_and_reported_on_open() {
 }
 
 #[test]
-fn schema_90_is_moved_aside_and_reported_without_losing_data() {
+fn schema_91_is_moved_aside_and_reported_without_losing_data() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -157,13 +239,13 @@ fn schema_90_is_moved_aside_and_reported_without_losing_data() {
         .unwrap();
     drop(store);
     let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.pragma_update(None, "user_version", 90).unwrap();
+    connection.pragma_update(None, "user_version", 91).unwrap();
     drop(connection);
 
     let reopened = Store::open(&path).unwrap();
-    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v90.bak"));
+    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v91.bak"));
     assert!(reopened.list_projects(0, 10).unwrap().projects.is_empty());
-    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v90.bak")).unwrap();
+    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v91.bak")).unwrap();
     let preserved: String = backup
         .query_row(
             "SELECT name FROM projects WHERE id=?1",

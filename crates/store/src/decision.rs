@@ -1,7 +1,7 @@
 use hull_core::{
     Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionRequest,
-    DecisionRevision, DecisionSnapshot, DecisionState, DecisionUrgency, ProjectId, RunId, SeatId,
-    TaskId, WakeId,
+    DecisionRevision, DecisionScope, DecisionSnapshot, DecisionSource, DecisionState,
+    DecisionUrgency, ProjectId, RunId, SeatId, TaskId, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -25,8 +25,7 @@ pub struct CreateDecisionInput {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateDecisionForRunInput {
     pub command_id: hull_core::CommandId,
-    pub run: RunId,
-    pub attempt: AttemptId,
+    pub source: DecisionSource,
     pub actor: Actor,
     pub owner: SeatId,
     pub request: DecisionRequest,
@@ -77,8 +76,15 @@ pub use hull_core::{DecisionHistoryPage, DecisionRecord};
 mod commands;
 mod queries;
 
-fn canonical_projects(projects: &[ProjectId]) -> Result<Vec<ProjectId>, StoreError> {
-    if projects.is_empty() || projects.len() > MAX_PROJECT_CONTEXT {
+fn canonical_projects(
+    projects: &[ProjectId],
+    include_host: bool,
+    actor: Actor,
+) -> Result<Vec<ProjectId>, StoreError> {
+    if include_host && actor != Actor::User {
+        return Err(StoreError::DecisionNotAuthorized);
+    }
+    if (projects.is_empty() && !include_host) || projects.len() > MAX_PROJECT_CONTEXT {
         return Err(StoreError::LimitExceeded);
     }
     let mut canonical = projects.to_vec();
@@ -111,7 +117,34 @@ fn validate_snapshot_scope(
     transaction: &Transaction<'_>,
     snapshot: &DecisionSnapshot,
 ) -> Result<(), StoreError> {
-    crate::validate_scope_parents(transaction, &snapshot.request.scope)
+    match snapshot.request.scope {
+        DecisionScope::Host => Ok(()),
+        DecisionScope::Project(scope) => crate::validate_scope_parents(transaction, &scope),
+    }
+}
+
+fn validate_decision_seat(
+    transaction: &Transaction<'_>,
+    scope: DecisionScope,
+    seat: SeatId,
+) -> Result<(), StoreError> {
+    match scope {
+        DecisionScope::Project(scope) => {
+            crate::validate_seat_membership(transaction, scope.project(), seat)
+        }
+        DecisionScope::Host => {
+            let exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1)",
+                [seat.to_string()],
+                |row| row.get(0),
+            )?;
+            if exists {
+                Ok(())
+            } else {
+                Err(StoreError::SeatNotFound)
+            }
+        }
+    }
 }
 
 fn validate_linked_work(
@@ -120,7 +153,7 @@ fn validate_linked_work(
     task: TaskId,
 ) -> Result<(), StoreError> {
     let scope = crate::work_scope(transaction, task)?;
-    if scope != request.scope {
+    if request.scope != DecisionScope::Project(scope) {
         return Err(StoreError::InvalidDecision);
     }
     Ok(())
@@ -185,7 +218,7 @@ fn append_decision_activity(
     let summary = serde_json::json!({ "answer_label": label, "reason": reason }).to_string();
     transaction.execute(
         "INSERT INTO activity(at,project_id,seat_id,kind,ref_id,summary_json) VALUES(?1,?2,?3,?4,?5,?6)",
-        params![crate::timestamp_text(hull_core::Timestamp::now()), snapshot.request.scope.project().to_string(), seat, kind, snapshot.request.id.to_string(), summary],
+        params![crate::timestamp_text(hull_core::Timestamp::now()), snapshot.request.scope.project().map(|project| project.to_string()), seat, kind, snapshot.request.id.to_string(), summary],
     )?;
     Ok(transaction.last_insert_rowid())
 }
@@ -213,17 +246,39 @@ fn save_snapshot(
         Actor::Seat(seat) => Some(seat.to_string()),
         Actor::System | Actor::User => None,
     });
+    let (source_run, source_attempt, source_message, source_call) = match snapshot.source {
+        Some(DecisionSource::Run { run, attempt }) => {
+            (Some(run.to_string()), Some(attempt.get()), None, None)
+        }
+        Some(DecisionSource::ToolCall {
+            run,
+            attempt,
+            assistant_message,
+            call,
+        }) => (
+            Some(run.to_string()),
+            Some(attempt.get()),
+            Some(assistant_message.to_string()),
+            Some(call.to_string()),
+        ),
+        None => (None, None, None, None),
+    };
     transaction.execute(
-        "INSERT INTO decisions(project_id,decision_id,urgency,created_at,routed_to_seat,current_holder_json,state,snapshot_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+        "INSERT INTO decisions(project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,routed_to_seat,current_holder_json,state,snapshot_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
          ON CONFLICT(decision_id) DO UPDATE SET
            urgency=excluded.urgency,
            routed_to_seat=excluded.routed_to_seat,
            current_holder_json=excluded.current_holder_json, state=excluded.state,
            snapshot_json=excluded.snapshot_json",
         params![
-            request.scope.project().to_string(),
+            request.scope.project().map(|project| project.to_string()),
             request.id.to_string(),
+            request.origin.requester.to_string(),
+            source_run,
+            source_attempt,
+            source_message,
+            source_call,
             urgency,
             request.created_at.to_string(),
             routed_to_seat,
@@ -237,13 +292,13 @@ fn save_snapshot(
 
 fn load_decision_record(
     transaction: &Transaction<'_>,
-    project: ProjectId,
+    project: Option<ProjectId>,
     decision: DecisionId,
 ) -> Result<DecisionRecord, StoreError> {
     let row: Option<(String, Option<String>, String)> = transaction
         .query_row(
-            "SELECT snapshot_json,answer_command_json,override_reasons_json FROM decisions WHERE project_id=?1 AND decision_id=?2",
-            params![project.to_string(), decision.to_string()],
+            "SELECT snapshot_json,answer_command_json,override_reasons_json FROM decisions WHERE project_id IS ?1 AND decision_id=?2",
+            params![project.map(|id| id.to_string()), decision.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
@@ -265,7 +320,7 @@ fn latest_decision(
     transaction: &Transaction<'_>,
     decision: DecisionId,
 ) -> Result<DecisionSnapshot, StoreError> {
-    let row: Option<(String, String)> = transaction
+    let row: Option<(Option<String>, String)> = transaction
         .query_row(
             "SELECT project_id,snapshot_json FROM decisions WHERE decision_id=?1",
             [decision.to_string()],

@@ -1,6 +1,11 @@
 CREATE TABLE decisions(
-    project_id TEXT NOT NULL REFERENCES projects(id),
+    project_id TEXT REFERENCES projects(id),
     decision_id TEXT PRIMARY KEY,
+    requester_seat_id TEXT NOT NULL REFERENCES seats(id),
+    source_run_id TEXT REFERENCES runs(id),
+    source_attempt INTEGER CHECK(source_attempt IS NULL OR source_attempt > 0),
+    source_message_id TEXT,
+    source_call_id TEXT,
     urgency TEXT NOT NULL CHECK(urgency IN ('urgent','normal')),
     created_at TEXT NOT NULL,
     routed_to_seat TEXT REFERENCES seats(id),
@@ -8,8 +13,12 @@ CREATE TABLE decisions(
     state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
     answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
     override_reasons_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(override_reasons_json) AND json_type(override_reasons_json)='array'),
-    snapshot_json TEXT NOT NULL
+    snapshot_json TEXT NOT NULL,
+    FOREIGN KEY(source_run_id,source_message_id) REFERENCES transcripts(run_id,message_id),
+    CHECK((source_run_id IS NULL AND source_attempt IS NULL AND source_message_id IS NULL AND source_call_id IS NULL)
+       OR (source_run_id IS NOT NULL AND source_attempt IS NOT NULL AND ((source_message_id IS NULL AND source_call_id IS NULL) OR (source_message_id IS NOT NULL AND source_call_id IS NOT NULL))))
 );
+CREATE UNIQUE INDEX decisions_by_source_call ON decisions(source_run_id,source_call_id) WHERE source_call_id IS NOT NULL;
 CREATE TABLE missions(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
@@ -166,9 +175,9 @@ CREATE TABLE seats(
     context_start_id INTEGER NOT NULL DEFAULT 0,
     max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds >= 0),
     todo_revision INTEGER NOT NULL DEFAULT 0 CHECK(todo_revision >= 0),
-    todo_items_json TEXT NOT NULL DEFAULT '[]',
-    CHECK((id='00000000-0000-4000-8000-000000000001' AND project_id IS NULL) OR (id!='00000000-0000-4000-8000-000000000001' AND project_id IS NOT NULL))
+    todo_items_json TEXT NOT NULL DEFAULT '[]'
 );
+CREATE UNIQUE INDEX one_hull_lead ON seats(role) WHERE project_id IS NULL AND role='lead';
 CREATE TABLE slices(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
@@ -221,9 +230,11 @@ CREATE TABLE transcripts(
     run_id TEXT NOT NULL REFERENCES runs(id),
     sequence INTEGER NOT NULL CHECK(sequence >= 0),
     attempt INTEGER NOT NULL CHECK(attempt > 0),
+    message_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
     message_json TEXT NOT NULL,
-    UNIQUE(run_id,sequence)
+    UNIQUE(run_id,sequence),
+    UNIQUE(run_id,message_id)
 );
 -- GOAL 3, 14: one row per provider response, summed per seat and per mission.
 CREATE TABLE usage(
@@ -261,17 +272,21 @@ CREATE TABLE user_profile_evidence(
 );
 CREATE TABLE wake_intents(
     id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    task_id TEXT NOT NULL REFERENCES tasks(id),
+    project_id TEXT REFERENCES projects(id),
+    task_id TEXT REFERENCES tasks(id),
     target_seat TEXT NOT NULL,
+    decision_id TEXT REFERENCES decisions(decision_id),
+    source_run_id TEXT REFERENCES runs(id),
     state TEXT NOT NULL CHECK(state IN ('pending','delivered')),
     attempts INTEGER NOT NULL DEFAULT 0,
     next_attempt_at TEXT,
     last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
     revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
     stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted')),
-    continuation_context TEXT
+    continuation_context TEXT,
+    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (project_id IS NULL AND task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL))
 );
+CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;
 CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
 CREATE INDEX decisions_by_project_state ON decisions(project_id,state,created_at,decision_id);
 CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);

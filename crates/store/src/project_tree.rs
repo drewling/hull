@@ -134,7 +134,9 @@ fn load_needs_you_counts(
     let mut counts = NeedsYouCounts::default();
     for row in rows {
         let snapshot: DecisionSnapshot = serde_json::from_str(&row?)?;
-        let scope = snapshot.request.scope;
+        let hull_core::DecisionScope::Project(scope) = snapshot.request.scope else {
+            return Err(StoreError::MalformedRecord);
+        };
         if scope.project() != project {
             return Err(StoreError::MalformedRecord);
         }

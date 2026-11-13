@@ -260,20 +260,12 @@ fn initialize_schema(connection: &mut Connection) -> Result<(), StoreError> {
 
 fn provision_hull_lead(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     transaction.execute(
-        "INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,NULL,'Hull','lead',?2) ON CONFLICT(id) DO NOTHING",
+        "INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,NULL,'Hull','lead',?2)",
         rusqlite::params![
             hull_core::SeatId::HULL_LEAD.to_string(),
             hull_core::Timestamp::now().to_string(),
         ],
     )?;
-    let existing: (Option<String>, String) = transaction.query_row(
-        "SELECT project_id,role FROM seats WHERE id=?1",
-        [hull_core::SeatId::HULL_LEAD.to_string()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    if existing.0.is_some() || existing.1 != "lead" {
-        return Err(StoreError::MalformedRecord);
-    }
     Ok(())
 }
 
