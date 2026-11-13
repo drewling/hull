@@ -465,7 +465,19 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
-            drop(shell.refresh_data_change(Some(project), Some(second_decision), window, cx));
+            drop(shell.refresh_data_change(
+                (Some(project), Some(second_decision)),
+                false,
+                window,
+                cx,
+            ));
+        });
+    });
+    wait_for_inbox_decision(window, &harness, second_decision).await;
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            drop(shell.refresh_data_change((Some(project), None), false, window, cx));
         });
     });
     wait_for_inbox_decision(window, &harness, second_decision).await;
