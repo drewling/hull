@@ -20,6 +20,7 @@ async fn worker_and_project_lead_both_use_team_tools() {
     let project = ProjectId::new();
     let worker = SeatId::new();
     let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("worker-projects", "list_projects", serde_json::json!({})),
         tool_turn("worker-list", "project.list_seats", serde_json::json!({})),
         tool_turn(
             "worker-create",
@@ -32,6 +33,7 @@ async fn worker_and_project_lead_both_use_team_tools() {
             serde_json::json!({"path":"../outside"}),
         ),
         text_turn("worker done"),
+        tool_turn("lead-projects", "list_projects", serde_json::json!({})),
         tool_turn("lead-list", "project.list_seats", serde_json::json!({})),
         tool_turn(
             "lead-create",
@@ -101,15 +103,22 @@ async fn worker_and_project_lead_both_use_team_tools() {
     }
     provider.requests(|requests| {
         let names = |index: usize| requests[index].tools.iter().map(|schema| schema.name.as_str()).collect::<Vec<_>>();
-        assert_eq!(names(0), names(4));
+        assert_eq!(names(0), names(5));
+        assert!(names(0).contains(&"list_projects"));
+        assert!(names(0).contains(&"answer_decision"));
         assert!(names(0).contains(&"project.list_seats"));
         assert!(names(0).contains(&"project.create_pod"));
-        for index in [1, 5] {
+        for index in [1, 6] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| {
+                matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains(&project.to_string())))))
+            }));
+        }
+        for index in [2, 7] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| {
                 matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }))
             }));
         }
-        for index in [3, 7] {
+        for index in [4, 9] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| {
                 matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "invalid_tool_arguments"))
             }));
@@ -118,6 +127,113 @@ async fn worker_and_project_lead_both_use_team_tools() {
     let roster = runtime.project_roster(project, 100).await.unwrap();
     assert!(roster.pods.iter().any(|pod| pod.name == "Worker pod"));
     assert!(roster.pods.iter().any(|pod| pod.name == "Lead pod"));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[test]
+fn configured_tools_cannot_shadow_common_cross_project_tools() {
+    let root = TempDir::new().unwrap();
+    for name in ["list_projects", "answer_decision"] {
+        let registration = ToolRegistration::bounded_process(
+            ProjectId::new(),
+            root.path(),
+            name,
+            "/bin/echo",
+            vec![],
+            hull_runtime::ProcessLimits {
+                timeout: std::time::Duration::from_secs(1),
+                max_input_bytes: 100,
+                max_output_bytes: 100,
+                max_fixed_args_bytes: 100,
+                max_fixed_args_count: 1,
+            },
+        )
+        .unwrap();
+        let runtime = Runtime::new_with_tools(
+            Store::open(root.path().join(format!("{name}.sqlite"))).unwrap(),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+            vec![registration],
+            None,
+        );
+        assert!(matches!(
+            runtime,
+            Err(hull_runtime::RuntimeError::InvalidToolRegistration)
+        ));
+    }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise the project tool across the page boundary through a worker run."
+)]
+async fn project_listing_includes_projects_after_the_first_page() {
+    let root = TempDir::new().unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let project = ProjectId::new();
+    std::fs::create_dir(root.path().join("first")).unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "First project",
+            &root.path().join("first"),
+        )
+        .unwrap();
+    let mut last = project;
+    for index in 0..500 {
+        last = ProjectId::new();
+        store
+            .create_project(
+                CommandId::new(),
+                last,
+                &format!("Project {index}"),
+                &root.path().join(format!("project-{index}")),
+            )
+            .unwrap();
+    }
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("projects", "list_projects", serde_json::json!({})),
+        text_turn("listed"),
+    ]));
+    let provider_id = ProviderId::from("projects-provider");
+    let route = RouteId::from("projects-route");
+    let runtime = Runtime::new(
+        store,
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    let worker = SeatId::new();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            worker,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    run_team_request(&runtime, project, worker, &route).await;
+    provider.requests(|requests| {
+        assert!(requests[1].messages.iter().flat_map(Message::content).any(|block| {
+            matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains(&last.to_string())))))
+        }), "last project must not disappear behind the page boundary");
+    });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

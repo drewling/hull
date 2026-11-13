@@ -235,6 +235,7 @@ impl Runtime {
             let key = (tool.project_scope(), name.clone());
             let mcp_tool = matches!(&tool.backend, ToolBackend::Mcp { .. });
             if name.trim().is_empty()
+                || matches!(name.as_str(), "list_projects" | "answer_decision")
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
                 || !schema.schema.is_object()

@@ -125,6 +125,19 @@ pub(super) async fn prepare_tool_schemas(
                 .map(|registration| registration.schema().clone()),
         );
     }
+    if has_tools {
+        for schema in crate::tools::host::tool_schemas()
+            .into_iter()
+            .filter(|schema| schema.name != "send_message")
+        {
+            if !tool_schemas
+                .iter()
+                .any(|existing| existing.name == schema.name)
+            {
+                tool_schemas.push(schema);
+            }
+        }
+    }
     if dispatch_ready
         && has_tools
         && !tool_schemas.iter().any(|schema| schema.name == "skill")
