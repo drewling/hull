@@ -2,11 +2,10 @@
 
 ## Lessons
 - When capture reports mix artifact hashes, confirm the before and after mapping before relaying either hash.
-- Enforce the lead's current host-load threshold in the same shell command immediately before each build; printing the load or checking a prior lane is insufficient.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
 - Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause.
 - Check the actual Runtime tool denial outcome before asserting a cross-project rejection code.
-- Verify a worktree path from an old queue item still exists before running git commands against it.
+- Verify a queue item's exact ID from fresh rig output before updating it.
 - Setting CARGO_TARGET_DIR does not select the source tree; verify pwd is the assigned worktree before formatting or checking.
 - Keep capture launch-time environment scrubbing even after an input is retired, so inherited legacy variables cannot leak.
 - Inspect edited Rust separators, all app callers and child imports before deletion or test-gating, and Runtime argument and emitted hint scopes before scoped-invalidation tests.
@@ -50,6 +49,7 @@
 - After changing helper signatures or adding shell-local types, search nested-module call sites and export paths before compiling.
 - Use Copy IDs directly; check their trait derives before adding clone calls.
 - After changing Store project-root semantics, check App test fixtures for multiple projects sharing a root.
-- When a composer status accessibility label includes both notice and error, assert notice containment and test the recovery control's actual click separately; persistent success notices must yield to terminal selection failures because failed admission emits no turn-start event; construct Tokio timers inside the runtime context because `Runtime::block_on(tokio::time::timeout(...))` constructs the timer too early; preserve the Markdown line-count ratchet when adding future lessons; verify a queue item's exact ID from fresh rig output before updating it; recheck claim state immediately before superseding the item; inspect the target test module's imports before assuming a sibling module's imports are in scope; prefer let-chains for nested conditional filters so strict Clippy stays clean; keep audit items open until every acceptance dimension, including native evidence, is proven, and report partial verification without claiming closure.
+- When a composer status accessibility label includes both notice and error, assert notice containment and test the recovery control's actual click separately; persistent success notices must yield to terminal selection failures because failed admission emits no turn-start event; construct Tokio timers inside the runtime context because `Runtime::block_on(tokio::time::timeout(...))` constructs the timer too early; preserve the Markdown line-count ratchet when adding future lessons; inspect the target test module's imports before assuming a sibling module's imports are in scope; prefer let-chains for nested conditional filters so strict Clippy stays clean; keep audit items open until every acceptance dimension, including native evidence, is proven, and report partial verification without claiming closure.
 - For rig send payloads with apostrophes or backticks, use a heredoc rather than single-quoting the payload or interpolating backticks.
 - Record native UI evidence only after confirming the exact states and artifact with the reviewer; never attribute an unverified interaction to them.
+- Before running commands from an old queue item's worktree, verify the worktree still exists; recheck the item's claim immediately before superseding it; check for equivalent `CLAUDE.md` lessons before adding another; when scanning Cargo lane writers, match process names before target paths and exclude the scan process to prevent self-matches; never infer a host-load ceiling absent an explicit lead instruction.
