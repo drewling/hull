@@ -313,7 +313,7 @@ mod tests {
             ToolOutcome::Cancelled
         );
         assert_eq!(
-            runtime.inner.store_workers.in_flight(),
+            runtime.inner.store_workers.len(),
             1,
             "the blocking worker must stay tracked after its async waiter is cancelled"
         );

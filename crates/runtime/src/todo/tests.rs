@@ -55,7 +55,7 @@ fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_outpu
 
     let registration = tool_registration(
         store,
-        Arc::new(crate::store_workers::StoreWorkerPool::new()),
+        tokio_util::task::TaskTracker::new(),
         tokio::sync::broadcast::channel(1).0,
     )
     .unwrap();
@@ -112,7 +112,7 @@ async fn todo_replace_explains_uuid_format_for_plain_string_item_ids() {
     )));
     let registration = tool_registration(
         store,
-        Arc::new(crate::store_workers::StoreWorkerPool::new()),
+        tokio_util::task::TaskTracker::new(),
         tokio::sync::broadcast::channel(1).0,
     )
     .unwrap();
@@ -204,7 +204,8 @@ async fn cancelled_todo_waiter_still_drains_its_started_store_worker() {
     let store = Arc::new(Mutex::new(Some(
         Store::open(root.path().join("store.sqlite")).unwrap(),
     )));
-    let workers = Arc::new(crate::store_workers::StoreWorkerPool::new());
+    let workers = tokio_util::task::TaskTracker::new();
+    workers.close();
     let (started_tx, started_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let (finished_tx, finished_rx) = std::sync::mpsc::channel();
@@ -233,7 +234,7 @@ async fn cancelled_todo_waiter_still_drains_its_started_store_worker() {
     cancellation.cancel();
     assert!(matches!(operation.await.unwrap(), TodoStoreCall::Cancelled));
     let drain_workers = workers.clone();
-    let drain = tokio::spawn(async move { drain_workers.wait_for_idle().await });
+    let drain = tokio::spawn(async move { drain_workers.wait().await });
     tokio::task::yield_now().await;
     assert!(
         !drain.is_finished(),
