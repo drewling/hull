@@ -56,6 +56,10 @@ impl AppShell {
         window: gpui::AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
+        if self.run_change_home_task.is_some() {
+            self.run_change_home_pending = true;
+            return;
+        }
         let project = data.project();
         let selection = ProjectSelection::new(project, CommandId::new());
         self.run_change_home_task = Some(cx.spawn(async move |this, cx| {
@@ -63,14 +67,21 @@ impl AppShell {
                 let mut changes = data.subscribe_changes();
                 let outcome = data.load_project_home(selection).await;
                 let applied = cx.update_window(window, |_, window, app| {
+                    let pending = this
+                        .update(app, |shell, _| {
+                            std::mem::take(&mut shell.run_change_home_pending)
+                        })
+                        .unwrap_or(true);
                     match data.changes_since(&mut changes) {
                         Ok(true) => return false,
+                        Ok(false) if pending => return false,
                         Ok(false) => {}
                         Err(_) => {
                             this.update(app, |shell, cx| {
                                 shell.new_work_notice = Some(
                                     "Updates are unavailable. Reopen Hull to refresh.".to_owned(),
                                 );
+                                drop(shell.run_change_home_task.take());
                                 cx.notify();
                             })
                             .ok();
@@ -79,6 +90,7 @@ impl AppShell {
                     }
                     this.update(app, |shell, cx| {
                         shell.apply_run_change_home((project, generation), &outcome, window, cx);
+                        drop(shell.run_change_home_task.take());
                     })
                     .ok();
                     true
@@ -192,6 +204,10 @@ impl AppShell {
             .ok()
             .filter(|snapshot| snapshot.project == project)
         else {
+            self.new_work_notice = Some(
+                "Project updates could not be loaded. Refresh the project to try again.".to_owned(),
+            );
+            cx.notify();
             return;
         };
         let current = self
