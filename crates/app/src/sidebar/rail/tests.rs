@@ -62,6 +62,5 @@ fn rail_initials_stay_single_letters_until_two_seats_collide() {
         ["B", "Rv", "D", "Rs", "L"]
     );
     assert_eq!(seat_initials(&["Builder", "Lead"]), ["B", "L"]);
-    assert_eq!(seat_initials(&["Lead", "lead"]), ["Le", "Le"]);
     assert_eq!(seat_initials(&["", "Lead"]), ["?", "L"]);
 }

@@ -148,8 +148,9 @@ pub(super) fn seat_list(
     (list.into_any_element(), focus_handles)
 }
 
-/// One or two letters per seat for the compact rail. Seats that share a first letter each add
-/// the first letter where their names differ, so Reviewer and Researcher read "Rv" and "Rs".
+/// One or two letters per seat for the compact rail. Seats that share a first letter add the
+/// first letter where they differ from their closest namesake, so Reviewer and Researcher read
+/// "Rv" and "Rs".
 pub(super) fn seat_initials(names: &[&str]) -> Vec<String> {
     let letters = names
         .iter()
@@ -162,35 +163,29 @@ pub(super) fn seat_initials(names: &[&str]) -> Vec<String> {
         .collect::<Vec<_>>();
     letters
         .iter()
-        .map(|own| {
+        .enumerate()
+        .map(|(index, own)| {
             let Some(first) = own.first() else {
                 return "?".to_owned();
             };
-            let group = letters
+            let shared = letters
                 .iter()
-                .filter(|other| other.first() == Some(first))
-                .collect::<Vec<_>>();
-            let first_upper = first.to_uppercase().collect::<String>();
-            if group.len() == 1 {
-                return first_upper;
-            }
-            let distinguishing = (1..own.len()).find(|&index| {
-                let at_index = group
-                    .iter()
-                    .map(|member| member.get(index))
-                    .collect::<Vec<_>>();
-                at_index.iter().all(Option::is_some)
-                    && at_index
-                        .iter()
-                        .enumerate()
-                        .all(|(position, letter)| !at_index[..position].contains(letter))
-            });
-            let second = distinguishing.or_else(|| (own.len() > 1).then_some(1));
-            second
-                .and_then(|index| own.get(index))
-                .map_or(first_upper.clone(), |letter| {
-                    format!("{first_upper}{letter}")
+                .enumerate()
+                .filter(|(other_index, other)| {
+                    *other_index != index && other.first() == Some(first)
                 })
+                .map(|(_, other)| {
+                    own.iter()
+                        .zip(other.iter())
+                        .take_while(|(a, b)| a == b)
+                        .count()
+                })
+                .max();
+            let mut initials = first.to_uppercase().collect::<String>();
+            if let Some(differs) = shared.and_then(|count| own.get(count)) {
+                initials.push(*differs);
+            }
+            initials
         })
         .collect()
 }
