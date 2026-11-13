@@ -4,6 +4,41 @@ use hull_store::Store;
 use tempfile::TempDir;
 
 #[tokio::test]
+async fn ensuring_an_existing_lead_does_not_emit_a_change() {
+    let directory = TempDir::new().unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite3")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Project".into(),
+            directory.path().to_owned(),
+        )
+        .await
+        .unwrap();
+    let mut changes = runtime.subscribe_changes();
+    let first = runtime.ensure_default_project_lead(project).await.unwrap();
+    assert!(first.receipt.is_some());
+    assert!(
+        matches!(changes.try_recv(), Ok(hull_runtime::RuntimeChange::Data { project: Some(changed), .. }) if changed == project)
+    );
+    let existing = runtime.ensure_default_project_lead(project).await.unwrap();
+    assert!(existing.receipt.is_none());
+    assert!(matches!(
+        changes.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn creating_the_same_canonical_root_twice_keeps_one_project() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");

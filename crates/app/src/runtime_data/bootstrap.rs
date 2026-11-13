@@ -158,16 +158,16 @@ impl RuntimeHostData {
         T: Send + 'static,
         F: Future<Output = Result<T, RuntimeError>> + Send + 'static,
     {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
-        };
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                future.await
-            })
+        let guard = self
+            .tracker
+            .begin_when_available()
+            .await
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            future.await
+        });
+        tokio_util::task::AbortOnDropHandle::new(task)
             .await
             .map_err(map_join_error)?
             .map_err(ProjectLoadError::from)

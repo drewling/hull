@@ -32,8 +32,17 @@ impl Runtime {
     ) -> Result<ProjectLeadProvision, RuntimeError> {
         let command = CommandId::new();
         let seat = SeatId::new();
-        self.store_change(Some(project), None, move |store| {
-            store.ensure_project_lead(command, project, seat)
+        let inner = self.inner.clone();
+        self.store_call(move |store| {
+            let provision = store.ensure_project_lead(command, project, seat)?;
+            if provision.receipt.is_some() {
+                drop(inner.changes.send(crate::RuntimeChange::Data {
+                    project: Some(project),
+                    decision: None,
+                }));
+                inner.routine_scheduler_changed.notify_one();
+            }
+            Ok(provision)
         })
         .await
     }
@@ -52,8 +61,17 @@ impl Runtime {
     ) -> Result<ProjectLeadProvision, RuntimeError> {
         let command = CommandId::new();
         let seat = SeatId::new();
-        self.store_change(Some(project), None, move |store| {
-            store.restore_project_lead(command, project, seat)
+        let inner = self.inner.clone();
+        self.store_call(move |store| {
+            let provision = store.restore_project_lead(command, project, seat)?;
+            if provision.receipt.is_some() {
+                drop(inner.changes.send(crate::RuntimeChange::Data {
+                    project: Some(project),
+                    decision: None,
+                }));
+                inner.routine_scheduler_changed.notify_one();
+            }
+            Ok(provision)
         })
         .await
     }

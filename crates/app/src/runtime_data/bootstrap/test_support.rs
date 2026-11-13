@@ -7,6 +7,15 @@ use std::{
 };
 use tokio::runtime::Handle;
 
+pub(crate) fn occupy_read_slots(data: &RuntimeProjectData) -> impl Drop {
+    (0..super::MAX_ACTIVE_READS)
+        .map(|_| match data.tracker.begin() {
+            super::ReadAdmission::Acquired(guard) => guard,
+            _ => panic!("read slot should be available"),
+        })
+        .collect::<Vec<_>>()
+}
+
 fn controlled_shell() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
     use std::os::unix::fs::PermissionsExt;
 

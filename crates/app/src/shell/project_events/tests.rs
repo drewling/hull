@@ -220,7 +220,7 @@ fn create_inbox_count_fixture_decision(
     project: ProjectId,
     requester: SeatId,
     name: &str,
-) {
+) -> DecisionId {
     let mut request = match inbox_decision_event(project).event {
         DomainEvent::DecisionCreated { snapshot } => snapshot.request,
         _ => unreachable!("decision fixture has a create event"),
@@ -264,6 +264,7 @@ fn create_inbox_count_fixture_decision(
             user_override_reason: None,
         })
         .expect("inbox count fixture decision is routed to the user");
+    decision
 }
 
 fn shell_harness_view(
@@ -505,6 +506,64 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("Runtime drains after Inbox event refresh");
+}
+
+#[gpui::test]
+async fn opening_inbox_waits_for_busy_reads_instead_of_showing_an_error(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let (executor, runtime, store) = runtime_and_executor(root.path());
+    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Inbox contention");
+    let owner = create_inbox_count_fixture_owner(&executor, &runtime, project);
+    let first = create_inbox_count_fixture_decision(&store, project, owner, "Question 0");
+    for index in 1..11 {
+        create_inbox_count_fixture_decision(&store, project, owner, &format!("Question {index}"));
+    }
+    let data = runtime_data(runtime.clone(), &executor, project, "Inbox contention");
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data.clone());
+            shell.request_project_list(cx);
+        })
+    });
+    wait_for_inbox_count(
+        window,
+        &harness,
+        crate::decisions::InboxCountState::Ready(11),
+    )
+    .await;
+    let held = crate::runtime_data::test_support::occupy_read_slots(&data);
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.enter_inbox(window, cx)));
+    let host = data.host_data();
+    let read = host.load_inbox(
+        CommandId::new(),
+        vec![project],
+        hull_runtime::DecisionInboxFilter::WaitingOnYou,
+        None,
+    );
+    futures_util::pin_mut!(read);
+    assert!(
+        futures_util::poll!(read.as_mut()).is_pending(),
+        "contention must wait rather than return Busy"
+    );
+    drop(held);
+    assert_eq!(read.await.result.unwrap().decisions.len(), 11);
+    let inbox = window.update(|_, cx| shell.read(cx).inbox.clone().unwrap());
+    crate::notification_test_support::wait_for_view(
+        window,
+        &inbox,
+        Duration::from_secs(5),
+        |inbox, _| inbox.contains_decision_for_test(first),
+    )
+    .await;
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
 }
 
 #[gpui::test]
