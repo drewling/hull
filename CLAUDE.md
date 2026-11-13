@@ -3,7 +3,7 @@
 ## Lessons
 - When capture reports mix artifact hashes, confirm the before and after mapping before relaying either hash.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
-- Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause; after TaskTracker wait, recheck idleness because a new task can start before the waiter resumes.
+- Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause; after TaskTracker wait, recheck idleness because a new task can start before the waiter resumes; shutdown must still drain already-accepted queued sends rather than rejecting their internal handoff.
 - Check the actual Runtime tool denial outcome before asserting a cross-project rejection code.
 - Verify a queue item's exact ID from fresh rig output before updating it.
 - Setting CARGO_TARGET_DIR does not select the source tree; verify pwd is the assigned worktree before formatting or checking.

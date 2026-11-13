@@ -1,4 +1,4 @@
-use crate::{ActiveRun, Runtime, RuntimeError};
+use crate::{Runtime, RuntimeError};
 use hull_core::TaskState;
 use hull_core::{ArtifactRef, AttemptId, CommandId, ProjectId, RunId, RunState, SeatId, TaskId};
 
@@ -6,15 +6,8 @@ pub(super) struct TerminalStateInput {
     pub(super) run: RunId,
     pub(super) project: Option<ProjectId>,
     pub(super) owner: SeatId,
-    pub(super) transition: TerminalTransition,
-}
-
-pub(super) enum TerminalTransition {
-    CancellationAlreadyCommitted,
-    Finish {
-        state: RunState,
-        error: Option<String>,
-    },
+    pub(super) state: RunState,
+    pub(super) error: Option<String>,
 }
 
 const MAX_ATTEMPT_FAILURE_DETAIL_CHARS: usize = 1_024;
@@ -38,15 +31,11 @@ pub(super) fn provider_failure_detail(error: Option<&RuntimeError>) -> Option<St
 pub(super) async fn persist_terminal_state(
     runtime: &Runtime,
     input: TerminalStateInput,
-    active_run: &ActiveRun,
 ) -> Option<RuntimeError> {
-    let TerminalTransition::Finish { state, error } = input.transition else {
-        return None;
-    };
     let changes = runtime.inner.changes.clone();
     runtime
         .store_call(move |store| {
-            store.finish_run(input.run, state, input.owner, error.as_deref())?;
+            store.finish_run(input.run, input.state, input.owner, input.error.as_deref())?;
             drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
                 project: input.project,
                 owner: input.owner,
@@ -56,11 +45,6 @@ pub(super) async fn persist_terminal_state(
             Ok(())
         })
         .await
-        .map(|_| {
-            active_run
-                .terminal_persisted
-                .store(true, std::sync::atomic::Ordering::Release);
-        })
         .err()
 }
 
