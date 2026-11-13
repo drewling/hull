@@ -136,30 +136,6 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers an ignore-aware project directory tree.
-    #[must_use]
-    pub fn project_list_dir(project: ProjectId, root: impl Into<PathBuf>) -> Self {
-        let schema = schema(
-            "project.list_dir",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"},
-                    "depth": {"type": "integer"},
-                    "max_entries": {"type": "integer", "description": "Maximum entries to return. Increase this value when the response reports omitted entries."}
-                },
-                "additionalProperties": false
-            }),
-        );
-        Self {
-            backend: ToolBackend::ProjectListDir {
-                project,
-                root: root.into(),
-            },
-            schema,
-        }
-    }
-
     /// Registers a patch-application tool bound to one project root.
     #[must_use]
     pub fn project_apply_patch(project: ProjectId, root: impl Into<PathBuf>) -> Self {

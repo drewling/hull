@@ -1,6 +1,7 @@
 @AGENTS.md
 
 ## Lessons
+- Check the actual Runtime tool denial outcome before asserting a cross-project rejection code.
 - Verify a worktree path from an old queue item still exists before running git commands against it.
 - Keep capture launch-time environment scrubbing even after an input is retired, so inherited legacy variables cannot leak.
 - Inspect edited Rust struct fields and initializers for required separators before continuing.
