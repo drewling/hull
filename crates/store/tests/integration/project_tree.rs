@@ -9,6 +9,96 @@ use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, Store};
 use tempfile::TempDir;
 
 #[test]
+fn project_work_pages_are_scoped_ordered_and_resume_without_duplicates() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("work-pages.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = ProjectId::new();
+    let foreign = ProjectId::new();
+    let seat = SeatId::new();
+    let foreign_seat = SeatId::new();
+    for (id, root) in [(project, "/project"), (foreign, "/foreign")] {
+        store
+            .create_project(CommandId::new(), id, "Project", std::path::Path::new(root))
+            .unwrap();
+    }
+    store
+        .create_seat(CommandId::new(), foreign, foreign_seat, "Owner", "worker")
+        .unwrap();
+    let foreign_task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            foreign,
+            foreign_task,
+            "Private work",
+            foreign_seat,
+        )
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Builder", "worker")
+        .unwrap();
+    let mut ids = Vec::new();
+    for name in ["First", "Second", "Third"] {
+        let id = TaskId::new();
+        store
+            .create_task(CommandId::new(), project, id, name, seat)
+            .unwrap();
+        ids.push(id);
+    }
+    ids.sort();
+    let first = store.project_work_page(project, None, 2).unwrap();
+    assert_eq!(first.total_count, 3);
+    assert_eq!(first.pending_count, 3);
+    assert_eq!(
+        first.items.iter().map(|item| item.task).collect::<Vec<_>>(),
+        ids[..2]
+    );
+    assert!(
+        first
+            .items
+            .iter()
+            .all(|item| item.owner == Some(seat) && item.state == hull_core::TaskState::Pending)
+    );
+    store
+        .complete_work_with_evidence(
+            CommandId::new(),
+            ids[2],
+            seat,
+            vec![hull_core::ArtifactRef {
+                path: hull_core::ProjectRelativePath::new("result.txt").unwrap(),
+                content_hash: hull_core::ContentHash::sha256(b"done"),
+                media_type: None,
+            }],
+        )
+        .unwrap();
+    drop(store);
+    let store = Store::open(&database).unwrap();
+    let last = store
+        .project_work_page(project, first.next_after, 2)
+        .unwrap();
+    assert_eq!(last.total_count, 3);
+    assert_eq!(last.pending_count, 2);
+    assert_eq!(last.items[0].state, hull_core::TaskState::Completed);
+    assert_eq!(
+        last.items.iter().map(|item| item.task).collect::<Vec<_>>(),
+        ids[2..]
+    );
+    assert!(last.next_after.is_none());
+    let foreign_page = store.project_work_page(foreign, None, 2).unwrap();
+    assert_eq!(foreign_page.total_count, 1);
+    assert_eq!(foreign_page.items[0].task, foreign_task);
+    assert!(matches!(
+        store.project_work_page(project, None, 0),
+        Err(hull_store::StoreError::LimitExceeded)
+    ));
+    assert!(matches!(
+        store.project_work_page(project, None, 501),
+        Err(hull_store::StoreError::LimitExceeded)
+    ));
+}
+
+#[test]
 fn mission_tree_counts_latest_user_decisions_and_survives_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("project-tree.sqlite3");
