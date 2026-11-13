@@ -508,7 +508,7 @@ impl TranscriptView {
         }
         let mut code_index = 0;
         for segment in transcript_segments(&message_text(body)) {
-            if matches!(segment, TranscriptSegment::Code(_)) {
+            if matches!(segment, TranscriptSegment::Code { .. }) {
                 let target = TranscriptCopyTarget::Code {
                     message,
                     index: code_index,
@@ -1148,7 +1148,7 @@ fn push_compaction_summary_body(parts: &mut Vec<CompactionSummaryPart>, lines: &
 pub(super) fn compaction_summary_parts(text: &str) -> Option<Vec<CompactionSummaryPart>> {
     if transcript_segments(text)
         .iter()
-        .any(|segment| matches!(segment, TranscriptSegment::Code(_)))
+        .any(|segment| matches!(segment, TranscriptSegment::Code { .. }))
         || !text
             .lines()
             .any(|line| compaction_summary_heading(line.trim()).is_some())
