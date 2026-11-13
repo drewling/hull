@@ -1,6 +1,8 @@
 use super::*;
 use std::io::{Read, Write};
 
+mod live_messages;
+
 fn read_request(socket: &mut std::net::TcpStream) -> serde_json::Value {
     socket
         .set_read_timeout(Some(std::time::Duration::from_secs(5)))
