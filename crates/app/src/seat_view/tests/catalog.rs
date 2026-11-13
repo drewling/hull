@@ -17,6 +17,37 @@ fn offered_models_server() -> (String, std::thread::JoinHandle<()>) {
     (endpoint, server)
 }
 
+fn mock_chat_models_server(request_count: usize) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let body = r#"{"object":"list","data":[{"id":"mock-chat","object":"model"},{"id":"mock-chat-large","object":"model"},{"id":"mock-chat-mini","object":"model"}]}"#;
+        for _ in 0..request_count {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 1024];
+            loop {
+                let count = socket.read(&mut buffer).unwrap();
+                assert_ne!(count, 0, "provider request ended before its headers");
+                request.extend_from_slice(&buffer[..count]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            assert!(String::from_utf8_lossy(&request).starts_with("GET /v1/models HTTP/1.1"));
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+            socket.flush().unwrap();
+        }
+    });
+    (endpoint, server)
+}
+
 fn mount_catalog_view(
     test_cx: &mut gpui::TestAppContext,
     data: RuntimeProjectData,
@@ -39,6 +70,53 @@ fn mount_catalog_view(
         window.draw(cx).clear(cx);
     });
     (view, window)
+}
+
+fn project_seat_fixture(
+    runtime: &Runtime,
+    root: &std::path::Path,
+    executor: &tokio::runtime::Runtime,
+    project_name: &str,
+) -> (RuntimeProjectData, SeatViewTarget, hull_core::SeatView) {
+    let project = hull_core::ProjectId::new();
+    let seat = hull_core::SeatId::new();
+    executor
+        .block_on(runtime.create_project(
+            CommandId::new(),
+            project,
+            project_name.to_owned(),
+            root.to_path_buf(),
+        ))
+        .unwrap();
+    executor
+        .block_on(runtime.create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Builder".into(),
+            "worker".into(),
+        ))
+        .unwrap();
+    let seat_view = executor
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .remove(0);
+    let data = RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        project_name,
+        root.to_path_buf(),
+    );
+    (
+        data,
+        SeatViewTarget {
+            project: Some(project),
+            seat,
+        },
+        seat_view,
+    )
 }
 
 fn catalog_fixture(
@@ -65,46 +143,58 @@ fn catalog_fixture(
     )
     .unwrap();
     runtime.refresh_host_provider_routes(root).unwrap();
-    let project = hull_core::ProjectId::new();
-    let seat = hull_core::SeatId::new();
-    executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Catalog".into(),
-            root.to_path_buf(),
-        ))
-        .unwrap();
-    executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "worker".into(),
-        ))
-        .unwrap();
-    let seat_view = executor
-        .block_on(runtime.seat_view_snapshot(project, 10))
-        .unwrap()
-        .seats
-        .remove(0);
-    let data = RuntimeProjectData::for_test_with_data_dir(
-        runtime.clone(),
-        executor.handle().clone(),
-        project,
-        "Catalog",
-        root.to_path_buf(),
-    );
-    (
-        runtime,
-        data,
-        SeatViewTarget {
-            project: Some(project),
-            seat,
-        },
-        seat_view,
+    let (data, target, seat_view) = project_seat_fixture(&runtime, root, executor, "Catalog");
+    (runtime, data, target, seat_view)
+}
+
+fn scripted_model_fixture(
+    root: &std::path::Path,
+    executor: &tokio::runtime::Runtime,
+    provider: Arc<ScriptedProvider>,
+) -> (
+    Runtime,
+    RuntimeProjectData,
+    SeatViewTarget,
+    hull_core::SeatView,
+    RouteId,
+) {
+    let route_id = RouteId::from("scripted-route");
+    let provider_id = ProviderId::from("scripted-provider");
+    let runtime = Runtime::new(
+        Store::open(root.join("hull.sqlite")).unwrap(),
+        root.join("artifacts"),
+        vec![Route::new(
+            route_id.clone(),
+            provider_id.clone(),
+            "https://example.invalid/v1",
+            "fixture-model",
+            Some(hull_runtime::CredentialRef::from("test-credential")),
+        )],
+        vec![ProviderRegistration {
+            id: provider_id.clone(),
+            name: "Scripted fixture".into(),
+            adapter: provider,
+        }],
     )
+    .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(route_id.clone()),
+            configured_routes: vec![route_id.clone()],
+            route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
+                id: route_id.clone(),
+                provider_id: provider_id.as_str().to_owned(),
+                credential_route: None,
+                model: "fixture-model".to_owned(),
+                provider_name: "OpenAI-compatible",
+                oauth_provider: None,
+                has_credential_metadata: true,
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    let (data, target, seat_view) = project_seat_fixture(&runtime, root, executor, "Scripted");
+    (runtime, data, target, seat_view, route_id)
 }
 
 async fn click_catalog_candidate(
@@ -403,6 +493,170 @@ async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::T
             picker.open && picker.error.is_some() && !picker.is_loading()
         })
         .await;
+}
+
+async fn select_catalog_model_for_remount(
+    test_cx: &mut gpui::TestAppContext,
+    data: RuntimeProjectData,
+    target: SeatViewTarget,
+    seat: hull_core::SeatView,
+    model: &str,
+) {
+    let (view, window) = mount_catalog_view(test_cx, data, target, seat);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    click_catalog_candidate(window, &picker, model).await;
+    window
+        .condition(&picker, |picker, _| {
+            picker.status.as_deref()
+                == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+        })
+        .await;
+}
+
+async fn assert_remounted_catalog_choices(
+    test_cx: &mut gpui::TestAppContext,
+    data: RuntimeProjectData,
+    target: SeatViewTarget,
+    seat: hull_core::SeatView,
+) {
+    let (view, window) = mount_catalog_view(test_cx, data, target, seat);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    let trigger = window
+        .debug_bounds("model-menu-trigger-button")
+        .expect("model menu chip");
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| {
+            picker.open
+                && picker.choices().iter().any(|choice| {
+                    choice.label == "mock-chat-large"
+                        && choice.selected
+                        && matches!(
+                            &choice.target,
+                            Some(crate::composer_pill::ModelChoiceTarget::Catalog { .. })
+                        )
+                })
+        })
+        .await;
+    let choices = window.update(|_, cx| picker.read(cx).choices());
+    for model in ["mock-chat", "mock-chat-large", "mock-chat-mini"] {
+        assert_eq!(
+            choices
+                .iter()
+                .filter(|choice| choice.label == model)
+                .count(),
+            1,
+            "model appears once after saved-selection reload: {model}"
+        );
+    }
+    let selected = choices
+        .iter()
+        .find(|choice| choice.label == "mock-chat-large")
+        .expect("discovered selected model");
+    assert_eq!(selected.heading.as_deref(), Some("Available models"));
+    assert!(matches!(
+        &selected.target,
+        Some(crate::composer_pill::ModelChoiceTarget::Catalog { source_route, .. })
+            if source_route.as_str() == "primary"
+    ));
+}
+
+#[gpui::test]
+async fn remount_after_catalog_selection_keeps_selected_model_available_without_duplicates(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let (endpoint, server) = mock_chat_models_server(3);
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, first_seat) = catalog_fixture(root.path(), &executor, "mock-chat");
+    std::fs::write(
+        root.path().join("provider-routes.json"),
+        serde_json::json!({
+            "default_route": "primary",
+            "routes": [{
+                "id": "primary",
+                "provider_id": "qa-local",
+                "provider": "chat_completions",
+                "endpoint": endpoint,
+                "model": "mock-chat"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    select_catalog_model_for_remount(test_cx, data.clone(), target, first_seat, "mock-chat-large")
+        .await;
+
+    let project = target.project.expect("project seat target");
+    let seat = executor
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|seat| seat.seat == target.seat)
+        .expect("saved seat");
+    assert_remounted_catalog_choices(test_cx, data, target, seat).await;
+    server.join().unwrap();
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn a_started_turn_clears_the_saved_model_notice(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Hull replied")]));
+    let (runtime, data, target, seat_view, _) =
+        scripted_model_fixture(root.path(), &executor, provider.clone());
+    let (view, window) = mount_catalog_view(test_cx, data, target, seat_view);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    window.update(|_, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.status = Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN.into());
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Hello Hull");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let send = window
+        .debug_bounds("seat-chat.send")
+        .expect("Hull composer Send control");
+    window.simulate_click(send.center(), Modifiers::default());
+    window
+        .condition(&view, |_, _| provider.request_count() == 1)
+        .await;
+    window
+        .condition(&view, |view, _| {
+            !view.composer_sending && matches!(&view.current_run, Ok(None))
+        })
+        .await;
+    assert_eq!(provider.request_count(), 1);
+    assert!(window.update(|_, cx| picker.read(cx).status.is_none()));
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
 }
 
 #[gpui::test]
