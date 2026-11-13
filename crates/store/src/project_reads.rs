@@ -1,6 +1,4 @@
-use super::{
-    EventCursor, EventEnvelope, EventPage, ProjectId, Store, StoreError, TaskId, parse_id,
-};
+use super::{EventCursor, ProjectId, Store, StoreError, TaskId, parse_id};
 use rusqlite::params;
 
 impl Store {
@@ -53,37 +51,6 @@ impl Store {
             let next_after = if has_more { items.last().map(|item| item.task) } else { None };
             transaction.commit()?;
             Ok(hull_core::ProjectWorkPage { items, next_after, total_count, pending_count })
-        })
-    }
-
-    /// Reads at most `limit` events strictly after `cursor` for one project.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for an invalid limit/cursor, a database failure, or malformed event data.
-    pub fn events_after(
-        &self,
-        project: ProjectId,
-        cursor: EventCursor,
-        limit: usize,
-    ) -> Result<EventPage, StoreError> {
-        if limit == 0 || limit > 10_000 {
-            return Err(StoreError::LimitExceeded);
-        }
-        self.with_connection(|connection| {
-            let transaction = connection.unchecked_transaction()?;
-            let cursor_value = i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-            let limit = i64::try_from(limit).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-            let events = {
-                let mut statement = transaction.prepare("SELECT payload FROM events WHERE project_id=?1 AND cursor>?2 ORDER BY cursor LIMIT ?3")?;
-                let rows = statement.query_map(params![project.to_string(), cursor_value, limit], |row| row.get::<_, String>(0))?;
-                let mut events = Vec::new();
-                for row in rows { events.push(serde_json::from_str(&row?)?); }
-                events
-            };
-            let next_cursor = events.last().map_or(cursor, |event: &EventEnvelope| event.cursor);
-            transaction.commit()?;
-            Ok(EventPage { events, next_cursor })
         })
     }
 

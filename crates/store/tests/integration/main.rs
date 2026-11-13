@@ -4,7 +4,7 @@ mod pending_admission;
 mod pending_pin;
 mod user_profile_api;
 
-use hull_core::{CommandId, DomainEvent, EventCursor, JournalScope, ProjectId, Scope, SeatId};
+use hull_core::{CommandId, ProjectId, Scope, SeatId};
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
@@ -21,7 +21,7 @@ fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) -> Result<(
 }
 
 #[test]
-fn project_events_survive_reopening_with_tagged_scope() {
+fn project_survives_reopening() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -37,18 +37,12 @@ fn project_events_survive_reopening_with_tagged_scope() {
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
-    let events = reopened
-        .events_after(project, EventCursor::ZERO, 100)
-        .unwrap();
-    assert_eq!(events.events.len(), 1);
-    assert_eq!(
-        events.events[0].scope,
-        JournalScope::Project(Scope::of_project(project))
+    let page = reopened.list_projects(0, 10).unwrap();
+    assert!(
+        page.projects
+            .iter()
+            .any(|item| item.id == project && item.name == "Persisted")
     );
-    assert!(matches!(
-        &events.events[0].event,
-        DomainEvent::ProjectCreated { .. }
-    ));
 }
 
 #[test]

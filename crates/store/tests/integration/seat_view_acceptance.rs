@@ -1,7 +1,6 @@
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, EventCursor, Message, MessageId, MissionId, ProjectId,
-    ResponseUsage, Role, RunId, SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy,
-    UsageSubject, ViewError,
+    AttemptId, CommandId, ContentBlock, Message, MessageId, MissionId, ProjectId, ResponseUsage,
+    Role, RunId, SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy, UsageSubject, ViewError,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -52,7 +51,8 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
     let second = SeatId::new();
     let store = Store::open(&database).unwrap();
     create_roster(&store, directory.path(), project, &[first, second]);
-    let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    let before_roster = store.project_roster(project, 10).unwrap();
+    let before_wakes = store.pending_wakes(project).unwrap();
 
     let snapshot = store.seat_view_snapshot(project, 10).unwrap();
     assert_eq!(snapshot.availability, Ok(()));
@@ -70,11 +70,8 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
         assert_eq!(seat.execution, hull_core::ExecutionState::Idle);
         assert_eq!(seat.usage.responses, 0);
     }
-    assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
-        before,
-        "a read must not append events or wake work"
-    );
+    assert_eq!(store.project_roster(project, 10).unwrap(), before_roster);
+    assert_eq!(store.pending_wakes(project).unwrap(), before_wakes);
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
