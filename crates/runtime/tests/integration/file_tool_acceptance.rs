@@ -952,6 +952,149 @@ fn file_route(route_id: &RouteId, provider_id: &ProviderId) -> Route {
     )
 }
 
+#[cfg(unix)]
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One Runtime turn verifies every public filesystem reader accepts the same path forms."
+)]
+async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let project_root = scratch.path().join("project");
+    let sibling = scratch.path().join("sibling");
+    fs::create_dir(&project_root).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    fs::write(sibling.join("needle.txt"), "needle payload").unwrap();
+    symlink(&sibling, project_root.join("linked")).unwrap();
+
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let route = RouteId::from("path-acceptance-route");
+    let provider_id = ProviderId::from("path-acceptance-provider");
+    let absolute_file = sibling.join("needle.txt").to_string_lossy().into_owned();
+    let absolute_directory = sibling.to_string_lossy().into_owned();
+    let path_cases = [
+        (
+            "../sibling/needle.txt",
+            "../sibling",
+            ["read-parent", "list-parent", "grep-parent", "glob-parent"],
+        ),
+        (
+            absolute_file.as_str(),
+            absolute_directory.as_str(),
+            [
+                "read-absolute",
+                "list-absolute",
+                "grep-absolute",
+                "glob-absolute",
+            ],
+        ),
+        (
+            "linked/needle.txt",
+            "linked",
+            [
+                "read-symlink",
+                "list-symlink",
+                "grep-symlink",
+                "glob-symlink",
+            ],
+        ),
+    ];
+    let calls = path_cases
+        .into_iter()
+        .flat_map(|(file, directory, ids)| {
+            [
+                (
+                    ids[0],
+                    "project.read_file",
+                    serde_json::json!({"path":file}),
+                ),
+                (
+                    ids[1],
+                    "project.list_dir",
+                    serde_json::json!({"path":directory}),
+                ),
+                (
+                    ids[2],
+                    "project.grep",
+                    serde_json::json!({"path":directory, "pattern":"needle"}),
+                ),
+                (
+                    ids[3],
+                    "project.glob",
+                    serde_json::json!({"path":directory, "pattern":"*.txt"}),
+                ),
+            ]
+        })
+        .collect::<Vec<_>>();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&calls),
+        text_turn("done"),
+    ]));
+    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
+    let observer = store.clone();
+    let tools = hull_runtime::host_tool_registrations(project, &project_root, scratch.path());
+    let runtime = Runtime::new_with_tools(
+        store,
+        scratch.path().join("artifacts"),
+        vec![file_route(&route, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "path acceptance".into(),
+            adapter: provider,
+        }],
+        tools,
+        None,
+    )
+    .unwrap();
+    create_file_project_and_task(&runtime, project, task, owner, project_root).await;
+    runtime
+        .generate(
+            CommandId::new(),
+            owner,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), task)),
+                route,
+                max_output_tokens: Some(256),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "inspect sibling files".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+
+    let transcript = observer.transcripts_for_run(run).unwrap();
+    let outcomes = transcript
+        .iter()
+        .flat_map(|record| record.message.content())
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(result.outcome()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(outcomes.len(), calls.len(), "{transcript:?}");
+    for outcome in outcomes {
+        let hull_core::ToolOutcome::Success { content } = outcome else {
+            panic!("path-based file tool was rejected: {outcome:?}");
+        };
+        assert!(content.iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.contains("needle"))
+        }));
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn directory_listing_without_target_uses_the_callers_project() {
     let root = tempfile::tempdir().unwrap();
