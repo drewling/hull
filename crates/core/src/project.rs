@@ -97,6 +97,16 @@ pub struct CreateSliceInput {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CreateSeatInput {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub name: String,
+    pub role: String,
+    pub actor: Actor,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreatePodInput {
     pub command_id: CommandId,
     pub project: ProjectId,
