@@ -556,21 +556,6 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
         })
         .unwrap();
     assert_eq!(replaced_table_count, 0);
-    let pinned_event_count: i64 = fixture
-        .store
-        .with_connection(|connection| {
-            connection
-                .query_row(
-                    "SELECT COUNT(*) FROM events
-                     WHERE json_extract(payload,'$.event.data.task')=?1
-                       AND json_extract(payload,'$.event.kind')='work_execution_input_pinned'",
-                    [fixture.input.occurrence.task.unwrap().to_string()],
-                    |row| row.get(0),
-                )
-                .map_err(StoreError::from)
-        })
-        .unwrap();
-    assert_eq!(pinned_event_count, 1);
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
     assert_eq!(persisted_occurrence(&reopened, original.id), original);
@@ -751,21 +736,6 @@ fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
     ] {
         assert_eq!(persisted_count(&fixture.store, table, column, &id), 0);
     }
-    let task_events: i64 = fixture
-        .store
-        .with_connection(|connection| {
-            connection
-                .query_row(
-                    "SELECT COUNT(*) FROM events
-                     WHERE json_extract(payload,'$.event.data.task')=?1",
-                    [fixture.input.occurrence.task.unwrap().to_string()],
-                    |row| row.get(0),
-                )
-                .map_err(StoreError::from)
-        })
-        .unwrap();
-    assert_eq!(task_events, 0);
-
     fixture
         .store
         .with_connection(|connection| {

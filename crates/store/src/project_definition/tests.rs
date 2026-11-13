@@ -64,10 +64,7 @@ fn portable_import_metadata_survives_store_reopen() {
     let created = store
         .import_project_definition(input.clone())
         .expect("import portable project before upgrade");
-    assert!(matches!(
-        created,
-        ProjectDefinitionImportOutcome::Created(_)
-    ));
+    assert!(matches!(created, ProjectDefinitionImportOutcome::Created));
     drop(store);
 
     let reopened = Store::open(&database).expect("reopen current Store database");

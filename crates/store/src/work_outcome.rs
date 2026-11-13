@@ -1,10 +1,9 @@
 mod cancellation;
 
 use super::{
-    Actor, ArtifactRef, AttemptId, CommandId, CommitReceipt, ProjectId, RunId, SeatId, Store,
-    StoreError, TaskId, Timestamp, increment_work_revision, parse_id, timestamp_text,
-    validate_evidence_obligation, validate_run_attempt_owner, validate_work_not_cancelled,
-    work_scope,
+    Actor, ArtifactRef, AttemptId, CommandId, ProjectId, RunId, SeatId, Store, StoreError, TaskId,
+    Timestamp, increment_work_revision, parse_id, timestamp_text, validate_evidence_obligation,
+    validate_run_attempt_owner, validate_work_not_cancelled, work_scope,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -63,7 +62,7 @@ impl Store {
         owner: SeatId,
         result: String,
         evidence: Vec<ArtifactRef>,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         validate_result(&result, &evidence)?;
         let declaration = WorkOutcomeDeclaration {
             task,
@@ -79,9 +78,9 @@ impl Store {
             let scope = work_scope(&transaction, declaration.task)?;
             let project = scope.project();
             validate_declaration(&transaction, &declaration, project)?;
-            let receipt = persist_declaration(&transaction, &declaration)?;
+            persist_declaration(&transaction, &declaration)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 }
@@ -147,7 +146,7 @@ fn validate_declaration(
 fn persist_declaration(
     transaction: &rusqlite::Transaction<'_>,
     declaration: &WorkOutcomeDeclaration,
-) -> Result<CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
     let changed = transaction.execute(
@@ -171,6 +170,5 @@ fn persist_declaration(
         Actor::Seat(declaration.owner),
         crate::work_activity::WorkActivity::Completed,
     )?;
-    let receipt = CommitReceipt { last_cursor: None };
-    Ok(receipt)
+    Ok(())
 }
