@@ -156,7 +156,7 @@ pub use tools::{
 pub use wake_backoff::WakeRetryDecision;
 pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
 
-use active_run::{ActiveRun, ActiveRunGuard, RunReservation};
+use active_run::{ActiveRun, ActiveRunGuard};
 #[cfg(test)]
 use hull_core::Scope;
 use hull_core::{
@@ -182,7 +182,7 @@ use seat_messages::{QueuedSeatMessage, QueuedSeatMessages, SeatKey};
 #[cfg(test)]
 use std::fs;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc, Mutex, RwLock,
@@ -341,7 +341,6 @@ struct RuntimeInner {
     store_workers: tokio_util::task::TaskTracker,
     active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
     queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
-    reservations: Mutex<HashSet<RunId>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
     changes: broadcast::Sender<RuntimeChange>,
