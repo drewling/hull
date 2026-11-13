@@ -144,9 +144,6 @@ fn provider_choices(
                     .then(|| "Connect this provider first".to_owned()),
             });
         }
-        if include_catalog && settings.route_source.is_some() {
-            choices.extend(catalog_choices(provider_name, &routes));
-        }
     }
     choices
 }
@@ -192,41 +189,41 @@ fn connect_choice(provider: &str, show_heading: bool) -> ModelPickerChoice {
     }
 }
 
-fn catalog_choices(
-    provider_name: &str,
-    routes: &[&ConfiguredRouteSummary],
+pub(super) fn discovered_choices(
+    settings: &HostProviderRouteSettings,
+    models: &[(hull_runtime::RouteId, String)],
 ) -> Vec<ModelPickerChoice> {
-    let provider = match provider_name {
-        "OpenAI" => "openai",
-        "Anthropic" => "anthropic",
-        _ => return Vec::new(),
-    };
     let mut choices = Vec::new();
-    for base in routes.iter().filter(|route| {
-        route.credential_route.is_none()
-            && (route.oauth_provider.is_none() || route.has_credential_metadata)
-    }) {
-        let mut first = true;
-        for model in hull_runtime::catalog_models(provider) {
-            if routes.iter().any(|route| {
-                route.model == model.id
-                    && (route.id == base.id || route.credential_route.as_ref() == Some(&base.id))
-            }) {
-                continue;
-            }
-            choices.push(ModelPickerChoice {
-                heading: first.then(|| "More models".to_owned()),
-                label: model.id.to_owned(),
-                detail: format!("{provider_name} · Availability not checked"),
-                target: Some(ModelChoiceTarget::Catalog {
-                    source_route: base.id.clone(),
-                    model: model.id.to_owned(),
-                }),
-                selected: false,
-                disabled_reason: None,
-            });
-            first = false;
+    let mut heading_shown = false;
+    for (route_id, model) in models {
+        let Some(route) = settings
+            .route_summaries
+            .iter()
+            .find(|route| route.id == *route_id)
+        else {
+            continue;
+        };
+        if (route.oauth_provider.is_some() && !route.has_credential_metadata)
+            || settings.route_summaries.iter().any(|configured| {
+                configured.model == *model
+                    && (configured.id == *route_id
+                        || configured.credential_route.as_ref() == Some(route_id))
+            })
+        {
+            continue;
         }
+        choices.push(ModelPickerChoice {
+            heading: (!heading_shown).then(|| "Available models".to_owned()),
+            label: model.clone(),
+            detail: format!("Offered by {}", route.provider_name),
+            target: Some(ModelChoiceTarget::Catalog {
+                source_route: route_id.clone(),
+                model: model.clone(),
+            }),
+            selected: false,
+            disabled_reason: None,
+        });
+        heading_shown = true;
     }
     choices
 }
@@ -257,66 +254,45 @@ mod tests {
     use hull_runtime::RouteId;
 
     #[test]
-    fn catalog_choices_are_selectable_only_for_available_or_unverified_sources() {
-        let models = hull_runtime::catalog_models("openai");
-        let base_model = models.first().expect("default catalog model").id;
-        let other_model = models.get(1).expect("another catalog model").id;
-        let source = SourceRevision::new(
-            ProjectRelativePath::new("routes/test.toml").unwrap(),
-            ContentHash::sha256(b"config"),
-        );
-        let mut settings = HostProviderRouteSettings {
-            default_route: Some(RouteId::from("base")),
-            route_source: Some(source),
+    fn picker_offers_only_models_discovered_from_connected_routes() {
+        let route_id = RouteId::from("openai-primary");
+        let settings = HostProviderRouteSettings {
             route_summaries: vec![ConfiguredRouteSummary {
-                id: RouteId::from("base"),
-                provider_id: "base-provider".into(),
+                id: route_id.clone(),
+                provider_id: "openai-primary".into(),
                 credential_route: None,
-                model: base_model.into(),
+                model: "gpt-existing".into(),
                 provider_name: "OpenAI",
                 oauth_provider: Some(hull_runtime::auth::AuthProvider::OpenAi),
                 has_credential_metadata: true,
             }],
             ..HostProviderRouteSettings::default()
         };
-        let shown = choices(&settings, None, true);
-        let candidate = shown
-            .iter()
-            .find(|choice| choice.label == other_model)
-            .expect("catalog candidate");
-        assert!(candidate.disabled_reason.is_none());
-        assert!(candidate.detail.contains("Availability not checked"));
+        let offered = discovered_choices(
+            &settings,
+            &[
+                (route_id.clone(), "gpt-offered".to_owned()),
+                (route_id.clone(), "gpt-existing".to_owned()),
+            ],
+        );
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].label, "gpt-offered");
+        assert!(offered[0].detail.contains("Offered by OpenAI"));
         assert!(matches!(
-            candidate.target,
-            Some(ModelChoiceTarget::Catalog { .. })
+            &offered[0].target,
+            Some(ModelChoiceTarget::Catalog { source_route, model })
+                if source_route == &route_id && model == "gpt-offered"
         ));
-        settings.route_summaries[0].has_credential_metadata = false;
-        let signed_out = choices(&settings, None, true);
+
+        let signed_out = HostProviderRouteSettings {
+            route_summaries: vec![ConfiguredRouteSummary {
+                has_credential_metadata: false,
+                ..settings.route_summaries[0].clone()
+            }],
+            ..settings
+        };
         assert!(
-            !signed_out
-                .iter()
-                .any(|choice| matches!(choice.target, Some(ModelChoiceTarget::Catalog { .. })))
-        );
-        assert!(
-            signed_out
-                .iter()
-                .any(|choice| choice.label == "Connect OpenAI" && choice.disabled_reason.is_none())
-        );
-        assert!(signed_out[0].disabled_reason.is_some());
-        let selected = SeatModelTarget::Explicit(SeatModelRoute {
-            route_id: "base".to_owned(),
-        });
-        let saved = provider_choices(&settings, Some(&selected), true);
-        assert!(
-            saved.iter().any(|choice| choice.label == base_model
-                && choice.selected
-                && choice.disabled_reason.is_some()),
-            "saved choice remains visible after sign out"
-        );
-        assert!(
-            !choices(&settings, None, false)
-                .iter()
-                .any(|choice| matches!(choice.target, Some(ModelChoiceTarget::Catalog { .. })))
+            discovered_choices(&signed_out, &[(route_id, "not-connected".to_owned())]).is_empty()
         );
     }
 

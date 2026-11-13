@@ -354,6 +354,15 @@ pub trait Provider: Send + Sync {
         Box::pin(async { Err(ProviderError::UnsupportedCapability) })
     }
 
+    /// Lists models exposed by this authenticated route. Unsupported adapters return an error.
+    fn list_models(
+        &self,
+        _route: &Route,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<Vec<String>, ProviderError>> {
+        Box::pin(async { Err(ProviderError::UnsupportedCapability) })
+    }
+
     fn stream(
         &self,
         request: ProviderRequest,

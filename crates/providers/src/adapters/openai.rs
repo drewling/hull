@@ -155,6 +155,59 @@ impl OpenAiAdapter {
 }
 
 impl Provider for OpenAiAdapter {
+    fn list_models(
+        &self,
+        route: &Route,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<Vec<String>, ProviderError>> {
+        let client = self.client.clone();
+        let provider_id = self.provider_id.clone();
+        let base_url = self.base_url.clone();
+        let credentials = self.credentials.clone();
+        let route = route.clone();
+        Box::pin(async move {
+            if route.provider != provider_id || route.endpoint().trim_end_matches('/') != base_url {
+                return Err(ProviderError::UnsupportedCapability);
+            }
+            if cancellation.is_cancelled() {
+                return Err(ProviderError::Cancelled);
+            }
+            let credential_ref = route
+                .credential
+                .as_ref()
+                .ok_or(ProviderError::Authentication)?;
+            let secret = credentials.resolve_access_token(credential_ref).await?;
+            let url = if base_url.ends_with("/v1") {
+                format!("{base_url}/models")
+            } else {
+                format!("{base_url}/v1/models")
+            };
+            let response = super::shared::send_cancellable(
+                client?.get(url).bearer_auth(secret.expose()),
+                &cancellation,
+            )
+            .await?;
+            let value = super::shared::response_json_bounded(
+                super::shared::checked_response(response, &cancellation).await?,
+                &cancellation,
+            )
+            .await?;
+            let models = value
+                .get("data")
+                .and_then(serde_json::Value::as_array)
+                .ok_or(ProviderError::Protocol)?;
+            Ok(models
+                .iter()
+                .filter_map(|model| {
+                    model
+                        .get("id")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                })
+                .collect())
+        })
+    }
+
     fn native_web_search_provider(&self, route: &Route) -> Option<&'static str> {
         (route.provider == self.provider_id
             && route.endpoint().trim_end_matches('/') == self.base_url

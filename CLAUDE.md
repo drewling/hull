@@ -3,6 +3,7 @@
 ## Lessons
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
 - Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause.
+- Clone `Result<Client, ProviderError>` directly; `Result::clone` already owns its error, so do not remap it through a reference-taking clone function.
 - Check the actual Runtime tool denial outcome before asserting a cross-project rejection code.
 - Verify a worktree path from an old queue item still exists before running git commands against it.
 - Setting CARGO_TARGET_DIR does not select the source tree; verify pwd is the assigned worktree before formatting or checking.

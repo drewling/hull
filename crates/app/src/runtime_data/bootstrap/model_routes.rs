@@ -4,6 +4,27 @@ use hull_runtime::{HostProviderRouteSettings, SeatModelSelection, SeatModelSelec
 use super::{ReadAdmission, RuntimeProjectData};
 
 impl RuntimeProjectData {
+    pub(crate) async fn discover_route_models(
+        &self,
+        route: hull_runtime::RouteId,
+    ) -> Result<Vec<String>, String> {
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or_else(|| "Hull stopped. Reopen the project and try again.".to_owned())?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .discover_route_models(route)
+                    .await
+                    .map_err(|error| error.to_string())
+            })
+            .await
+            .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
+    }
+
     pub(crate) async fn request_catalog_model_change(
         &self,
         request: hull_runtime::CatalogModelRequest,
