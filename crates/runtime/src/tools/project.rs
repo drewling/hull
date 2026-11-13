@@ -10,7 +10,7 @@ impl ToolRegistration {
                 "type": "object",
                 "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. A page may authorize one exact edit wholly inside that page in the immediately following tool round by passing its version and byte offset to project.edit; replace_all is not supported for page-based edits.",
                 "properties": {
-                    "path": {"type": "string"},
+                    "path": {"type": "string", "description": "Path relative to the project root unless absolute. Parent components and symlinks are followed."},
                     "offset": {"type": "integer", "description": "Nonnegative byte offset at a UTF-8 boundary."},
                     "max_bytes": {"type": "integer", "description": "Page byte budget from 4 through 65536, inclusive."},
                     "version": {"type": "string", "minLength": 64, "maxLength": 64, "description": "64 hexadecimal characters from the previous page's version."}
@@ -89,9 +89,10 @@ impl ToolRegistration {
             "project.grep",
             serde_json::json!({
                 "type": "object",
+                "description": "Search files relative to the project root by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
                 "properties": {
                     "pattern": {"type": "string"},
-                    "path": {"type": "string"},
+                    "path": {"type": "string", "description": "Directory or file to search, relative to the project root unless absolute."},
                     "glob": {"type": "string"},
                     "case_insensitive": {"type": "boolean"},
                     "context": {"type": "integer"},
@@ -118,9 +119,10 @@ impl ToolRegistration {
             "project.glob",
             serde_json::json!({
                 "type": "object",
+                "description": "Match paths relative to the project root by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
                 "properties": {
                     "pattern": {"type": "string"},
-                    "path": {"type": "string"},
+                    "path": {"type": "string", "description": "Directory or file to search, relative to the project root unless absolute."},
                     "head_limit": {"type": "integer", "description": "Maximum results to return. Increase this value when the response reports omitted results."}
                 },
                 "required": ["pattern"],

@@ -12,6 +12,7 @@ mod command_submission;
 pub mod commands;
 mod context_compaction;
 mod delegation;
+mod filesystem_scan;
 mod generation_activation;
 mod generation_admission;
 mod generation_commands;
