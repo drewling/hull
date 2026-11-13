@@ -64,15 +64,9 @@ impl Runtime {
                 }
             }
             let active_empty = active.is_empty();
-            let reservations_empty = self
-                .inner
-                .reservations
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .is_empty();
             let operations_finished =
                 self.inner.active_public_operations.load(Ordering::Acquire) == 0;
-            if active_empty && reservations_empty && operations_finished {
+            if active_empty && operations_finished {
                 break;
             }
             changed.await;
