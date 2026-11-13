@@ -382,7 +382,15 @@ impl Render for SeatTodoView {
             .w_full()
             .flex()
             .justify_center()
-            .child(div().w_full().max_w(px(CHAT_COLUMN_MAX_WIDTH)).child(panel))
+            // px(MD) keeps the bar on the same inset as the header and messages when the
+            // column fills a narrow window.
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                    .px(px(spacing::MD))
+                    .child(panel),
+            )
     }
 }
 
