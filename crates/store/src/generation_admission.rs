@@ -233,6 +233,7 @@ fn admit_host_wake(
         message.role() != hull_core::Role::User
             || message.display_text().is_some()
             || message.sender_label().is_some()
+            || message.covered_up_to().is_some()
             || !matches!(message.content(), [hull_core::ContentBlock::Text { text }] if text == &expected)
     }) {
         return Err(StoreError::WakeNotEligible);
