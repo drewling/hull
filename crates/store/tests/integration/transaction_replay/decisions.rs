@@ -1,5 +1,29 @@
 use super::*;
 
+fn run_decision_source(
+    store: &Store,
+    run: RunId,
+    attempt: AttemptId,
+    decision: DecisionId,
+) -> hull_core::DecisionSource {
+    let assistant_message = hull_core::MessageId::new();
+    let call = hull_core::ToolCallId::from_uuid(decision.as_uuid());
+    let message = hull_core::Message::new(
+        assistant_message,
+        hull_core::Role::Assistant,
+        vec![hull_core::ContentBlock::ToolCall(
+            hull_core::ToolCall::new(call, "project.ask_user", serde_json::json!({})).unwrap(),
+        )],
+    );
+    store.append_transcript(run, attempt, &message).unwrap();
+    hull_core::DecisionSource::ToolCall {
+        run,
+        attempt,
+        assistant_message,
+        call,
+    }
+}
+
 #[test]
 fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
     let directory = TempDir::new().unwrap();
@@ -7,14 +31,15 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
     let project = create_project(&store);
     let owner = SeatId::new();
     let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
+    let request = run_decision_request(project, owner, task);
+    let source = run_decision_source(&store, run, attempt, request.id);
     store
         .create_decision_for_run(CreateDecisionForRunInput {
             command_id: CommandId::new(),
-            run,
-            attempt,
+            source,
             actor: Actor::Seat(owner),
             owner,
-            request: run_decision_request(project, owner, task),
+            request,
         })
         .unwrap();
     let new_run = hull_store::NewRun {
@@ -54,11 +79,11 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
     let request = run_decision_request(project, owner, task);
     let decision = request.id;
     let option = request.response_options[0].id;
+    let source = run_decision_source(&store, run, attempt, request.id);
     store
         .create_decision_for_run(CreateDecisionForRunInput {
             command_id: CommandId::new(),
-            run,
-            attempt,
+            source,
             actor: Actor::Seat(owner),
             owner,
             request,
@@ -91,6 +116,7 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
         interval,
         actor: Actor::User,
         authorized_projects: vec![project],
+        include_host: false,
     };
     let briefing = store.away_briefing(input.clone()).unwrap();
     let waiting = briefing
@@ -137,6 +163,160 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
     assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
 }
 
+fn cancelled_task_store(database: &std::path::Path) -> (Store, ProjectId, SeatId, TaskId) {
+    let store = Store::open(database).unwrap();
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    super::super::ensure_test_seat(&store, project, owner).unwrap();
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Cancelled ad-hoc task",
+            owner,
+        )
+        .unwrap();
+    drop(store);
+    let connection = rusqlite::Connection::open(database).unwrap();
+    assert_eq!(
+        connection
+            .execute(
+                "UPDATE tasks SET state='cancelled' WHERE id=?1",
+                [task.to_string()]
+            )
+            .unwrap(),
+        1
+    );
+    drop(connection);
+    (Store::open(database).unwrap(), project, owner, task)
+}
+
+#[test]
+fn live_ask_user_can_be_created_when_cancelled_work_has_no_source_task() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("ad-hoc-ask-user.sqlite3");
+    let (store, project, owner, task) = cancelled_task_store(&database);
+    let run = hull_store::NewRun {
+        id: RunId::new(),
+        target: hull_core::RunTarget::Project { project, task },
+        seat: owner,
+        route_id: "route".to_owned(),
+        model: "model".to_owned(),
+    };
+    store.begin_run(&run).unwrap();
+    let mut request = run_decision_request(project, owner, task);
+    request.origin.task = None;
+    let source = run_decision_source(&store, run.id, AttemptId::FIRST, request.id);
+    store
+        .create_decision_for_run(CreateDecisionForRunInput {
+            command_id: CommandId::new(),
+            source,
+            actor: Actor::Seat(owner),
+            owner,
+            request: request.clone(),
+        })
+        .unwrap();
+
+    assert_eq!(
+        store
+            .run_record(Some(project), run.id)
+            .unwrap()
+            .unwrap()
+            .source_task_id,
+        None
+    );
+    assert_eq!(
+        store
+            .get_decision(Actor::User, &[project], false, Some(project), request.id)
+            .unwrap()
+            .snapshot
+            .request
+            .origin
+            .task,
+        None
+    );
+}
+
+#[test]
+fn forged_tool_call_provenance_is_rejected_without_writing() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
+    let request = run_decision_request(project, owner, task);
+    let valid_source = run_decision_source(&store, run, attempt, request.id);
+    let forged_source = match valid_source {
+        hull_core::DecisionSource::ToolCall {
+            run,
+            attempt,
+            assistant_message,
+            ..
+        } => hull_core::DecisionSource::ToolCall {
+            run,
+            attempt,
+            assistant_message,
+            call: hull_core::ToolCallId::new(),
+        },
+        hull_core::DecisionSource::Run { .. } => unreachable!(),
+    };
+    assert!(matches!(
+        store.create_decision_for_run(CreateDecisionForRunInput {
+            command_id: CommandId::new(),
+            source: forged_source,
+            actor: Actor::Seat(owner),
+            owner,
+            request: request.clone(),
+        }),
+        Err(StoreError::InvalidDecisionState)
+    ));
+    assert!(matches!(
+        store.get_decision(Actor::User, &[project], false, Some(project), request.id),
+        Err(StoreError::DecisionNotFound)
+    ));
+}
+
+#[test]
+fn stale_tool_call_provenance_is_rejected_without_writing() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
+    let request = run_decision_request(project, owner, task);
+    let valid_source = run_decision_source(&store, run, attempt, request.id);
+    let stale_source = match valid_source {
+        hull_core::DecisionSource::ToolCall {
+            run,
+            assistant_message,
+            call,
+            ..
+        } => hull_core::DecisionSource::ToolCall {
+            run,
+            attempt: AttemptId::from_number(2).unwrap(),
+            assistant_message,
+            call,
+        },
+        hull_core::DecisionSource::Run { .. } => unreachable!(),
+    };
+    assert!(matches!(
+        store.create_decision_for_run(CreateDecisionForRunInput {
+            command_id: CommandId::new(),
+            source: stale_source,
+            actor: Actor::Seat(owner),
+            owner,
+            request: request.clone(),
+        }),
+        Err(StoreError::InvalidDecisionState)
+    ));
+    assert!(matches!(
+        store.get_decision(Actor::User, &[project], false, Some(project), request.id),
+        Err(StoreError::DecisionNotFound)
+    ));
+}
+
 #[test]
 fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
     let directory = TempDir::new().unwrap();
@@ -157,13 +337,14 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
             source_revision: None,
         })
         .unwrap();
+    let request = run_decision_request(project, owner, foreign_task);
+    let source = run_decision_source(&store, run, attempt, request.id);
     let input = CreateDecisionForRunInput {
         command_id: CommandId::new(),
-        run,
-        attempt,
+        source,
         actor: Actor::Seat(owner),
         owner,
-        request: run_decision_request(project, owner, foreign_task),
+        request,
     };
 
     assert!(matches!(

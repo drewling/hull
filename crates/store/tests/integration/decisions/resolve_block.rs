@@ -34,7 +34,7 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
         })
         .unwrap();
     let record = store
-        .get_decision(Actor::Seat(requester), &[project], project, decision)
+        .get_decision(Actor::Seat(requester), &[project], false, Some(project), decision)
         .unwrap();
     let pin = record.snapshot.blocker_pin.unwrap();
     assert_eq!(pin.task, task);
@@ -132,7 +132,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
     assert_eq!(
         store
-            .get_decision(Actor::Seat(requester), &[project], project, decision)
+            .get_decision(Actor::Seat(requester), &[project], false, Some(project), decision)
             .unwrap()
             .snapshot
             .request
