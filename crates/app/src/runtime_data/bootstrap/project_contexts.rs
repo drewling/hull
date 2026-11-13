@@ -444,7 +444,8 @@ mod tests {
             )
             .await
             .unwrap();
-        std::fs::remove_dir(&project_root).unwrap();
+        let moved_root = temp.path().join("moved-project");
+        std::fs::rename(&project_root, &moved_root).unwrap();
         let contexts = ProjectRuntimeContexts::new(
             data_dir,
             None,
@@ -458,7 +459,7 @@ mod tests {
             Some(ProjectRecoveryIssue::MissingRoot)
         );
 
-        std::fs::create_dir_all(&project_root).unwrap();
+        std::fs::rename(&moved_root, &project_root).unwrap();
 
         assert!(matches!(
             contexts.retry_project_root_recovery(project).await,

@@ -1,9 +1,10 @@
 //! Bounded observed-version reads. These do not promise an atomic filesystem snapshot.
-use super::open_project_file;
+use super::open::open_bound;
+use crate::project_root::BoundProjectRoot;
 use hull_core::{ContentBlock, ContentHash, ProjectRelativePath, ToolOutcome};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{io::Read, path::Path};
+use std::io::Read;
 use tokio_util::sync::CancellationToken;
 
 pub(super) const MAX_PAGE_BYTES: usize = 64 * 1024;
@@ -117,7 +118,7 @@ pub(super) struct PageRead {
 }
 
 pub(super) fn read(
-    root: &Path,
+    root: &BoundProjectRoot,
     path: &ProjectRelativePath,
     request: &Request,
     cancellation: &CancellationToken,
@@ -125,7 +126,18 @@ pub(super) fn read(
     if cancellation.is_cancelled() {
         return Err(PageError::Cancelled);
     }
-    let mut file = open_project_file(root, path).map_err(|_| PageError::Read)?;
+    let file = open_bound(root, path).map_err(|_| PageError::Read)?;
+    read_file(file, request, cancellation)
+}
+
+pub(super) fn read_file(
+    mut file: std::fs::File,
+    request: &Request,
+    cancellation: &CancellationToken,
+) -> Result<PageRead, PageError> {
+    if cancellation.is_cancelled() {
+        return Err(PageError::Cancelled);
+    }
     let before = file.metadata().map_err(|_| PageError::Read)?;
     if request.offset > before.len() {
         return Err(PageError::InvalidPage);

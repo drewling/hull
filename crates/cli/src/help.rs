@@ -38,6 +38,7 @@ pub async fn open_help_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), 
     .await
     .map_err(|_| CliError("open local help: blocking worker failed".into()))??;
     let runtime = Runtime::new(store, artifacts, Vec::new(), Vec::new())?;
+    runtime.pin_project_roots().await?;
     let project =
         super::runtime_setup::ensure_project_for_root(&runtime, project, "My workspace", root)
             .await?;
