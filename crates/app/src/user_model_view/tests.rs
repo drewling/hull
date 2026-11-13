@@ -1,6 +1,52 @@
 use super::*;
 
 #[gpui::test]
+async fn resuming_learning_reports_saved_profile_when_rebuild_has_no_route(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    for _ in 0..2 {
+        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+        store.answer_decision(answer).unwrap();
+    }
+    let profile = store.user_profile().unwrap();
+    store.set_profile_learning(profile.revision, false).unwrap();
+    let profile = store.user_profile().unwrap();
+    store
+        .forget_profile_evidence(profile.revision, profile.evidence[0].id)
+        .unwrap();
+    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let revision = view.profile.as_ref().unwrap().revision;
+            view.change(
+                ProfileChange::Learning {
+                    revision,
+                    enabled: true,
+                },
+                cx,
+            );
+        });
+    });
+    window
+        .condition(&view, |view, _| !view.busy && view.notice.is_some())
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).notice.as_deref(),
+            Some("Profile saved, but it could not be rebuilt: No default model is set up.")
+        );
+    });
+    assert!(store.user_profile().unwrap().learning_enabled);
+}
+
+#[gpui::test]
 async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

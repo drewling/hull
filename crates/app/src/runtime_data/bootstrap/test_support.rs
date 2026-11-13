@@ -56,8 +56,11 @@ fn test_environment(root: &std::path::Path) -> Vec<(std::ffi::OsString, std::ffi
 }
 
 /// Starts a scratch host using a controlled login shell, without reading the developer's shell.
-pub(crate) fn start_test_host(root: std::path::PathBuf) -> Result<super::RuntimeHost, String> {
-    let (_directory, shell) = controlled_shell().map_err(|error| error.to_string())?;
+pub(crate) fn start_test_host(
+    root: std::path::PathBuf,
+) -> Result<super::RuntimeHost, super::HostStartupError> {
+    let (_directory, shell) =
+        controlled_shell().map_err(|_| super::HostStartupIssue::LoginShellUnknown)?;
     let environment = test_environment(&root);
     super::RuntimeHost::start_at(
         root,
