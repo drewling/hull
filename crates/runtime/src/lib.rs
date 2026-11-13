@@ -195,7 +195,6 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast};
 use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
-const STORE_CONCURRENCY: usize = 4;
 const PROVISIONAL_CAPACITY: usize = 128;
 const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.";
 
