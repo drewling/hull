@@ -9,7 +9,7 @@ use super::{
 };
 use crate::team_composition;
 use crate::{
-    project_edit, project_list_dir,
+    project_edit,
     project_mutation::{self, ProjectMutationContext},
     project_search, skill_tool, tool_schema,
     tools::ToolBackend,
@@ -304,8 +304,6 @@ impl Runtime {
             project_search::grep(*project, root.clone(), context, &call, cancellation).await
         } else if let ToolBackend::ProjectGlob { project, root } = &registration.backend {
             project_search::glob(*project, root.clone(), context, &call, cancellation).await
-        } else if let ToolBackend::ProjectListDir { project, root } = &registration.backend {
-            project_list_dir::list_dir(*project, root.clone(), context, &call, cancellation).await
         } else if let ToolBackend::Skill {
             project_root: registered_project_root,
             user_root,
