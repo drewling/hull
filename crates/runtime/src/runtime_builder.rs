@@ -2,7 +2,7 @@ use super::tools::{close_logged, connect_mcp_servers};
 use super::{
     ContentHash, McpServerRegistration, McpSession, ProviderRegistration, Route, Runtime,
     RuntimeError, RuntimeInner, Store, ToolBackend, ToolRegistration, ask_user, hooks,
-    project_edit, shell, store_workers::StoreWorkerPool, todo,
+    project_edit, shell, todo,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -212,7 +212,9 @@ impl Runtime {
         let artifact_root = artifact_root.into();
         let mut tools = tools;
         let store = Arc::new(Mutex::new(Some(store)));
-        let store_workers = Arc::new(StoreWorkerPool::new(super::STORE_CONCURRENCY));
+        let store_workers = tokio_util::task::TaskTracker::new();
+        // A closed tracker still accepts new tasks; wait() then acts as an idle barrier.
+        store_workers.close();
         let (changes, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         tools.push(ask_user::tool_registration(
             store.clone(),

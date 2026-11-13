@@ -4,6 +4,15 @@ use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
 use hull_core::{EventId, UserProfileSnapshot};
 use tokio_util::sync::CancellationToken;
 
+#[derive(Debug)]
+pub(crate) enum ProfileChangeError {
+    Closing,
+    Runtime(hull_runtime::RuntimeError),
+    RebuildRoute(String),
+    Rebuild(hull_runtime::RuntimeError),
+    ExecutorStopped,
+}
+
 pub(crate) enum ProfileChange {
     Learning { revision: u64, enabled: bool },
     Forget { revision: u64, evidence: EventId },
@@ -29,12 +38,15 @@ impl RuntimeProjectData {
             .map_err(ProjectLoadError::from)
     }
 
-    pub async fn change_user_profile(&self, change: ProfileChange) -> Result<(), String> {
+    pub async fn change_user_profile(
+        &self,
+        change: ProfileChange,
+    ) -> Result<(), ProfileChangeError> {
         let cancellation = CancellationToken::new();
         let guard = self
             .tracker
             .begin_cancellable_operation(cancellation.clone())
-            .ok_or_else(|| "Hull is closing. Reopen it to retry.".to_owned())?;
+            .ok_or(ProfileChangeError::Closing)?;
         let route = self.resolve_start_route().map(|route| route.route);
         let runtime = self.runtime.clone();
         self.executor
@@ -54,23 +66,21 @@ impl RuntimeProjectData {
                     }
                     ProfileChange::Rewrite => Ok(true),
                 }
-                .map_err(|error| error.to_string())?;
+                .map_err(ProfileChangeError::Runtime)?;
                 if !needs_rewrite {
                     return Ok(());
                 }
                 let profile = runtime
                     .user_profile()
                     .await
-                    .map_err(|error| error.to_string())?;
+                    .map_err(ProfileChangeError::Runtime)?;
                 if profile.learning_enabled
                     && !profile.evidence.is_empty()
                     && (profile.forget_rebuild_required
                         || profile.new_evidence_count >= 8
                         || matches!(change, ProfileChange::Rewrite))
                 {
-                    let route = route.map_err(|error| {
-                        format!("Profile saved, but it could not be rebuilt: {error}")
-                    })?;
+                    let route = route.map_err(ProfileChangeError::RebuildRoute)?;
                     if let Err(error) = runtime.rewrite_user_profile(route, cancellation).await {
                         let already_rebuilt = error.is_revision_conflict()
                             && runtime.user_profile().await.is_ok_and(|profile| {
@@ -79,13 +89,13 @@ impl RuntimeProjectData {
                                     && !profile.text.trim().is_empty()
                             });
                         if !already_rebuilt {
-                            return Err(format!("Profile saved; rebuild failed: {error}"));
+                            return Err(ProfileChangeError::Rebuild(error));
                         }
                     }
                 }
                 Ok(())
             })
             .await
-            .map_err(|_| "Hull stopped before the profile change finished.".to_owned())?
+            .map_err(|_| ProfileChangeError::ExecutorStopped)?
     }
 }
