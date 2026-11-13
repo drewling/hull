@@ -11,6 +11,78 @@ use std::{fs, sync::Arc};
 
 #[cfg(unix)]
 #[tokio::test]
+async fn reopened_runtime_pins_saved_root_before_its_first_read() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("file.txt"), "trusted").unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "read",
+            "project.read_file",
+            serde_json::json!({"path":"file.txt"}),
+        ),
+        text_turn("done"),
+    ]));
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let route = RouteId::from("reopen-root");
+    let provider_id = ProviderId::from("reopen-root");
+    let open_runtime = || {
+        Runtime::new_with_tools(
+            Store::open(scratch.path().join("store.sqlite")).unwrap(),
+            scratch.path().join("artifacts"),
+            vec![file_route(&route, &provider_id)],
+            vec![ProviderRegistration {
+                id: provider_id.clone(),
+                name: "scripted".into(),
+                adapter: provider.clone(),
+            }],
+            vec![ToolRegistration::project_file_read(project, &root)],
+            None,
+        )
+        .unwrap()
+    };
+    let first = open_runtime();
+    create_file_project_and_task(&first, project, task, owner, root.clone()).await;
+    first.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(first);
+    let reopened = open_runtime();
+    fs::rename(&root, scratch.path().join("original-project")).unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("file.txt"), "outside secret").unwrap();
+    reopened
+        .generate(
+            CommandId::new(),
+            owner,
+            hull_runtime::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route,
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "read file".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        let messages = format!("{:?}", requests.last().unwrap().messages);
+        assert!(messages.contains("file_read_failed"), "{messages}");
+        assert!(!messages.contains("outside secret"));
+    });
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn project_read_rejects_same_path_directory_replacement_after_registration() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("project");
