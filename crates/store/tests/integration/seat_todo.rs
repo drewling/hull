@@ -119,7 +119,7 @@ fn seat_todo_plan_survives_reopen() {
 }
 
 #[test]
-fn project_lead_plan_read_requires_lead_and_hides_foreign_seats() {
+fn project_member_plan_read_checks_run_owner_and_hides_foreign_seats() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -172,8 +172,15 @@ fn project_lead_plan_read_requires_lead_and_hides_foreign_seats() {
         Err(StoreError::SeatNotFound)
     ));
     let worker_run = active_run(&store, project, worker);
+    assert_eq!(
+        store
+            .get_seat_todo_plan_for_project_lead(worker_run, worker, project, lead)
+            .unwrap()
+            .seat,
+        lead
+    );
     assert!(matches!(
-        store.get_seat_todo_plan_for_project_lead(worker_run, worker, project, worker),
-        Err(StoreError::TodoNotAuthorized)
+        store.get_seat_todo_plan_for_project_lead(worker_run, lead, project, worker),
+        Err(StoreError::WrongOwner)
     ));
 }

@@ -220,18 +220,29 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
     {
         *routine = foreign_definition.id;
     }
+    let other_input = CreateRoutineInput {
+        command_id: CommandId::new(),
+        scheduled_at: Timestamp::now(),
+        definition: foreign_definition,
+    };
     assert!(matches!(
-        fixture.store.create_routine_for_seat(
-            CreateRoutineInput {
-                command_id: CommandId::new(),
-                scheduled_at: Timestamp::now(),
-                definition: foreign_definition,
-            },
-            run,
-            seat,
-        ),
+        fixture
+            .store
+            .create_routine_for_seat(other_input.clone(), run, other_seat),
         Err(StoreError::WrongOwner)
     ));
+    let mut missing_target = other_input.clone();
+    missing_target.definition.target = SeatId::new();
+    assert!(matches!(
+        fixture
+            .store
+            .create_routine_for_seat(missing_target, run, seat),
+        Err(StoreError::SeatNotFound)
+    ));
+    fixture
+        .store
+        .create_routine_for_seat(other_input, run, seat)
+        .unwrap();
 
     assert!(matches!(
         fixture.store.create_routine_for_seat(
