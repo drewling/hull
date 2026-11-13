@@ -1,8 +1,8 @@
 mod bootstrap;
-pub(crate) use bootstrap::AnswerSubmissionError;
 pub(crate) use bootstrap::TodoPlanLoadState;
 #[cfg(test)]
 pub(crate) use bootstrap::test_support;
+pub(crate) use bootstrap::{AnswerSubmissionError, HostStartupError, HostStartupIssue};
 pub(crate) use bootstrap::{
     PortableProjectFolderOutcome, ProjectCommandError, SeatMessageResult, StartedRun, routines,
     user_model,
