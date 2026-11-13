@@ -1047,6 +1047,90 @@ mod accessibility_tests {
         window.update(|_, cx| assert!(!settings.read(cx).is_recording()));
     }
 
+    #[gpui::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Checks forward and reverse focus across the complete Learned section."
+    )]
+    async fn learned_tab_order_reaches_actions_and_returns_to_switch(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(crate::keymap::KeymapState::default());
+        });
+        let (_root, store, _runtime, _executor, data) =
+            crate::runtime_data::test_support::decision_runtime_fixture();
+        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+        store.answer_decision(answer).unwrap();
+        let (_settings, window) = test_cx.add_window_view(|window, cx| {
+            let mut view = SettingsView::new(window, cx);
+            view.set_runtime_state(Some(data.host_data()), false, cx);
+            view.show_learned(window, cx);
+            view
+        });
+        crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |items| items.iter().any(|item| item.label() == Some("Forget")),
+        )
+        .await;
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        let assert_focus =
+            |window: &mut gpui::VisualTestContext, label: &str| {
+                window.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    assert!(gpui_kit::base::test_support::snapshots(window).iter()
+                    .any(|item| item.label() == Some(label) && item.focused() == Some(true)),
+                    "expected focus on {label}");
+                });
+            };
+        window.simulate_keystrokes("tab");
+        assert_focus(window, "Learn from answers and overrides");
+        window.simulate_keystrokes("tab");
+        assert_focus(window, "Update now");
+        window.simulate_keystrokes("tab space");
+        crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |items| {
+                items.iter().any(|item| item.label() == Some("Confirm"))
+                    && items.iter().any(|item| item.label() == Some("Forget"))
+            },
+        )
+        .await;
+        window.simulate_keystrokes("escape");
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        window.simulate_keystrokes("tab space");
+        crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |items| {
+                items.iter().any(|item| item.label() == Some("Confirm"))
+                    && !items.iter().any(|item| item.label() == Some("Forget"))
+            },
+        )
+        .await;
+        window.simulate_keystrokes("escape");
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        window.simulate_keystrokes("shift-tab shift-tab");
+        assert_focus(window, "Update now");
+        window.simulate_keystrokes("shift-tab");
+        assert_focus(window, "Learn from answers and overrides");
+        assert_eq!(store.user_profile().unwrap().evidence.len(), 1);
+    }
+
     #[test]
     fn shortcut_filter_matches_space_separated_command_keys() {
         let shortcut = normalize_query("cmd-k");

@@ -9,9 +9,20 @@ use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 impl Render for UserModelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let mut content = div().w_full().flex().flex_col().gap(px(spacing::LG));
+        let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
         if let Some(notice) = &self.notice {
-            content = content.child(div().text_size(px(BODY_SIZE)).child(notice.clone()));
+            content = content.child(
+                div()
+                    .id("profile-notice")
+                    .role(gpui::Role::Status)
+                    .w_full()
+                    .px(px(spacing::SM))
+                    .py(px(spacing::XS))
+                    .bg(theme.raised)
+                    .text_color(theme.text)
+                    .text_size(px(BODY_SIZE))
+                    .child(notice.clone()),
+            );
         }
         if self.loading || self.busy {
             content = content.child(div().child(if self.busy {
@@ -180,7 +191,7 @@ impl UserModelView {
         let reset = Button::new("profile-reset")
             .label("Reset profile")
             .small()
-            .ghost()
+            .outline()
             .tab_stop(false)
             .disabled(reset_disabled)
             .on_click(move |_, window, cx| {
@@ -201,7 +212,7 @@ impl UserModelView {
                 Button::new("profile-rebuild")
                     .label("Update now")
                     .small()
-                    .ghost()
+                    .outline()
                     .disabled(self.busy || !profile.learning_enabled || profile.evidence.is_empty())
                     .on_click(move |_, _, cx| {
                         rewrite_weak
@@ -250,7 +261,7 @@ impl UserModelView {
                 let button = Button::new(format!("profile-forget-{evidence_id}"))
                     .label("Forget")
                     .small()
-                    .ghost()
+                    .outline()
                     .tab_stop(false)
                     .disabled(self.busy)
                     .on_click(move |_, window, cx| {
