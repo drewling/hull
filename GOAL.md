@@ -47,10 +47,10 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
    - "Take care of things while I'm away, don't let anything get blocked, make the decisions I would make" is something the app can do.
 9. **Hull chat runs the team, and one decision inbox.** I can talk to any project lead or seat directly, but shouldn't need to. The main Hull chat is the Hull lead, the user's PM across
    every project. The operator is its sidekick. The lead passes instructions to project leads, who delegate to
-   seats, and results come back in the same chat. Hull chat is a seat on the shared harness with cross-project
-   tools. Questions from anywhere in the chain land in one inbox.
+   seats, and results come back in the same chat. Hull chat is a seat on the shared harness; its working scope is
+   every project. Questions from anywhere in the chain land in one inbox.
    - Each inbox item shows who is asking and what is blocked; one tap answers and the answer routes back to the seat.
-   - With the autonomy switch on, the lead answers ordinary questions itself and logs its reasoning and
+   - With the autonomy switch on, any seat, the lead by default, answers ordinary questions and logs its reasoning and
      uncertainty. Confidence is reported honestly, not used as a second permission switch.
 10. **Away mode and a return briefing.** One "I'm away" switch enables autonomous decisions. Ordinary work inside
     the project and on the machine, including shell and MCP tools, needs no approval prompts. There is no
@@ -69,7 +69,8 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
     server per config rather than a copy per seat, and keep idle seats cheap.
     - Memory, processes and connections do not multiply with every agent. The footprint at 1, 5 and 20 seats is measured by one command, with a regression check so it can't quietly balloon.
 14. **A capable, cheap, safe agent harness shared by every conversation.** Seats, the lead, the user's chats and
-    the headless CLI differ only in system prompt and tool set. Layered system prompt on the shared `AGENTS.md`
+    the headless CLI differ only in system prompt and working scope (project, root); every seat has the same tool set.
+    Layered system prompt on the shared `AGENTS.md`
     format; `edit` and `apply_patch` (read before edit); ripgrep-based `grep` and `glob` plus `list_dir`; compaction
     as a plain summarize; prompt caching with hit rate and savings shown per seat; durable structured todos with
     one active item, visible per seat and to the lead, that drive the open-todos nudge; ordinary project commands that can be observed and cancelled.
@@ -109,10 +110,11 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
     - A page with hostile instructions cannot change a seat's tool authority.
 18. **Model change at turn end.** Changing a seat's provider or model while it runs applies from its next run and
     survives restart. The picker shows current, pending and error state.
-19. **Agent-run team.** The lead creates, assigns and briefs seats through lead-only tools on the same Runtime
-    commands, covering pods, seats, missions, slices, delegation and asking a lead. The lead coordinates seats by
-    messaging; a seat closes its own task and messages the next seat. A proactive default lead prompt, and the sidebar and briefing change live. There is no seat-count or spend cap. The only manual team
-    control is a seat's provider/model. File undo stays; team undo does not.
+19. **Agent-run team.** Any seat creates, assigns and briefs seats through the common team tools on the same Runtime
+    commands, covering pods, seats, missions, slices, delegation and messaging. The default lead prompt makes the
+    lead do this proactively; a seat closes its own task and messages the next seat. The sidebar and briefing change
+    live. There is no seat-count or spend cap. The only manual team control is a seat's provider/model. File undo
+    stays; team undo does not.
     - Asking the lead for a new seat shows it in the sidebar with its first task.
 20. **No hidden work ceilings.** Nothing silently cuts off work: no hidden size, count or time ceilings on files,
     patches, history, listings or shell. Remaining protocol and resource bounds are disclosed, and truncation and
