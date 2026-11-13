@@ -285,6 +285,9 @@ fn collect_children(node: &Node, indent: usize, max_depth: usize, lines: &mut Ve
 
 fn resolve_base(root: &Path, selected: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
     let canonical_root = fs::canonicalize(root).map_err(|_| ())?;
+    if canonical_root != root {
+        return Err(());
+    }
     let mut candidate = canonical_root.clone();
     if let Some(selected) = selected.filter(|selected| !selected.is_empty() && *selected != ".") {
         let relative = ProjectRelativePath::new(selected.to_owned()).map_err(|_| ())?;
@@ -319,8 +322,16 @@ fn bounded_limit(value: Option<&serde_json::Value>, default: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::list_dir_sync as scan;
-    use std::fs;
+    use std::{fs, path::Path};
+
+    fn scan(root: &Path, selected: Option<&str>, depth: usize, limit: usize) -> Result<String, ()> {
+        super::list_dir_sync(
+            &fs::canonicalize(root).map_err(|_| ())?,
+            selected,
+            depth,
+            limit,
+        )
+    }
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
