@@ -197,6 +197,20 @@ fn scripted_model_fixture(
     (runtime, data, target, seat_view, route_id)
 }
 
+fn saved_catalog_seat(
+    runtime: &Runtime,
+    executor: &tokio::runtime::Runtime,
+    target: SeatViewTarget,
+) -> hull_core::SeatView {
+    executor
+        .block_on(runtime.seat_view_snapshot(target.project.expect("project seat target"), 10))
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|seat| seat.seat == target.seat)
+        .expect("saved seat")
+}
+
 async fn click_catalog_candidate(
     window: &mut gpui::VisualTestContext,
     picker: &Entity<crate::model_picker::ModelPicker>,
@@ -495,6 +509,41 @@ async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::T
         .await;
 }
 
+async fn select_discovered_model(
+    window: &mut gpui::VisualTestContext,
+    picker: &Entity<crate::model_picker::ModelPicker>,
+    model: &str,
+) {
+    window
+        .condition(picker, |picker, _| {
+            picker.open
+                && picker.choices().iter().any(|choice| {
+                    choice.label == model
+                        && matches!(
+                            &choice.target,
+                            Some(crate::composer_pill::ModelChoiceTarget::Catalog { .. })
+                        )
+                })
+        })
+        .await;
+    let target = window.update(|_, cx| {
+        picker
+            .read(cx)
+            .choices()
+            .into_iter()
+            .find(|choice| choice.label == model)
+            .and_then(|choice| choice.target)
+            .expect("discovered model choice")
+    });
+    window.update(|_, cx| picker.update(cx, |picker, cx| picker.select(target, cx)));
+    window
+        .condition(picker, |picker, _| {
+            picker.status.as_deref()
+                == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+        })
+        .await;
+}
+
 async fn select_catalog_model_for_remount(
     test_cx: &mut gpui::TestAppContext,
     data: RuntimeProjectData,
@@ -507,13 +556,11 @@ async fn select_catalog_model_for_remount(
     window
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
-    click_catalog_candidate(window, &picker, model).await;
-    window
-        .condition(&picker, |picker, _| {
-            picker.status.as_deref()
-                == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
-        })
-        .await;
+    let trigger = window
+        .debug_bounds("model-menu-trigger-button")
+        .expect("model menu chip");
+    window.simulate_click(trigger.center(), Modifiers::default());
+    select_discovered_model(window, &picker, model).await;
 }
 
 async fn assert_remounted_catalog_choices(
@@ -521,6 +568,7 @@ async fn assert_remounted_catalog_choices(
     data: RuntimeProjectData,
     target: SeatViewTarget,
     seat: hull_core::SeatView,
+    selected_model: &str,
 ) {
     let (view, window) = mount_catalog_view(test_cx, data, target, seat);
     let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
@@ -535,7 +583,7 @@ async fn assert_remounted_catalog_choices(
         .condition(&picker, |picker, _| {
             picker.open
                 && picker.choices().iter().any(|choice| {
-                    choice.label == "mock-chat-large"
+                    choice.label == selected_model
                         && choice.selected
                         && matches!(
                             &choice.target,
@@ -546,35 +594,32 @@ async fn assert_remounted_catalog_choices(
         .await;
     let choices = window.update(|_, cx| picker.read(cx).choices());
     for model in ["mock-chat", "mock-chat-large", "mock-chat-mini"] {
-        assert_eq!(
-            choices
-                .iter()
-                .filter(|choice| choice.label == model)
-                .count(),
-            1,
-            "model appears once after saved-selection reload: {model}"
-        );
+        let matching = choices
+            .iter()
+            .filter(|choice| choice.label == model)
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1, "model appears once: {model}");
+        assert!(matches!(
+            &matching[0].target,
+            Some(crate::composer_pill::ModelChoiceTarget::Catalog { .. })
+        ));
+        assert_eq!(matching[0].selected, model == selected_model);
     }
-    let selected = choices
+    let first_available = choices
         .iter()
-        .find(|choice| choice.label == "mock-chat-large")
-        .expect("discovered selected model");
-    assert_eq!(selected.heading.as_deref(), Some("Available models"));
-    assert!(matches!(
-        &selected.target,
-        Some(crate::composer_pill::ModelChoiceTarget::Catalog { source_route, .. })
-            if source_route.as_str() == "primary"
-    ));
+        .find(|choice| choice.heading.as_deref() == Some("Available models"))
+        .expect("available-model group");
+    assert_eq!(first_available.label, "mock-chat");
 }
 
 #[gpui::test]
-async fn remount_after_catalog_selection_keeps_selected_model_available_without_duplicates(
+async fn remount_after_multiple_catalog_selections_keeps_offered_models_available_once(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let (endpoint, server) = mock_chat_models_server(3);
+    let (endpoint, server) = mock_chat_models_server(6);
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -599,15 +644,10 @@ async fn remount_after_catalog_selection_keeps_selected_model_available_without_
     select_catalog_model_for_remount(test_cx, data.clone(), target, first_seat, "mock-chat-large")
         .await;
 
-    let project = target.project.expect("project seat target");
-    let seat = executor
-        .block_on(runtime.seat_view_snapshot(project, 10))
-        .unwrap()
-        .seats
-        .into_iter()
-        .find(|seat| seat.seat == target.seat)
-        .expect("saved seat");
-    assert_remounted_catalog_choices(test_cx, data, target, seat).await;
+    let seat = saved_catalog_seat(&runtime, &executor, target);
+    select_catalog_model_for_remount(test_cx, data.clone(), target, seat, "mock-chat-mini").await;
+    let seat = saved_catalog_seat(&runtime, &executor, target);
+    assert_remounted_catalog_choices(test_cx, data, target, seat, "mock-chat-mini").await;
     server.join().unwrap();
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))

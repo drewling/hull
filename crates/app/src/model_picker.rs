@@ -9,8 +9,6 @@ pub(crate) const MODEL_DISCOVERY_CHECKING: &str = "Checking connected provider m
 pub(crate) const MODEL_SELECTION_SAVED_FOR_NEXT_TURN: &str = "Saved for the next turn.";
 const MODEL_DISCOVERY_FAILED: &str = "Could not check one or more connected providers.";
 const MODEL_DISCOVERY_TIMED_OUT: &str = "Checking connected provider models timed out. Try again.";
-use std::future::Future;
-use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelMenuState, ModelPickerChoice};
@@ -18,17 +16,7 @@ use crate::runtime_data::RuntimeProjectData;
 
 mod choices;
 mod credentials;
-
-async fn complete_before_timeout<F, T, Timer>(future: F, timer: Timer) -> Result<T, ()>
-where
-    F: Future<Output = T>,
-    Timer: Future<Output = ()>,
-{
-    tokio::select! {
-        result = future => Ok(result),
-        () = timer => Err(()),
-    }
-}
+mod discovery;
 
 fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool {
     settings.is_some_and(|settings| {
@@ -147,180 +135,6 @@ impl ModelPicker {
         self.reload_selection(false, cx);
     }
 
-    fn reload_selection(&mut self, inspect_credentials: bool, cx: &mut Context<Self>) {
-        self.cancel_discovery();
-        self.credential_notice = None;
-        if inspect_credentials {
-            self.discovered_models.clear();
-        }
-        if !self.open {
-            *self.menu.borrow_mut() = None;
-        }
-        let Some(seat) = self.seat else {
-            self.loading = false;
-            self.status = Some("Choose an available seat to select its model.".to_owned());
-            cx.notify();
-            return;
-        };
-        self.generation = self.generation.wrapping_add(1);
-        self.loading = true;
-        self.status = Some(LOADING_MODEL_STATUS.to_owned());
-        self.error = None;
-        self.sync_open_menu(cx);
-        // Route settings are an in-memory snapshot. Keep the known empty state
-        // visible while the saved selection is still being loaded.
-        let settings = self.data.model_route_settings();
-        self.settings = settings.as_ref().ok().cloned();
-        let generation = self.generation;
-        let data = self.data.clone();
-        let discovery_routes = settings
-            .as_ref()
-            .ok()
-            .filter(|_| inspect_credentials)
-            .map(|settings| {
-                settings
-                    .route_summaries
-                    .iter()
-                    .filter(|route| route.oauth_provider.is_none() || route.has_credential_metadata)
-                    .map(|route| route.id.clone())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let discovery_cancellation = CancellationToken::new();
-        if !discovery_routes.is_empty() {
-            self.discovery_cancellation = Some(discovery_cancellation.clone());
-        }
-        let request_cancellation = discovery_cancellation.child_token();
-        cx.spawn(async move |this, cx| {
-            let discovery_data = data.clone();
-            let selection = match complete_before_timeout(
-                data.seat_model_selection(seat),
-                cx.background_executor().timer(Duration::from_secs(10)),
-            )
-            .await
-            {
-                Ok(selection) => selection,
-                Err(()) => Err("Could not load the saved model selection. Try again.".to_owned()),
-            };
-            let observation_target = this
-                .update(cx, |this, cx| {
-                    if this.generation != generation {
-                        return None;
-                    }
-                    this.loading = false;
-                    let observation_target = match (selection, settings) {
-                        (Ok(selection), Ok(settings)) => {
-                            this.selection = Some(selection.clone());
-                            this.settings = Some(settings.clone());
-                            this.status = None;
-                            this.error = None;
-                            inspect_credentials.then_some((selection, settings))
-                        }
-                        (Err(error), Ok(settings)) => {
-                            this.selection = None;
-                            this.settings = Some(settings);
-                            this.error = Some(error);
-                            this.status = None;
-                            None
-                        }
-                        (Err(error), Err(_)) | (Ok(_), Err(error)) => {
-                            this.selection = None;
-                            this.settings = None;
-                            this.error = Some(error);
-                            this.status = None;
-                            None
-                        }
-                    };
-                    if inspect_credentials
-                        && this.open
-                        && !discovery_cancellation.is_cancelled()
-                        && !discovery_routes.is_empty()
-                        && observation_target.is_some()
-                    {
-                        this.status = Some(MODEL_DISCOVERY_CHECKING.to_owned());
-                    }
-                    this.sync_open_menu(cx);
-                    cx.notify();
-                    observation_target
-                })
-                .ok()
-                .flatten();
-            if !discovery_routes.is_empty() && observation_target.is_some() {
-                let result = complete_before_timeout(
-                    async {
-                        let mut discovered = Vec::new();
-                        let mut failed = false;
-                        for route in discovery_routes {
-                            if discovery_cancellation.is_cancelled() {
-                                return (discovered, failed);
-                            }
-                            match discovery_data
-                                .discover_route_models(
-                                    route.clone(),
-                                    request_cancellation.child_token(),
-                                )
-                                .await
-                            {
-                                Ok(models) => discovered
-                                    .extend(models.into_iter().map(|model| (route.clone(), model))),
-                                Err(_) => failed = true,
-                            }
-                        }
-                        (discovered, failed)
-                    },
-                    cx.background_executor().timer(Duration::from_secs(30)),
-                )
-                .await;
-                if discovery_cancellation.is_cancelled() {
-                    return;
-                }
-                let (discovered_models, status) = match result {
-                    Ok((models, failed)) => (models, discovery_status(Ok(failed))),
-                    Err(()) => {
-                        request_cancellation.cancel();
-                        (Vec::new(), discovery_status(Err(())))
-                    }
-                };
-                this.update(cx, |this, cx| {
-                    if this.generation != generation || discovery_cancellation.is_cancelled() {
-                        return;
-                    }
-                    this.discovered_models = discovered_models;
-                    this.status = status.map(str::to_owned);
-                    this.sync_open_menu(cx);
-                    cx.notify();
-                })
-                .ok();
-            }
-            if discovery_cancellation.is_cancelled() {
-                return;
-            }
-            if let Some((selection, settings)) = observation_target {
-                let observation = complete_before_timeout(
-                    data.observe_seat_model_credentials(seat),
-                    cx.background_executor().timer(Duration::from_secs(10)),
-                )
-                .await;
-                // The view or window may already be closed.
-                this.update(cx, |this, cx| {
-                    if this.generation != generation {
-                        return;
-                    }
-                    this.credential_notice = Some(match observation {
-                        Ok(observation) => {
-                            credentials::notice(observation.as_ref(), &selection, &settings)
-                        }
-                        Err(()) => "Local session: Unknown (lookup timed out)".to_owned(),
-                    });
-                    this.sync_open_menu(cx);
-                    cx.notify();
-                })
-                .ok();
-            }
-        })
-        .detach();
-    }
-
     pub fn select(&mut self, target: ModelChoiceTarget, cx: &mut Context<Self>) {
         if matches!(target, ModelChoiceTarget::Retry) {
             if !self.loading && !self.saving {
@@ -384,12 +198,6 @@ impl ModelPicker {
             .ok();
         })
         .detach();
-    }
-
-    fn cancel_discovery(&mut self) {
-        if let Some(cancellation) = self.discovery_cancellation.take() {
-            cancellation.cancel();
-        }
     }
 
     pub fn turn_started(&mut self, cx: &mut Context<Self>) {
@@ -585,14 +393,6 @@ impl Drop for ModelPicker {
     }
 }
 
-fn discovery_status(result: Result<bool, ()>) -> Option<&'static str> {
-    match result {
-        Ok(false) => None,
-        Ok(true) => Some(MODEL_DISCOVERY_FAILED),
-        Err(()) => Some(MODEL_DISCOVERY_TIMED_OUT),
-    }
-}
-
 fn selection_notice(
     selection: &SeatModelSelectionView,
     seat_name: &str,
@@ -672,8 +472,8 @@ pub(crate) fn create(data: RuntimeProjectData, cx: &mut gpui::App) -> Entity<Mod
 #[cfg(test)]
 mod tests {
     use super::{
-        MODEL_DISCOVERY_TIMED_OUT, RuntimeProjectData, complete_before_timeout, discovery_status,
-        has_no_configured_model, selection_notice, unavailable_saved_model_label,
+        MODEL_DISCOVERY_TIMED_OUT, discovery, has_no_configured_model, selection_notice,
+        unavailable_saved_model_label,
     };
     use gpui::AppContext;
     use hull_core::{
@@ -769,38 +569,24 @@ mod tests {
 
     #[gpui::test]
     async fn stalled_provider_discovery_surfaces_a_timeout_error() {
-        let result = complete_before_timeout(
+        let result = discovery::complete_before_timeout(
             futures_util::future::pending::<bool>(),
             futures_util::future::ready(()),
         )
         .await;
 
-        assert_eq!(discovery_status(result), Some(MODEL_DISCOVERY_TIMED_OUT));
+        assert_eq!(
+            discovery::discovery_status(result),
+            Some(MODEL_DISCOVERY_TIMED_OUT)
+        );
     }
 
     #[gpui::test]
     async fn dismissing_picker_cancels_provider_model_discovery(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        let root = tempfile::tempdir().unwrap();
-        let executor = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let runtime = hull_runtime::Runtime::new(
-            hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap(),
-            root.path().join("artifacts"),
-            Vec::new(),
-            Vec::new(),
-        )
-        .unwrap();
-        let data = RuntimeProjectData::for_test_with_data_dir(
-            runtime.clone(),
-            executor.handle().clone(),
-            hull_core::ProjectId::new(),
-            "Picker",
-            root.path().to_path_buf(),
-        );
+        let (_root, _store, runtime, executor, data) =
+            crate::runtime_data::test_support::decision_runtime_fixture();
         let cancellation = CancellationToken::new();
         let request_cancellation = cancellation.child_token();
         test_cx.update(|cx| {
@@ -820,7 +606,7 @@ mod tests {
 
     #[gpui::test]
     async fn stalled_model_selection_can_become_a_retryable_error() {
-        let result = complete_before_timeout(
+        let result = discovery::complete_before_timeout(
             futures_util::future::pending::<()>(),
             futures_util::future::ready(()),
         )
