@@ -1,0 +1,150 @@
+use super::*;
+use gpui::Modifiers;
+use std::sync::Arc;
+
+fn schedule_view_fixture<'a>(
+    test_cx: &'a mut gpui::TestAppContext,
+    root: &std::path::Path,
+    executor: &tokio::runtime::Runtime,
+    provider: Arc<ScriptedProvider>,
+) -> (
+    Runtime,
+    Entity<SeatView>,
+    SeatViewTarget,
+    &'a mut gpui::VisualTestContext,
+) {
+    let (runtime, data, worker_target, _, _) =
+        catalog::scripted_model_fixture(root, executor, provider);
+    let project = worker_target.project.expect("fixture project");
+    let lead = executor
+        .block_on(runtime.ensure_default_project_lead(project))
+        .unwrap()
+        .designation
+        .seat
+        .expect("designated lead");
+    let seat = executor
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|seat| seat.seat == lead)
+        .expect("lead seat view");
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat: lead,
+    };
+    let (view, window) = catalog::mount_catalog_view(test_cx, data, target, seat);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.set_project_lead(Some(true), cx));
+        window.draw(cx).clear(cx);
+    });
+    (runtime, view, target, window)
+}
+
+fn assert_provider_received_full_routine_prompt(provider: &ScriptedProvider) {
+    provider.requests(|requests| {
+        let message = requests
+            .first()
+            .expect("one provider request")
+            .messages
+            .iter()
+            .find(|message| message.role() == hull_core::Role::User)
+            .expect("user prompt");
+        let text = message
+            .content()
+            .iter()
+            .filter_map(|block| match block {
+                hull_core::ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("The user selected Routine intent."));
+        assert!(text.contains("Never guess missing or ambiguous schedule details."));
+        assert!(text.contains("Review support tickets monthly"));
+        assert!(!text.contains("Schedule request:"));
+    });
+}
+
+#[gpui::test]
+async fn schedule_prompt_is_labeled_without_changing_provider_content(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
+        "What time should it run?",
+    )]));
+    let (runtime, view, target, window) =
+        schedule_view_fixture(test_cx, root.path(), &executor, provider.clone());
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    let schedule = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Schedule"))
+            .expect("Schedule composer control")
+            .bounds()
+    });
+    window.simulate_click(schedule.center(), Modifiers::default());
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Review support tickets monthly");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let send = window.debug_bounds("seat-chat.send").expect("Send control");
+    window.simulate_click(send.center(), Modifiers::default());
+    window
+        .condition(&view, |_, _| provider.request_count() == 1)
+        .await;
+    window
+        .condition(&view, |view, _| !view.composer_sending)
+        .await;
+    assert_provider_received_full_routine_prompt(&provider);
+    window.run_until_parked();
+    let project = target.project.expect("project lead target");
+    let runs = executor
+        .block_on(runtime.seat_transcript_runs(Some(project), target.seat))
+        .unwrap();
+    let prompt = runs
+        .first()
+        .and_then(|run| run.user_messages.first())
+        .expect("routine prompt in transcript history");
+    assert_eq!(
+        prompt.display_text(),
+        Some("Schedule request: Review support tickets monthly")
+    );
+    let visible_prompt = prompt
+        .content()
+        .iter()
+        .filter_map(|block| match block {
+            hull_core::ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(visible_prompt.contains("The user selected Routine intent."));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        let labels = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter_map(|item| item.label().map(str::to_owned))
+            .collect::<Vec<_>>();
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.contains("Copy message") && label.contains("from You")),
+            "visible transcript labels: {labels:?}"
+        );
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
