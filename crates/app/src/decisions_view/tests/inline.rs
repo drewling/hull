@@ -120,7 +120,7 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
         .unwrap();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.data = data.clone();
+            view.data = data.host_data();
             assert_eq!(
                 view.state.pending_answer.as_ref().unwrap().answer.command,
                 pending.answer.command

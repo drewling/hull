@@ -50,7 +50,10 @@ use crate::{
     decisions::{InboxState, InboxStatus},
     hull_row::HullRow,
     notices::Notices,
-    runtime_data::{AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeProjectData},
+    runtime_data::{
+        AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData,
+        RuntimeProjectData,
+    },
     theme::{
         BODY_SIZE, INBOX_ANSWER_INPUT_HEIGHT, INBOX_DECISION_ROW_HEIGHT, INBOX_DETAIL_BREAKPOINT,
         INBOX_LIST_MIN_WIDTH, INBOX_LIST_WIDTH, INBOX_SKELETON_LINE_HEIGHT,
@@ -110,7 +113,7 @@ pub(crate) struct DecisionsView {
     choice_focus: Option<(DecisionId, usize)>,
     focus_first_row_pending: bool,
     state: InboxState,
-    data: RuntimeProjectData,
+    data: RuntimeHostData,
     project_scope: Option<ProjectId>,
     scope_reload_after_answer_pending: bool,
     editor: Entity<TextareaState>,
@@ -240,6 +243,16 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::new_host(data.host_data(), initial_filter, project_scope, window, cx)
+    }
+
+    pub(crate) fn new_host(
+        data: RuntimeHostData,
+        initial_filter: DecisionInboxFilter,
+        project_scope: Option<ProjectId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut view = Self::build(data, initial_filter, project_scope, window, cx);
         view._clock = Some(Self::start_clock(cx));
         view.reload(false, cx);
@@ -256,7 +269,7 @@ impl DecisionsView {
     ) -> Self {
         let (project, seat, run) = target;
         let mut view = Self::build(
-            data,
+            data.host_data(),
             DecisionInboxFilter::WaitingOnYou,
             Some(project),
             window,
@@ -270,7 +283,7 @@ impl DecisionsView {
     }
 
     fn build(
-        data: RuntimeProjectData,
+        data: RuntimeHostData,
         initial_filter: DecisionInboxFilter,
         project_scope: Option<ProjectId>,
         window: &mut Window,
@@ -780,7 +793,7 @@ fn read_error(error: &ProjectLoadError) -> &'static str {
 }
 
 async fn load_workspace_projects(
-    data: &RuntimeProjectData,
+    data: &RuntimeHostData,
 ) -> Result<(Vec<ProjectId>, HashMap<ProjectId, String>), ProjectLoadError> {
     const PAGE_SIZE: usize = 100;
     let mut offset = 0;
@@ -804,14 +817,19 @@ async fn load_workspace_projects(
 }
 
 async fn load_project_seat_names(
-    data: &RuntimeProjectData,
+    data: &RuntimeHostData,
     projects: impl IntoIterator<Item = ProjectId>,
 ) -> HashMap<(ProjectId, SeatId), String> {
     let projects = projects.into_iter().collect::<HashSet<_>>();
     let mut names = HashMap::new();
     for project in projects {
         let selection = ProjectSelection::new(project, CommandId::new());
-        if let Ok(snapshot) = data.load_project(selection).await.result {
+        if let Ok(snapshot) = data
+            .for_project(project, "")
+            .load_project(selection)
+            .await
+            .result
+        {
             names.extend(
                 snapshot
                     .seats
