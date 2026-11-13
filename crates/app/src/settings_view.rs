@@ -45,6 +45,9 @@ pub(crate) struct SettingsView {
     provider_profiles: providers::ProviderProfiles,
     window_handle: gpui::AnyWindowHandle,
     runtime_starting: bool,
+    learned: Option<gpui::Entity<crate::user_model_view::UserModelView>>,
+    scroll: gpui::ScrollHandle,
+    learned_anchor: gpui::ScrollAnchor,
 }
 
 impl SettingsView {
@@ -69,6 +72,8 @@ impl SettingsView {
                 cx.notify();
             }
         });
+        let scroll = gpui::ScrollHandle::new();
+        let learned_anchor = gpui::ScrollAnchor::for_handle(scroll.clone());
         Self {
             filter,
             focus,
@@ -81,6 +86,9 @@ impl SettingsView {
             provider_profiles: providers::ProviderProfiles::default(),
             window_handle,
             runtime_starting: false,
+            learned: None,
+            scroll,
+            learned_anchor,
         }
     }
 
@@ -91,7 +99,25 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.runtime_starting = runtime_starting;
-        self.provider_profiles.set_data(data, cx);
+        self.provider_profiles.set_data(data.clone(), cx);
+        match (data, &self.learned) {
+            (Some(data), Some(view)) => view.update(cx, |view, cx| view.set_data(data, cx)),
+            (Some(data), None) => {
+                self.learned =
+                    Some(cx.new(|cx| crate::user_model_view::UserModelView::new(data, cx)));
+            }
+            (None, _) => self.learned = None,
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn show_learned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_next_frame(window, |this, window, cx| {
+            this.learned_anchor.scroll_to(window, cx);
+            if let Some(view) = &this.learned {
+                view.update(cx, |view, cx| view.focus_scope(window, cx));
+            }
+        });
     }
 
     pub(super) fn retry_runtime(&mut self, cx: &mut Context<Self>) {
@@ -152,6 +178,29 @@ impl SettingsView {
         if let Some(recording) = self.recording {
             self.record_shortcut_key(recording, event, window, cx);
             cx.stop_propagation();
+            return;
+        }
+        let learned_focused = self
+            .learned
+            .as_ref()
+            .is_some_and(|view| view.read(cx).contains_focus(window, cx));
+        if learned_focused {
+            if event.keystroke.key.eq_ignore_ascii_case("tab") {
+                let handled = self.learned.as_ref().is_some_and(|view| {
+                    view.update(cx, |view, cx| {
+                        view.move_evidence_focus(event.keystroke.modifiers.shift, window, cx)
+                    })
+                });
+                if !handled {
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+            }
             return;
         }
         if event.keystroke.key.eq_ignore_ascii_case("tab") {
@@ -401,6 +450,7 @@ impl Render for SettingsView {
             .flex_1()
             .h_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .bg(theme.bg)
             .text_color(theme.text)
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
@@ -418,6 +468,28 @@ impl Render for SettingsView {
                     .gap(px(spacing::MD))
                     .child(page_title("Settings").text_color(theme.text))
                     .child(self.provider_profiles.render(self.runtime_starting, cx))
+                    .child(
+                        settings_section(
+                            "What Hull has learned",
+                            "A global profile learned from your answers and overrides.",
+                            None,
+                            self.learned.as_ref().map_or_else(
+                                || {
+                                    div()
+                                        .child(if self.runtime_starting {
+                                            "Loading profile…"
+                                        } else {
+                                            "Connect Hull to see what it has learned."
+                                        })
+                                        .into_any_element()
+                                },
+                                |view| view.clone().into_any_element(),
+                            ),
+                            cx,
+                        )
+                        .id("settings-learned-section")
+                        .anchor_scroll(Some(self.learned_anchor.clone())),
+                    )
                     .child(settings_section(
                         "Shortcuts",
                         "Select a shortcut, then press the new keys.",
@@ -908,6 +980,72 @@ fn render_shortcut_chip(
 #[cfg(test)]
 mod accessibility_tests {
     use super::*;
+
+    #[gpui::test]
+    async fn learned_confirmation_keeps_keyboard_focus_inside_settings(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(crate::keymap::KeymapState::default());
+        });
+        let (_root, store, _runtime, _executor, data) =
+            crate::runtime_data::test_support::decision_runtime_fixture();
+        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+        store.answer_decision(answer).unwrap();
+        let (settings, window) = test_cx.add_window_view(|window, cx| {
+            let mut settings = SettingsView::new(window, cx);
+            settings.set_runtime_state(Some(data.host_data()), false, cx);
+            settings.show_learned(window, cx);
+            settings
+        });
+        let controls = crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |items| items.iter().any(|item| item.label() == Some("Forget")),
+        )
+        .await;
+        let forget = controls
+            .iter()
+            .find(|item| item.label() == Some("Forget"))
+            .unwrap()
+            .bounds();
+        window.simulate_click(forget.center(), gpui::Modifiers::default());
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        window.simulate_keystrokes("tab");
+        window.simulate_keystrokes("enter");
+        let controls = crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |items| items.iter().any(|item| item.label() == Some("Forget")),
+        )
+        .await;
+        let forget = controls
+            .iter()
+            .find(|item| item.label() == Some("Forget"))
+            .unwrap()
+            .bounds();
+        window.simulate_click(forget.center(), gpui::Modifiers::default());
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        window.simulate_keystrokes("escape");
+        crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |items| items.iter().any(|item| item.label() == Some("Forget")),
+        )
+        .await;
+        assert_eq!(store.user_profile().unwrap().evidence.len(), 1);
+        window.update(|_, cx| assert!(!settings.read(cx).is_recording()));
+    }
 
     #[test]
     fn shortcut_filter_matches_space_separated_command_keys() {

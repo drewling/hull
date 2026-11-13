@@ -74,7 +74,6 @@ use crate::runtime_data::{
     ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData,
 };
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
-use crate::user_model_view::UserModelView;
 pub(in crate::shell) use destination_navigation::AppDestination;
 use destination_navigation::initial_destination;
 
@@ -114,7 +113,6 @@ pub struct AppShell {
     hull_conversation: Option<gpui::Entity<SeatViewEntity>>,
     hull_conversation_subscription: Option<Subscription>,
     hull_conversation_unread: bool,
-    user_model_view: Option<gpui::Entity<UserModelView>>,
     settings_view: Option<gpui::Entity<crate::settings_view::SettingsView>>,
     settings_subscription: Option<gpui::Subscription>,
     new_work_notice: Option<String>,
@@ -389,7 +387,6 @@ impl AppShell {
             hull_conversation: None,
             hull_conversation_subscription: None,
             hull_conversation_unread: false,
-            user_model_view: None,
             settings_view: None,
             settings_subscription: None,
             new_work_notice: None,
