@@ -46,7 +46,7 @@ fn seat_todo_plan_survives_reopen() {
     assert_eq!(initial.revision, 0);
     assert!(initial.items.is_empty());
     let run = active_run(&store, project, seat);
-    let commit = store
+    let saved = store
         .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
             command_id: CommandId::new(),
             project,
@@ -65,7 +65,6 @@ fn seat_todo_plan_survives_reopen() {
             },
         })
         .unwrap();
-    let saved = commit.plan;
     assert_eq!(
         store
             .get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
