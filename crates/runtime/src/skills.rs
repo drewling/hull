@@ -142,8 +142,27 @@ impl SkillRegistry {
             let Some(root) = root else {
                 continue;
             };
+            if scope == SkillScope::Project && hull_store::validate_project_root(root).is_err() {
+                diagnostics.push(SkillDiagnostic {
+                    source: root.to_path_buf(),
+                    message: "Project folder changed or is unavailable.".into(),
+                    kind: SkillDiagnosticKind::IncompleteDiscovery,
+                });
+                break 'roots;
+            }
             for folder in [".agents/skills", ".claude/skills"] {
                 let skills_root = root.join(folder);
+                if scope == SkillScope::Project
+                    && fs::canonicalize(&skills_root)
+                        .is_ok_and(|resolved| !resolved.starts_with(root))
+                {
+                    diagnostics.push(SkillDiagnostic {
+                        source: skills_root,
+                        message: "Skill folder resolves outside the registered project.".into(),
+                        kind: SkillDiagnosticKind::IncompleteDiscovery,
+                    });
+                    break 'roots;
+                }
                 let candidate_start = candidates.len();
                 let diagnostic_start = diagnostics.len();
                 discover_from_root(
@@ -557,6 +576,7 @@ fn valid_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::canonical_tempfile as tempfile;
 
     fn write_skill(
         root: &Path,
@@ -573,6 +593,32 @@ mod tests {
         )
         .unwrap();
         path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discovery_does_not_adopt_skills_from_a_replaced_project_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        let outside = temp.path().join("outside");
+        fs::create_dir(&root).unwrap();
+        write_skill(
+            &outside,
+            ".agents/skills/escape/SKILL.md",
+            "escape",
+            "outside",
+            "outside secret",
+        );
+        fs::rename(&root, temp.path().join("original")).unwrap();
+        std::os::unix::fs::symlink(&outside, &root).unwrap();
+        let registry = SkillRegistry::discover(Some(&root), None);
+        assert!(registry.entries().is_empty());
+        assert!(
+            registry
+                .diagnostics()
+                .iter()
+                .any(|item| item.kind == SkillDiagnosticKind::IncompleteDiscovery)
+        );
     }
 
     #[test]

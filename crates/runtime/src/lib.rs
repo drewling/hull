@@ -144,7 +144,7 @@ pub use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, DecisionInboxFilter,
     DecisionInboxPage, DueWakePage, MAX_DUE_WAKE_PAGE_SIZE, NewRun,
     PROJECT_COMPLETED_WORK_PAGE_SIZE, ProjectLeadProvision, ReplaceSeatTodoPlanInput, Store,
-    StoreError, WakeFailure, WakeIntent,
+    StoreError, WakeFailure, WakeIntent, validate_project_root,
 };
 pub use manual_compaction::CompactContextInput;
 pub use tools::{

@@ -37,14 +37,14 @@ fn open_inner(root: &Path, relative: &ProjectRelativePath) -> Result<File, OpenF
             unix::fs::OpenOptionsExt,
         },
     };
-    let canonical_root = std::fs::canonicalize(root).map_err(|error| OpenFailure {
-        error: project_read_cause(error),
+    hull_store::validate_project_root(root).map_err(|error| OpenFailure {
+        error: project_read_cause(std::io::Error::other(error)),
         review: ReviewFileOpenFailure::CouldNotOpen,
     })?;
     let mut directory = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(canonical_root)
+        .open(root)
         .map_err(|error| OpenFailure {
             error: project_read_cause(error),
             review: ReviewFileOpenFailure::CouldNotOpen,
@@ -109,23 +109,24 @@ mod tests {
 
     #[test]
     fn review_open_distinguishes_missing_target_from_missing_parent() {
-        let root = tempfile::tempdir().expect("project root");
+        let directory = tempfile::tempdir().expect("project root");
+        let root = std::fs::canonicalize(directory.path()).expect("canonical root");
         let target = ProjectRelativePath::new("missing.txt").expect("valid target");
-        fs::create_dir(root.path().join("present")).expect("create parent directory");
+        fs::create_dir(root.join("present")).expect("create parent directory");
         let nested_missing = ProjectRelativePath::new("present/missing.txt").expect("valid target");
         let missing_parent =
             ProjectRelativePath::new("missing-parent/file.txt").expect("valid target");
 
         assert_eq!(
-            open_for_review(root.path(), &target).unwrap_err(),
+            open_for_review(&root, &target).unwrap_err(),
             ReviewFileOpenFailure::MissingTarget
         );
         assert_eq!(
-            open_for_review(root.path(), &nested_missing).unwrap_err(),
+            open_for_review(&root, &nested_missing).unwrap_err(),
             ReviewFileOpenFailure::MissingTarget
         );
         assert_eq!(
-            open_for_review(root.path(), &missing_parent).unwrap_err(),
+            open_for_review(&root, &missing_parent).unwrap_err(),
             ReviewFileOpenFailure::CouldNotOpen
         );
     }
@@ -138,7 +139,7 @@ mod tests {
         let target = ProjectRelativePath::new("escape/file.txt").expect("valid target");
 
         assert_eq!(
-            open_for_review(root.path(), &target).unwrap_err(),
+            open_for_review(&fs::canonicalize(root.path()).unwrap(), &target).unwrap_err(),
             ReviewFileOpenFailure::CouldNotOpen
         );
     }

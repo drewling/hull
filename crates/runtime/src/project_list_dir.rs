@@ -284,10 +284,8 @@ fn collect_children(node: &Node, indent: usize, max_depth: usize, lines: &mut Ve
 }
 
 fn resolve_base(root: &Path, selected: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
-    let canonical_root = fs::canonicalize(root).map_err(|_| ())?;
-    if canonical_root != root {
-        return Err(());
-    }
+    hull_store::validate_project_root(root).map_err(|_| ())?;
+    let canonical_root = root.to_path_buf();
     let mut candidate = canonical_root.clone();
     if let Some(selected) = selected.filter(|selected| !selected.is_empty() && *selected != ".") {
         let relative = ProjectRelativePath::new(selected.to_owned()).map_err(|_| ())?;

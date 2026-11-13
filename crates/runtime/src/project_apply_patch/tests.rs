@@ -50,7 +50,9 @@ fn undo_restores_clean_paths_and_reports_conflicts_per_path() {
         other_root,
     ];
 
-    let report = restore_project_mutation_snapshots(root.clone(), snapshots).unwrap();
+    let report =
+        restore_project_mutation_snapshots(&std::fs::canonicalize(&root).unwrap(), snapshots)
+            .unwrap();
 
     assert_eq!(report.restored_paths.len(), 3);
     assert_eq!(report.conflicts.len(), 2);
@@ -167,10 +169,10 @@ fn patch_rejects_paths_outside_the_project_root() {
 #[test]
 fn add_to_missing_parent_reports_the_missing_directory() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
+    let root = std::fs::canonicalize(directory.path()).unwrap();
     let patch = "*** Begin Patch\n*** Add File: new/nested/file.txt\n+content\n*** End Patch";
 
-    let error = validate_patch(patch, |path| read_project_file(root, path)).unwrap_err();
+    let error = validate_patch(patch, |path| read_project_file(&root, path)).unwrap_err();
 
     assert_eq!(
         error,
@@ -194,7 +196,7 @@ fn project_file_reads_reject_symlink_targets() {
     std::os::unix::fs::symlink(&outside, root.join("linked.txt")).unwrap();
 
     assert_eq!(
-        read_project_file(&root, &path("linked.txt")),
+        read_project_file(&std::fs::canonicalize(&root).unwrap(), &path("linked.txt")),
         Err(ApplyPatchError::InvalidPath)
     );
 }
@@ -223,7 +225,8 @@ fn partial_install_failure_identifies_changed_and_uninstalled_files() {
         },
     ];
 
-    let outcome = super::apply_changes(root, &changes, || false).unwrap_err();
+    let outcome = super::apply_changes(&std::fs::canonicalize(root).unwrap(), &changes, || false)
+        .unwrap_err();
 
     let ToolOutcome::Error { code, message } = outcome else {
         panic!("a conflict during installation should be an error");

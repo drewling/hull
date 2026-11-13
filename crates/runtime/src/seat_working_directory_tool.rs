@@ -100,19 +100,18 @@ async fn validate_directory(
     root: &Path,
     relative: Option<&ProjectRelativePath>,
 ) -> Result<(), String> {
-    let canonical_root = tokio::fs::canonicalize(root)
+    let root_to_validate = root.to_path_buf();
+    tokio::task::spawn_blocking(move || hull_store::validate_project_root(&root_to_validate))
         .await
-        .map_err(|_| "the project root is unavailable".to_owned())?;
-    if !canonical_root.is_dir() {
-        return Err("the project root is not a directory".to_owned());
-    }
+        .map_err(|_| "the project root check failed".to_owned())?
+        .map_err(|_| "the project root has changed or is unavailable".to_owned())?;
     let Some(relative) = relative else {
         return Ok(());
     };
-    let candidate = tokio::fs::canonicalize(canonical_root.join(relative.as_str()))
+    let candidate = tokio::fs::canonicalize(root.join(relative.as_str()))
         .await
         .map_err(|_| "the requested project directory does not exist".to_owned())?;
-    if !candidate.starts_with(&canonical_root) {
+    if !candidate.starts_with(root) {
         return Err("the requested path resolves outside the project root".to_owned());
     }
     if !candidate.is_dir() {

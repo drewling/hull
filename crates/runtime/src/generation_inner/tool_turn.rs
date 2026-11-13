@@ -170,7 +170,9 @@ pub(super) async fn run(
         compaction_history.push(result_message.clone());
         current_transcript_ids.insert(result_message.id());
         conversation.push(result_message);
-        if completion_landing_already_pending {
+        if completion_landing_already_pending
+            || matches!(&outcome, ToolOutcome::Error { code, .. } if code == "invalid_project_root")
+        {
             continue;
         }
         if cancelled {
