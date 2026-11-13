@@ -6,6 +6,40 @@ use super::{
 use std::{fs, path::Path, thread};
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum HostStartupIssue {
+    HomeDirectoryUnavailable,
+    DataDirectoryUnavailable,
+    LoginShellUnknown,
+    LoginShellFailed,
+    RuntimePreparation,
+    DriverStart,
+    DriverStopped,
+    CoordinatorBusy,
+    SqliteTooOld,
+    StoreOpen,
+    McpConfig,
+    ProjectRoot,
+    Runtime,
+    Scheduler,
+    PendingMessages,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct HostStartupError {
+    pub(crate) issue: HostStartupIssue,
+    pub(crate) backup: Option<String>,
+}
+
+impl From<HostStartupIssue> for HostStartupError {
+    fn from(issue: HostStartupIssue) -> Self {
+        Self {
+            issue,
+            backup: None,
+        }
+    }
+}
+
 pub struct RuntimeHost {
     data: RuntimeHostData,
     selected_project: Option<(ProjectId, String)>,
@@ -24,7 +58,7 @@ struct InitializedRuntime {
 }
 
 impl RuntimeHost {
-    pub(crate) fn app_data_dir() -> Result<PathBuf, String> {
+    pub(crate) fn app_data_dir() -> Result<PathBuf, HostStartupError> {
         app_data_dir()
     }
 
@@ -41,7 +75,7 @@ impl RuntimeHost {
         shell_path: PathBuf,
         inherited_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
         cancellation: tokio_util::sync::CancellationToken,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, HostStartupError> {
         let host_root = root.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = oneshot::channel();
@@ -56,7 +90,7 @@ impl RuntimeHost {
                     .build()
                 else {
                     if ready_tx
-                        .send(Err("The agent service could not be prepared.".to_owned()))
+                        .send(Err(HostStartupIssue::RuntimePreparation.into()))
                         .is_err()
                     {
                         tracing::debug!("Runtime startup receiver was dropped");
@@ -126,10 +160,10 @@ impl RuntimeHost {
                     project_contexts.shutdown().await;
                 });
             })
-            .map_err(|_| "The agent service thread could not be started.".to_owned())?;
+            .map_err(|_| HostStartupIssue::DriverStart)?;
         let (data, selected_project, data_reset) = ready_rx
             .recv()
-            .map_err(|_| "The agent service stopped before it was ready.".to_owned())??;
+            .map_err(|_| HostStartupIssue::DriverStopped)??;
         Ok(Self {
             data,
             selected_project,
@@ -205,46 +239,31 @@ impl Drop for RuntimeHost {
     }
 }
 
-fn host_runtime_startup_error(
-    error: &hull_runtime::OpenHostRuntimeError,
-) -> (&'static str, &'static str) {
-    match error {
-        hull_runtime::OpenHostRuntimeError::DataReset { source, .. } => {
-            host_runtime_startup_error(source)
+fn host_runtime_startup_error(error: hull_runtime::OpenHostRuntimeError) -> HostStartupError {
+    let issue = match error {
+        hull_runtime::OpenHostRuntimeError::DataReset { backup, source } => {
+            let mut error = host_runtime_startup_error(*source);
+            error.backup = Some(backup);
+            return error;
         }
         hull_runtime::OpenHostRuntimeError::Store(error)
             if error.is_kind(&hull_runtime::StoreError::CoordinatorAlreadyRunning) =>
         {
-            (
-                "store_coordinator_busy",
-                "Hull is already open. Focus the existing window to continue.",
-            )
+            HostStartupIssue::CoordinatorBusy
         }
         hull_runtime::OpenHostRuntimeError::Store(error)
             if error.is_kind(&hull_runtime::StoreError::SqliteTooOld {
                 found: String::new(),
             }) =>
         {
-            (
-                "store_sqlite_too_old",
-                "This database needs a newer SQLite version. Update Hull, then try again.",
-            )
+            HostStartupIssue::SqliteTooOld
         }
-        hull_runtime::OpenHostRuntimeError::Store(_) => (
-            "store_open",
-            "Hull could not open its database. Keep the data folder unchanged, then restart Hull.",
-        ),
-        hull_runtime::OpenHostRuntimeError::McpConfig(_) => (
-            "mcp_config",
-            "Project MCP configuration could not be loaded",
-        ),
-        hull_runtime::OpenHostRuntimeError::ProjectRoot(_) => {
-            ("project_root", "Project directory could not be opened")
-        }
-        hull_runtime::OpenHostRuntimeError::Runtime(_) => {
-            ("runtime", "The agent service could not finish starting.")
-        }
-    }
+        hull_runtime::OpenHostRuntimeError::Store(_) => HostStartupIssue::StoreOpen,
+        hull_runtime::OpenHostRuntimeError::McpConfig(_) => HostStartupIssue::McpConfig,
+        hull_runtime::OpenHostRuntimeError::ProjectRoot(_) => HostStartupIssue::ProjectRoot,
+        hull_runtime::OpenHostRuntimeError::Runtime(_) => HostStartupIssue::Runtime,
+    };
+    issue.into()
 }
 
 fn initialize_runtime(
@@ -253,9 +272,9 @@ fn initialize_runtime(
     shell_path: &Path,
     inherited_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     cancellation: tokio_util::sync::CancellationToken,
-) -> Result<InitializedRuntime, String> {
+) -> Result<InitializedRuntime, HostStartupError> {
     eprintln!("hull: opening data dir");
-    fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
+    fs::create_dir_all(root).map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?;
     eprintln!("hull: capturing login shell");
     let shell_environment = tokio
         .block_on(hull_runtime::capture_login_shell_environment(
@@ -265,25 +284,16 @@ fn initialize_runtime(
         ))
         .map_err(|_| {
             eprintln!("hull: could not load login shell environment");
-            "Hull could not load your login shell environment.".to_owned()
+            HostStartupIssue::LoginShellFailed
         })?;
     eprintln!("hull: login shell captured");
     let user_root = shell_environment.user_root().map(Path::to_owned);
     let opened = tokio
         .block_on(open_project_free_host_runtime(root, shell_environment))
         .map_err(|error| {
-            let (category, message) = host_runtime_startup_error(&error);
-            tracing::error!(category, "host Runtime startup failed");
-            let backup = match &error {
-                hull_runtime::OpenHostRuntimeError::DataReset { backup, .. } => Some(backup),
-                _ => None,
-            };
-            match backup {
-                Some(backup) => {
-                    format!("{message}. Hull moved your old data to {backup} in the data folder.")
-                }
-                None => message.to_owned(),
-            }
+            let error = host_runtime_startup_error(error);
+            tracing::error!(issue = ?error.issue, "host Runtime startup failed");
+            error
         })?;
     let runtime = opened.runtime;
     let route_settings = opened.route_settings;
@@ -295,15 +305,15 @@ fn initialize_runtime(
     });
     tokio
         .block_on(async { runtime.start_routine_scheduler() })
-        .map_err(|_| match &opened.data_reset {
-            Some(backup) => format!("Hull routine scheduler could not start. Hull moved your old data to {backup} in the data folder."),
-            None => "Hull routine scheduler could not start".to_owned(),
+        .map_err(|_| HostStartupError {
+            issue: HostStartupIssue::Scheduler,
+            backup: opened.data_reset.clone(),
         })?;
     tokio
         .block_on(runtime.open_projects_with_pending_messages(root))
-        .map_err(|_| match &opened.data_reset {
-            Some(backup) => format!("Hull could not deliver saved messages. Hull moved your old data to {backup} in the data folder."),
-            None => "Hull could not deliver saved messages".to_owned(),
+        .map_err(|_| HostStartupError {
+            issue: HostStartupIssue::PendingMessages,
+            backup: opened.data_reset.clone(),
         })?;
     Ok(InitializedRuntime {
         runtime,
@@ -330,9 +340,8 @@ fn recover_selected_project(
     });
 }
 
-fn app_data_dir() -> Result<PathBuf, String> {
-    let home =
-        std::env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
+fn app_data_dir() -> Result<PathBuf, HostStartupError> {
+    let home = std::env::var_os("HOME").ok_or(HostStartupIssue::HomeDirectoryUnavailable)?;
     Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
 }
 
@@ -364,36 +373,30 @@ mod tests {
     use hull_runtime::{OpenHostRuntimeError, StoreError};
 
     #[test]
-    fn second_hull_start_shows_focus_hint_and_other_store_errors_stay_safe() {
+    fn second_hull_start_distinguishes_busy_coordinator_from_other_store_errors() {
         let directory = tempfile::tempdir().unwrap();
         let data_dir = directory.path().join("data");
         fs::create_dir(&data_dir).unwrap();
         let existing_store = hull_runtime::Store::open(data_dir.join("hull.sqlite"))
             .expect("first Hull owns the Store coordinator");
-        let Err(message) = crate::runtime_data::test_support::start_test_host(data_dir) else {
+        let Err(error) = crate::runtime_data::test_support::start_test_host(data_dir) else {
             panic!("second Hull startup must fail while the first owns the Store");
         };
-        assert_eq!(
-            message,
-            "Hull is already open. Focus the existing window to continue."
-        );
+        assert_eq!(error.issue, HostStartupIssue::CoordinatorBusy);
         drop(existing_store);
 
         let sqlite_error = OpenHostRuntimeError::Store(StoreError::SqliteTooOld {
             found: "private-version-detail".to_owned(),
         });
-        let (category, message) = host_runtime_startup_error(&sqlite_error);
-        assert_eq!(category, "store_sqlite_too_old");
-        assert!(message.contains("Update Hull"));
-        assert!(!message.contains("private-version-detail"));
+        let error = host_runtime_startup_error(sqlite_error);
+        assert_eq!(error.issue, HostStartupIssue::SqliteTooOld);
+        assert!(!format!("{error:?}").contains("private-version-detail"));
 
         let unknown_store_error = OpenHostRuntimeError::Store(StoreError::Io(
             std::io::Error::other("/private/data/path"),
         ));
-        let (category, message) = host_runtime_startup_error(&unknown_store_error);
-        assert_eq!(category, "store_open");
-        assert!(message.contains("Keep the data folder unchanged"));
-        assert!(!message.contains("/private/data/path"));
-        assert!(!message.contains("Hull is already open"));
+        let error = host_runtime_startup_error(unknown_store_error);
+        assert_eq!(error.issue, HostStartupIssue::StoreOpen);
+        assert!(!format!("{error:?}").contains("/private/data/path"));
     }
 }

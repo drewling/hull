@@ -216,7 +216,7 @@ impl Runtime {
             );
         }
         let context = context.clone();
-        let result = self.inner.store_workers.call(self.inner.store.clone(), move |store| {
+        let result = crate::store_workers::call(&self.inner.store_workers, self.inner.store.clone(), move |store| {
             let _admission = admission;
             if cancellation.is_cancelled() {
                 return Ok(patch_error("cancelled", "patch was cancelled before installation"));
