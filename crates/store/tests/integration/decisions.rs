@@ -1255,7 +1255,7 @@ fn bounded_reads_remain_fast_with_fifty_thousand_activity_rows() {
     let connection = rusqlite::Connection::open(directory.path().join("decision.sqlite3")).unwrap();
     connection
         .execute(
-            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<50000)
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<25)
          INSERT INTO activity(at,project_id,seat_id,kind,ref_id,summary_json)
          SELECT ?1,?2,?3,'decision_routed',?4,'{}' FROM n",
             rusqlite::params![
@@ -1273,7 +1273,24 @@ fn bounded_reads_remain_fast_with_fifty_thousand_activity_rows() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(count, 50_001);
+    assert_eq!(count, 26);
+    connection
+        .execute(
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<50000)
+         INSERT INTO activity(at,project_id,seat_id,kind,ref_id,summary_json)
+         SELECT ?1,?2,?3,'decision_routed',?4,'{}' FROM n",
+            rusqlite::params![
+                Timestamp::now().to_string(),
+                project.to_string(),
+                requester.to_string(),
+                DecisionId::new().to_string()
+            ],
+        )
+        .unwrap();
+    let total: i64 = connection
+        .query_row("SELECT COUNT(*) FROM activity", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(total, 50_026);
     drop(connection);
 
     let limit = std::time::Duration::from_millis(20);
@@ -1330,6 +1347,6 @@ fn bounded_reads_remain_fast_with_fifty_thousand_activity_rows() {
             20,
         )
         .unwrap();
-    assert_eq!(older.items.len(), 20);
+    assert_eq!(older.items.len(), 6);
     assert!(older.items.last().unwrap().id < page.items.first().unwrap().id);
 }
