@@ -18,6 +18,18 @@ fn answer_context_message(context: &str) -> Message {
     )
 }
 
+fn is_cancellation_context(context: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(context)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .is_some_and(|kind| kind == "cancelled")
+}
+
 fn cancellation_context_messages(context: &str) -> [Message; 2] {
     let framing = Message::new(
         MessageId::new(),
@@ -34,6 +46,16 @@ fn cancellation_context_messages(context: &str) -> [Message; 2] {
         }],
     );
     [framing, data]
+}
+
+fn apply_continuation_context(messages: &mut Vec<Message>, context: &str) {
+    if is_cancellation_context(context) {
+        let [framing, data] = cancellation_context_messages(context);
+        messages.insert(0, framing);
+        messages.push(data);
+    } else {
+        messages.push(answer_context_message(context));
+    }
 }
 
 #[cfg(test)]
@@ -343,22 +365,7 @@ impl Runtime {
             Err(error) => return Err(error),
         };
         if let Some(context) = input.wake.continuation_context.as_deref() {
-            let is_cancellation = serde_json::from_str::<serde_json::Value>(context)
-                .ok()
-                .and_then(|value| {
-                    value
-                        .get("kind")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_owned)
-                })
-                .is_some_and(|kind| kind == "cancelled");
-            if is_cancellation {
-                let [framing, data] = cancellation_context_messages(context);
-                messages.insert(0, framing);
-                messages.push(data);
-            } else {
-                messages.push(answer_context_message(context));
-            }
+            apply_continuation_context(&mut messages, context);
         }
 
         let wake_admission = hull_store::WakeGenerateAdmission {
@@ -426,40 +433,12 @@ impl Runtime {
             return Ok(unavailable(WakeUnavailableReason::MissingWorkInput));
         };
         let registry = self.route_registry_snapshot()?;
-        if registry
-            .host_settings
-            .as_ref()
-            .is_some_and(|settings| settings.provider_config_unavailable)
-        {
-            return Ok(unavailable(
-                WakeUnavailableReason::ProviderSettingsUnavailable,
-            ));
-        }
-        let Some(route) = input.route.or_else(|| {
-            registry
-                .host_settings
-                .as_ref()
-                .and_then(|settings| settings.default_route.clone())
-        }) else {
-            return Ok(unavailable(WakeUnavailableReason::RouteUnavailable));
+        let route = match Self::host_wake_route(&registry, input.route) {
+            Ok(route) => route,
+            Err(reason) => return Ok(unavailable(reason)),
         };
-        if !Self::wake_route_ready(&registry, &route) {
-            return Ok(unavailable(WakeUnavailableReason::RouteUnavailable));
-        }
-        let is_cancellation = serde_json::from_str::<serde_json::Value>(context)
-            .ok()
-            .and_then(|value| {
-                value
-                    .get("kind")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned)
-            })
-            .is_some_and(|kind| kind == "cancelled");
-        let messages = if is_cancellation {
-            cancellation_context_messages(context).into_iter().collect()
-        } else {
-            vec![answer_context_message(context)]
-        };
+        let mut messages = Vec::new();
+        apply_continuation_context(&mut messages, context);
         self.generate_operation(crate::generation_payload::GenerateInnerInput {
             command_id: input.generate_command_id,
             run: RunId::new(),
@@ -485,6 +464,31 @@ impl Runtime {
         })
         .await?;
         Ok(WakeDispatchOutcome::Dispatched { wake })
+    }
+
+    fn host_wake_route(
+        registry: &super::RouteRegistry,
+        requested: Option<RouteId>,
+    ) -> Result<RouteId, WakeUnavailableReason> {
+        if registry
+            .host_settings
+            .as_ref()
+            .is_some_and(|settings| settings.provider_config_unavailable)
+        {
+            return Err(WakeUnavailableReason::ProviderSettingsUnavailable);
+        }
+        let route = requested
+            .or_else(|| {
+                registry
+                    .host_settings
+                    .as_ref()
+                    .and_then(|settings| settings.default_route.clone())
+            })
+            .ok_or(WakeUnavailableReason::RouteUnavailable)?;
+        if !Self::wake_route_ready(registry, &route) {
+            return Err(WakeUnavailableReason::RouteUnavailable);
+        }
+        Ok(route)
     }
 
     fn wake_route_ready(registry: &super::RouteRegistry, route_id: &RouteId) -> bool {
