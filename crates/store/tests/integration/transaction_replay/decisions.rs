@@ -24,7 +24,7 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
         route_id: "route".into(),
         model: "model".into(),
     };
-    let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    let before = store.work_snapshot(project, task, 10).unwrap();
     assert!(matches!(
         store.begin_run(&new_run),
         Err(StoreError::WorkBlocked)
@@ -37,10 +37,7 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
         ),
         Err(StoreError::WorkBlocked)
     ));
-    assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
-        before
-    );
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
     assert!(matches!(
         store.transcript_page(Some(project), new_run.id, None, 1, 1024),
         Err(StoreError::RunNotFound)
@@ -65,17 +62,6 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
             actor: Actor::Seat(owner),
             owner,
             request,
-        })
-        .unwrap();
-    let blocked = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    let source = blocked
-        .events
-        .iter()
-        .find(|event| {
-            matches!(
-                event.event,
-                hull_core::DomainEvent::TaskBlocked { task: blocked_task, .. } if blocked_task == task
-            )
         })
         .unwrap();
     assert!(matches!(
@@ -114,7 +100,6 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
         .unwrap();
     assert_eq!(waiting.task, Some(task));
     assert_eq!(waiting.id, format!("blocked/{interval}/{task}"));
-    assert!(waiting.occurred_at >= source.occurred_at);
     assert_eq!(waiting.summary.as_deref(), Some("Replay task"));
     assert!(
         waiting

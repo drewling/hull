@@ -203,13 +203,16 @@ impl Runtime {
         let mut tools = tools;
         let store = Arc::new(Mutex::new(Some(store)));
         let store_workers = Arc::new(StoreWorkerPool::new(super::STORE_CONCURRENCY));
+        let (changes, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         tools.push(ask_user::tool_registration(
             store.clone(),
             store_workers.clone(),
+            changes.clone(),
         )?);
         tools.push(todo::tool_registration(
             store.clone(),
             store_workers.clone(),
+            changes.clone(),
         )?);
         let mut route_map = HashMap::new();
         for route in routes {
@@ -232,6 +235,7 @@ impl Runtime {
             let key = (tool.project_scope(), name.clone());
             let mcp_tool = matches!(&tool.backend, ToolBackend::Mcp { .. });
             if name.trim().is_empty()
+                || matches!(name.as_str(), "list_projects" | "answer_decision")
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
                 || !schema.schema.is_object()
@@ -244,7 +248,6 @@ impl Runtime {
         ensure_project_tool_names_do_not_collide(&tool_map)?;
         let (provisional, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         let (admitted, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
-        let (run_changes, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
                 store,
@@ -272,7 +275,7 @@ impl Runtime {
                 reservations: Mutex::new(HashSet::new()),
                 provisional,
                 admitted,
-                run_changes,
+                changes,
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),
                 shutting_down: AtomicBool::new(false),
                 changed: tokio::sync::Notify::new(),

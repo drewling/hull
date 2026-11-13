@@ -94,22 +94,23 @@ pub(super) async fn work_list(
     runtime: &Runtime,
     default_project: ProjectId,
     project: Option<&str>,
+    after: Option<&str>,
 ) -> Result<Value, CliError> {
     let project = selected_project(runtime, default_project, project).await?;
-    let snapshot = runtime.snapshot(project).await?;
-    let work_tasks = snapshot
-        .tasks
+    let after = after
+        .map(|value| parse_id::<TaskId>(value, "task"))
+        .transpose()?;
+    let page = runtime.project_work_page(project, after, 500).await?;
+    let work_tasks = page
+        .items
         .into_iter()
-        .filter(|task| task.state != TaskState::Completed && task.state != TaskState::Cancelled)
+        .filter(|task| task.state == TaskState::Pending)
         .collect::<Vec<_>>();
-    let task_ids: Vec<_> = work_tasks.iter().map(|task| task.id).collect();
+    let task_ids: Vec<_> = work_tasks.iter().map(|task| task.task).collect();
     let mut runs_by_task = HashMap::new();
-    // Each batch is a coherent read, not a shared snapshot across batches.
-    for batch in task_ids.chunks(10_000) {
-        let run_records = runtime
-            .latest_runs_for_tasks(project, batch.to_vec())
-            .await?;
-        for record in run_records {
+    if !task_ids.is_empty() {
+        // Run states are a separate bounded read and may change after the work page.
+        for record in runtime.latest_runs_for_tasks(project, task_ids).await? {
             if let Some(task) = record.context.task() {
                 runs_by_task.insert(task, (record.context.run, record.state));
             }
@@ -118,19 +119,27 @@ pub(super) async fn work_list(
     let works = work_tasks
         .into_iter()
         .map(|task| {
-            let status = task_state_name(task.state);
-            let run = runs_by_task.get(&task.id);
+            let run = runs_by_task.get(&task.task);
             json!({
-                "task": task.id,
+                "task": task.task,
                 "title": task.title,
-                "status": status,
+                "status": task_state_name(task.state),
                 "run": run.map(|(run, _)| run),
                 "run_status": run.map(|(_, state)| run_state_name(*state)),
                 "owner": task.owner
             })
         })
         .collect::<Vec<_>>();
-    Ok(json!({"project": project, "works": works}))
+    let continuation = page.next_after.map(|next| {
+        format!(
+            "More work exists. Continue with: hull work list --project {project} --after {next}"
+        )
+    });
+    Ok(
+        json!({"project": project, "works": works, "next_after": page.next_after,
+        "total_count": page.total_count, "pending_count": page.pending_count, "continuation": continuation,
+        "pagination": "Pages are live; concurrent changes may alter later pages."}),
+    )
 }
 
 pub(super) async fn work_status(

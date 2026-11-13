@@ -1,4 +1,4 @@
-use hull_core::{CommandId, EventCursor, ProjectId, SeatId};
+use hull_core::{CommandId, ProjectId, SeatId};
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
@@ -7,7 +7,7 @@ fn open_store(directory: &TempDir) -> Store {
 }
 
 #[test]
-fn project_and_seat_roster_persists_events_after_reopen() {
+fn project_and_seat_roster_persists_after_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -41,31 +41,10 @@ fn project_and_seat_roster_persists_events_after_reopen() {
     let reopened = Store::open(&database).unwrap();
     let roster = reopened.project_roster(project, 10).unwrap();
     assert_eq!(roster, initial);
-    let events = reopened
-        .events_after(project, EventCursor::ZERO, 20)
-        .unwrap()
-        .events;
-    assert_eq!(events.last().map(|event| event.cursor), Some(roster.cursor));
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| matches!(
-                event.event,
-                hull_core::DomainEvent::ProjectCreated { .. }
-                    | hull_core::DomainEvent::SeatCreated { .. }
-            ))
-            .count(),
-        2
-    );
-    assert!(events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::SeatCreated { seat: event_seat, role, .. }
-            if *event_seat == seat && role == "implementer"
-    )));
 }
 
 #[test]
-fn roster_rejects_invalid_role_and_missing_project_without_events() {
+fn roster_rejects_invalid_role_and_missing_project_without_seats() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = ProjectId::new();
@@ -130,25 +109,16 @@ fn roster_rejects_invalid_role_and_missing_project_without_events() {
         ),
         Err(StoreError::SeatAlreadyExists)
     ));
-    assert_eq!(
+    assert!(
         store
-            .events_after(other_project, EventCursor::ZERO, 20)
+            .project_roster(other_project, 10)
             .unwrap()
-            .events
-            .len(),
-        1
+            .seats
+            .is_empty()
     );
     let roster = store.project_roster(project, 10).unwrap();
     assert_eq!(roster.seats.len(), 1);
     assert_eq!(roster.seats[0].id, seat);
-    assert_eq!(
-        store
-            .events_after(project, EventCursor::ZERO, 20)
-            .unwrap()
-            .events
-            .len(),
-        2
-    );
 }
 
 #[test]

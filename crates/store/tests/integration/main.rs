@@ -4,7 +4,7 @@ mod pending_admission;
 mod pending_pin;
 mod user_profile_api;
 
-use hull_core::{CommandId, DomainEvent, EventCursor, JournalScope, ProjectId, Scope, SeatId};
+use hull_core::{CommandId, ProjectId, Scope, SeatId};
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
@@ -21,7 +21,7 @@ fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) -> Result<(
 }
 
 #[test]
-fn project_events_survive_reopening_with_tagged_scope() {
+fn project_survives_reopening() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -37,18 +37,12 @@ fn project_events_survive_reopening_with_tagged_scope() {
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
-    let events = reopened
-        .events_after(project, EventCursor::ZERO, 100)
-        .unwrap();
-    assert_eq!(events.events.len(), 1);
-    assert_eq!(
-        events.events[0].scope,
-        JournalScope::Project(Scope::of_project(project))
+    let page = reopened.list_projects(0, 10).unwrap();
+    assert!(
+        page.projects
+            .iter()
+            .any(|item| item.id == project && item.name == "Persisted")
     );
-    assert!(matches!(
-        &events.events[0].event,
-        DomainEvent::ProjectCreated { .. }
-    ));
 }
 
 #[test]
@@ -148,6 +142,39 @@ fn schema_79_database_is_preserved_and_reported_on_open() {
 }
 
 #[test]
+fn schema_89_is_moved_aside_and_reported_without_losing_data() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let store = Store::open(&path).unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "Preserved",
+            std::path::Path::new("/project"),
+        )
+        .unwrap();
+    drop(store);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.pragma_update(None, "user_version", 89).unwrap();
+    drop(connection);
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v89.bak"));
+    assert!(reopened.list_projects(0, 10).unwrap().projects.is_empty());
+    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v89.bak")).unwrap();
+    let preserved: String = backup
+        .query_row(
+            "SELECT name FROM projects WHERE id=?1",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(preserved, "Preserved");
+}
+
+#[test]
 fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");
@@ -175,14 +202,7 @@ fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
 
     let reopened = Store::open(&path).unwrap();
     assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v77.bak"));
-    assert!(
-        reopened
-            .project_list_snapshot(0, 10)
-            .unwrap()
-            .page
-            .projects
-            .is_empty()
-    );
+    assert!(reopened.list_projects(0, 10).unwrap().projects.is_empty());
     let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v77.bak")).unwrap();
     let preserved: String = backup
         .query_row(
@@ -224,7 +244,7 @@ fn previous_backup_is_never_overwritten_by_another_reset() {
 }
 
 #[test]
-fn project_list_snapshot_reflects_cross_project_updates() {
+fn project_list_reflects_cross_project_updates() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let first = ProjectId::new();
@@ -239,8 +259,8 @@ fn project_list_snapshot_reflects_cross_project_updates() {
     store
         .create_project(CommandId::new(), second, "Second", &second_root)
         .unwrap();
-    let baseline = store.project_list_snapshot(0, 10).unwrap();
-    assert_eq!(baseline.page.projects.len(), 2);
+    let baseline = store.list_projects(0, 10).unwrap();
+    assert_eq!(baseline.projects.len(), 2);
 
     let third = ProjectId::new();
     let third_root = directory.path().join(format!("project-{third}"));
@@ -267,12 +287,6 @@ fn project_list_snapshot_reflects_cross_project_updates() {
         .reorder_project(CommandId::new(), second, None)
         .unwrap();
 
-    let changes = store
-        .project_list_changes_after(baseline.cursor, 2)
-        .unwrap();
-    assert_eq!(changes.changed_projects, vec![third]);
-    assert_eq!(changes.changed_seat_name_projects, vec![first]);
-    assert!(changes.has_more);
     let fourth = ProjectId::new();
     store
         .create_project(
@@ -282,26 +296,9 @@ fn project_list_snapshot_reflects_cross_project_updates() {
             std::path::Path::new("/project"),
         )
         .unwrap();
-    let second_page = store
-        .project_list_changes_through(changes.next_cursor, changes.high_water, 2)
-        .unwrap();
-    assert_eq!(second_page.changed_projects, vec![second, first]);
-    assert!(second_page.has_more);
-    let final_page = store
-        .project_list_changes_through(second_page.next_cursor, changes.high_water, 2)
-        .unwrap();
-    assert_eq!(final_page.changed_projects, vec![second]);
-    assert!(!final_page.has_more);
-    assert_eq!(final_page.next_cursor, changes.high_water);
-    let later_page = store
-        .project_list_changes_after(final_page.next_cursor, 2)
-        .unwrap();
-    assert_eq!(later_page.changed_projects, vec![fourth]);
-
-    let current = store.project_list_snapshot(0, 10).unwrap();
+    let current = store.list_projects(0, 10).unwrap();
     let project_named = |id| {
         current
-            .page
             .projects
             .iter()
             .find(|project| project.id == id)

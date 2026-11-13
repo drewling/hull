@@ -165,7 +165,7 @@ impl Runtime {
     ) -> Result<bool, RuntimeError> {
         let command_id = CommandId::new();
         let target = target.clone();
-        self.store_call(move |store| {
+        self.store_change(Some(project), None, move |store| {
             store.fail_pending_seat_model_change(
                 command_id,
                 project,
@@ -226,7 +226,7 @@ impl Runtime {
             let registry = self.route_registry_snapshot()?;
             resolve_target_route(&registry, &target)?;
         }
-        self.store_call({
+        self.store_change(Some(project), None, {
             let target = target.clone();
             move |store| {
                 store.request_seat_model_change(

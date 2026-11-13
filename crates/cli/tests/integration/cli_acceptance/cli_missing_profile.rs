@@ -1,6 +1,5 @@
 //! Real seat-send commands with isolated, absent OAuth metadata.
 use super::*;
-use hull_core::DomainEvent;
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -51,14 +50,12 @@ async fn cli_send_to_an_unknown_route_creates_no_task() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("no task was created"));
     let store = Store::open(fixture.data.join("hull.sqlite")).unwrap();
-    let events = store
-        .events_after(fixture.project, EventCursor::ZERO, 1000)
-        .unwrap();
-    assert!(
-        !events
-            .events
-            .iter()
-            .any(|entry| matches!(entry.event, DomainEvent::TaskCreated { .. }))
+    assert_eq!(
+        store
+            .project_work_page(fixture.project, None, 1)
+            .unwrap()
+            .total_count,
+        0
     );
 }
 
@@ -148,15 +145,11 @@ fn assert_send_remains_saved(fixture: &MissingProfileFixture) {
     let output = invoke(&["seat", &seat_text, "send", "--route", "main", "hi"]);
     assert_missing_profile(&output);
     let store = Store::open(fixture.data.join("hull.sqlite")).unwrap();
-    let events = store
-        .events_after(fixture.project, EventCursor::ZERO, 1000)
-        .unwrap();
     assert_eq!(
-        events
-            .events
-            .iter()
-            .filter(|entry| matches!(entry.event, DomainEvent::TaskCreated { .. }))
-            .count(),
+        store
+            .project_work_page(fixture.project, None, 10)
+            .unwrap()
+            .total_count,
         1,
         "the request must remain saved exactly once"
     );

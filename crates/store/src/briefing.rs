@@ -1,33 +1,20 @@
+use std::collections::{BTreeMap, HashSet};
+
 use hull_core::{
     Actor, ArtifactRef, AwayBriefing, AwayBriefingInput, AwayIntervalId, BriefingItem,
-    BriefingKind, DecisionId, DecisionState, DomainEvent, EventCursor, EventEnvelope, ProjectId,
-    RunId, TaskId,
+    BriefingKind, DecisionId, ProjectId, RunId, TaskId,
 };
 use rusqlite::{TransactionBehavior, params};
 
 mod projection;
 
-use projection::BriefingProjection;
-
 use crate::away::load_presence;
 use crate::{
-    MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError, WorkEvidenceRecord, current_cursor,
-    parse_id, work_snapshot::MAX_WORK_EVIDENCE_BYTES,
+    MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError, WorkEvidenceRecord, parse_id,
+    work_snapshot::MAX_WORK_EVIDENCE_BYTES,
 };
 
 const MAX_BRIEFING_EVIDENCE: usize = MAX_WORK_OUTCOME_EVIDENCE_REFS;
-
-#[derive(Clone)]
-struct Candidate {
-    envelope: EventEnvelope,
-    kind: BriefingKind,
-    task: Option<TaskId>,
-    decision: Option<DecisionId>,
-    summary: Option<String>,
-    detail: Option<String>,
-    reason: Option<String>,
-    evidence: Vec<ArtifactRef>,
-}
 
 #[derive(serde::Deserialize)]
 struct BlockerSnapshot {
@@ -39,6 +26,21 @@ struct BlockerSnapshot {
 }
 
 const MAX_BRIEFING_TEXT_CHARS: usize = 512;
+
+pub(super) fn blocker_preview(value: &str) -> (String, bool) {
+    (
+        briefing_text(value),
+        value.chars().count() > MAX_BRIEFING_TEXT_CHARS,
+    )
+}
+
+fn blocker_reason(preview: String, truncated: bool) -> String {
+    if truncated {
+        format!("{preview} (see the seat transcript for the full text)")
+    } else {
+        preview
+    }
+}
 
 pub(super) fn briefing_text(value: &str) -> String {
     let mut chars = value.chars();
@@ -53,18 +55,14 @@ pub(super) fn briefing_text(value: &str) -> String {
 }
 
 impl Store {
-    /// Reads an event-derived briefing for the caller-authorized projects.
+    /// Reads an activity-derived briefing for the caller-authorized projects.
     ///
     /// Evidence values identify durable references linked to the represented work or decision.
     /// They do not prove that the referenced file is still available or unchanged. Artifact
     /// consumers must perform their normal authorization and content-hash checks when opening it.
     ///
     /// # Errors
-    /// Returns an error when authorization, journal integrity, or bounds fail.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "The briefing authorizes one cursor window and folds its events into one bounded projection."
-    )]
+    /// Returns an error when authorization, record integrity, or bounds fail.
     pub fn away_briefing(&self, input: AwayBriefingInput) -> Result<AwayBriefing, StoreError> {
         if input.actor != Actor::User {
             return Err(StoreError::BriefingNotAuthorized);
@@ -77,15 +75,13 @@ impl Store {
         projects.dedup();
 
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             let (_, interval) = load_presence(&transaction, Some(input.interval))?;
             let interval = interval.ok_or(StoreError::AwayIntervalNotFound)?;
-            let committed = current_cursor(&transaction)?;
-            let start = interval.start_cursor;
-            let high_water = interval.ended.as_ref().map_or(committed, |end| end.end_cursor);
-            let mut projection = BriefingProjection::new(start);
+            let mut items = Vec::new();
             let mut carry_in_items = Vec::new();
-            let mut run_items = Vec::new();
+            let mut changed_tasks = HashSet::new();
             for project in &projects {
                 carry_in_items.extend(load_blocked_task_carry_in(
                     &transaction,
@@ -93,76 +89,26 @@ impl Store {
                     input.interval,
                     interval.started_at,
                 )?);
-                run_items.extend(load_run_activity(&transaction, *project, input.interval)?);
-                let mut carry_decisions = transaction.prepare(
-                    "SELECT e.cursor,e.payload FROM events e JOIN (
-                         SELECT decision_id,MAX(cursor) AS cursor FROM events
-                         WHERE project_id=?1 AND cursor<=?2 AND decision_id IS NOT NULL
-                         GROUP BY decision_id
-                     ) latest ON latest.cursor=e.cursor
-                     ORDER BY e.cursor ASC",
-                )?;
-                let decision_rows = carry_decisions.query_map(
-                    params![project.to_string(), to_i64(start)?],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-                )?;
-                for row in decision_rows {
-                    let (stored_cursor, payload) = row?;
-                    let envelope = decode_briefing_event(stored_cursor, &payload, *project)?;
-                    let is_open = matches!(
-                        &envelope.event,
-                        DomainEvent::DecisionCreated { snapshot }
-                            | DomainEvent::DecisionRouteAdvanced { snapshot, .. }
-                            if snapshot.request.state == DecisionState::Open
-                    );
-                    if is_open {
-                        projection.push(&transaction, envelope)?;
-                    }
-                }
-                drop(carry_decisions);
-
-                let mut statement = transaction.prepare(
-                    "SELECT cursor,payload FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
-                )?;
-                let rows = statement.query_map(
-                    params![project.to_string(), to_i64(start)?, to_i64(high_water)?],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-                )?;
-                for row in rows {
-                    let (stored_cursor, payload) = row?;
-                    let envelope = decode_briefing_event(
-                        stored_cursor,
-                        &payload,
-                        *project,
-                    )?;
-                    projection.push(&transaction, envelope)?;
-                }
+                items.extend(load_run_activity(&transaction, *project, input.interval)?);
+                items.extend(load_decision_activity(
+                    &transaction,
+                    *project,
+                    input.interval,
+                )?);
+                let (work_items, changed) =
+                    load_work_activity(&transaction, *project, input.interval)?;
+                items.extend(work_items);
+                changed_tasks.extend(changed);
             }
-            let (candidates, changed_tasks) = projection.finish();
-            let mut items = candidates.into_iter().map(|candidate| {
-                let project = candidate.envelope.scope.project().ok_or(StoreError::MalformedRecord)?;
-                Ok(BriefingItem {
-                    id: candidate.envelope.id.to_string(),
-                    occurred_at: candidate.envelope.occurred_at,
-                    project,
-                    kind: candidate.kind,
-                    task: candidate.task,
-                    decision: candidate.decision,
-                    run: None,
-                    summary: candidate.summary,
-                    detail: candidate.detail,
-                    reason: candidate.reason,
-                    evidence: candidate.evidence,
-                })
-            }).collect::<Result<Vec<_>, StoreError>>()?;
-            carry_in_items.retain(|item| item.task.is_none_or(|task| !changed_tasks.contains(&task)));
+            carry_in_items
+                .retain(|item| item.task.is_none_or(|task| !changed_tasks.contains(&task)));
             items.extend(carry_in_items);
-            items.extend(run_items);
-            items.sort_by(|left, right| (right.occurred_at, &right.id).cmp(&(left.occurred_at, &left.id)));
+            items.sort_by(|left, right| {
+                (right.occurred_at, &right.id).cmp(&(left.occurred_at, &left.id))
+            });
             transaction.commit()?;
             Ok(AwayBriefing {
                 interval: input.interval,
-                high_water,
                 items,
             })
         })
@@ -199,18 +145,20 @@ fn load_blocked_task_carry_in(
                 run: None,
                 summary: Some(briefing_text(&task.title)),
                 detail: None,
-                reason: Some(briefing_text(&task.blocked_reason)),
+                reason: Some({
+                    let (preview, truncated) = blocker_preview(&task.blocked_reason);
+                    blocker_reason(preview, truncated)
+                }),
                 evidence: parse_work_evidence(task.task_id, &evidence_json)?,
             })
         })
         .collect()
 }
 
-fn load_run_activity(
+fn activity_window(
     transaction: &rusqlite::Transaction<'_>,
-    project: ProjectId,
     interval: AwayIntervalId,
-) -> Result<Vec<BriefingItem>, StoreError> {
+) -> Result<(i64, i64), StoreError> {
     let (start, end): (i64, i64) = transaction.query_row(
         "SELECT start_activity_id,COALESCE(end_activity_id,(SELECT COALESCE(MAX(id),0) FROM activity)) FROM away_intervals WHERE id=?1",
         [interval.to_string()],
@@ -219,6 +167,187 @@ fn load_run_activity(
     if start > end {
         return Err(StoreError::MalformedRecord);
     }
+    Ok((start, end))
+}
+
+struct WorkFact {
+    id: i64,
+    at: String,
+    kind: String,
+    task: TaskId,
+    reason: Option<String>,
+    truncated: bool,
+}
+
+fn work_briefing_item(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    fact: &WorkFact,
+) -> Result<BriefingItem, StoreError> {
+    let (title, intent, outcome) =
+        projection::work_briefing_context(transaction, project, fact.task)?;
+    let completed = fact.kind == "work_completed";
+    Ok(BriefingItem {
+        id: format!("activity/{}", fact.id),
+        occurred_at: crate::parse_timestamp(&fact.at)?,
+        project,
+        kind: if completed {
+            BriefingKind::WorkCompleted
+        } else {
+            BriefingKind::Waiting
+        },
+        task: Some(fact.task),
+        decision: None,
+        run: None,
+        summary: title.as_deref().map(briefing_text),
+        detail: if completed {
+            outcome.as_deref().map(briefing_text)
+        } else {
+            None
+        },
+        reason: if completed {
+            intent.as_deref().map(briefing_text)
+        } else {
+            fact.reason
+                .clone()
+                .map(|reason| blocker_reason(reason, fact.truncated))
+        },
+        evidence: if completed {
+            load_work_evidence(transaction, project, fact.task)?
+        } else {
+            Vec::new()
+        },
+    })
+}
+
+fn load_work_activity(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    interval: AwayIntervalId,
+) -> Result<(Vec<BriefingItem>, HashSet<TaskId>), StoreError> {
+    let (start, end) = activity_window(transaction, interval)?;
+    let mut statement = transaction.prepare(
+        "SELECT id,at,kind,ref_id,json_extract(summary_json,'$.reason'),COALESCE(json_extract(summary_json,'$.truncated'),0) FROM activity WHERE project_id=?1 AND kind IN ('work_blocked','work_unblocked','work_completed','work_cancelled') AND id>?2 AND id<=?3 ORDER BY id",
+    )?;
+    let rows = statement.query_map(params![project.to_string(), start, end], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, Option<String>>(4)?,
+            row.get::<_, bool>(5)?,
+        ))
+    })?;
+    let mut blocked = BTreeMap::new();
+    let mut changed = HashSet::new();
+    let mut items = Vec::new();
+    for row in rows {
+        let (id, at, kind, task, reason, truncated) = row?;
+        let fact = WorkFact {
+            id,
+            at,
+            kind,
+            task: parse_id(&task)?,
+            reason,
+            truncated,
+        };
+        changed.insert(fact.task);
+        match fact.kind.as_str() {
+            "work_blocked" => {
+                drop(blocked.insert(fact.task, work_briefing_item(transaction, project, &fact)?));
+            }
+            "work_unblocked" => {
+                drop(blocked.remove(&fact.task));
+            }
+            "work_completed" => {
+                drop(blocked.remove(&fact.task));
+                items.push(work_briefing_item(transaction, project, &fact)?);
+            }
+            "work_cancelled" => {}
+            _ => return Err(StoreError::MalformedRecord),
+        }
+    }
+    items.extend(blocked.into_values());
+    Ok((items, changed))
+}
+
+fn load_decision_activity(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    interval: AwayIntervalId,
+) -> Result<Vec<BriefingItem>, StoreError> {
+    let (start, end) = activity_window(transaction, interval)?;
+    let mut statement = transaction.prepare(
+        "SELECT a.id,a.at,a.kind,a.ref_id,d.snapshot_json,d.answer_command_json FROM activity a JOIN (SELECT ref_id,MAX(id) AS id FROM activity WHERE project_id=?1 AND kind LIKE 'decision_%' AND id<=?2 GROUP BY ref_id) latest ON a.id=latest.id JOIN decisions d ON d.project_id=a.project_id AND d.decision_id=a.ref_id WHERE a.project_id=?1 ORDER BY a.id",
+    )?;
+    let rows = statement.query_map(params![project.to_string(), end], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, Option<String>>(5)?,
+        ))
+    })?;
+    let mut items = Vec::new();
+    for row in rows {
+        let (id, at, kind, reference, snapshot, answer) = row?;
+        let snapshot: hull_core::DecisionSnapshot = serde_json::from_str(&snapshot)?;
+        if snapshot.request.scope.project() != project
+            || snapshot.request.id != parse_id::<DecisionId>(&reference)?
+        {
+            return Err(StoreError::MalformedRecord);
+        }
+        let (kind, detail, reason) = match kind.as_str() {
+            "decision_opened" | "decision_routed" => (
+                BriefingKind::Waiting,
+                None,
+                (!snapshot.request.blocked.summary.trim().is_empty())
+                    .then(|| briefing_text(&snapshot.request.blocked.summary)),
+            ),
+            "decision_answered" if id > start => {
+                let answer: crate::AnswerDecisionInput =
+                    serde_json::from_str(answer.as_deref().ok_or(StoreError::MalformedRecord)?)?;
+                let reason = answer
+                    .answer
+                    .note
+                    .as_deref()
+                    .filter(|note| !note.trim().is_empty())
+                    .map(briefing_text);
+                (
+                    BriefingKind::DecisionAnswered,
+                    projection::answer_detail(&snapshot, &answer.answer),
+                    reason,
+                )
+            }
+            "decision_answered" | "decision_cancelled" => continue,
+            _ => return Err(StoreError::MalformedRecord),
+        };
+        items.push(BriefingItem {
+            id: format!("activity/{id}"),
+            occurred_at: crate::parse_timestamp(&at)?,
+            project,
+            kind,
+            task: snapshot.request.origin.task,
+            decision: Some(snapshot.request.id),
+            run: None,
+            summary: Some(briefing_text(&snapshot.request.question)),
+            detail,
+            reason,
+            evidence: decision_evidence(&snapshot.request.evidence)?,
+        });
+    }
+    Ok(items)
+}
+
+fn load_run_activity(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    interval: AwayIntervalId,
+) -> Result<Vec<BriefingItem>, StoreError> {
+    let (start, end) = activity_window(transaction, interval)?;
     let mut statement = transaction.prepare(
         "SELECT a.id,a.at,a.kind,a.ref_id,r.task_id,t.title FROM activity a JOIN runs r ON r.id=a.ref_id AND r.project_id=a.project_id LEFT JOIN tasks t ON t.id=r.task_id AND t.project_id=a.project_id WHERE a.project_id=?1 AND a.id>?2 AND a.id<=?3 ORDER BY a.id",
     )?;
@@ -317,47 +446,6 @@ fn decision_evidence(pinned: &[ArtifactRef]) -> Result<Vec<ArtifactRef>, StoreEr
         return Err(StoreError::LimitExceeded);
     }
     Ok(pinned.to_vec())
-}
-
-fn candidate(
-    envelope: EventEnvelope,
-    kind: BriefingKind,
-    task: Option<TaskId>,
-    decision: Option<DecisionId>,
-    evidence: Vec<ArtifactRef>,
-) -> Candidate {
-    Candidate {
-        envelope,
-        kind,
-        task,
-        decision,
-        summary: None,
-        detail: None,
-        reason: None,
-        evidence,
-    }
-}
-
-fn to_i64(cursor: EventCursor) -> Result<i64, StoreError> {
-    i64::try_from(cursor.get())
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-}
-
-fn decode_briefing_event(
-    stored_cursor: i64,
-    payload: &str,
-    project: hull_core::ProjectId,
-) -> Result<EventEnvelope, StoreError> {
-    let envelope: EventEnvelope = serde_json::from_str(payload)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    if u64::try_from(stored_cursor)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
-        != envelope.cursor.get()
-        || envelope.scope.project() != Some(project)
-    {
-        return Err(StoreError::MalformedRecord);
-    }
-    Ok(envelope)
 }
 
 #[cfg(test)]

@@ -210,13 +210,16 @@ async fn answering_a_project_seat_question_in_its_transcript_continues_once(
     let history = executor
         .block_on(runtime.decision_history_page(&context, project, decision, None, 10))
         .unwrap();
-    let committed = history
-        .events
-        .iter()
-        .find_map(|event| match &event.event {
-            hull_core::DomainEvent::DecisionAnswered { answer, .. } => Some(answer.clone()),
-            _ => None,
-        })
+    assert!(
+        history
+            .items
+            .iter()
+            .any(|item| { item.kind == hull_core::DecisionActivityKind::Answered })
+    );
+    let committed = executor
+        .block_on(runtime.get_decision(&context, project, decision))
+        .unwrap()
+        .and_then(|record| record.answer)
         .expect("the inline answer is durable");
     executor
         .block_on(runtime.answer_decision(hull_runtime::AnswerDecisionInput {

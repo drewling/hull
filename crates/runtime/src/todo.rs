@@ -89,12 +89,14 @@ struct TodoPlanView<'a> {
 struct TodoTool {
     store: Arc<Mutex<Option<Store>>>,
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    changes: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
     schema: ToolSchema,
 }
 
 pub(super) fn tool_registration(
     store: Arc<Mutex<Option<Store>>>,
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    changes: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
 ) -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
@@ -131,6 +133,7 @@ pub(super) fn tool_registration(
     Ok(ToolRegistration::new(Arc::new(TodoTool {
         store,
         store_workers,
+        changes,
         schema: ToolSchema {
             name: TOOL_NAME.to_owned(),
             version: 1,
@@ -171,6 +174,7 @@ impl TodoTool {
             }
         };
         let store_workers = self.store_workers.clone();
+        let changes = self.changes.clone();
         Box::pin(async move {
             let Some(store) = store else {
                 return Ok(tool_error(
@@ -194,7 +198,14 @@ impl TodoTool {
                     "Todo arguments are invalid.",
                 ));
             };
-            execute_todo_action(store_workers, store, context, call, arguments, cancellation).await
+            execute_todo_action(
+                (store_workers, store, changes),
+                context,
+                call,
+                arguments,
+                cancellation,
+            )
+            .await
         })
     }
 }
@@ -214,13 +225,17 @@ fn has_invalid_todo_item_id(arguments: &Value) -> bool {
 }
 
 async fn execute_todo_action(
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
-    store: Arc<Mutex<Option<Store>>>,
+    services: (
+        Arc<crate::store_workers::StoreWorkerPool>,
+        Arc<Mutex<Option<Store>>>,
+        tokio::sync::broadcast::Sender<crate::RuntimeChange>,
+    ),
     context: ToolExecutionContext,
     call: ToolCall,
     arguments: TodoArguments,
     cancellation: CancellationToken,
 ) -> Result<ToolOutcome, ToolFailure> {
+    let (store_workers, store, changes) = services;
     let Some(project) = context.run.project() else {
         return Ok(crate::tools::no_project());
     };
@@ -263,10 +278,14 @@ async fn execute_todo_action(
                 content: TodoPlanContent { items },
             };
             run_todo_store_call(store_workers, store, cancellation, move |store: Store| {
-                store
+                let plan = store
                     .replace_seat_todo_plan(input)
-                    .map(|commit| commit.plan)
-                    .map_err(RuntimeError::Store)
+                    .map_err(RuntimeError::Store)?;
+                drop(changes.send(crate::RuntimeChange::Data {
+                    project: Some(project),
+                    decision: None,
+                }));
+                Ok(plan)
             })
             .await
         }

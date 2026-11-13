@@ -3,8 +3,8 @@ use hull_core::{
     Actor, ArtifactRef, CommandId, ContentHash, DecisionAnswer, DecisionHopState, DecisionId,
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
     DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
-    DecisionState, DecisionUrgency, DecisionValue, EventCursor, ProjectId, ProjectRelativePath,
-    ReviewLink, Scope, SeatId, TaskId, Timestamp,
+    DecisionState, DecisionUrgency, DecisionValue, ProjectId, ProjectRelativePath, ReviewLink,
+    Scope, SeatId, TaskId, Timestamp,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, DecisionInboxFilter,
@@ -244,6 +244,7 @@ fn evidence_capacity_retains_recent_user_overrides() {
 #[test]
 fn large_overrides_stay_bounded_without_blocking_decision_routes() {
     let (_directory, store, project, requester, task, item, owner) = setup();
+    let mut last = None;
     for _ in 0..24 {
         let question = request(project, requester, task, item);
         let decision = question.id;
@@ -265,7 +266,12 @@ fn large_overrides_stay_bounded_without_blocking_decision_routes() {
                 user_override_reason: Some("é".repeat(4000)),
             })
             .unwrap();
+        last = Some(decision);
     }
+    let record = store
+        .get_decision(Actor::User, &[project], project, last.unwrap())
+        .unwrap();
+    assert_eq!(record.overrides[0].reason, "é".repeat(4000));
     let profile = store.user_profile().unwrap();
     assert!(!profile.evidence.is_empty());
     assert!(profile.evidence.len() < 24);
@@ -454,7 +460,18 @@ fn assert_answered_history(store: &Store, project: ProjectId, decision: Decision
     let history = store
         .decision_history_page(Actor::User, &[project], project, decision, None, 20)
         .unwrap();
-    assert_eq!(history.events.len(), 3);
+    assert_eq!(
+        history
+            .items
+            .iter()
+            .map(|item| item.kind)
+            .collect::<Vec<_>>(),
+        vec![
+            hull_core::DecisionActivityKind::Opened,
+            hull_core::DecisionActivityKind::Routed,
+            hull_core::DecisionActivityKind::Answered
+        ]
+    );
 }
 
 fn setup() -> (TempDir, Store, ProjectId, SeatId, TaskId, TaskId, SeatId) {
@@ -565,11 +582,11 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
     let second_history = store
         .decision_history_page(Actor::User, &[project], project, second_id, None, 10)
         .unwrap();
-    assert_eq!(second_history.events.len(), 1);
-    assert!(matches!(
-        first_page.events[0].event,
-        hull_core::DomainEvent::DecisionRouteAdvanced { .. }
-    ));
+    assert_eq!(second_history.items.len(), 1);
+    assert_eq!(
+        first_page.items[0].kind,
+        hull_core::DecisionActivityKind::Routed
+    );
     let cursor = first_page.next_before_id.unwrap();
     assert!(matches!(
         store.decision_history_page(
@@ -577,7 +594,7 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
             &[project],
             project,
             first_id,
-            Some(second_history.events[0].id),
+            Some(second_history.items[0].id),
             1
         ),
         Err(StoreError::InvalidDecisionCursor)
@@ -585,46 +602,9 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
     let next = store
         .decision_history_page(Actor::User, &[project], project, first_id, Some(cursor), 1)
         .unwrap();
-    assert_eq!(next.events.len(), 1);
-    assert!(matches!(
-        next.events[0].event,
-        hull_core::DomainEvent::DecisionCreated { .. }
-    ));
+    assert_eq!(next.items.len(), 1);
+    assert_eq!(next.items[0].kind, hull_core::DecisionActivityKind::Opened);
     assert!(next.next_before_id.is_none());
-}
-
-#[test]
-fn shared_project_feed_invalidates_decisions_and_seat_name_resolution() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
-    let baseline = store.project_list_snapshot(0, 10).unwrap();
-
-    store
-        .create_seat(
-            CommandId::new(),
-            project,
-            SeatId::new(),
-            "Newly visible seat",
-            "worker",
-        )
-        .unwrap();
-    let request = request(project, requester, task, item);
-    store
-        .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
-            actor: Actor::Seat(requester),
-            owner,
-            request,
-        })
-        .unwrap();
-
-    let page = store
-        .project_list_changes_after(baseline.cursor, 20)
-        .unwrap();
-    assert_eq!(page.changed_projects, Vec::new());
-    assert_eq!(page.changed_decision_projects, vec![project]);
-    assert_eq!(page.changed_seat_name_projects, vec![project]);
-    assert!(!page.has_more);
-    assert_ne!(page.high_water, EventCursor::ZERO);
 }
 
 fn review_link_fixture() -> (ArtifactRef, Vec<ReviewLink>) {
@@ -714,7 +694,8 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         owner: None,
         continuation_wake: None,
     };
-    store.answer_decision(answer).unwrap();
+    assert!(created_record.answer.is_none());
+    store.answer_decision(answer.clone()).unwrap();
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
@@ -722,11 +703,8 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         .get_decision(Actor::User, &[project], project, decision)
         .unwrap();
     assert_eq!(answered_record.snapshot.request.review_links, review_links);
-    assert_eq!(
-        answered_record.created_cursor,
-        created_record.created_cursor
-    );
-    assert!(answered_record.updated_cursor > created_record.updated_cursor);
+    assert_eq!(answered_record.answer, Some(answer.answer));
+    assert!(answered_record.snapshot.request.revision > created_record.snapshot.request.revision);
     let connection = rusqlite::Connection::open(&path).unwrap();
     let decision_rows: i64 = connection
         .query_row(
@@ -747,9 +725,8 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
     request.current_hop = None;
     request.route[0].state = DecisionHopState::Answered;
     request.route[1].state = DecisionHopState::Answered;
-    let before = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap();
+    let id = request.id;
+    let before = store.work_snapshot(project, task, 10).unwrap();
     let result = store.create_decision(CreateDecisionInput {
         command_id: CommandId::new(),
         actor: Actor::Seat(requester),
@@ -757,10 +734,11 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
         request,
     });
     assert!(matches!(result, Err(StoreError::InvalidDecisionState)));
-    let after = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap();
-    assert_eq!(after.events.len(), before.events.len());
+    assert!(matches!(
+        store.get_decision(Actor::User, &[project], project, id),
+        Err(StoreError::DecisionNotFound)
+    ));
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
 }
 
 #[test]
@@ -780,7 +758,8 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
         target: mismatched_target,
     });
 
-    let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    let id = request.id;
+    let before = store.work_snapshot(project, task, 10).unwrap();
     let result = store.create_decision(CreateDecisionInput {
         command_id: CommandId::new(),
         actor: Actor::Seat(requester),
@@ -788,8 +767,11 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
         request,
     });
     assert!(matches!(result, Err(StoreError::InvalidDecisionState)));
-    let after = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    assert_eq!(after.events.len(), before.events.len());
+    assert!(matches!(
+        store.get_decision(Actor::User, &[project], project, id),
+        Err(StoreError::DecisionNotFound)
+    ));
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
 }
 
 #[test]
@@ -892,7 +874,7 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
     let history_after = store
         .decision_history_page(Actor::User, &[project], project, decision, None, 20)
         .unwrap();
-    assert_eq!(history_after.events, history_before.events);
+    assert_eq!(history_after.items, history_before.items);
 }
 
 #[test]
@@ -921,9 +903,7 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
         .unwrap();
     let mut request = request(project, requester, task, item);
     request.route[1].holder = Actor::Seat(foreign_seat);
-    let before = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap();
+    let before = store.work_snapshot(project, task, 10).unwrap();
     let result = store.create_decision(CreateDecisionInput {
         command_id: CommandId::new(),
         actor: Actor::Seat(requester),
@@ -935,10 +915,7 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
         store.get_decision(Actor::User, &[project], project, request.id),
         Err(StoreError::DecisionNotFound)
     ));
-    let after = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap();
-    assert_eq!(after.events.len(), before.events.len());
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
 }
 
 #[test]
@@ -967,7 +944,7 @@ fn route_override_reason_is_preserved_in_event_history() {
     let latest = store
         .decision_history_page(Actor::User, &[project], project, decision, None, 1)
         .unwrap();
-    assert_eq!(latest.events.len(), 1);
+    assert_eq!(latest.items.len(), 1);
     let older = store
         .decision_history_page(
             Actor::User,
@@ -979,16 +956,15 @@ fn route_override_reason_is_preserved_in_event_history() {
         )
         .unwrap();
     assert!(latest.next_before_id.is_some());
-    assert_eq!(older.events.len(), 1);
+    assert_eq!(older.items.len(), 1);
     assert!(older.next_before_id.is_none());
-    let history_events: Vec<_> = latest.events.into_iter().chain(older.events).collect();
-    assert!(history_events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::DecisionRouteAdvanced {
-            user_override_reason: Some(reason),
-            ..
-        } if reason == "Urgent owner unavailable"
-    )));
+    let history_items: Vec<_> = latest.items.into_iter().chain(older.items).collect();
+    assert!(
+        history_items
+            .iter()
+            .any(|item| item.kind == hull_core::DecisionActivityKind::Routed
+                && item.reason.as_deref() == Some("Urgent owner unavailable"))
+    );
 }
 
 #[test]

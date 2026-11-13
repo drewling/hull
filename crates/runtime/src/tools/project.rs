@@ -175,7 +175,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers the project lead's command for creating a seat and sending its first instructions.
+    /// Registers seat creation and its first instructions.
     #[must_use]
     pub fn project_create_seat(project: ProjectId) -> Self {
         let schema = schema(
@@ -219,7 +219,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers the project lead's updater for an existing portable seat-instruction source.
+    /// Registers an updater for the invoking seat's portable instruction source.
     #[must_use]
     pub fn project_update_lead_seat_instructions(
         project: ProjectId,
@@ -230,7 +230,7 @@ impl ToolRegistration {
             serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "instructions": {"type": "string", "description": "Replacement text for the existing portable lead-seat instruction file."}
+                    "instructions": {"type": "string", "description": "Replacement text for the invoking seat's existing portable instruction file."}
                 },
                 "required": ["instructions"],
                 "additionalProperties": false
@@ -311,7 +311,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers routine creation, available only to the designated project lead.
+    /// Registers project-scoped routine creation.
     #[must_use]
     pub fn project_create_routine(project: ProjectId) -> Self {
         let schema = schema(
@@ -426,7 +426,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers a read-only, project-scoped seat roster for the designated project lead.
+    /// Registers a read-only, project-scoped seat roster.
     #[must_use]
     pub fn project_list_seats(project: ProjectId) -> Self {
         let schema = schema(
@@ -457,7 +457,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers the current project's active-work projection for its designated lead.
+    /// Registers the current project's active-work projection.
     #[must_use]
     pub fn project_list_active_work(project: ProjectId) -> Self {
         Self {
@@ -474,7 +474,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers a read-only lookup of a task's latest run result for the designated Lead.
+    /// Registers a read-only lookup of a task's latest run result.
     #[must_use]
     pub fn project_read_task_result(project: ProjectId) -> Self {
         let schema = schema(
@@ -498,7 +498,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers the current project's mission and slice tree for its lead.
+    /// Registers the current project's mission and slice tree.
     #[must_use]
     pub fn project_list_missions(project: ProjectId) -> Self {
         Self {
@@ -515,7 +515,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers the project-scoped mission creation command for its trusted lead.
+    /// Registers project-scoped mission creation.
     #[must_use]
     pub fn project_create_mission(project: ProjectId) -> Self {
         let schema = schema(
@@ -537,7 +537,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers the project-scoped slice creation command for its trusted lead.
+    /// Registers project-scoped slice creation.
     #[must_use]
     pub fn project_create_slice(project: ProjectId) -> Self {
         Self {
@@ -557,7 +557,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers a read-only saved-plan lookup for the designated project lead.
+    /// Registers a read-only saved-plan lookup for the project.
     #[must_use]
     pub fn project_read_seat_plan(project: ProjectId) -> Self {
         let schema = schema(

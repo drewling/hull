@@ -1,9 +1,10 @@
 use super::{
-    Actor, CommandId, CommitReceipt, DomainEvent, EventCursor, MAX_PROJECT_ROSTER_LIMIT,
-    OptionalExtension, PodRecord, ProjectId, ProjectRecord, ProjectRoster, ProjectSeatCursor,
-    ProjectSeatPage, Scope, SeatId, SeatRecord, Store, StoreError, Timestamp, TransactionBehavior,
-    append_event, params, parse_id, parse_timestamp, validate_project_exists,
+    Actor, CommandId, CommitReceipt, DomainEvent, MAX_PROJECT_ROSTER_LIMIT, OptionalExtension,
+    PodRecord, ProjectId, ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage, Scope,
+    SeatId, SeatRecord, Store, StoreError, Timestamp, TransactionBehavior, append_event, params,
+    parse_id, parse_timestamp, validate_project_exists,
 };
+use hull_core::{CreateSeatInput, RunId};
 use std::path::PathBuf;
 
 impl Store {
@@ -15,30 +16,68 @@ impl Store {
     /// role is invalid, or persistence fails.
     pub fn create_seat(
         &self,
-        _command_id: CommandId,
+        command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
         name: &str,
         role: &str,
     ) -> Result<CommitReceipt, StoreError> {
+        self.create_seat_inner(
+            CreateSeatInput {
+                command_id,
+                project,
+                seat,
+                name: name.to_owned(),
+                role: role.to_owned(),
+                actor: Actor::User,
+            },
+            None,
+        )
+    }
+
+    /// Creates a project member under a live run owner's authority.
+    ///
+    /// # Errors
+    /// Returns an error if the actor or run is invalid, or seat creation fails.
+    pub fn create_seat_for_run(
+        &self,
+        input: CreateSeatInput,
+        run: RunId,
+        owner: SeatId,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.create_seat_inner(input, Some((run, owner)))
+    }
+
+    fn create_seat_inner(
+        &self,
+        input: CreateSeatInput,
+        authority: Option<(RunId, SeatId)>,
+    ) -> Result<CommitReceipt, StoreError> {
         let created_at = Timestamp::now();
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::team_composition::validate_seat_mutation(
+                &transaction,
+                input.project,
+                input.actor,
+                authority,
+            )?;
+            let CreateSeatInput {
+                project,
+                seat,
+                name,
+                role,
+                actor,
+                ..
+            } = input;
             if role.trim().is_empty()
                 || role.chars().count() > 128
                 || role.chars().any(char::is_control)
             {
                 return Err(StoreError::InvalidSeatRole);
             }
-            let project_exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-                [project.to_string()],
-                |row| row.get(0),
-            )?;
-            if !project_exists {
-                return Err(StoreError::ProjectNotFound);
-            }
+            validate_project_exists(&transaction, project)?;
             let seat_exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1)",
                 [seat.to_string()],
@@ -62,22 +101,15 @@ impl Store {
             let cursor = append_event(
                 &transaction,
                 &scope,
-                Actor::User,
-                DomainEvent::SeatCreated {
-                    seat,
-                    name: name.to_owned(),
-                    role: role.to_owned(),
-                },
+                actor,
+                DomainEvent::SeatCreated { seat, name, role },
             )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(cursor),
-            };
             transaction.commit()?;
-            Ok(receipt)
+            Ok(crate::project_receipt(Some(cursor)))
         })
     }
 
-    /// Reads a coherent, bounded project roster and its latest project event cursor.
+    /// Reads a coherent, bounded project roster.
     ///
     /// The project timestamp is absent only for rows migrated from a schema that did not record it.
     /// Seats are ordered by creation time and then stable ID. `has_more` reports truncation.
@@ -163,19 +195,11 @@ impl Store {
                 });
             }
             drop(statement);
-            let cursor = transaction.query_row(
-                "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",
-                [project.to_string()],
-                |row| row.get::<_, i64>(0),
-            )?;
             transaction.commit()?;
             Ok(ProjectRoster {
                 project: project_record,
                 pods,
                 seats,
-                cursor: EventCursor::new(
-                    u64::try_from(cursor).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                ),
                 has_more,
             })
         })

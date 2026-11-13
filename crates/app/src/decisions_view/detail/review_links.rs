@@ -564,7 +564,7 @@ mod review_link_display_tests {
         );
         let (view, window) = test_cx.add_window_view(move |window, cx| {
             DecisionsView::new(
-                data,
+                &data,
                 hull_runtime::DecisionInboxFilter::WaitingOnYou,
                 window,
                 cx,

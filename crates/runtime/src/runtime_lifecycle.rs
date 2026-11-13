@@ -202,12 +202,16 @@ impl Runtime {
             self.wait_for_store_calls().await;
             drop(_cancel_waiter);
             self.wait_until_run_inactive(run).await?;
-            drop(self.inner.run_changes.send(crate::RunChange {
-                project: initial_active.project,
-                owner: initial_active.owner,
-                run,
-                state: Some(RunState::Cancelled),
-            }));
+            drop(
+                self.inner
+                    .changes
+                    .send(crate::RuntimeChange::Run(crate::RunChange {
+                        project: initial_active.project,
+                        owner: initial_active.owner,
+                        run,
+                        state: Some(RunState::Cancelled),
+                    })),
+            );
             self.inner.routine_scheduler_changed.notify_one();
             return Ok(());
         }
@@ -239,12 +243,16 @@ impl Runtime {
         self.wait_for_store_calls().await;
         drop(_cancel_waiter);
         self.wait_until_run_inactive(run).await?;
-        drop(self.inner.run_changes.send(crate::RunChange {
-            project: active.project,
-            owner: active.owner,
-            run,
-            state: Some(RunState::Cancelled),
-        }));
+        drop(
+            self.inner
+                .changes
+                .send(crate::RuntimeChange::Run(crate::RunChange {
+                    project: active.project,
+                    owner: active.owner,
+                    run,
+                    state: Some(RunState::Cancelled),
+                })),
+        );
         self.inner.routine_scheduler_changed.notify_one();
         Ok(())
     }
@@ -252,15 +260,15 @@ impl Runtime {
     async fn cancel_persisted(&self, run: RunId, active: &ActiveRun) -> Result<(), RuntimeError> {
         let owner = active.owner;
         let project = active.project;
-        let changes = self.inner.run_changes.clone();
+        let changes = self.inner.changes.clone();
         self.store_call(move |store| {
             store.finish_run(run, RunState::Cancelled, owner, None)?;
-            drop(changes.send(crate::RunChange {
+            drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
                 project,
                 owner,
                 run,
                 state: None,
-            }));
+            })));
             Ok(())
         })
         .await?;

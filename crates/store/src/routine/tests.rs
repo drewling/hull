@@ -266,18 +266,6 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
             .definition,
         definition
     );
-    assert!(
-        reopened
-            .events_after(project, hull_core::EventCursor::ZERO, 10_000)
-            .unwrap()
-            .events
-            .iter()
-            .any(|event| event.actor == Actor::Seat(seat)
-                && matches!(
-                    &event.event,
-                    DomainEvent::RoutineCreated { definition } if definition.id == routine
-                ))
-    );
 }
 
 fn scheduled_input(
@@ -430,7 +418,7 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
 }
 
 #[test]
-fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
+fn own_routine_deletion_is_seat_scoped() {
     let fixture = fixture();
     let (_, run, _) = start_routine_run(&fixture);
     let (project, item) = fixture
@@ -468,20 +456,6 @@ fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
     assert!(!deleted());
     fixture.store.delete_own_routine(input).unwrap();
     assert!(deleted());
-
-    let deletion_events = fixture
-        .store
-        .events_after(project, hull_core::EventCursor::ZERO, 10_000)
-        .unwrap()
-        .events
-        .into_iter()
-        .filter(|event| matches!(
-            &event.event,
-            hull_core::DomainEvent::RoutineDeleted { routine: deleted, .. } if *deleted == routine
-        ))
-        .collect::<Vec<_>>();
-    assert_eq!(deletion_events.len(), 1);
-    assert_eq!(deletion_events[0].actor, hull_core::Actor::Seat(seat));
 }
 
 #[test]

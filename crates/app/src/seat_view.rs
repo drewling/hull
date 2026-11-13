@@ -738,7 +738,7 @@ impl SeatView {
 
     pub(crate) fn refresh_questions(
         &mut self,
-        decisions: &[hull_core::DecisionId],
+        decisions: Option<&[hull_core::DecisionId]>,
         cx: &mut Context<Self>,
     ) {
         self.transcript.update(cx, |transcript, cx| {
@@ -746,30 +746,12 @@ impl SeatView {
         });
     }
 
-    pub(crate) fn refresh_model_selection(
-        &mut self,
-        events: &[hull_core::EventEnvelope],
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn refresh_project_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(picker) = &self.model_picker {
-            picker.update(cx, |picker, cx| picker.refresh_for_events(events, cx));
+            picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
         }
-    }
-
-    pub(crate) fn apply_todo_plan(
-        &mut self,
-        target: SeatViewTarget,
-        plan: Result<hull_core::TodoPlan, crate::runtime_data::ProjectLoadError>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.target != target {
-            return;
-        }
-        if let Some(todo_view) = &self.todo_view {
-            todo_view.update(cx, |todo_view, cx| {
-                todo_view.apply_projection(target, plan, window, cx);
-            });
+        if let Some(todo) = &self.todo_view {
+            todo.update(cx, |todo, cx| todo.refresh(window, cx));
         }
     }
 

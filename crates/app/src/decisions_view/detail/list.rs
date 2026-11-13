@@ -385,13 +385,13 @@ impl DecisionsView {
                         )),
                 );
             }
-            list = list.child(error_state(
+            list = list.child(div().px(px(spacing::MD)).child(error_state(
                 "retry-inbox-load",
                 message,
                 false,
                 cx.listener(|this, _, _, cx| this.reload(false, cx)),
                 cx,
-            ));
+            )));
             if let Some(error) = self.state.error.as_ref() {
                 list = list.child(
                     div()
