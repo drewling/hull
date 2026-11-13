@@ -73,7 +73,10 @@ impl Runtime {
                         message: "A previous project patch could not be rolled back safely. No further tools will run until project recovery is resolved.".into(),
                     });
         }
-        if matches!(call.name(), "list_projects" | "answer_decision") {
+        if matches!(
+            call.name(),
+            "list_projects" | "answer_decision" | "project.list_dir"
+        ) {
             let (call, outcome) =
                 crate::tools::host::dispatch(self, execution_context, call, cancellation).await?;
             return not_dispatched(&call, outcome);
