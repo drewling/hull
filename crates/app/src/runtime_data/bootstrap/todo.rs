@@ -113,8 +113,7 @@ mod tests {
                     items: items.clone(),
                 },
             })
-            .unwrap()
-            .plan;
+            .unwrap();
         store
             .finish_run(run, RunState::Completed, seat, None)
             .unwrap();

@@ -90,7 +90,7 @@ pub use seat_model::SeatModelAdmission;
 pub use seat_view::{EnsureNativeSeatInput, SeatTranscriptRunSource};
 use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
-pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
+pub use todo::ReplaceSeatTodoPlanInput;
 pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};

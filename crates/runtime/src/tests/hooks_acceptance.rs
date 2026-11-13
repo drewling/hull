@@ -289,6 +289,47 @@ async fn session_start_preserves_context_diagnostics_and_matching_handler_count(
 }
 
 #[tokio::test]
+async fn project_pre_tool_hook_can_veto_shared_host_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    write_hook_config(
+        &project_root,
+        &serde_json::json!({"hooks":{
+            "PreToolUse":[{"matcher":"list_projects", "hooks":[{"type":"command","command":"exit 2"}]}]
+        }}),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("list", "list_projects", serde_json::json!({})),
+        text_turn("done"),
+    ]));
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::of_project(project),
+        seat,
+        MessageId::new(),
+        "list projects",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().flat_map(Message::content).any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { .. })
+    )), "the project hook must veto the shared tool before dispatch");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn post_tool_use_failure_keeps_the_written_file_and_recorded_result() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
