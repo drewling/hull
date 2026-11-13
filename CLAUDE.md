@@ -3,6 +3,8 @@
 ## Lessons
 - Gate even targeted Clippy on host load before starting it; printing the load does not prevent overload.
 - Check whether each Runtime project argument is optional before passing it to a scoped invalidation API.
+- A focusable gpui-component Button does not itself guarantee Enter or Space activation; test and wire keyboard activation for new controls.
+- Build and run with scratch HOME, but use the owner's HOME only for the signing command so macOS can find the existing development keychain.
 - When deleting a journal event, update count-based assertions as well as direct variant matches and keep the underlying behavior checks.
 - Stop a multi-command merge sequence on fetch failure; do not proceed using a locally available commit by accident.
 - Refresh project-home projections without resetting the view model or cancelling an in-flight user navigation load.
@@ -32,4 +34,6 @@
 - When splitting GPUI render paths, normalize branches to a common element type and preserve existing asset icon namespaces; mounted bounds tests need InteractiveElement in scope for debug_selector and must query it from VisualTestContext outside Window::update, with helper mutability matched exactly.
 - Collapsing the sidebar keeps the narrow icon rail; never remove navigation entirely (the user chose rail-on-collapse).
 - Check the actual pinned package before applying GPUI API assumptions; Hull uses `gpui-pre`, whose `Window::focus_next` takes `&mut App`.
+- When a file has duplicate code blocks, anchor edits to the target function and inspect the diff before compiling.
+- GPUI tracked focus handles are not tab stops by default; set `.tab_stop(true)` for keyboard traversal, and focusable `HullRow` clicks need explicit Enter/Space activation because `KeyUpEvent` lacks `KeyDownEvent` fields.
 - After any merge that prints a conflict or lock error, run git status and search for conflict markers before committing; never commit with -a blindly.

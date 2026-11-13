@@ -40,6 +40,63 @@ pub(super) fn new_work_started_notice(notice: &str, cx: &gpui::App) -> impl Into
         .test_support()
 }
 
+pub(super) fn data_reset_strip(
+    notice: &str,
+    shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
+    let shell = shell.clone();
+    let keyboard_shell = shell.clone();
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(spacing::SM))
+        .px(px(spacing::MD))
+        .py(px(spacing::SM))
+        .rounded(px(SURFACE_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.raised)
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(LABEL_SIZE))
+                .child(notice.to_owned()),
+        )
+        .child(
+            Button::new("data-reset-dismiss")
+                .label("Dismiss")
+                .ghost()
+                .small()
+                .on_key_down(move |event, _, cx| {
+                    if !event.is_held
+                        && event.keystroke.modifiers == gpui::Modifiers::default()
+                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    {
+                        // The window may close before the key is delivered.
+                        keyboard_shell
+                            .update(cx, |shell, cx| {
+                                shell.data_reset_notice = None;
+                                cx.notify();
+                            })
+                            .ok();
+                        cx.stop_propagation();
+                    }
+                })
+                .on_click(move |_, _, cx| {
+                    // The window may close before the click is delivered.
+                    shell
+                        .update(cx, |shell, cx| {
+                            shell.data_reset_notice = None;
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+        )
+}
+
 pub(super) fn sidebar_overlay(
     sidebar: Entity<Sidebar>,
     focus_handle: &FocusHandle,
