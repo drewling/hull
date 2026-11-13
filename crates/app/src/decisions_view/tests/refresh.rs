@@ -13,7 +13,7 @@ async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext)
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("stop Runtime");
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
+        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
     window
