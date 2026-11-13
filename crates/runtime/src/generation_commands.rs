@@ -117,6 +117,19 @@ impl Runtime {
         tokio::spawn(async move {
             let _operation = operation;
             let run = input.run;
+            let done = tokio_util::sync::CancellationToken::new();
+            let _done = done.clone().drop_guard();
+            let active = std::sync::Arc::new(crate::ActiveRun {
+                cancellation: tokio_util::sync::CancellationToken::new(),
+                owner: input.owner,
+                project: input.project(),
+                done,
+            });
+            let active_guard = crate::ActiveRunGuard {
+                inner: runtime.inner.clone(),
+                run,
+                active: active.clone(),
+            };
             let mut notification = FinalizationNotification {
                 sender: runtime.inner.changes.clone(),
                 change: crate::RunChange {
@@ -128,11 +141,10 @@ impl Runtime {
                 finalized: false,
             };
             let result =
-                Box::pin(runtime.generate_inner(input, &mut notification.change.state)).await;
+                Box::pin(runtime.generate_inner(input, &mut notification.change.state, active))
+                    .await;
             runtime.inner.shell_tasks.finish_run(run).await;
-            if notification.change.state.is_some() {
-                runtime.wait_until_run_inactive(run).await?;
-            }
+            drop(active_guard);
             notification.finalized = true;
             result
         })
