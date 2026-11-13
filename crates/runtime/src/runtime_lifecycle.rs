@@ -57,7 +57,7 @@ impl Runtime {
                     let record = self
                         .store_call(move |store| store.run_record(project, id))
                         .await?;
-                    if record.is_none_or(|record| record.state == RunState::Running) {
+                    if record.is_some_and(|record| record.state == RunState::Running) {
                         self.wait_for_store_calls().await;
                         return Err(RuntimeError::StoreWorkerFailed);
                     }
@@ -120,8 +120,8 @@ impl Runtime {
             .store_call(move |store| store.run_record(project, run))
             .await?;
         match record.map(|record| record.state) {
-            Some(RunState::Cancelled) => Ok(()),
-            Some(RunState::Running) | None => Err(RuntimeError::StoreWorkerFailed),
+            Some(RunState::Cancelled) | None => Ok(()),
+            Some(RunState::Running) => Err(RuntimeError::StoreWorkerFailed),
             Some(_) => Err(RuntimeError::RunNotActive),
         }
     }

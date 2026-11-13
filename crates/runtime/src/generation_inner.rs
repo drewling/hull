@@ -5,7 +5,6 @@ use super::{
     loop_stop, prompt_context, turn_loop,
 };
 use crate::provider_usage::ResponseSource;
-use std::sync::Arc;
 
 mod context;
 mod fallback;
@@ -34,16 +33,24 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
         terminal: &mut Option<RunState>,
-        active_run: Arc<crate::ActiveRun>,
+        active_run: &crate::ActiveRun,
     ) -> Result<(), RuntimeError> {
+        if active_run.cancellation.is_cancelled() {
+            return Err(RuntimeError::Provider(ProviderError::Cancelled));
+        }
         let prepared = *super::generation_admission::prepare(self, input).await?;
-        let mut activation =
-            *generation_activation::activate_prepared(self, prepared, active_run).await?;
-        let (prompt_messages, prompt_error) =
+        let mut activation = *generation_activation::activate_prepared(self, prepared, active_run);
+        let (prompt_messages, prompt_error) = if activation.cancellation.is_cancelled() {
+            (
+                Vec::new(),
+                Some(RuntimeError::Provider(ProviderError::Cancelled)),
+            )
+        } else {
             match prompt_context::prepare_generation_instructions(self, &mut activation).await {
                 Ok(messages) => (messages, None),
                 Err(error) => (Vec::new(), Some(error)),
-            };
+            }
+        };
         let (prompt_veto, mut pre_dispatch_error) = if prompt_error.is_some() {
             (None, prompt_error)
         } else {
@@ -53,7 +60,6 @@ impl Runtime {
             }
         };
         let generation_activation::GenerationActivation {
-            _tool_activity,
             run,
             mut attempt,
             scope,

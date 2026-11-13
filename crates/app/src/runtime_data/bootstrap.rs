@@ -137,6 +137,10 @@ impl RuntimeProjectData {
 }
 
 impl RuntimeHostData {
+    pub(crate) fn hull_seat_id(&self) -> SeatId {
+        self.runtime.hull_seat_id()
+    }
+
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
         self.project_contexts.data_dir()
     }
