@@ -3,6 +3,7 @@
 ## Lessons
 - Search all app modules, including child imports, before deleting a helper or test-gating an import.
 - Check Runtime project argument optionality and actual emitted hint scope before writing scoped-invalidation tests.
+- Enforce the lead's current host-load threshold immediately before starting each build, not just when inspecting the prior lane.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
 - Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause.
 - Check the actual Runtime tool denial outcome before asserting a cross-project rejection code.

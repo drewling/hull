@@ -427,6 +427,76 @@ async fn hull_chat_discovers_user_commands_without_sending_on_selection(
 }
 
 #[gpui::test]
+async fn hull_chat_context_ring_appears_only_when_usage_gives_a_percentage(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    fn ring_present(window: &mut Window, cx: &mut gpui::App) -> bool {
+        // The view hands status to the composer while rendering, so the composer shows it a frame later.
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .any(|snapshot| {
+                snapshot
+                    .label()
+                    .is_some_and(|label| label.starts_with("Latest response"))
+            })
+    }
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+
+    window.update(|window, cx| assert!(!ring_present(window, cx)));
+    // Chat Completions style usage without cache counts has no computable percentage.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.context_usage =
+                hull_runtime::ContextUsageState::Reported(hull_runtime::ContextUsageSnapshot {
+                    tokens: hull_core::TokenUsage {
+                        input: 80,
+                        ..hull_core::TokenUsage::default()
+                    },
+                    context_window_tokens: Some(200),
+                });
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| assert!(!ring_present(window, cx)));
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.context_usage =
+                hull_runtime::ContextUsageState::Reported(hull_runtime::ContextUsageSnapshot {
+                    tokens: hull_core::TokenUsage {
+                        input: 80,
+                        cache_read: Some(5),
+                        cache_write: Some(15),
+                        ..hull_core::TokenUsage::default()
+                    },
+                    context_window_tokens: Some(200),
+                });
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| assert!(ring_present(window, cx)));
+
+    drop(view);
+    drop(data);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 fn focusing_a_seat_opens_keyboard_focus_in_the_composer(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().expect("test data directory");

@@ -191,9 +191,9 @@ impl SeatTodoView {
             .min_w_0()
             .rounded(px(CONTROL_RADIUS))
             .border_1()
-            .border_color(gpui::rgba(0x0000_0000))
+            .border_color(theme.border)
             .focus_visible(|style| style.border_color(theme.focus))
-            .secondary()
+            .ghost()
             .small()
             .w_full()
             .accessibility_label(if expanded {

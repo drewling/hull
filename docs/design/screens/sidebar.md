@@ -1,6 +1,5 @@
 # Sidebar
-
-Job: "Go to any project and see what needs me." Hull chat and Inbox, then projects with the open project's seats. Settings and the Away switch sit at the bottom.
+Job: "Go to any project and see what needs me." Hull chat and Inbox, then projects with the open project's seats. The Away switch, available Briefing and Settings sit at the bottom.
 Primary action: Enter on a row opens it in the main area (Up/Down move between rows).
 
 ## Layout
@@ -15,18 +14,19 @@ v Hull                                4   [...]
     Lead
 > Other project
 I'm away                          [switch]
+Briefing
 Settings
 ```
 A single 38px title row holds traffic lights, sidebar toggle and the project switcher (project name chip from 960px, mark and chevron only below); the switcher never moves into the rail or overlay; sidebar fill and divider start below it, with page headers in the content. The sidebar is either expanded or collapsed to the 48px rail, at every width, and never hides entirely. Drag the expanded edge from 220px to 360px while leaving 480px for content; double-click resets; the width is kept for the session while collapsed. Display only: agents manage pods, seats and missions, so there are no New or manage buttons and no row dragging. Missions are Active work rows on Project Home. Routines is in the project "..." menu and the palette; What Hull has learned is in the palette.
 
 ## States
-
 | State | What shows |
 |---|---|
 | Counts | Inbox: global open-question count; the open project row: one rolled-up count. Zero or unknown shows nothing. |
+| Briefing | When a previous Away interval is available, Briefing is a separate footer row; on load failure it says Retry. The collapsed rail shows the briefing icon. |
 | Seat row | One 30px line: seat role, then the current task in muted text when there is one. A dot only when Runtime confirms working. |
 | Loading / error | Project rows real, seats "Loading seats...". Error: "Seats unavailable"; the project list shows "Could not load projects" with Retry. |
-| Expanded / collapsed / narrow | Collapsed is always the 48px rail (Hull, Inbox, seat initials, Away, Settings); expanded is the full sidebar, inline from 960px and an overlay over the rail below it. The toggle collapses or expands at any width; its tooltip and accessibility label read "Collapse sidebar (⌘\\)" while expanded and "Expand sidebar (⌘\\)" while collapsed (never "Hide"). Resizing applies to the expanded inline sidebar only. Every rail item is the same 32px rounded box for hover, selected and focus; Away on is a filled box with the dot inside it. |
+| Expanded / collapsed / narrow | Collapsed is always the 48px rail (Hull, Inbox, seat initials, Away, Briefing when available, Settings); expanded is the full sidebar, inline from 960px and an overlay over the rail below it. The toggle collapses or expands at any width; its tooltip and accessibility label read "Collapse sidebar (⌘\\)" while expanded and "Expand sidebar (⌘\\)" while collapsed (never "Hide"). Resizing applies to the expanded inline sidebar only. Every rail item is the same 32px rounded box for hover, selected and focus; Away on is a filled box with the dot inside it. |
 | Project actions "..." | Tooltip "Project actions". Items: Routines, Rename, divider, Archive (Restore if archived). Disabled with a loader while a project command runs. |
 
 ## Keys

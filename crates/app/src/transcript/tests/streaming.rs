@@ -87,7 +87,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         let provisional = snapshots
             .iter()
-            .find(|item| item.label() == Some("Assistant responding"))
+            .find(|item| item.label() == Some("Hull responding"))
             .expect("streamed reply is visible")
             .bounds();
         let transcript = view.read(cx);
@@ -109,13 +109,63 @@ async fn streamed_response_stays_visible_until_durable_completion(
         assert!(
             !gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item
-                    .label()
-                    .is_some_and(|label| label == "Assistant responding"))
+                .any(|item| item.label().is_some_and(|label| label == "Hull responding"))
         );
     });
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+fn project_seat_stream_remains_labeled_assistant(test_cx: &mut gpui::TestAppContext) {
+    use crate::runtime_data::RuntimeProjectData;
+    use hull_core::{ProjectId, SeatId};
+    use hull_runtime::{Runtime, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("seat.sqlite")).unwrap();
+    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let project = ProjectId::new();
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat: SeatId::new(),
+    };
+    let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(data.host_data(), target, "Seat".into(), None, window, cx)
+    });
+    let run = RunId::new();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.run = Some(run);
+            view.apply_provisional_event(
+                target,
+                run,
+                true,
+                None,
+                &ProvisionalOutput {
+                    run,
+                    attempt: AttemptId::FIRST,
+                    sequence: 1,
+                    text: "Working".into(),
+                    context_usage: None,
+                },
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Assistant responding"))
+        );
+    });
 }
 
 fn context_usage_snapshot(input: u64) -> ContextUsageSnapshot {

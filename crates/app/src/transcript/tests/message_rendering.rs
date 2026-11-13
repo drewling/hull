@@ -88,8 +88,30 @@ fn transcript_fences_preserve_unclosed_text_and_parse_tilde_crlf_blocks() {
         transcript_segments("before\r\n~~~~rust\r\nline\r\n~~~~~\r\nafter\r\n"),
         vec![
             TranscriptSegment::Text("before\r\n".to_owned()),
-            TranscriptSegment::Code("line".to_owned()),
+            TranscriptSegment::Code {
+                text: "line".to_owned(),
+                language: Some("rust".to_owned())
+            },
             TranscriptSegment::Text("after\r\n".to_owned()),
+        ]
+    );
+    assert_eq!(
+        transcript_segments(
+            "```\nplain\n```\n```c++ extra\ncode\n```\n```rust\u{202e}spoof\ncode\n```"
+        ),
+        vec![
+            TranscriptSegment::Code {
+                text: "plain".into(),
+                language: None
+            },
+            TranscriptSegment::Code {
+                text: "code".into(),
+                language: Some("c++".into())
+            },
+            TranscriptSegment::Code {
+                text: "code".into(),
+                language: None
+            },
         ]
     );
     assert_eq!(
