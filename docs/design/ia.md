@@ -16,6 +16,7 @@ Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **
 Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-component widget when one exists.
 
 - **Header:** title, optional status pill, one primary action, overflow. Muted metadata below; omit unknowns.
+- **Title scale:** page screens (Inbox, Project Home, Routines) use `PAGE_TITLE_SIZE` at the page's left edge; chat screens (Hull, seat) use a `TITLE_SIZE` semibold title inside the centred chat column.
 - **Status:** non-clickable pill with dot or spinner, short label, tooltip.
 - **Messages:** user turns in bordered raised cards, assistant text on the background, tool and system detail compact and expandable.
 - **Buttons:** one high-contrast primary per screen, bordered secondary, ghost icons with tooltips, danger style for destructive.
