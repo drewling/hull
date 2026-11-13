@@ -6,7 +6,7 @@ use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, HostProviderRouteSettings, ProviderRegistration, Runtime,
     SeatMessageExecution, ShutdownMode, ToolRegistration,
-    testing::{ScriptedProvider, text_turn, tool_turn},
+    testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn},
 };
 use hull_store::Store;
 use std::sync::Arc;
@@ -124,8 +124,9 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
 #[tokio::test]
 async fn project_free_question_is_visible_and_answer_continues_once() {
     use hull_core::{
-        Actor, AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionScope,
-        DecisionSource, DecisionValue, Timestamp, WakeId, WakeTarget,
+        Actor, AnswerOrigin, AwayIntervalId, DecisionAnswer, DecisionResponsePayload,
+        DecisionScope, DecisionSource, DecisionValue, PresenceMode, SetPresenceInput, Timestamp,
+        WakeId, WakeTarget,
     };
     use hull_runtime::{
         AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, RuntimeChange,
@@ -134,13 +135,22 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
 
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "ask",
-            "project.ask_user",
-            serde_json::json!({
-                "question": "Which direction?", "options": ["North", "South"]
-            }),
-        ),
+        tool_calls_turn(&[
+            (
+                "ask",
+                "project.ask_user",
+                serde_json::json!({
+                    "question": "Which direction?", "options": ["North", "South"]
+                }),
+            ),
+            (
+                "second",
+                "project.ask_user",
+                serde_json::json!({
+                    "question": "Also choose?", "options": ["A", "B"]
+                }),
+            ),
+        ]),
         text_turn("Continuing north"),
     ]));
     let (route, provider_id) = route("host-question");
@@ -156,6 +166,18 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
         }],
     )
     .unwrap();
+    let interval = AwayIntervalId::new();
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .await
+        .unwrap();
     let mut changes = runtime.subscribe_changes();
     let source_run = RunId::new();
     runtime
@@ -195,6 +217,47 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
     );
     let snapshot = &inbox.decisions[0];
     assert_eq!(snapshot.request.scope, DecisionScope::Host);
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Present,
+            interval: Some(interval),
+        })
+        .await
+        .unwrap();
+    let briefing = runtime.away_briefing(&context, interval).await.unwrap();
+    assert!(
+        briefing
+            .items
+            .iter()
+            .any(|item| item.project.is_none() && item.decision == Some(snapshot.request.id))
+    );
+    let project = ProjectId::new();
+    let project_root = root.path().join("project");
+    std::fs::create_dir(&project_root).unwrap();
+    runtime
+        .create_project(CommandId::new(), project, "Other".into(), project_root)
+        .await
+        .unwrap();
+    let project_only = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    assert!(
+        runtime
+            .get_decision(&project_only, None, snapshot.request.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        runtime
+            .decision_inbox_page(&project_only, DecisionInboxFilter::WaitingOnYou, None, 10)
+            .await
+            .unwrap()
+            .decisions
+            .is_empty()
+    );
     let Some(DecisionSource::ToolCall {
         run,
         attempt,
@@ -211,6 +274,9 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|record| record.message.id() == assistant_message && record.message.role() == Role::Assistant && record.message.content().iter().any(|block| matches!(block, ContentBlock::ToolCall(proposal) if proposal.id() == call && proposal.name() == "project.ask_user"))));
+    assert!(transcript.blocks.iter().any(|record| record.message.content().iter().any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "awaiting_user")
+    ))));
     assert_eq!(attempt, hull_core::AttemptId::FIRST);
     assert!(std::iter::from_fn(|| changes.try_recv().ok()).any(|change| matches!(change, RuntimeChange::Data { project: None, decision: Some(id) } if id == snapshot.request.id)));
     let wake = WakeId::new();
@@ -272,6 +338,73 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
         assert!(format!("{:?}", requests[1].messages).contains("North"));
         assert!(format!("{:?}", requests[1].messages).contains("Which direction?"));
     });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn project_free_question_rejects_project_file_references() {
+    use hull_runtime::{DecisionInboxFilter, DecisionReadContext};
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "ask",
+            "project.ask_user",
+            serde_json::json!({
+                "question": "Choose?", "options": ["A", "B"],
+                "references": [{"kind": "project_file", "target": "secret.txt", "label": "secret"}]
+            }),
+        ),
+        text_turn("The reference was rejected"),
+    ]));
+    let (route, provider_id) = route("host-invalid-reference");
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap();
+    let run = RunId::new();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Ask me".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run,
+                work: None,
+                route: RouteId::from("host-invalid-reference"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    assert!(
+        runtime
+            .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+            .await
+            .unwrap()
+            .decisions
+            .is_empty()
+    );
+    let transcript = runtime
+        .transcript_content_page(None, run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().any(|record| record.message.content().iter().any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "invalid_arguments")
+    ))));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
