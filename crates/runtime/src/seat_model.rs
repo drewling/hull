@@ -4,6 +4,7 @@ use hull_core::{
     SourceRevision,
 };
 use hull_providers::RouteId;
+use tokio_util::sync::CancellationToken;
 
 /// Route facts for a saved seat selection. `Configured` describes Runtime configuration only,
 /// not credentials, authentication, provider availability, or request success.
@@ -65,6 +66,7 @@ impl Runtime {
     pub async fn discover_route_models(
         &self,
         route_id: RouteId,
+        cancellation: CancellationToken,
     ) -> Result<Vec<String>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let registry = self.route_registry_snapshot()?;
@@ -78,7 +80,7 @@ impl Runtime {
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
         adapter
             .adapter
-            .list_models(route, tokio_util::sync::CancellationToken::new())
+            .list_models(route, cancellation)
             .await
             .map_err(RuntimeError::Provider)
     }

@@ -5,8 +5,12 @@ use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSel
 
 pub(crate) const LOADING_MODEL_STATUS: &str = "Loading models…";
 pub(crate) const SELECTION_LOAD_FAILED: &str = "The saved selection could not be loaded.";
+const MODEL_DISCOVERY_CHECKING: &str = "Checking connected provider models…";
+const MODEL_DISCOVERY_FAILED: &str = "Could not check one or more connected providers.";
+const MODEL_DISCOVERY_TIMED_OUT: &str = "Checking connected provider models timed out. Try again.";
 use std::future::Future;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelMenuState, ModelPickerChoice};
 use crate::runtime_data::RuntimeProjectData;
@@ -44,6 +48,7 @@ pub(crate) struct ModelPicker {
     selection: Option<SeatModelSelectionView>,
     settings: Option<HostProviderRouteSettings>,
     discovered_models: Vec<(hull_runtime::RouteId, String)>,
+    discovery_cancellation: Option<CancellationToken>,
     pub open: bool,
     pub menu: ModelMenuState,
     loading: bool,
@@ -64,6 +69,7 @@ impl ModelPicker {
             selection: None,
             settings: None,
             discovered_models: Vec::new(),
+            discovery_cancellation: None,
             open: false,
             menu: std::rc::Rc::default(),
             loading: false,
@@ -95,6 +101,7 @@ impl ModelPicker {
             }
             return;
         }
+        self.cancel_discovery();
         self.generation = self.generation.wrapping_add(1);
         self.data = data;
         self.seat = seat;
@@ -111,6 +118,10 @@ impl ModelPicker {
     pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.open = open;
         if !open {
+            self.cancel_discovery();
+            if self.status.as_deref() == Some(MODEL_DISCOVERY_CHECKING) {
+                self.status = None;
+            }
             *self.menu.borrow_mut() = None;
         }
         if open && !self.saving {
@@ -153,6 +164,7 @@ impl ModelPicker {
     }
 
     fn reload_selection(&mut self, inspect_credentials: bool, cx: &mut Context<Self>) {
+        self.cancel_discovery();
         self.credential_notice = None;
         if inspect_credentials {
             self.discovered_models.clear();
@@ -190,6 +202,11 @@ impl ModelPicker {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        let discovery_cancellation = CancellationToken::new();
+        if !discovery_routes.is_empty() {
+            self.discovery_cancellation = Some(discovery_cancellation.clone());
+        }
+        let request_cancellation = discovery_cancellation.child_token();
         cx.spawn(async move |this, cx| {
             let discovery_data = data.clone();
             let selection = match complete_before_timeout(
@@ -234,7 +251,7 @@ impl ModelPicker {
                         && !discovery_routes.is_empty()
                         && observation_target.is_some()
                     {
-                        this.status = Some("Checking connected provider models…".to_owned());
+                        this.status = Some(MODEL_DISCOVERY_CHECKING.to_owned());
                     }
                     this.sync_open_menu(cx);
                     cx.notify();
@@ -243,12 +260,21 @@ impl ModelPicker {
                 .ok()
                 .flatten();
             if !discovery_routes.is_empty() && observation_target.is_some() {
-                let (discovered_models, failed) = complete_before_timeout(
+                let result = complete_before_timeout(
                     async {
                         let mut discovered = Vec::new();
                         let mut failed = false;
                         for route in discovery_routes {
-                            match discovery_data.discover_route_models(route.clone()).await {
+                            if discovery_cancellation.is_cancelled() {
+                                return (discovered, failed);
+                            }
+                            match discovery_data
+                                .discover_route_models(
+                                    route.clone(),
+                                    request_cancellation.child_token(),
+                                )
+                                .await
+                            {
                                 Ok(models) => discovered
                                     .extend(models.into_iter().map(|model| (route.clone(), model))),
                                 Err(_) => failed = true,
@@ -258,19 +284,30 @@ impl ModelPicker {
                     },
                     cx.background_executor().timer(Duration::from_secs(30)),
                 )
-                .await
-                .unwrap_or_default();
+                .await;
+                if discovery_cancellation.is_cancelled() {
+                    return;
+                }
+                let (discovered_models, status) = match result {
+                    Ok((models, failed)) => (models, discovery_status(Ok(failed))),
+                    Err(()) => {
+                        request_cancellation.cancel();
+                        (Vec::new(), discovery_status(Err(())))
+                    }
+                };
                 this.update(cx, |this, cx| {
-                    if this.generation != generation {
+                    if this.generation != generation || discovery_cancellation.is_cancelled() {
                         return;
                     }
                     this.discovered_models = discovered_models;
-                    this.status = failed
-                        .then(|| "Could not check one or more connected providers.".to_owned());
+                    this.status = status.map(str::to_owned);
                     this.sync_open_menu(cx);
                     cx.notify();
                 })
                 .ok();
+            }
+            if discovery_cancellation.is_cancelled() {
+                return;
             }
             if let Some((selection, settings)) = observation_target {
                 let observation = complete_before_timeout(
@@ -312,6 +349,7 @@ impl ModelPicker {
             return;
         };
         let revision = selection.selection.revision;
+        self.cancel_discovery();
         let route_source = self
             .settings
             .as_ref()
@@ -360,6 +398,12 @@ impl ModelPicker {
             .ok();
         })
         .detach();
+    }
+
+    fn cancel_discovery(&mut self) {
+        if let Some(cancellation) = self.discovery_cancellation.take() {
+            cancellation.cancel();
+        }
     }
 
     pub fn submission_blocker(&self) -> Option<&'static str> {
@@ -545,6 +589,20 @@ async fn save_model_choice(
     }
 }
 
+impl Drop for ModelPicker {
+    fn drop(&mut self) {
+        self.cancel_discovery();
+    }
+}
+
+fn discovery_status(result: Result<bool, ()>) -> Option<&'static str> {
+    match result {
+        Ok(false) => None,
+        Ok(true) => Some(MODEL_DISCOVERY_FAILED),
+        Err(()) => Some(MODEL_DISCOVERY_TIMED_OUT),
+    }
+}
+
 fn selection_notice(
     selection: &SeatModelSelectionView,
     seat_name: &str,
@@ -624,13 +682,15 @@ pub(crate) fn create(data: RuntimeProjectData, cx: &mut gpui::App) -> Entity<Mod
 #[cfg(test)]
 mod tests {
     use super::{
-        complete_before_timeout, has_no_configured_model, selection_notice,
-        unavailable_saved_model_label,
+        MODEL_DISCOVERY_TIMED_OUT, RuntimeProjectData, complete_before_timeout, discovery_status,
+        has_no_configured_model, selection_notice, unavailable_saved_model_label,
     };
+    use gpui::AppContext;
     use hull_core::{
         ContentHash, ProjectRelativePath, SeatModelRoute, SeatModelTarget, SourceRevision,
     };
     use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, RouteId};
+    use tokio_util::sync::CancellationToken;
 
     #[test]
     fn empty_route_snapshot_identifies_no_model_before_selection_loads() {
@@ -715,6 +775,57 @@ mod tests {
                 "Couldn't change the model. Builder still uses gpt-test. Choose a model to try again."
             )
         );
+    }
+
+    #[gpui::test]
+    async fn stalled_provider_discovery_surfaces_a_timeout_error() {
+        let result = complete_before_timeout(
+            futures_util::future::pending::<bool>(),
+            futures_util::future::ready(()),
+        )
+        .await;
+
+        assert_eq!(discovery_status(result), Some(MODEL_DISCOVERY_TIMED_OUT));
+    }
+
+    #[gpui::test]
+    async fn dismissing_picker_cancels_provider_model_discovery(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let runtime = hull_runtime::Runtime::new(
+            hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let data = RuntimeProjectData::for_test_with_data_dir(
+            runtime.clone(),
+            executor.handle().clone(),
+            hull_core::ProjectId::new(),
+            "Picker",
+            root.path().to_path_buf(),
+        );
+        let cancellation = CancellationToken::new();
+        let request_cancellation = cancellation.child_token();
+        test_cx.update(|cx| {
+            let picker = cx.new(|_| {
+                let mut picker = super::ModelPicker::new(data);
+                picker.discovery_cancellation = Some(cancellation.clone());
+                picker
+            });
+            picker.update(cx, |picker, cx| picker.set_open(false, cx));
+        });
+        assert!(cancellation.is_cancelled());
+        assert!(request_cancellation.is_cancelled());
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
     }
 
     #[gpui::test]

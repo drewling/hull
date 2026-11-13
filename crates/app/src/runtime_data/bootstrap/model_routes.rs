@@ -1,5 +1,6 @@
 use hull_core::{CommandId, SeatId, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelSelection, SeatModelSelectionView};
+use tokio_util::sync::CancellationToken;
 
 use super::{ReadAdmission, RuntimeProjectData};
 
@@ -7,6 +8,7 @@ impl RuntimeProjectData {
     pub(crate) async fn discover_route_models(
         &self,
         route: hull_runtime::RouteId,
+        cancellation: CancellationToken,
     ) -> Result<Vec<String>, String> {
         let guard = self
             .tracker
@@ -17,7 +19,7 @@ impl RuntimeProjectData {
             .spawn(async move {
                 let _guard = guard;
                 runtime
-                    .discover_route_models(route)
+                    .discover_route_models(route, cancellation)
                     .await
                     .map_err(|error| error.to_string())
             })

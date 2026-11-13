@@ -299,7 +299,10 @@ async fn runtime_discovers_models_from_a_configured_provider_route() {
     };
     let runtime = open_scripted_catalog_runtime(root.path(), settings);
 
-    let discovered = runtime.discover_route_models(route_id).await.unwrap();
+    let discovered = runtime
+        .discover_route_models(route_id, tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
 
     assert_eq!(discovered, ["scripted-model"]);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
