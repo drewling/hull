@@ -286,7 +286,7 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
             other_task,
             Actor::User,
             1,
-            other_artifact,
+            &other_artifact,
         )
         .unwrap();
     assert!(matches!(

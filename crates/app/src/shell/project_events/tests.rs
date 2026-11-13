@@ -4,8 +4,7 @@ use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
 use hull_core::{
     Actor, BlockedWorkContext, CommandId, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionSnapshot, DecisionState, DecisionUrgency, DomainEvent, EventCursor,
-    EventEnvelope, EventId, JournalScope, ProjectId, Scope, SeatId, Timestamp,
+    DecisionRouteHop, DecisionState, DecisionUrgency, ProjectId, Scope, SeatId, Timestamp,
 };
 use hull_runtime::{Runtime, ShutdownMode, Store};
 use std::{
@@ -141,10 +140,7 @@ fn create_routed_decision(
         .expect("decision work is created");
 
     let now = Timestamp::now();
-    let mut request = match inbox_decision_event(project).event {
-        DomainEvent::DecisionCreated { snapshot } => snapshot.request,
-        _ => unreachable!("decision fixture has a create event"),
-    };
+    let mut request = inbox_decision_request(project);
     request.created_at = now;
     request.origin = DecisionOrigin {
         task: Some(task),
@@ -210,10 +206,7 @@ fn create_inbox_count_fixture_decision(
     requester: SeatId,
     name: &str,
 ) -> DecisionId {
-    let mut request = match inbox_decision_event(project).event {
-        DomainEvent::DecisionCreated { snapshot } => snapshot.request,
-        _ => unreachable!("decision fixture has a create event"),
-    };
+    let mut request = inbox_decision_request(project);
     let now = Timestamp::now();
     request.created_at = now;
     request.question = name.to_owned();
@@ -358,54 +351,41 @@ fn runtime_data(
     )
 }
 
-fn inbox_decision_event(project: ProjectId) -> EventEnvelope {
+fn inbox_decision_request(project: ProjectId) -> DecisionRequest {
     let scope = Scope::new(project, None, None).expect("project scope is valid");
     let now = Timestamp::now();
-    EventEnvelope {
-        id: EventId::new(),
-        cursor: EventCursor::new(1),
-        scope: JournalScope::Project(scope),
-        actor: Actor::User,
-        occurred_at: now,
-        event: DomainEvent::DecisionCreated {
-            snapshot: DecisionSnapshot {
-                request: DecisionRequest {
-                    id: DecisionId::new(),
-                    revision: DecisionRevision::FIRST,
-                    scope,
-                    created_at: now,
-                    origin: DecisionOrigin {
-                        task: None,
-                        requester: SeatId::new(),
-                    },
-                    route: vec![DecisionRouteHop {
-                        holder: Actor::User,
-                        entered_at: now,
-                        state: hull_core::DecisionHopState::Current,
-                    }],
-                    current_hop: Some(0),
-                    state: DecisionState::Open,
-                    urgency: DecisionUrgency::Normal,
-                    blocked: BlockedWorkContext {
-                        items: Vec::new(),
-                        summary: String::new(),
-                    },
-                    question_kind: DecisionQuestionKind::Choose,
-                    question: "Choose a route".into(),
-                    response_options: vec![DecisionOption {
-                        id: DecisionOptionId::new(),
-                        response: DecisionResponseKind::Choose,
-                        label: "Continue".into(),
-                        constraints: Vec::new(),
-                    }],
-                    evidence: Vec::new(),
-                    proposal: None,
-                    review_links: Vec::new(),
-                },
-                blocker_pin: None,
-                source_run: None,
-            },
+    DecisionRequest {
+        id: DecisionId::new(),
+        revision: DecisionRevision::FIRST,
+        scope,
+        created_at: now,
+        origin: DecisionOrigin {
+            task: None,
+            requester: SeatId::new(),
         },
+        route: vec![DecisionRouteHop {
+            holder: Actor::User,
+            entered_at: now,
+            state: hull_core::DecisionHopState::Current,
+        }],
+        current_hop: Some(0),
+        state: DecisionState::Open,
+        urgency: DecisionUrgency::Normal,
+        blocked: BlockedWorkContext {
+            items: Vec::new(),
+            summary: String::new(),
+        },
+        question_kind: DecisionQuestionKind::Choose,
+        question: "Choose a route".into(),
+        response_options: vec![DecisionOption {
+            id: DecisionOptionId::new(),
+            response: DecisionResponseKind::Choose,
+            label: "Continue".into(),
+            constraints: Vec::new(),
+        }],
+        evidence: Vec::new(),
+        proposal: None,
+        review_links: Vec::new(),
     }
 }
 

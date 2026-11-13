@@ -3,12 +3,12 @@ use super::occurrence_input::{
     validate_scheduled_occurrence_input,
 };
 use super::{
-    Actor, AdmitScheduledOccurrenceInput, DomainEvent, RunRoutineNowInput, Store, StoreError,
-    Timestamp, TransactionBehavior, append_event, load_routine, occurrence_disposition_label,
-    routine_project, routine_task_title, timestamp_text, validate_routine_definition,
-    validate_scope_parents, validate_seat_membership,
+    AdmitScheduledOccurrenceInput, RunRoutineNowInput, Store, StoreError, Timestamp,
+    TransactionBehavior, load_routine, occurrence_disposition_label, routine_project,
+    routine_task_title, timestamp_text, validate_routine_definition, validate_scope_parents,
+    validate_seat_membership,
 };
-use hull_core::{CommandId, Occurrence, OccurrenceDisposition, RoutineDefinition};
+use hull_core::{Occurrence, OccurrenceDisposition, RoutineDefinition};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 fn persist_routine_work(
@@ -17,8 +17,6 @@ fn persist_routine_work(
     definition: &RoutineDefinition,
     occurrence: &Occurrence,
     title: &str,
-    command_id: CommandId,
-    actor: Actor,
 ) -> Result<(), StoreError> {
     let task = occurrence.task.ok_or(StoreError::InvalidRoutine)?;
     let wake = occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
@@ -39,55 +37,6 @@ fn persist_routine_work(
         params![wake.to_string(), project.to_string(), task.to_string(), definition.target.to_string()],
     )?;
 
-    append_routine_work_events(
-        transaction,
-        definition,
-        occurrence,
-        title,
-        command_id,
-        actor,
-    )
-}
-
-fn append_routine_work_events(
-    transaction: &Transaction<'_>,
-    definition: &RoutineDefinition,
-    occurrence: &Occurrence,
-    title: &str,
-    _command_id: CommandId,
-    actor: Actor,
-) -> Result<(), StoreError> {
-    let task = occurrence.task.ok_or(StoreError::InvalidRoutine)?;
-    let wake = occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
-    let scope = &definition.scope;
-    let work = &definition.work;
-    let payload = work.payload.clone();
-
-    append_event(
-        transaction,
-        scope,
-        actor,
-        DomainEvent::TaskCreated {
-            task,
-            title: title.to_owned(),
-        },
-    )?;
-    append_event(
-        transaction,
-        scope,
-        actor,
-        DomainEvent::WorkExecutionInputPinned {
-            task,
-            revision: 1,
-            artifact: payload,
-        },
-    )?;
-    append_event(
-        transaction,
-        scope,
-        actor,
-        DomainEvent::WakeRequested { wake, task },
-    )?;
     Ok(())
 }
 
@@ -170,8 +119,6 @@ impl Store {
                 &definition,
                 &input.occurrence,
                 &input.title,
-                input.command_id,
-                Actor::User,
             )?;
             transaction.commit()?;
             Ok(input.occurrence)
@@ -336,8 +283,6 @@ impl Store {
                     definition,
                     &occurrence,
                     &title,
-                    input.command_id,
-                    Actor::System,
                 )?;
             }
             transaction.commit()?;

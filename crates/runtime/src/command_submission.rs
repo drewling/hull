@@ -104,7 +104,7 @@ impl Runtime {
                 task,
                 actor,
                 expected_revision,
-                input,
+                &input,
             )
         })
         .await?;
