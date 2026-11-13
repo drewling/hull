@@ -62,7 +62,7 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
     flight is lost. Resume from files rather than chat history. No crash-proof guarantees in alpha, and a tool
     call whose outcome is unknown is never re-run.
     - Quit mid-turn and reopen: the last screen returns and only the in-flight turn is gone.
-    - Seats idle past a configurable time shut down and wake on demand with their state intact.
+    - Seats keep no dedicated process after a turn ends and wake on demand with their state intact. Shared project and host resources, such as MCP sessions, stay open.
 12. **Built-in voice input**, local Parakeet via sherpa-onnx. Push-to-talk, editable transcript, no silent upload.
     - Dictating into New Work, a seat composer or an inbox answer inserts editable text.
 13. **Stays light as the team grows.** Adding a seat costs little; share what can be shared, such as one MCP
