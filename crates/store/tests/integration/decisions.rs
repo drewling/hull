@@ -3,8 +3,8 @@ use hull_core::{
     Actor, ArtifactRef, CommandId, ContentHash, DecisionAnswer, DecisionHopState, DecisionId,
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
     DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
-    DecisionState, DecisionUrgency, DecisionValue, EventCursor, ProjectId, ProjectRelativePath,
-    ReviewLink, Scope, SeatId, TaskId, Timestamp,
+    DecisionState, DecisionUrgency, DecisionValue, ProjectId, ProjectRelativePath, ReviewLink,
+    Scope, SeatId, TaskId, Timestamp,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, DecisionInboxFilter,
@@ -725,9 +725,8 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
     request.current_hop = None;
     request.route[0].state = DecisionHopState::Answered;
     request.route[1].state = DecisionHopState::Answered;
-    let before = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap();
+    let id = request.id;
+    let before = store.work_snapshot(project, task, 10).unwrap();
     let result = store.create_decision(CreateDecisionInput {
         command_id: CommandId::new(),
         actor: Actor::Seat(requester),
@@ -735,10 +734,11 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
         request,
     });
     assert!(matches!(result, Err(StoreError::InvalidDecisionState)));
-    let after = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap();
-    assert_eq!(after.events.len(), before.events.len());
+    assert!(matches!(
+        store.get_decision(Actor::User, &[project], project, id),
+        Err(StoreError::DecisionNotFound)
+    ));
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
 }
 
 #[test]
@@ -758,7 +758,8 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
         target: mismatched_target,
     });
 
-    let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    let id = request.id;
+    let before = store.work_snapshot(project, task, 10).unwrap();
     let result = store.create_decision(CreateDecisionInput {
         command_id: CommandId::new(),
         actor: Actor::Seat(requester),
@@ -766,8 +767,11 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
         request,
     });
     assert!(matches!(result, Err(StoreError::InvalidDecisionState)));
-    let after = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    assert_eq!(after.events.len(), before.events.len());
+    assert!(matches!(
+        store.get_decision(Actor::User, &[project], project, id),
+        Err(StoreError::DecisionNotFound)
+    ));
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
 }
 
 #[test]
@@ -899,9 +903,7 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
         .unwrap();
     let mut request = request(project, requester, task, item);
     request.route[1].holder = Actor::Seat(foreign_seat);
-    let before = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap();
+    let before = store.work_snapshot(project, task, 10).unwrap();
     let result = store.create_decision(CreateDecisionInput {
         command_id: CommandId::new(),
         actor: Actor::Seat(requester),
@@ -913,10 +915,7 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
         store.get_decision(Actor::User, &[project], project, request.id),
         Err(StoreError::DecisionNotFound)
     ));
-    let after = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap();
-    assert_eq!(after.events.len(), before.events.len());
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
 }
 
 #[test]

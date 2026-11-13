@@ -124,20 +124,6 @@ impl Runtime {
             }
             return Err(RuntimeError::UnknownTool);
         };
-        let required_lead_project = registration.backend.requires_project_lead();
-        if let Some(lead_project) = required_lead_project
-            && (lead_project != project
-                || !self
-                    .active_project_lead_matches(lead_project, context.run, context.owner)
-                    .await?)
-        {
-            return not_dispatched(
-                &call,
-                ToolOutcome::Denied {
-                    reason: "project team management is unavailable to this seat".to_owned(),
-                },
-            );
-        }
         let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
         if call.provider_call_id().is_none()
             || (!is_mcp

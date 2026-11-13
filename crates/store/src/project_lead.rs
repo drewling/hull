@@ -316,18 +316,14 @@ mod tests {
             .ensure_project_lead(provision_command, project, lead)
             .expect("provision lead");
         assert_eq!(first.designation.seat, Some(lead));
-        let provisioned_event_head = store
-            .project_event_head(project)
-            .expect("project event head after lead provision");
+        let provisioned_roster = store.project_roster(project, 10).unwrap();
         let retry = store
             .ensure_project_lead(CommandId::new(), project, lead)
             .expect("return existing designation");
         assert_eq!(retry.designation.seat, Some(lead));
         assert_eq!(
-            store
-                .project_event_head(project)
-                .expect("project event head after lead retry"),
-            provisioned_event_head
+            store.project_roster(project, 10).unwrap(),
+            provisioned_roster
         );
 
         store

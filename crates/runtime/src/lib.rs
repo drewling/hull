@@ -408,7 +408,7 @@ pub struct Runtime {
 
 impl Runtime {
     /// Receives bounded provisional text and response-scoped context usage. Context-only events
-    /// have empty text. Durable lifecycle and usage are read through `snapshot` and `events_after`;
+    /// have empty text. Durable lifecycle and usage are read through seat and run snapshots;
     /// lagged provisional events may be omitted by design.
     #[must_use]
     pub fn subscribe_provisional(&self) -> broadcast::Receiver<ProvisionalOutput> {
