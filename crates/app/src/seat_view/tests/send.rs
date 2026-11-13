@@ -427,7 +427,7 @@ async fn hull_chat_discovers_user_commands_without_sending_on_selection(
 }
 
 #[gpui::test]
-async fn hull_chat_context_ring_appears_only_after_usage_is_reported(
+async fn hull_chat_context_ring_appears_only_when_usage_gives_a_percentage(
     test_cx: &mut gpui::TestAppContext,
 ) {
     fn ring_present(window: &mut Window, cx: &mut gpui::App) -> bool {
@@ -459,11 +459,31 @@ async fn hull_chat_context_ring_appears_only_after_usage_is_reported(
     let view = window.update(|_, cx| harness.read(cx).view.clone());
 
     window.update(|window, cx| assert!(!ring_present(window, cx)));
+    // Chat Completions style usage without cache counts has no computable percentage.
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.context_usage =
                 hull_runtime::ContextUsageState::Reported(hull_runtime::ContextUsageSnapshot {
-                    tokens: hull_core::TokenUsage::default(),
+                    tokens: hull_core::TokenUsage {
+                        input: 80,
+                        ..hull_core::TokenUsage::default()
+                    },
+                    context_window_tokens: Some(200),
+                });
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| assert!(!ring_present(window, cx)));
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.context_usage =
+                hull_runtime::ContextUsageState::Reported(hull_runtime::ContextUsageSnapshot {
+                    tokens: hull_core::TokenUsage {
+                        input: 80,
+                        cache_read: Some(5),
+                        cache_write: Some(15),
+                        ..hull_core::TokenUsage::default()
+                    },
                     context_window_tokens: Some(200),
                 });
             cx.notify();
