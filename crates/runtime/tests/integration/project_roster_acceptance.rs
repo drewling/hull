@@ -1,7 +1,345 @@
-use hull_core::{CommandId, ProjectId, SeatId};
-use hull_runtime::{Runtime, ShutdownMode};
+use hull_core::{
+    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
+};
+use hull_providers::{ProviderId, Route, RouteId};
+use hull_runtime::{
+    ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
+    testing::{ScriptedProvider, text_turn, tool_turn},
+};
 use hull_store::Store;
+use std::sync::Arc;
 use tempfile::TempDir;
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Both seats share one Runtime and scripted provider so schemas and durable effects can be compared."
+)]
+async fn worker_and_project_lead_both_use_team_tools() {
+    let root = TempDir::new().unwrap();
+    let project = ProjectId::new();
+    let worker = SeatId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("worker-projects", "list_projects", serde_json::json!({})),
+        tool_turn("worker-list", "project.list_seats", serde_json::json!({})),
+        tool_turn(
+            "worker-create",
+            "project.create_pod",
+            serde_json::json!({"name":"Worker pod"}),
+        ),
+        tool_turn(
+            "worker-escape",
+            "project.list_dir",
+            serde_json::json!({"path":"../outside"}),
+        ),
+        text_turn("worker done"),
+        tool_turn("lead-projects", "list_projects", serde_json::json!({})),
+        tool_turn("lead-list", "project.list_seats", serde_json::json!({})),
+        tool_turn(
+            "lead-create",
+            "project.create_pod",
+            serde_json::json!({"name":"Lead pod"}),
+        ),
+        tool_turn(
+            "lead-escape",
+            "project.list_dir",
+            serde_json::json!({"path":"../outside"}),
+        ),
+        text_turn("lead done"),
+    ]));
+    let provider_id = ProviderId::from("team-provider");
+    let route_id = RouteId::from("team-route");
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route_id.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+        vec![
+            ToolRegistration::project_list_seats(project),
+            ToolRegistration::project_create_pod(project),
+            ToolRegistration::project_list_dir(project, root.path()),
+        ],
+        None,
+    )
+    .unwrap();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Team".into(),
+            root.path().to_owned(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            worker,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let lead = runtime
+        .ensure_default_project_lead(project)
+        .await
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    for seat in [worker, lead] {
+        run_team_request(&runtime, project, seat, &route_id).await;
+    }
+    provider.requests(|requests| {
+        let names = |index: usize| requests[index].tools.iter().map(|schema| schema.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names(0), names(5));
+        assert!(names(0).contains(&"list_projects"));
+        assert!(names(0).contains(&"answer_decision"));
+        assert!(names(0).contains(&"project.list_seats"));
+        assert!(names(0).contains(&"project.create_pod"));
+        for index in [1, 6] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| {
+                matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains(&project.to_string())))))
+            }));
+        }
+        for index in [2, 7] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| {
+                matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }))
+            }));
+        }
+        for index in [4, 9] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| {
+                matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "invalid_tool_arguments"))
+            }));
+        }
+    });
+    let roster = runtime.project_roster(project, 100).await.unwrap();
+    assert!(roster.pods.iter().any(|pod| pod.name == "Worker pod"));
+    assert!(roster.pods.iter().any(|pod| pod.name == "Lead pod"));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[test]
+fn configured_tools_cannot_shadow_common_cross_project_tools() {
+    let root = TempDir::new().unwrap();
+    for name in ["list_projects", "answer_decision"] {
+        let registration = ToolRegistration::bounded_process(
+            ProjectId::new(),
+            root.path(),
+            name,
+            "/bin/echo",
+            vec![],
+            hull_runtime::ProcessLimits {
+                timeout: std::time::Duration::from_secs(1),
+                max_input_bytes: 100,
+                max_output_bytes: 100,
+                max_fixed_args_bytes: 100,
+                max_fixed_args_count: 1,
+            },
+        )
+        .unwrap();
+        let runtime = Runtime::new_with_tools(
+            Store::open(root.path().join(format!("{name}.sqlite"))).unwrap(),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+            vec![registration],
+            None,
+        );
+        assert!(matches!(
+            runtime,
+            Err(hull_runtime::RuntimeError::InvalidToolRegistration)
+        ));
+    }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise the project tool across the page boundary through a worker run."
+)]
+async fn project_listing_includes_projects_after_the_first_page() {
+    let root = TempDir::new().unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let project = ProjectId::new();
+    std::fs::create_dir(root.path().join("first")).unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "First project",
+            &root.path().join("first"),
+        )
+        .unwrap();
+    let mut last = project;
+    for index in 0..500 {
+        last = ProjectId::new();
+        store
+            .create_project(
+                CommandId::new(),
+                last,
+                &format!("Project {index}"),
+                &root.path().join(format!("project-{index}")),
+            )
+            .unwrap();
+    }
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("projects", "list_projects", serde_json::json!({})),
+        text_turn("listed"),
+    ]));
+    let provider_id = ProviderId::from("projects-provider");
+    let route = RouteId::from("projects-route");
+    let runtime = Runtime::new(
+        store,
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    let worker = SeatId::new();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            worker,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    run_team_request(&runtime, project, worker, &route).await;
+    provider.requests(|requests| {
+        assert!(requests[1].messages.iter().flat_map(Message::content).any(|block| {
+            matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains(&last.to_string())))))
+        }), "last project must not disappear behind the page boundary");
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise the seat creation and first-instruction tool through a worker run."
+)]
+async fn worker_can_create_a_seat_and_send_first_instructions() {
+    let root = TempDir::new().unwrap();
+    let project = ProjectId::new();
+    let worker = SeatId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "create-seat",
+            "project.create_seat",
+            serde_json::json!({"name":"Helper", "instructions":"Inspect the issue"}),
+        ),
+        text_turn("done"),
+    ]));
+    let provider_id = ProviderId::from("seat-provider");
+    let route = RouteId::from("seat-route");
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+        vec![ToolRegistration::project_create_seat(project)],
+        None,
+    )
+    .unwrap();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Team".into(),
+            root.path().to_owned(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            worker,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    run_team_request(&runtime, project, worker, &route).await;
+    provider.requests(|requests| {
+        assert!(requests[1].messages.iter().flat_map(Message::content).any(|block| {
+            matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }))
+        }));
+    });
+    assert!(
+        runtime
+            .project_roster(project, 100)
+            .await
+            .unwrap()
+            .seats
+            .iter()
+            .any(|seat| seat.name == "Helper")
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+async fn run_team_request(runtime: &Runtime, project: ProjectId, seat: SeatId, route: &RouteId) {
+    let task = TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Manage team".into(), seat)
+        .await
+        .unwrap();
+    runtime
+        .generate(
+            CommandId::new(),
+            seat,
+            SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: route.clone(),
+                max_output_tokens: Some(128),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "List seats and create a pod".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+}
 
 #[tokio::test]
 async fn public_runtime_creates_and_reads_project_roster_across_reopen() {

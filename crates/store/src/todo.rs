@@ -5,7 +5,7 @@ use hull_core::{
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{CommitReceipt, Store, StoreError};
+use crate::{Store, StoreError};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReplaceSeatTodoPlanInput {
@@ -17,12 +17,6 @@ pub struct ReplaceSeatTodoPlanInput {
     pub owner: SeatId,
     pub expected_revision: u64,
     pub content: TodoPlanContent,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SeatTodoPlanCommit {
-    pub receipt: CommitReceipt,
-    pub plan: TodoPlan,
 }
 
 impl Store {
@@ -92,7 +86,7 @@ impl Store {
     pub fn replace_seat_todo_plan(
         &self,
         input: ReplaceSeatTodoPlanInput,
-    ) -> Result<SeatTodoPlanCommit, StoreError> {
+    ) -> Result<TodoPlan, StoreError> {
         input
             .content
             .validate_serialized_size()
@@ -128,7 +122,7 @@ impl Store {
             };
             let scope = Scope::new(input.project, None, None)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = crate::append_event(
+            crate::append_event(
                 &transaction,
                 &scope,
                 input.actor,
@@ -147,11 +141,8 @@ impl Store {
                     serde_json::to_string(&plan.items)?,
                 ],
             )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(cursor),
-            };
             transaction.commit()?;
-            Ok(SeatTodoPlanCommit { receipt, plan })
+            Ok(plan)
         })
     }
 }

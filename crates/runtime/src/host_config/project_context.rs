@@ -255,7 +255,8 @@ impl Runtime {
         let mut sessions = Vec::new();
         for entry in connected {
             let collision = entry.catalog.tools.iter().any(|schema| {
-                self.inner.tools.contains_key(&(None, schema.name.clone()))
+                matches!(schema.name.as_str(), "list_projects" | "answer_decision")
+                    || self.inner.tools.contains_key(&(None, schema.name.clone()))
                     || self
                         .inner
                         .tools

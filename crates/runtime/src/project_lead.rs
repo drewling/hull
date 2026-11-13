@@ -1,5 +1,4 @@
-use hull_core::{CommandId, ProjectId, RunId, RunState, SeatId};
-use hull_core::{ProjectLeadDesignation, ProjectLeadState};
+use hull_core::{CommandId, ProjectId, ProjectLeadDesignation, SeatId};
 use hull_store::ProjectLeadProvision;
 
 use crate::{Runtime, RuntimeError};
@@ -112,32 +111,5 @@ impl Runtime {
         })
         .await
         .map(|_| ())
-    }
-
-    pub(super) async fn active_project_lead_matches(
-        &self,
-        project: ProjectId,
-        run: RunId,
-        owner: SeatId,
-    ) -> Result<bool, RuntimeError> {
-        self.store_call(move |store| {
-            let Some(record) = store.run_record(Some(project), run)? else {
-                return Ok(false);
-            };
-            if record.context.owner != owner || record.state != RunState::Running {
-                return Ok(false);
-            }
-            match store.project_lead_designation(project) {
-                Ok(designation) => Ok(designation.state == ProjectLeadState::Designated
-                    && designation.seat == Some(owner)),
-                Err(
-                    hull_store::StoreError::ProjectLeadUnavailable
-                    | hull_store::StoreError::InvalidProjectLeadDesignation
-                    | hull_store::StoreError::ProjectNotFound,
-                ) => Ok(false),
-                Err(error) => Err(error),
-            }
-        })
-        .await
     }
 }

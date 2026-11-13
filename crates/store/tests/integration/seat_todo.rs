@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, CommandId, DomainEvent, EventCursor, ProjectId, RunId, SeatId, TaskId, TodoItem,
-    TodoItemId, TodoPlanContent, TodoStatus,
+    Actor, CommandId, ProjectId, RunId, SeatId, TaskId, TodoItem, TodoItemId, TodoPlanContent,
+    TodoStatus,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 
@@ -46,7 +46,7 @@ fn seat_todo_plan_survives_reopen() {
     assert_eq!(initial.revision, 0);
     assert!(initial.items.is_empty());
     let run = active_run(&store, project, seat);
-    let commit = store
+    let saved = store
         .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
             command_id: CommandId::new(),
             project,
@@ -65,13 +65,12 @@ fn seat_todo_plan_survives_reopen() {
             },
         })
         .unwrap();
-    let saved = commit.plan;
-    let cursor = commit.receipt.last_cursor.unwrap();
-    let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    assert!(events.events.iter().any(|event| {
-        event.cursor == cursor
-            && matches!(&event.event, DomainEvent::SeatTodoPlanReplaced { plan } if plan == &saved)
-    }));
+    assert_eq!(
+        store
+            .get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
+            .unwrap(),
+        saved
+    );
     let replace = |expected_revision, items| {
         store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
             command_id: CommandId::new(),

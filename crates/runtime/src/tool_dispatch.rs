@@ -73,6 +73,11 @@ impl Runtime {
                         message: "A previous project patch could not be rolled back safely. No further tools will run until project recovery is resolved.".into(),
                     });
         }
+        if matches!(call.name(), "list_projects" | "answer_decision") {
+            let (call, outcome) =
+                crate::tools::host::dispatch(self, execution_context, call, cancellation).await?;
+            return not_dispatched(&call, outcome);
+        }
         let project_registration =
             self.inner
                 .project_host_contexts
@@ -124,20 +129,6 @@ impl Runtime {
             }
             return Err(RuntimeError::UnknownTool);
         };
-        let required_lead_project = registration.backend.requires_project_lead();
-        if let Some(lead_project) = required_lead_project
-            && (lead_project != project
-                || !self
-                    .active_project_lead_matches(lead_project, context.run, context.owner)
-                    .await?)
-        {
-            return not_dispatched(
-                &call,
-                ToolOutcome::Denied {
-                    reason: "project team management is unavailable to this seat".to_owned(),
-                },
-            );
-        }
         let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
         if call.provider_call_id().is_none()
             || (!is_mcp
