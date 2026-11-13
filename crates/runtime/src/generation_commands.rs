@@ -103,24 +103,53 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<(), RuntimeError> {
-        let run = input.run;
-        let mut notification = FinalizationNotification {
-            sender: self.inner.changes.clone(),
-            change: crate::RunChange {
-                project: input.project(),
-                owner: input.owner,
-                run,
-                state: None,
-            },
-            finalized: false,
+        // The admitted turn must outlive a caller that stops waiting. The operation guard keeps
+        // shutdown from closing Store until this owned task has finished finalization.
+        // Every caller already owns an admitted operation, including the queued-seat worker.
+        // Its guard prevents shutdown passing the drain boundary before this transfer.
+        self.inner
+            .active_public_operations
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let operation = crate::runtime_lifecycle::RuntimeOperationGuard {
+            inner: self.inner.clone(),
         };
-        let result = Box::pin(self.generate_inner(input, &mut notification.change.state)).await;
-        self.inner.shell_tasks.finish_run(run).await;
-        if notification.change.state.is_some() {
-            self.wait_until_run_inactive(run).await?;
-        }
-        notification.finalized = true;
-        result
+        let runtime = self.clone();
+        tokio::spawn(async move {
+            let _operation = operation;
+            let run = input.run;
+            let done = tokio_util::sync::CancellationToken::new();
+            let _done = done.clone().drop_guard();
+            let active = std::sync::Arc::new(crate::ActiveRun {
+                cancellation: tokio_util::sync::CancellationToken::new(),
+                owner: input.owner,
+                project: input.project(),
+                done,
+            });
+            let active_guard = crate::ActiveRunGuard {
+                inner: runtime.inner.clone(),
+                run,
+                active: active.clone(),
+            };
+            let mut notification = FinalizationNotification {
+                sender: runtime.inner.changes.clone(),
+                change: crate::RunChange {
+                    project: input.project(),
+                    owner: input.owner,
+                    run,
+                    state: None,
+                },
+                finalized: false,
+            };
+            let result =
+                Box::pin(runtime.generate_inner(input, &mut notification.change.state, active))
+                    .await;
+            runtime.inner.shell_tasks.finish_run(run).await;
+            drop(active_guard);
+            notification.finalized = true;
+            result
+        })
+        .await
+        .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
     pub(super) async fn generate_for_seat_message(
