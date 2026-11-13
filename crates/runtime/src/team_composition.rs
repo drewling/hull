@@ -368,7 +368,7 @@ async fn create_first_instruction_work(
                 task,
                 scope,
                 title: "Initial seat instructions".into(),
-                outcome: "Understand the Lead's instructions before taking project work".into(),
+                outcome: "Understand the assigned instructions before taking project work".into(),
                 done_condition:
                     "Read the instructions and be ready for the next delegated assignment.".into(),
                 owner: seat,

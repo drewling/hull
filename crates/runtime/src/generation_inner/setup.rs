@@ -1,5 +1,5 @@
 use crate::{Runtime, RuntimeError, generation_activation, hooks, latest_user_prompt};
-use hull_core::{ProjectId, RunId, SeatId, ToolSchema};
+use hull_core::{ProjectId, ToolSchema};
 
 async fn prepare_session_start(
     runtime: &Runtime,
@@ -67,10 +67,8 @@ pub(super) async fn prepare(
 pub(super) async fn prepare_tool_schemas(
     runtime: &Runtime,
     project: Option<ProjectId>,
-    run: RunId,
     has_tools: bool,
     dispatch_ready: bool,
-    owner: SeatId,
 ) -> Result<Vec<ToolSchema>, RuntimeError> {
     let Some(project) = project else {
         let mut schemas = if has_tools {
@@ -92,33 +90,6 @@ pub(super) async fn prepare_tool_schemas(
         }
         return Ok(schemas);
     };
-    let has_project_team_tools = has_tools
-        && (runtime
-            .inner
-            .tools
-            .iter()
-            .any(|((tool_project, _), registration)| {
-                (tool_project.is_none() || *tool_project == Some(project))
-                    && registration.backend.requires_project_lead().is_some()
-            })
-            || runtime
-                .inner
-                .project_host_contexts
-                .read()
-                .is_ok_and(|contexts| {
-                    contexts.get(&project).is_some_and(|context| {
-                        context.tools.values().any(|registration| {
-                            registration.backend.requires_project_lead().is_some()
-                        })
-                    })
-                }));
-    let project_lead_matches = if has_project_team_tools && dispatch_ready {
-        runtime
-            .active_project_lead_matches(project, run, owner)
-            .await?
-    } else {
-        false
-    };
     let project_has_skill = runtime
         .inner
         .project_host_contexts
@@ -138,9 +109,7 @@ pub(super) async fn prepare_tool_schemas(
         .filter(|_| has_tools)
         .filter(|((tool_project, _), _)| tool_project.is_none() || *tool_project == Some(project))
         .filter(|(_, registration)| {
-            (registration.backend.requires_project_lead().is_none() || project_lead_matches)
-                && !(project_has_skill
-                    && matches!(registration.backend, crate::ToolBackend::Skill { .. }))
+            !(project_has_skill && matches!(registration.backend, crate::ToolBackend::Skill { .. }))
         })
         .map(|(_, registration)| registration)
         .map(|registration| registration.schema().clone())
@@ -153,9 +122,6 @@ pub(super) async fn prepare_tool_schemas(
             context
                 .tools
                 .values()
-                .filter(|registration| {
-                    registration.backend.requires_project_lead().is_none() || project_lead_matches
-                })
                 .map(|registration| registration.schema().clone()),
         );
     }

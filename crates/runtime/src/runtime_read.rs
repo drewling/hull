@@ -81,12 +81,10 @@ impl Runtime {
             .await
     }
 
-    /// Reads the latest run for a task in the current project after checking the caller's live
-    /// project-lead run in the same Store snapshot.
+    /// Reads the latest run for a task after validating the caller's active project run.
     ///
     /// # Errors
-    /// Returns a Store error if the supplied run is not authorized as the designated project Lead,
-    /// or if the run projection cannot be read.
+    /// Returns a Store error if the run owner or project is invalid, or the projection cannot be read.
     pub async fn latest_task_run_for_project_lead(
         &self,
         run: RunId,
