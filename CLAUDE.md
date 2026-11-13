@@ -5,6 +5,7 @@
 - Verify a worktree path from an old queue item still exists before running git commands against it.
 - Keep capture launch-time environment scrubbing even after an input is retired, so inherited legacy variables cannot leak.
 - Inspect edited Rust struct fields and initializers for required separators before continuing.
+- Check the actual TestSupport snapshot fields before asserting accessibility state; a missing disabled flag is not equivalent to false.
 - A focusable gpui-component Button does not itself guarantee Enter or Space activation; test and wire keyboard activation for new controls.
 - Build and run with scratch HOME, but use the owner's HOME only for the signing command so macOS can find the existing development keychain.
 - When deleting a journal event, update count-based assertions as well as direct variant matches and keep the underlying behavior checks.

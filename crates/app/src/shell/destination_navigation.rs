@@ -295,6 +295,14 @@ impl AppShell {
                         crate::settings_view::SettingsEvent::RetryRuntime => {
                             shell.retry_runtime_host(cx)
                         }
+                        crate::settings_view::SettingsEvent::ProviderChanged => {
+                            for view in [shell.hull_conversation.as_ref(), shell.seat_view.as_ref()]
+                                .into_iter()
+                                .flatten()
+                            {
+                                view.update(cx, |view, cx| view.provider_settings_changed(cx));
+                            }
+                        }
                         crate::settings_view::SettingsEvent::ReturnToContext => {
                             shell.return_from_settings(window, cx);
                         }

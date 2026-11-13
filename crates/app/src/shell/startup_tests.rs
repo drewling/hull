@@ -36,6 +36,79 @@ fn failed_login_launch(
 }
 
 #[gpui::test]
+async fn provider_connection_completion_refreshes_open_hull_composer(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = failed_login_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Connect")),
+    )
+    .await;
+    let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    window.simulate_input("draft stays here");
+    let route_path = hull_runtime::host_provider_routes_path(root.path());
+    let route = r#"{"default_route":"local","routes":[{"id":"local","provider_id":"ollama","provider":"chat_completions","preset":"ollama","model":"llama3.2:latest"}]}"#;
+    std::fs::write(&route_path, route).unwrap();
+    emit_connection_completion(window, &shell);
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Send message"))
+        },
+    )
+    .await;
+    std::fs::remove_file(&route_path).unwrap();
+    emit_connection_completion(window, &shell);
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Connect")),
+    )
+    .await;
+    std::fs::write(&route_path, route).unwrap();
+    emit_connection_completion(window, &shell);
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Send message"))
+        },
+    )
+    .await;
+}
+
+fn emit_connection_completion(
+    window: &mut gpui::VisualTestContext,
+    shell: &gpui::Entity<AppShell>,
+) {
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        let settings = shell.read(cx).settings_view.clone().unwrap();
+        settings.update(cx, |_, cx| {
+            cx.emit(crate::settings_view::SettingsEvent::ProviderChanged);
+            cx.emit(crate::settings_view::SettingsEvent::ReturnToContext);
+        });
+    });
+}
+
+#[gpui::test]
 async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
