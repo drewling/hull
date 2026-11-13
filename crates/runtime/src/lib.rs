@@ -142,9 +142,9 @@ mod wake_runtime;
 
 pub use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CommitReceipt, CreateDecisionInput,
-    DecisionInboxFilter, DecisionInboxPage, DueWakePage, EventPage, MAX_DUE_WAKE_PAGE_SIZE,
-    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE,
-    ProjectLeadProvision, ReplaceSeatTodoPlanInput, Store, StoreError, WakeFailure, WakeIntent,
+    DecisionInboxFilter, DecisionInboxPage, DueWakePage, EventPage, MAX_DUE_WAKE_PAGE_SIZE, NewRun,
+    PROJECT_COMPLETED_WORK_PAGE_SIZE, ProjectLeadProvision, ReplaceSeatTodoPlanInput, Store,
+    StoreError, WakeFailure, WakeIntent,
 };
 pub use manual_compaction::CompactContextInput;
 pub use tools::{

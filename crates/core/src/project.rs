@@ -1,6 +1,4 @@
-use crate::{
-    Actor, CommandId, EventCursor, MissionId, PodId, ProjectId, Scope, SeatId, SliceId, Timestamp,
-};
+use crate::{Actor, CommandId, MissionId, PodId, ProjectId, Scope, SeatId, SliceId, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -140,20 +138,6 @@ pub struct ProjectLeadDesignation {
     pub state: ProjectLeadState,
     /// Present only while the designation is active.
     pub seat: Option<SeatId>,
-}
-
-/// Project-list and Inbox invalidations found while advancing through the shared event journal.
-///
-/// Keep `high_water` fixed when continuing a catch-up sequence with `has_more`. Once caught up,
-/// `next_cursor` advances through that high-water even if no scanned events affected these views.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectListChangePage {
-    pub changed_projects: Vec<ProjectId>,
-    pub changed_decision_projects: Vec<ProjectId>,
-    pub changed_seat_name_projects: Vec<ProjectId>,
-    pub next_cursor: EventCursor,
-    pub high_water: EventCursor,
-    pub has_more: bool,
 }
 
 /// One mission and its slices for the project sidebar.

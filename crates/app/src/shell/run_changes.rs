@@ -59,7 +59,7 @@ impl AppShell {
         }));
     }
 
-    fn refresh_decision_notifications(
+    pub(super) fn refresh_decision_notifications(
         &mut self,
         data: crate::runtime_data::RuntimeHostData,
         baseline: bool,
@@ -109,6 +109,7 @@ impl AppShell {
                             }
                         }
                     }
+                    cx.notify();
                 }).ok();
             }).ok();
         }));

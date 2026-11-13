@@ -499,6 +499,85 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
 }
 
 #[gpui::test]
+async fn decision_notifications_baseline_deduplicate_and_rebaseline(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let (executor, runtime, store) = runtime_and_executor(root.path());
+    let (project, _) = open_test_project(&executor, &runtime, root.path(), "Notifications");
+    let owner = create_inbox_count_fixture_owner(&executor, &runtime, project);
+    create_inbox_count_fixture_decision(&store, project, owner, "Already waiting");
+    let data = runtime_data(runtime.clone(), &executor, project, "Notifications").host_data();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_app_identity("com.example.hull-test", "Hull test");
+    });
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    window.deactivate_window();
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.refresh_decision_notifications(data.clone(), true, cx)
+        })
+    });
+    window
+        .condition(&shell, |shell, _| {
+            shell
+                .actionable_decisions
+                .as_ref()
+                .is_some_and(|ids| ids.len() == 1)
+        })
+        .await;
+    create_inbox_count_fixture_decision(&store, project, owner, "New question");
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.refresh_decision_notifications(data.clone(), false, cx)
+        })
+    });
+    window
+        .condition(&shell, |shell, _| {
+            shell
+                .actionable_decisions
+                .as_ref()
+                .is_some_and(|ids| ids.len() == 2)
+        })
+        .await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.refresh_decision_notifications(data.clone(), false, cx)
+        })
+    });
+    window
+        .condition(&shell, |shell, _| {
+            shell.decision_notification_task.is_none()
+        })
+        .await;
+    create_inbox_count_fixture_decision(&store, project, owner, "While disconnected");
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.refresh_decision_notifications(data.clone(), true, cx)
+        })
+    });
+    window
+        .condition(&shell, |shell, _| {
+            shell
+                .actionable_decisions
+                .as_ref()
+                .is_some_and(|ids| ids.len() == 3)
+        })
+        .await;
+    assert_eq!(
+        test_cx.shown_system_notifications().len(),
+        1,
+        "one newly actionable question, no duplicate or rebaseline replay"
+    );
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     test_cx: &mut gpui::TestAppContext,
 ) {
