@@ -362,6 +362,12 @@ async fn seats_list_an_explicit_project_root_with_bounded_confined_results() {
             serde_json::json!({"project_id":target, "max_entries":1}),
         ),
         text_turn("hull done"),
+        tool_turn(
+            "replaced-root",
+            "project.list_dir",
+            serde_json::json!({"project_id":target}),
+        ),
+        text_turn("worker done"),
     ]));
     let provider_id = ProviderId::from("list-target-provider");
     let route = RouteId::from("list-target-route");
@@ -389,7 +395,12 @@ async fn seats_list_an_explicit_project_root_with_bounded_confined_results() {
         .await
         .unwrap();
     runtime
-        .create_project(CommandId::new(), target, "Target".into(), target_root)
+        .create_project(
+            CommandId::new(),
+            target,
+            "Target".into(),
+            target_root.clone(),
+        )
         .await
         .unwrap();
     runtime
@@ -423,6 +434,9 @@ async fn seats_list_an_explicit_project_root_with_bounded_confined_results() {
         })
         .await
         .unwrap();
+    std::fs::rename(&target_root, root.path().join("old-target")).unwrap();
+    std::os::unix::fs::symlink(root.path().join("source"), &target_root).unwrap();
+    run_team_request(&runtime, source, worker, &route).await;
     provider.requests(|requests| {
         let outcomes = requests[5].messages.iter().flat_map(Message::content).filter_map(|block| {
             if let ContentBlock::ToolResult(result) = block { Some(result.outcome()) } else { None }
@@ -439,6 +453,10 @@ async fn seats_list_an_explicit_project_root_with_bounded_confined_results() {
             if let ContentBlock::ToolResult(result) = block { Some(result.outcome()) } else { None }
         });
         assert!(matches!(hull_result, Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("alpha.txt")))));
+        let replaced = requests[9].messages.iter().flat_map(Message::content).filter_map(|block| {
+            if let ContentBlock::ToolResult(result) = block { Some(result.outcome()) } else { None }
+        }).next_back();
+        assert!(matches!(replaced, Some(hull_core::ToolOutcome::Error { code, .. }) if code == "list_dir_failed"), "a replaced project root must not redirect the listing");
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
