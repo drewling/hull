@@ -1,15 +1,45 @@
 use super::{DecisionId, DecisionOptionId, DecisionRevision};
-use crate::{Actor, ArtifactRef, CommandId, Scope, SeatId, SourceRevision, TaskId, Timestamp};
+use crate::{
+    Actor, ArtifactRef, AttemptId, CommandId, MessageId, ProjectId, RunId, Scope, SeatId,
+    SourceRevision, TaskId, Timestamp, ToolCallId,
+};
 use serde::{Deserialize, Serialize};
 
 mod review_link;
 pub use review_link::ReviewLink;
 
+/// Explicit authority boundary for an Inbox decision.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "scope", rename_all = "snake_case")]
+pub enum DecisionScope {
+    Host,
+    Project(Scope),
+}
+
+impl DecisionScope {
+    #[must_use]
+    pub const fn project(&self) -> Option<ProjectId> {
+        match self {
+            Self::Host => None,
+            Self::Project(scope) => Some(scope.project()),
+        }
+    }
+}
+
+/// The exact durable assistant proposal that created a run-bound decision.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DecisionSource {
+    pub run: RunId,
+    pub attempt: AttemptId,
+    pub assistant_message: MessageId,
+    pub call: ToolCallId,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DecisionRequest {
     pub id: DecisionId,
     pub revision: DecisionRevision,
-    pub scope: Scope,
+    pub scope: DecisionScope,
     pub created_at: Timestamp,
     pub origin: DecisionOrigin,
     pub route: Vec<DecisionRouteHop>,
@@ -199,6 +229,9 @@ impl DecisionRequest {
     ///
     /// Returns a [`DecisionError`] when the request has invalid scope, routing, options, or state.
     pub fn validate(&self) -> Result<(), DecisionError> {
+        if matches!(self.scope, DecisionScope::Host) && self.origin.task.is_some() {
+            return Err(DecisionError::ScopeMismatch);
+        }
         if self.question.trim().is_empty() {
             return Err(DecisionError::EmptyQuestion);
         }
@@ -216,7 +249,7 @@ impl DecisionRequest {
             .blocked
             .items
             .iter()
-            .any(|item| item.scope.project() != self.scope.project())
+            .any(|item| Some(item.scope.project()) != self.scope.project())
         {
             return Err(DecisionError::ScopeMismatch);
         }
@@ -271,6 +304,14 @@ impl DecisionRequest {
     }
 
     fn validate_review_links(&self) -> Result<(), DecisionError> {
+        if matches!(self.scope, DecisionScope::Host)
+            && self
+                .review_links
+                .iter()
+                .any(|link| matches!(link, ReviewLink::ProjectFile { .. }))
+        {
+            return Err(DecisionError::InvalidReviewLinks);
+        }
         review_link::validate(&self.review_links, &self.evidence)
     }
 
@@ -406,7 +447,7 @@ mod tests {
         DecisionRequest {
             id: DecisionId::new(),
             revision: DecisionRevision::FIRST,
-            scope,
+            scope: DecisionScope::Project(scope),
             created_at: Timestamp::now(),
             origin: DecisionOrigin {
                 task: None,
@@ -452,6 +493,29 @@ mod tests {
             proposal: None,
             note: Some("explanatory only".to_owned()),
         }
+    }
+
+    #[test]
+    fn host_decision_rejects_project_bound_work_and_file_references() {
+        let mut decision = request(Actor::User, Vec::new());
+        decision.scope = DecisionScope::Host;
+        assert!(decision.validate().is_ok());
+
+        decision.origin.task = Some(TaskId::new());
+        assert_eq!(decision.validate(), Err(DecisionError::ScopeMismatch));
+        decision.origin.task = None;
+        decision.blocked.items.push(BlockedWorkItem {
+            task: None,
+            scope: Scope::of_project(ProjectId::new()),
+            summary: "project work".into(),
+        });
+        assert_eq!(decision.validate(), Err(DecisionError::ScopeMismatch));
+        decision.blocked.items.clear();
+        decision.review_links.push(ReviewLink::ProjectFile {
+            target: crate::ProjectRelativePath::new("file.txt").unwrap(),
+            label: "file".into(),
+        });
+        assert_eq!(decision.validate(), Err(DecisionError::InvalidReviewLinks));
     }
 
     #[test]

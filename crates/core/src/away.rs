@@ -68,6 +68,8 @@ pub struct AwayBriefingInput {
     pub interval: crate::AwayIntervalId,
     pub actor: Actor,
     pub authorized_projects: Vec<ProjectId>,
+    /// Include project-free Hull decisions for a locally authorized user.
+    pub include_host: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
