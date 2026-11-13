@@ -1,6 +1,5 @@
 use super::{
-    EventCursor, EventEnvelope, EventPage, ProjectId, SnapshotWithCursor, Store, StoreError,
-    TaskId, TaskSnapshot, current_cursor, parse_id,
+    EventCursor, EventEnvelope, EventPage, ProjectId, Store, StoreError, TaskId, parse_id,
 };
 use rusqlite::params;
 
@@ -54,46 +53,6 @@ impl Store {
             let next_after = if has_more { items.last().map(|item| item.task) } else { None };
             transaction.commit()?;
             Ok(hull_core::ProjectWorkPage { items, next_after, total_count, pending_count })
-        })
-    }
-
-    /// Reads a coherent project snapshot and the event cursor from one `SQLite` transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the database is unavailable or a persisted record cannot be decoded.
-    pub fn snapshot(&self, project: ProjectId) -> Result<SnapshotWithCursor, StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.unchecked_transaction()?;
-            let cursor = current_cursor(&transaction)?;
-            let mut task_statement = transaction
-                .prepare("SELECT id,title FROM tasks WHERE project_id=?1 ORDER BY id")?;
-            let task_rows = task_statement.query_map([project.to_string()], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?;
-            let mut tasks = Vec::new();
-            for row in task_rows {
-                let (id, title) = row?;
-                let task_id = parse_id::<TaskId>(&id)?;
-                let (owner, state): (Option<String>, String) = transaction.query_row(
-                    "SELECT owner,state FROM tasks WHERE id=?1",
-                    [id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-                tasks.push(TaskSnapshot {
-                    id: task_id,
-                    title,
-                    owner: owner.map(|value| parse_id(&value)).transpose()?,
-                    state: super::parse_task_state(&state)?,
-                });
-            }
-            drop(task_statement);
-            transaction.commit()?;
-            Ok(SnapshotWithCursor {
-                project,
-                cursor,
-                tasks,
-            })
         })
     }
 
