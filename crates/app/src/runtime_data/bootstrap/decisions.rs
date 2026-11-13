@@ -465,7 +465,7 @@ pub(super) mod tests {
                 None
             ))
             .unwrap()
-            .events
+            .items
             .len(),
             0
         );
@@ -591,7 +591,7 @@ pub(super) mod tests {
                 None
             ))
             .unwrap()
-            .events
+            .items
             .len(),
             0
         );
