@@ -76,11 +76,10 @@ fn validate_run_decision_authority(
         (RunTarget::Host, DecisionScope::Host, None) => {
             crate::seat_view::validate_seat_scope(transaction, None, input.owner)?;
         }
-        (
-            RunTarget::Project { project, task },
-            DecisionScope::Project(scope),
-            Some(origin_task),
-        ) if task == origin_task && scope == hull_core::Scope::of_project(project) => {
+        (RunTarget::Project { project, .. }, DecisionScope::Project(scope), origin_task)
+            if origin_task == record.source_task_id
+                && scope == hull_core::Scope::of_project(project) =>
+        {
             crate::validate_scope_parents(transaction, &scope)?;
             crate::validate_seat_membership(transaction, project, input.owner)?;
         }
@@ -164,8 +163,7 @@ fn persist_decision_create(
             block_source_task(&transaction, request, task, input.command_id)?,
         ),
         (Some(_), Some(_)) => None,
-        (Some(_), None) if request.scope == DecisionScope::Host => None,
-        (Some(_), None) => return Err(StoreError::InvalidDecision),
+        (Some(_), None) => None,
         (None, _) => match (request.question_kind, request.origin.task) {
             (DecisionQuestionKind::ResolveBlock, Some(task)) => {
                 Some(load_blocker_pin(&transaction, request, task)?)

@@ -291,8 +291,9 @@ impl Store {
                 .validate_for(&snapshot.request, current_holder)
                 .map_err(|source| StoreError::caused(StoreError::InvalidDecision, source))?;
             let resolves_block = snapshot.blocker_pin.is_some();
-            // Stop decisions have a source run but no task. Answering one only acknowledges it.
-            let resumes_source_run = matches!(snapshot.source, Some(DecisionSource::ToolCall { .. }));
+            // Project chat without source work only acknowledges the answer; host calls resume.
+            let resumes_source_run = matches!(snapshot.source, Some(DecisionSource::ToolCall { .. }))
+                && (snapshot.request.scope == DecisionScope::Host || snapshot.request.origin.task.is_some());
             let needs_continuation_wake = resolves_block || resumes_source_run;
             if needs_continuation_wake != input.continuation_wake.is_some() {
                 return Err(StoreError::InvalidDecision);
