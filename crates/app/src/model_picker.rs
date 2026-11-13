@@ -28,7 +28,7 @@ fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool
 
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "Menu visibility, I/O progress, and deferred refresh are independent picker states."
+    reason = "Menu visibility, I/O progress, deferred refresh, and saved-turn feedback are independent picker states."
 )]
 pub(crate) struct ModelPicker {
     data: RuntimeProjectData,
@@ -44,6 +44,7 @@ pub(crate) struct ModelPicker {
     saving: bool,
     include_catalog: bool,
     refresh_after_save: bool,
+    saved_notice_pending: bool,
     pub status: Option<String>,
     pub error: Option<String>,
     pub credential_notice: Option<String>,
@@ -65,6 +66,7 @@ impl ModelPicker {
             saving: false,
             include_catalog: false,
             refresh_after_save: false,
+            saved_notice_pending: false,
             status: Some("Choose an available seat to select its model.".to_owned()),
             error: None,
             credential_notice: None,
@@ -100,6 +102,7 @@ impl ModelPicker {
         self.open = false;
         self.saving = false;
         self.refresh_after_save = false;
+        self.saved_notice_pending = false;
         self.error = None;
         self.reload(cx);
     }
@@ -149,6 +152,7 @@ impl ModelPicker {
             return;
         };
         let revision = selection.selection.revision;
+        self.saved_notice_pending = false;
         self.cancel_discovery();
         let route_source = self
             .settings
@@ -176,6 +180,7 @@ impl ModelPicker {
                     Ok(selection) => {
                         this.settings = selection.route_settings.clone();
                         this.selection = Some(selection);
+                        this.saved_notice_pending = true;
                         this.status = Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
                         if refresh_after_save {
                             this.reload(cx);
@@ -201,8 +206,12 @@ impl ModelPicker {
     }
 
     pub fn turn_started(&mut self, cx: &mut Context<Self>) {
+        let saved_notice_pending = self.saved_notice_pending;
+        self.saved_notice_pending = false;
         if self.status.as_deref() == Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN) {
             self.status = None;
+            cx.notify();
+        } else if saved_notice_pending {
             cx.notify();
         }
     }
@@ -259,6 +268,9 @@ impl ModelPicker {
     }
 
     pub fn notice(&self, seat_name: Option<&str>) -> Option<String> {
+        if self.saved_notice_pending {
+            return Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
+        }
         let current_model = self.label();
         self.selection
             .as_ref()

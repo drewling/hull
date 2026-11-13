@@ -655,7 +655,9 @@ async fn remount_after_multiple_catalog_selections_keeps_offered_models_availabl
 }
 
 #[gpui::test]
-async fn a_started_turn_clears_the_saved_model_notice(test_cx: &mut gpui::TestAppContext) {
+async fn saved_model_notice_survives_refresh_and_clears_when_a_turn_starts(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -664,19 +666,53 @@ async fn a_started_turn_clears_the_saved_model_notice(test_cx: &mut gpui::TestAp
         .build()
         .unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Hull replied")]));
-    let (runtime, data, target, seat_view, _) =
+    let (runtime, data, target, seat_view, route_id) =
         scripted_model_fixture(root.path(), &executor, provider.clone());
     let (view, window) = mount_catalog_view(test_cx, data, target, seat_view);
     let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
     window
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
+    let route_id = route_id.as_str().to_owned();
     window.update(|_, cx| {
         picker.update(cx, |picker, cx| {
-            picker.status = Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN.into());
-            cx.notify();
+            picker.select(
+                crate::composer_pill::ModelChoiceTarget::Configured(
+                    hull_core::SeatModelTarget::Explicit(hull_core::SeatModelRoute { route_id }),
+                ),
+                cx,
+            );
         });
     });
+    window
+        .condition(&picker, |picker, _| {
+            picker.status.as_deref()
+                == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+        })
+        .await;
+    window.update(|_, cx| {
+        picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
+    });
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    assert_eq!(
+        window.update(|_, cx| picker.read(cx).notice(Some("Builder"))),
+        Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned()),
+        "the saved notice survives a runtime project refresh"
+    );
+    let snapshots = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+    });
+    assert!(
+        snapshots.iter().any(|snapshot| {
+            snapshot.label().is_some_and(|label| {
+                label == crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN
+            })
+        }),
+        "the saved notice is rendered under the composer"
+    );
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("Hello Hull");
     window.update(|window, cx| window.draw(cx).clear(cx));
@@ -687,13 +723,22 @@ async fn a_started_turn_clears_the_saved_model_notice(test_cx: &mut gpui::TestAp
     window
         .condition(&view, |_, _| provider.request_count() == 1)
         .await;
+    assert!(window.update(|_, cx| {
+        picker.read(cx).notice(Some("Builder")).as_deref()
+            != Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+    }));
     window
         .condition(&view, |view, _| {
             !view.composer_sending && matches!(&view.current_run, Ok(None))
         })
         .await;
     assert_eq!(provider.request_count(), 1);
-    assert!(window.update(|_, cx| picker.read(cx).status.is_none()));
+    assert!(window.update(|_, cx| {
+        let picker = picker.read(cx);
+        picker.status.is_none()
+            && picker.notice(Some("Builder")).as_deref()
+                != Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+    }));
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
@@ -739,6 +784,24 @@ async fn selecting_provider_discovered_model_saves_it_for_the_seat(
     window
         .condition(&picker, |picker, _| picker.label() == candidate)
         .await;
+    let notice = window.update(|_, cx| picker.read(cx).notice(Some("Builder")));
+    assert_eq!(
+        notice.as_deref(),
+        Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN),
+        "a successful model choice is visible in the mounted composer"
+    );
+    window.update(|_, cx| {
+        picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
+    });
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    let notice = window.update(|_, cx| picker.read(cx).notice(Some("Builder")));
+    assert_eq!(
+        notice.as_deref(),
+        Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN),
+        "a project refresh does not clear the saved-model notice"
+    );
     assert_model_chip_focused(window, &view);
     assert_reopens_by_keyboard(window, &view, &picker).await;
     let selection = executor
