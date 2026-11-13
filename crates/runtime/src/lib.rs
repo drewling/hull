@@ -41,6 +41,7 @@ mod project_lead;
 mod project_list_dir;
 mod project_mcp_config;
 mod project_mutation;
+mod project_root;
 mod project_search;
 mod project_shell;
 mod project_undo;
@@ -335,6 +336,7 @@ struct RuntimeInner {
         HashMap<ProjectId, std::sync::Weak<host_config::ProjectContextRegistrationGate>>,
     >,
     project_write_locks: Mutex<HashMap<ProjectId, Arc<AsyncMutex<()>>>>,
+    project_roots: Mutex<HashMap<ProjectId, Option<Arc<project_root::BoundProjectRoot>>>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
     store_workers: Arc<store_workers::StoreWorkerPool>,
