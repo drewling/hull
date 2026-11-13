@@ -5,7 +5,7 @@ mod tests;
 use gpui::{App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
-use gpui_component::{Disableable, Icon, Sizable};
+use gpui_component::{Disableable, Icon, IconName, Sizable};
 
 use crate::theme::{
     BODY_SIZE, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X as ROW_PAD_X, SIDEBAR_STATUS_GAP as STATUS_GAP,
@@ -105,15 +105,32 @@ pub(crate) fn render(
         .when(briefing != AwayBriefingState::Hidden, |footer| {
             footer.child(
                 Button::new("away-briefing-reopen")
-                    .label(briefing_label)
                     .small()
                     .ghost()
                     .w_full()
                     .h(px(SEAT_ROW_HEIGHT))
-                    .justify_start()
-                    .pl(px(ROW_PAD_X + STATUS_SLOT + STATUS_GAP))
+                    .px(px(ROW_PAD_X))
                     .accessibility_label(briefing_accessibility_label)
                     .tooltip(briefing_tooltip)
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(STATUS_GAP))
+                            .child(
+                                div()
+                                    .w(px(STATUS_SLOT))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .justify_center()
+                                    .child(
+                                        Icon::new(IconName::FileText)
+                                            .size(px(crate::theme::SIDEBAR_NAV_ICON_SIZE)),
+                                    ),
+                            )
+                            .child(briefing_label),
+                    )
                     .on_click(move |_, window, cx| on_open(window, cx)),
             )
         })
