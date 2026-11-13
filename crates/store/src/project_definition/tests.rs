@@ -118,7 +118,7 @@ fn changed_pinned_source_or_local_root_conflicts_without_overwriting() {
     ));
 
     store
-        .rename_project(CommandId::new(), input.project, "Local project edit")
+        .rename_project(input.project, "Local project edit")
         .expect("simulate an independent local graph edit");
     let mut stale_graph = input.clone();
     stale_graph.command_id = CommandId::new();

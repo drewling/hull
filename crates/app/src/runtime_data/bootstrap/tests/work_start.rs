@@ -224,11 +224,7 @@ fn archive_after_project_selection_shows_unarchive_recovery_instead_of_retry() {
     );
     fixture
         .executor
-        .block_on(
-            fixture
-                .runtime
-                .archive_project(CommandId::new(), fixture.project, true),
-        )
+        .block_on(fixture.runtime.archive_project(fixture.project, true))
         .expect("project can be archived after New Work selected it");
 
     let Err(error) = fixture.executor.block_on(
