@@ -43,10 +43,11 @@ pub use paths::{
     SourceRevision,
 };
 pub use project::{
-    CreateMissionInput, CreatePodInput, CreateSliceInput, PodRecord, ProjectLeadDesignation,
-    ProjectLeadState, ProjectListChangePage, ProjectListItem, ProjectListPage, ProjectListSnapshot,
-    ProjectMission, ProjectMissionSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor,
-    ProjectSeatPage, ProjectSlice, RenamePodInput, RenameSeatInput, SeatRecord, SetSeatPodInput,
+    CreateMissionInput, CreatePodInput, CreateSliceInput, PodRecord, ProjectCreationOutcome,
+    ProjectLeadDesignation, ProjectLeadState, ProjectListChangePage, ProjectListItem,
+    ProjectListPage, ProjectListSnapshot, ProjectMission, ProjectMissionSnapshot, ProjectRecord,
+    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, ProjectSlice, RenamePodInput,
+    RenameSeatInput, SeatRecord, SetSeatPodInput,
 };
 pub use routine_commands::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,

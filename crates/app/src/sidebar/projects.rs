@@ -296,21 +296,26 @@ mod tests {
         others: usize,
     ) -> Runtime {
         let store = Store::open(root.join("hull.sqlite")).expect("test Store opens");
+        let selected_root = root.join(selected.as_uuid().to_string());
+        std::fs::create_dir_all(&selected_root).expect("selected project root exists");
         store
             .create_project(
                 CommandId::new(),
                 selected,
                 "Selected project",
-                std::path::Path::new("/project"),
+                &selected_root,
             )
             .expect("selected project is persisted");
         for index in 0..others {
+            let project = ProjectId::new();
+            let project_root = root.join(project.as_uuid().to_string());
+            std::fs::create_dir_all(&project_root).expect("fixture project root exists");
             store
                 .create_project(
                     CommandId::new(),
-                    ProjectId::new(),
+                    project,
                     &format!("Other project {index:03}"),
-                    std::path::Path::new("/project"),
+                    &project_root,
                 )
                 .expect("fixture project is persisted");
         }

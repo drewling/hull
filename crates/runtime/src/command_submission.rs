@@ -112,6 +112,8 @@ impl Runtime {
 
     /// Creates a project rooted at an existing directory.
     ///
+    /// Returns whether the project was created or the canonical root already existed.
+    ///
     /// # Errors
     /// Returns an error if the root is invalid or the project cannot be saved.
     pub async fn create_project(
@@ -120,7 +122,7 @@ impl Runtime {
         project: ProjectId,
         name: String,
         root: PathBuf,
-    ) -> Result<(), RuntimeError> {
+    ) -> Result<hull_core::ProjectCreationOutcome, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let root = self
             .blocking_call(move || {
@@ -132,10 +134,15 @@ impl Runtime {
                 Ok(canonical)
             })
             .await?;
-        self.store_call(move |store| store.create_project(command_id, project, &name, &root))
-            .await?;
-        self.inner.routine_scheduler_changed.notify_one();
-        Ok(())
+        let inner = self.inner.clone();
+        self.store_call(move |store| {
+            let outcome = store.create_project(command_id, project, &name, &root)?;
+            if matches!(outcome, hull_core::ProjectCreationOutcome::Created(_)) {
+                inner.routine_scheduler_changed.notify_one();
+            }
+            Ok(outcome)
+        })
+        .await
     }
 
     /// Renames a project.

@@ -519,12 +519,14 @@ mod tests {
             } else {
                 ProjectId::new()
             };
+            let project_root = root.join(format!("project-{index}"));
+            std::fs::create_dir_all(&project_root).unwrap();
             runtime
                 .create_project(
                     CommandId::new(),
                     project,
                     format!("Project {index}"),
-                    root.clone(),
+                    project_root,
                 )
                 .await
                 .unwrap();

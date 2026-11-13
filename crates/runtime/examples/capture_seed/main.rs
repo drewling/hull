@@ -233,15 +233,14 @@ async fn seed(
         CaptureFixture::Sidebar | CaptureFixture::RevokedLead
     );
     fs::create_dir_all(root)?;
-    let project = ProjectId::new();
-    fs::write(root.join("project-id"), project.as_uuid().to_string())?;
+    let requested_project = ProjectId::new();
     let store = Store::open(root.join("hull.sqlite"))?;
     let artifacts = root.join("artifacts");
     let runtime = Runtime::new(store.clone(), artifacts.clone(), vec![], vec![])?;
-    runtime
+    let project = runtime
         .create_project(
             CommandId::new(),
-            project,
+            requested_project,
             if fixture == CaptureFixture::ProjectHome {
                 "Capture project".into()
             } else if fixture == CaptureFixture::AwayLong {
@@ -252,6 +251,11 @@ async fn seed(
             root.to_path_buf(),
         )
         .await?;
+    let project = match project {
+        hull_core::ProjectCreationOutcome::Created(project)
+        | hull_core::ProjectCreationOutcome::AlreadyExists(project) => project,
+    };
+    fs::write(root.join("project-id"), project.as_uuid().to_string())?;
 
     let (seat_ids, transcript_seat) = create_capture_seats(&runtime, &store, project).await?;
     let away_interval = if matches!(fixture, CaptureFixture::Away | CaptureFixture::AwayLong) {
