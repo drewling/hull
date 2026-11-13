@@ -66,22 +66,11 @@ fn assert_provider_received_full_routine_prompt(provider: &ScriptedProvider) {
     });
 }
 
-#[gpui::test]
-async fn schedule_prompt_is_labeled_without_changing_provider_content(
-    test_cx: &mut gpui::TestAppContext,
+async fn send_schedule_request(
+    view: &Entity<SeatView>,
+    window: &mut gpui::VisualTestContext,
+    provider: &ScriptedProvider,
 ) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
-        "What time should it run?",
-    )]));
-    let (runtime, view, target, window) =
-        schedule_view_fixture(test_cx, root.path(), &executor, provider.clone());
     let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
     window
         .condition(&picker, |picker, _| !picker.is_loading())
@@ -101,13 +90,19 @@ async fn schedule_prompt_is_labeled_without_changing_provider_content(
     let send = window.debug_bounds("seat-chat.send").expect("Send control");
     window.simulate_click(send.center(), Modifiers::default());
     window
-        .condition(&view, |_, _| provider.request_count() == 1)
+        .condition(view, |_, _| provider.request_count() == 1)
         .await;
     window
-        .condition(&view, |view, _| !view.composer_sending)
+        .condition(view, |view, _| !view.composer_sending)
         .await;
-    assert_provider_received_full_routine_prompt(&provider);
-    window.run_until_parked();
+}
+
+fn assert_transcript_prompt(
+    runtime: &Runtime,
+    executor: &tokio::runtime::Runtime,
+    target: SeatViewTarget,
+    window: &mut gpui::VisualTestContext,
+) {
     let project = target.project.expect("project lead target");
     let runs = executor
         .block_on(runtime.seat_transcript_runs(Some(project), target.seat))
@@ -120,7 +115,7 @@ async fn schedule_prompt_is_labeled_without_changing_provider_content(
         prompt.display_text(),
         Some("Schedule request: Review support tickets monthly")
     );
-    let visible_prompt = prompt
+    let content = prompt
         .content()
         .iter()
         .filter_map(|block| match block {
@@ -129,7 +124,7 @@ async fn schedule_prompt_is_labeled_without_changing_provider_content(
         })
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(visible_prompt.contains("The user selected Routine intent."));
+    assert!(content.contains("The user selected Routine intent."));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
@@ -144,6 +139,28 @@ async fn schedule_prompt_is_labeled_without_changing_provider_content(
             "visible transcript labels: {labels:?}"
         );
     });
+}
+
+#[gpui::test]
+async fn schedule_prompt_is_labeled_without_changing_provider_content(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
+        "What time should it run?",
+    )]));
+    let (runtime, view, target, window) =
+        schedule_view_fixture(test_cx, root.path(), &executor, provider.clone());
+    send_schedule_request(&view, window, &provider).await;
+    assert_provider_received_full_routine_prompt(&provider);
+    window.run_until_parked();
+    assert_transcript_prompt(&runtime, &executor, target, window);
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
