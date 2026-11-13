@@ -209,7 +209,7 @@ impl Runtime {
         Ok(Some(ProjectFolderImport {
             project,
             name,
-            created: matches!(outcome, ProjectDefinitionImportOutcome::Created(_)),
+            created: matches!(outcome, ProjectDefinitionImportOutcome::Created),
         }))
     }
 
