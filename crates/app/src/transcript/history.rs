@@ -13,6 +13,8 @@ impl TranscriptView {
         self.error = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target).await;
+            #[cfg(test)]
+            super::tests::wait_descriptor_read((target.project, target.seat)).await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.target != target {

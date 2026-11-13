@@ -37,6 +37,142 @@ async fn empty_hull_chat_invites_a_conversation(test_cx: &mut gpui::TestAppConte
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "The real Runtime run, held descriptor snapshot, and visible reload form one regression journey."
+)]
+async fn durable_event_during_descriptor_read_reloads_the_new_run(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use hull_runtime::{
+        ProviderId, ProviderRegistration, Route, RouteId, SeatMessageExecution,
+        testing::{ScriptedProvider, text_turn},
+    };
+    use std::sync::Arc;
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("race.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            RouteId::from("local"),
+            ProviderId::from("fixture"),
+            "https://example.invalid",
+            "fixture",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("fixture"),
+            name: "fixture".into(),
+            adapter: Arc::new(ScriptedProvider::new(vec![text_turn("late result")])),
+        }],
+    )
+    .unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = hull_core::TaskId::new();
+    let seat_snapshot = executor.block_on(async {
+        runtime
+            .create_project(CommandId::new(), project, "Race".into(), root.path().into())
+            .await
+            .unwrap();
+        runtime
+            .create_seat(
+                CommandId::new(),
+                project,
+                seat,
+                "Worker".into(),
+                "worker".into(),
+            )
+            .await
+            .unwrap();
+        runtime
+            .create_task(CommandId::new(), project, task, "Work".into(), seat)
+            .await
+            .unwrap();
+        runtime
+            .seat_view_snapshot(project, 10)
+            .await
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|item| item.seat == seat)
+            .unwrap()
+    });
+    let data =
+        RuntimeProjectData::for_test(runtime.clone(), executor.handle().clone(), project, "Race");
+    let host = data.host_data();
+    let mut changes = host.subscribe_changes();
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat,
+    };
+    let (started, release) = super::hold_descriptor_read((Some(project), seat));
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(
+            host,
+            target,
+            "Worker".into(),
+            Some(&seat_snapshot),
+            window,
+            cx,
+        )
+    });
+    let timeout = window.executor().timer(std::time::Duration::from_secs(5));
+    assert!(
+        matches!(
+            futures_util::future::select(Box::pin(started), Box::pin(timeout)).await,
+            futures_util::future::Either::Left((Ok(()), _))
+        ),
+        "descriptor snapshot was held"
+    );
+    let run = RunId::new();
+    executor
+        .block_on(runtime.generate(
+            CommandId::new(),
+            seat,
+            SeatMessageExecution {
+                run,
+                work: Some((hull_core::Scope::of_project(project), task)),
+                route: RouteId::from("local"),
+                max_output_tokens: Some(32),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "New task".into(),
+                }],
+            )],
+            None,
+        ))
+        .unwrap();
+    assert!(std::iter::from_fn(|| changes.try_recv().ok()).any(
+        |change| matches!(change, hull_runtime::RuntimeChange::Run(event) if event.run == run)
+    ));
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
+    release.send(()).unwrap();
+    let timeout = window.executor().timer(std::time::Duration::from_secs(5));
+    let visible = window.condition(&view, |view, _| {
+        view.rows
+            .iter()
+            .any(|row| row.run == run && message_text(row.message()).contains("late result"))
+    });
+    assert!(
+        matches!(
+            futures_util::future::select(Box::pin(visible), Box::pin(timeout)).await,
+            futures_util::future::Either::Left(_)
+        ),
+        "new durable result must appear after the held snapshot"
+    );
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "The real transcript, blocked reads and rapid switches form one cancellation journey."
 )]
 async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAppContext) {
