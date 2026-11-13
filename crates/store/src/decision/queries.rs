@@ -1,5 +1,5 @@
 use super::{
-    DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionRecord,
+    DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionReadScope, DecisionRecord,
     canonical_projects, load_decision_record, validate_page_limit, validate_read_context,
     validate_snapshot_scope,
 };
@@ -67,22 +67,22 @@ impl Store {
     /// Returns an error for an unknown/out-of-scope decision or malformed persisted data.
     pub fn get_decision(
         &self,
-        actor: Actor,
-        authorized_projects: &[ProjectId],
-        include_host: bool,
-        project: Option<ProjectId>,
+        scope: DecisionReadScope<'_>,
         decision: DecisionId,
     ) -> Result<DecisionRecord, StoreError> {
-        let projects = canonical_projects(authorized_projects, include_host, actor)?;
-        if project.map_or(!include_host, |project| !projects.contains(&project)) {
+        let projects =
+            canonical_projects(scope.authorized_projects, scope.include_host, scope.actor)?;
+        if scope
+            .project
+            .map_or(!scope.include_host, |project| !projects.contains(&project))
+        {
             return Err(StoreError::DecisionNotFound);
         }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_read_context(&transaction, &projects)?;
-            let record = load_decision_record(&transaction, project, decision)?;
+            let record = load_decision_record(&transaction, scope.project, decision)?;
             validate_snapshot_scope(&transaction, &record.snapshot)?;
-            let _ = actor;
             transaction.commit()?;
             Ok(record)
         })

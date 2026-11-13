@@ -269,7 +269,10 @@ fn large_overrides_stay_bounded_without_blocking_decision_routes() {
         last = Some(decision);
     }
     let record = store
-        .get_decision(Actor::User, &[project], false, Some(project), last.unwrap())
+        .get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            last.unwrap(),
+        )
         .unwrap();
     assert_eq!(record.overrides[0].reason, "é".repeat(4000));
     let profile = store.user_profile().unwrap();
@@ -456,7 +459,10 @@ fn briefing_shows_answer_not_waiting_when_question_is_answered_while_away() {
 
 fn assert_answered_history(store: &Store, project: ProjectId, decision: DecisionId) {
     let record = store
-        .get_decision(Actor::User, &[project], false, Some(project), decision)
+        .get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            decision,
+        )
         .unwrap();
     assert_eq!(record.snapshot.request.state, DecisionState::Answered);
     let history = store
@@ -559,9 +565,8 @@ fn request(project: ProjectId, requester: SeatId, task: TaskId, _item: TaskId) -
     }
 }
 
-#[test]
-fn decision_history_paginates_without_accepting_another_decisions_cursor() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
+fn two_decisions_with_first_routed() -> (TempDir, Store, ProjectId, DecisionId, DecisionId) {
+    let (directory, store, project, requester, task, item, owner) = setup();
     let first = request(project, requester, task, item);
     let second = request(project, requester, task, item);
     let first_id = first.id;
@@ -586,6 +591,12 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
             user_override_reason: Some("Owner unavailable".to_owned()),
         })
         .unwrap();
+    (directory, store, project, first_id, second_id)
+}
+
+#[test]
+fn decision_history_paginates_without_accepting_another_decisions_cursor() {
+    let (_directory, store, project, first_id, second_id) = two_decisions_with_first_routed();
     let first_page = store
         .decision_history_page(
             Actor::User,
@@ -613,7 +624,6 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
         first_page.items[0].kind,
         hull_core::DecisionActivityKind::Routed
     );
-    let cursor = first_page.next_before_id.unwrap();
     assert!(matches!(
         store.decision_history_page(
             Actor::User,
@@ -626,6 +636,26 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
         ),
         Err(StoreError::InvalidDecisionCursor)
     ));
+}
+
+#[test]
+fn decision_history_paginates_to_the_opened_event() {
+    let (_directory, store, project, first_id, _) = two_decisions_with_first_routed();
+    let first_page = store
+        .decision_history_page(
+            Actor::User,
+            &[project],
+            false,
+            Some(project),
+            first_id,
+            None,
+            1,
+        )
+        .unwrap();
+    assert_eq!(
+        first_page.items[0].kind,
+        hull_core::DecisionActivityKind::Routed
+    );
     let next = store
         .decision_history_page(
             Actor::User,
@@ -633,7 +663,7 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
             false,
             Some(project),
             first_id,
-            Some(cursor),
+            first_page.next_before_id,
             1,
         )
         .unwrap();
@@ -683,7 +713,10 @@ fn decision_create_route_answer_and_history_survive_reopen() {
     };
     store.create_decision(create).unwrap();
     let created_record = store
-        .get_decision(Actor::User, &[project], false, Some(project), decision)
+        .get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            decision,
+        )
         .unwrap();
 
     let route = AdvanceDecisionRouteInput {
@@ -736,7 +769,10 @@ fn decision_create_route_answer_and_history_survive_reopen() {
 
     let reopened = Store::open(&path).unwrap();
     let answered_record = reopened
-        .get_decision(Actor::User, &[project], false, Some(project), decision)
+        .get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            decision,
+        )
         .unwrap();
     assert_eq!(answered_record.snapshot.request.review_links, review_links);
     assert_eq!(answered_record.answer, Some(answer.answer));
@@ -771,7 +807,10 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
     });
     assert!(matches!(result, Err(StoreError::InvalidDecisionState)));
     assert!(matches!(
-        store.get_decision(Actor::User, &[project], false, Some(project), id),
+        store.get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+            id,
+        ),
         Err(StoreError::DecisionNotFound)
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
@@ -804,7 +843,10 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
     });
     assert!(matches!(result, Err(StoreError::InvalidDecisionState)));
     assert!(matches!(
-        store.get_decision(Actor::User, &[project], false, Some(project), id),
+        store.get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+            id,
+        ),
         Err(StoreError::DecisionNotFound)
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
@@ -825,9 +867,19 @@ fn decision_creation_can_start_with_a_lead_as_current_holder() {
             request: request.clone(),
         })
         .unwrap();
+    assert!(matches!(
+        store.get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[], true, Some(project)),
+            request.id,
+        ),
+        Err(StoreError::DecisionNotFound)
+    ));
 
     let record = store
-        .get_decision(Actor::User, &[project], false, Some(project), request.id)
+        .get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            request.id,
+        )
         .unwrap();
     assert_eq!(record.snapshot.request.current_holder(), Some(Actor::User));
     let inbox = store
@@ -889,7 +941,10 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
         .unwrap();
 
     let before = store
-        .get_decision(Actor::User, &[project], false, Some(project), decision)
+        .get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            decision,
+        )
         .unwrap();
     let history_before = store
         .decision_history_page(
@@ -912,7 +967,10 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
     assert!(matches!(duplicate, Err(StoreError::DecisionAlreadyExists)));
     assert_eq!(
         store
-            .get_decision(Actor::User, &[project], false, Some(project), decision)
+            .get_decision(
+                hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+                decision,
+            )
             .unwrap(),
         before
     );
@@ -965,7 +1023,10 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
     });
     assert!(matches!(result, Err(StoreError::SeatNotFound)));
     assert!(matches!(
-        store.get_decision(Actor::User, &[project], false, Some(project), request.id),
+        store.get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+            request.id,
+        ),
         Err(StoreError::DecisionNotFound)
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);

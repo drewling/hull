@@ -195,9 +195,13 @@ async fn answering_a_project_seat_question_in_its_transcript_continues_once(
     window.simulate_keystrokes("secondary-enter");
     window
         .condition(&view, |_, _| {
-            store
-                .get_decision(Actor::User, &[project], false, Some(project), decision)
-                .is_ok_and(|record| record.snapshot.request.state == DecisionState::Answered)
+            executor
+                .block_on(runtime.get_decision(&context, project, decision))
+                .is_ok_and(|record| {
+                    record.is_some_and(|record| {
+                        record.snapshot.request.state == DecisionState::Answered
+                    })
+                })
         })
         .await;
     let wakes = executor

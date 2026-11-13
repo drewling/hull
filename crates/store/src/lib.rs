@@ -55,7 +55,7 @@ mod work_snapshot;
 mod work_validation;
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, CreateDecisionInput,
-    DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionRecord,
+    DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionReadScope, DecisionRecord,
     StopRunWithDecisionInput,
 };
 pub use generation_admission::{

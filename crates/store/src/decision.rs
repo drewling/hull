@@ -71,6 +71,32 @@ pub struct DecisionInboxPage {
     pub next_after_id: Option<DecisionId>,
 }
 
+/// Authorization and target scope for one decision read.
+pub struct DecisionReadScope<'a> {
+    actor: Actor,
+    authorized_projects: &'a [ProjectId],
+    include_host: bool,
+    project: Option<ProjectId>,
+}
+
+impl<'a> DecisionReadScope<'a> {
+    /// Creates a decision read scope from the caller's authorized projects and target.
+    #[must_use]
+    pub const fn new(
+        actor: Actor,
+        authorized_projects: &'a [ProjectId],
+        include_host: bool,
+        project: Option<ProjectId>,
+    ) -> Self {
+        Self {
+            actor,
+            authorized_projects,
+            include_host,
+            project,
+        }
+    }
+}
+
 pub use hull_core::{DecisionHistoryPage, DecisionRecord};
 
 mod commands;

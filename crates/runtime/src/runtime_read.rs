@@ -243,7 +243,10 @@ impl Runtime {
         let include_host = context.include_host;
         let project = project.into();
         self.store_call(move |store| {
-            match store.get_decision(Actor::User, &projects, include_host, project, decision) {
+            match store.get_decision(
+                hull_store::DecisionReadScope::new(Actor::User, &projects, include_host, project),
+                decision,
+            ) {
                 Ok(record) => Ok(Some(record)),
                 Err(StoreError::DecisionNotFound) => Ok(None),
                 Err(error) => Err(error),

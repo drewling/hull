@@ -229,7 +229,10 @@ fn live_ask_user_can_be_created_when_cancelled_work_has_no_source_task() {
     );
     assert_eq!(
         store
-            .get_decision(Actor::User, &[project], false, Some(project), request.id)
+            .get_decision(
+                hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+                request.id,
+            )
             .unwrap()
             .snapshot
             .request
@@ -273,7 +276,10 @@ fn forged_tool_call_provenance_is_rejected_without_writing() {
         Err(StoreError::InvalidDecisionState)
     ));
     assert!(matches!(
-        store.get_decision(Actor::User, &[project], false, Some(project), request.id),
+        store.get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+            request.id,
+        ),
         Err(StoreError::DecisionNotFound)
     ));
 }
@@ -312,7 +318,10 @@ fn stale_tool_call_provenance_is_rejected_without_writing() {
         Err(StoreError::InvalidDecisionState)
     ));
     assert!(matches!(
-        store.get_decision(Actor::User, &[project], false, Some(project), request.id),
+        store.get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+            request.id,
+        ),
         Err(StoreError::DecisionNotFound)
     ));
 }

@@ -172,7 +172,10 @@ fn host_decisions_are_readable_with_no_project_authorization() {
     assert_eq!(inbox.decisions.len(), 1);
     assert_eq!(inbox.decisions[0].request.id, decision.id);
     let record = store
-        .get_decision(hull_core::Actor::User, &[], true, None, decision.id)
+        .get_decision(
+            hull_store::DecisionReadScope::new(hull_core::Actor::User, &[], true, None),
+            decision.id,
+        )
         .unwrap();
     assert_eq!(
         record.snapshot.request.scope,
@@ -194,9 +197,31 @@ fn host_decisions_are_readable_with_no_project_authorization() {
         history.items[0].kind,
         hull_core::DecisionActivityKind::Opened
     );
+}
+
+#[test]
+fn host_decision_scope_rejects_implicit_authority() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let decision = create_host_tool_decision(&store);
     assert!(matches!(
-        store.get_decision(hull_core::Actor::User, &[], false, None, decision.id),
+        store.get_decision(
+            hull_store::DecisionReadScope::new(hull_core::Actor::User, &[], false, None,),
+            decision.id,
+        ),
         Err(StoreError::LimitExceeded)
+    ));
+    assert!(matches!(
+        store.get_decision(
+            hull_store::DecisionReadScope::new(
+                hull_core::Actor::Seat(decision.owner),
+                &[],
+                true,
+                None,
+            ),
+            decision.id,
+        ),
+        Err(StoreError::DecisionNotAuthorized)
     ));
     assert!(matches!(
         store.decision_inbox_page(
@@ -216,10 +241,7 @@ fn answered_host_wake_is_admitted_once_and_cannot_be_replayed_after_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("host-wake.sqlite3");
     let store = Store::open(&database).unwrap();
-    let decision = create_host_tool_decision(&store);
-    let wake = hull_core::WakeId::new();
-    let answer = answer_host_tool_decision(&store, &decision, wake);
-    store.answer_decision(answer).unwrap();
+    let (decision, wake) = create_answered_host_wake(&store);
     store
         .finish_run(
             decision.run,
@@ -228,112 +250,11 @@ fn answered_host_wake_is_admitted_once_and_cannot_be_replayed_after_reopen() {
             None,
         )
         .unwrap();
-    let now = hull_core::Timestamp::now();
-    let pending = store.pending_host_wakes_due_page(now, None, 10).unwrap();
-    assert_eq!(pending.wakes.len(), 1);
-    assert_eq!(pending.wakes[0].id, wake);
-
-    let context = pending.wakes[0].continuation_context.clone().unwrap();
-    let admission = hull_store::WakeGenerateAdmission {
-        wake,
-        target: hull_store::WakeAdmissionTarget::Host {
-            source_run: decision.run,
-            context: context.clone(),
-        },
-    };
-    let message = hull_core::Message::new(
-        hull_core::MessageId::new(),
-        hull_core::Role::User,
-        vec![hull_core::ContentBlock::Text {
-            text: format!(
-                "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
-            ),
-        }],
-    );
-    let resumed = NewRun {
-        id: RunId::new(),
-        target: RunTarget::Host,
-        seat: decision.owner,
-        route_id: "route".to_owned(),
-        model: "model".to_owned(),
-    };
-    let forged = hull_store::WakeGenerateAdmission {
-        wake,
-        target: hull_store::WakeAdmissionTarget::Host {
-            source_run: decision.run,
-            context: "forged answer".into(),
-        },
-    };
-    let forged_context_message = hull_core::Message::new(
-        hull_core::MessageId::new(),
-        hull_core::Role::User,
-        vec![hull_core::ContentBlock::Text {
-            text: "The user answered your earlier question for this task. Use this structured response to continue the same work:\nforged answer".into(),
-        }],
-    );
-    assert!(matches!(
-        store.admit_generate(
-            CommandId::new(),
-            &resumed,
-            hull_store::GenerateAdmissionOptions {
-                wake: Some(&forged),
-                initial_user_turn: Some(&forged_context_message),
-                ..Default::default()
-            },
-        ),
-        Err(StoreError::WakeNotEligible)
-    ));
-    let forged_message = hull_core::Message::new(
-        hull_core::MessageId::new(),
-        hull_core::Role::User,
-        vec![hull_core::ContentBlock::Text {
-            text: "forged".into(),
-        }],
-    );
-    assert!(matches!(
-        store.admit_generate(
-            CommandId::new(),
-            &resumed,
-            hull_store::GenerateAdmissionOptions {
-                wake: Some(&admission),
-                initial_user_turn: Some(&forged_message),
-                ..Default::default()
-            },
-        ),
-        Err(StoreError::WakeNotEligible)
-    ));
-    let prior_id = store.transcripts_for_run(decision.run).unwrap()[0]
-        .message
-        .id();
-    let reused_id =
-        hull_core::Message::new(prior_id, hull_core::Role::User, message.content().to_vec());
-    assert!(matches!(
-        store.admit_generate(
-            CommandId::new(),
-            &resumed,
-            hull_store::GenerateAdmissionOptions {
-                wake: Some(&admission),
-                initial_user_turn: Some(&reused_id),
-                ..Default::default()
-            },
-        ),
-        Err(StoreError::WakeNotEligible)
-    ));
-    let forged_summary = message
-        .clone()
-        .with_covered_up_to(hull_core::MessageId::new());
-    assert!(matches!(
-        store.admit_generate(
-            CommandId::new(),
-            &resumed,
-            hull_store::GenerateAdmissionOptions {
-                wake: Some(&admission),
-                initial_user_turn: Some(&forged_summary),
-                ..Default::default()
-            },
-        ),
-        Err(StoreError::WakeNotEligible)
-    ));
+    let HostContinuation {
+        resumed,
+        admission,
+        message,
+    } = host_continuation(&store, &decision, wake);
     store
         .admit_generate(
             CommandId::new(),
@@ -381,6 +302,125 @@ fn create_answered_host_wake(store: &Store) -> (HostDecision, hull_core::WakeId)
     let wake = hull_core::WakeId::new();
     answer_host_tool_decision(store, &decision, wake);
     (decision, wake)
+}
+
+struct HostContinuation {
+    resumed: NewRun,
+    admission: hull_store::WakeGenerateAdmission,
+    message: hull_core::Message,
+}
+
+fn host_continuation(
+    store: &Store,
+    decision: &HostDecision,
+    wake: hull_core::WakeId,
+) -> HostContinuation {
+    let pending = store
+        .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
+        .unwrap();
+    assert_eq!(pending.wakes.len(), 1);
+    let intent = pending.wakes.into_iter().next().unwrap();
+    assert_eq!(intent.id, wake);
+    let context = intent.continuation_context.unwrap();
+    HostContinuation {
+        resumed: NewRun {
+            id: RunId::new(),
+            target: RunTarget::Host,
+            seat: decision.owner,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        },
+        admission: hull_store::WakeGenerateAdmission {
+            wake,
+            target: hull_store::WakeAdmissionTarget::Host {
+                source_run: decision.run,
+                context: context.clone(),
+            },
+        },
+        message: host_answer_message(&context),
+    }
+}
+
+fn host_answer_message(context: &str) -> hull_core::Message {
+    hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::User,
+        vec![hull_core::ContentBlock::Text {
+            text: format!(
+                "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
+            ),
+        }],
+    )
+}
+
+fn assert_host_wake_rejected(
+    store: &Store,
+    resumed: &NewRun,
+    admission: &hull_store::WakeGenerateAdmission,
+    message: &hull_core::Message,
+) {
+    assert!(matches!(
+        store.admit_generate(
+            CommandId::new(),
+            resumed,
+            hull_store::GenerateAdmissionOptions {
+                wake: Some(admission),
+                initial_user_turn: Some(message),
+                ..Default::default()
+            },
+        ),
+        Err(StoreError::WakeNotEligible)
+    ));
+}
+
+#[test]
+fn host_wake_rejects_forged_context_and_reused_user_messages() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let (decision, wake) = create_answered_host_wake(&store);
+    store
+        .finish_run(
+            decision.run,
+            hull_core::RunState::Completed,
+            decision.owner,
+            None,
+        )
+        .unwrap();
+    let HostContinuation {
+        resumed,
+        admission,
+        message,
+    } = host_continuation(&store, &decision, wake);
+
+    let forged = hull_store::WakeGenerateAdmission {
+        wake,
+        target: hull_store::WakeAdmissionTarget::Host {
+            source_run: decision.run,
+            context: "forged answer".into(),
+        },
+    };
+    assert_host_wake_rejected(
+        &store,
+        &resumed,
+        &forged,
+        &host_answer_message("forged answer"),
+    );
+    let forged_message = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::User,
+        vec![hull_core::ContentBlock::Text {
+            text: "forged".into(),
+        }],
+    );
+    assert_host_wake_rejected(&store, &resumed, &admission, &forged_message);
+    let prior_id = store.transcripts_for_run(decision.run).unwrap()[0]
+        .message
+        .id();
+    let reused_id =
+        hull_core::Message::new(prior_id, hull_core::Role::User, message.content().to_vec());
+    assert_host_wake_rejected(&store, &resumed, &admission, &reused_id);
+    let forged_summary = message.with_covered_up_to(hull_core::MessageId::new());
+    assert_host_wake_rejected(&store, &resumed, &admission, &forged_summary);
 }
 
 #[test]

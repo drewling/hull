@@ -20,8 +20,7 @@ fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) -> Result<(
     Ok(())
 }
 
-#[test]
-fn project_free_lead_is_unique_without_a_reserved_id() {
+fn project_free_lead_fixture() -> (TempDir, Store, rusqlite::Connection, ProjectId, SeatId) {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");
     let store = Store::open(&path).unwrap();
@@ -50,6 +49,12 @@ fn project_free_lead_is_unique_without_a_reserved_id() {
         )
         .unwrap();
     assert_eq!(saved, lead.to_string());
+    (directory, store, database, project, lead)
+}
+
+#[test]
+fn project_free_lead_identity_controls_run_ownership() {
+    let (_directory, store, _database, _project, lead) = project_free_lead_fixture();
     let run = hull_store::NewRun {
         id: hull_core::RunId::new(),
         target: hull_core::RunTarget::Host,
@@ -70,6 +75,11 @@ fn project_free_lead_is_unique_without_a_reserved_id() {
         store.begin_run(&wrong),
         Err(StoreError::WrongOwner)
     ));
+}
+
+#[test]
+fn project_free_lead_is_unique_without_a_reserved_id() {
+    let (_directory, store, database, project, _lead) = project_free_lead_fixture();
     let insert = "INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,?2,'Seat',?3,'2026-01-01T00:00:00Z')";
     assert!(
         database
@@ -87,8 +97,11 @@ fn project_free_lead_is_unique_without_a_reserved_id() {
         )
         .unwrap();
     let worker_run = hull_store::NewRun {
+        id: hull_core::RunId::new(),
+        target: hull_core::RunTarget::Host,
         seat: worker,
-        ..wrong
+        route_id: "route".into(),
+        model: "model".into(),
     };
     store.begin_run(&worker_run).unwrap();
     store
