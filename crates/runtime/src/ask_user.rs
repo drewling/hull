@@ -225,28 +225,35 @@ impl RuntimeTool for AskUserTool {
             let run = context.run.run;
             let project = context.run.project();
             let attempt = context.attempt;
-            let result = tokio::select! {
-                () = cancellation.cancelled() => {
-                    return Ok(unknown_outcome());
-                },
-                result = crate::store_workers::call(
-                    &store_workers,
-                    store,
-                    move |store: Store| {
-                        let source_task = store
-                            .run_source_task(run, attempt, input.owner)
-                            .map_err(RuntimeError::Store)?;
-                        let mut input = input;
-                        input.request.origin.task = source_task;
-                        store.create_decision_for_run(input).map_err(RuntimeError::Store)?;
-                        drop(changes.send(crate::RuntimeChange::Data {
-                            project,
-                            decision: Some(decision_id),
-                        }));
-                        Ok(())
-                    },
-                ) => result,
-            };
+            if cancellation.is_cancelled() {
+                return Ok(unknown_outcome());
+            }
+            // Once dispatched, retain the worker until it exits; its commit may still be unknown.
+            let worker_cancellation = cancellation.clone();
+            let result = crate::store_workers::call(&store_workers, store, move |store: Store| {
+                if worker_cancellation.is_cancelled() {
+                    return Err(RuntimeError::Provider(
+                        hull_providers::ProviderError::Cancelled,
+                    ));
+                }
+                let source_task = store
+                    .run_source_task(run, attempt, input.owner)
+                    .map_err(RuntimeError::Store)?;
+                let mut input = input;
+                input.request.origin.task = source_task;
+                store
+                    .create_decision_for_run(input)
+                    .map_err(RuntimeError::Store)?;
+                drop(changes.send(crate::RuntimeChange::Data {
+                    project,
+                    decision: Some(decision_id),
+                }));
+                Ok(())
+            })
+            .await;
+            if cancellation.is_cancelled() {
+                return Ok(unknown_outcome());
+            }
             match result {
                 Ok(_receipt) => {
                     let text = serde_json::to_string(&json!({
