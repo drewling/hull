@@ -240,14 +240,6 @@ fn admit_host_wake(
     }
     seat_view::validate_seat_scope(transaction, None, owner)?;
     let message = initial_user_turn.ok_or(StoreError::WakeNotEligible)?;
-    let reused_id: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM transcripts t JOIN runs r ON r.id=t.run_id WHERE t.message_id=?1 AND r.seat_id=?2)",
-        params![message.id().to_string(), owner.to_string()],
-        |row| row.get(0),
-    )?;
-    if reused_id {
-        return Err(StoreError::WakeNotEligible);
-    }
     let valid: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM wake_intents w JOIN decisions d ON d.decision_id=w.decision_id
          WHERE w.id=?1 AND w.project_id IS NULL AND w.task_id IS NULL AND w.target_seat=?2
@@ -255,13 +247,15 @@ fn admit_host_wake(
            AND (w.next_attempt_at IS NULL OR w.next_attempt_at<=?4)
            AND d.project_id IS NULL AND d.state='answered' AND d.source_run_id=w.source_run_id
            AND d.requester_seat_id=w.target_seat AND d.source_call_id IS NOT NULL
-           AND w.continuation_context=?5)",
+           AND w.continuation_context=?5
+           AND NOT EXISTS(SELECT 1 FROM transcripts t JOIN runs r ON r.id=t.run_id WHERE t.message_id=?6 AND r.seat_id=?2))",
         params![
             wake.wake.to_string(),
             owner.to_string(),
             source_run.to_string(),
             Timestamp::now().to_string(),
             context,
+            message.id().to_string(),
         ],
         |row| row.get(0),
     )?;

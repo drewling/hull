@@ -72,6 +72,7 @@ pub struct DecisionInboxPage {
 }
 
 /// Authorization and target scope for one decision read.
+#[derive(Clone, Copy)]
 pub struct DecisionReadScope<'a> {
     actor: Actor,
     authorized_projects: &'a [ProjectId],
