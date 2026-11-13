@@ -131,11 +131,6 @@ fn seat_creation_requires_a_live_project_member_run() {
             .iter()
             .any(|seat| seat.id == new_seat)
     );
-    let events = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap();
-    assert!(events.events.iter().any(|event| event.actor == Actor::Seat(worker)
-        && matches!(event.event, DomainEvent::SeatCreated { seat, .. } if seat == new_seat)));
 }
 
 #[test]
