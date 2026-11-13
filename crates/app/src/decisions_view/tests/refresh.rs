@@ -3,6 +3,93 @@ use super::*;
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "Exercises a blocked Store read and a mounted history refresh together."
+)]
+async fn replacing_history_read_releases_its_foreground_slot(cx: &mut gpui::TestAppContext) {
+    use crate::runtime_data::{RuntimeProjectData, test_support};
+    use hull_core::{CommandId, ProjectId};
+    use hull_runtime::{DecisionInboxFilter, Runtime, ShutdownMode, Store};
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let store = Store::open(root.path().join("inbox.sqlite")).unwrap();
+    let runtime =
+        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    executor
+        .block_on(runtime.create_project(
+            CommandId::new(),
+            project,
+            "Inbox".into(),
+            root.path().to_owned(),
+        ))
+        .unwrap();
+    let data =
+        RuntimeProjectData::for_test(runtime.clone(), executor.handle().clone(), project, "Inbox");
+    let answer = test_support::create_routed_question(&data, &store);
+    let decision = answer.answer.decision;
+    let view_data = data.clone();
+    let (view, window) = cx.add_window_view(move |window, cx| {
+        DecisionsView::new(view_data, DecisionInboxFilter::WaitingOnYou, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.state.selected == Some(decision) && !view.history.is_empty()
+        })
+        .await;
+
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let blocker = executor.spawn_blocking(move || {
+        started_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+    });
+    started_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_history(cx)));
+    window.run_until_parked();
+    executor.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while test_support::foreground_read_count(&data) != 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_history(cx)));
+    window.run_until_parked();
+    executor.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while test_support::foreground_read_count(&data) != 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    });
+    release_tx.send(()).unwrap();
+    executor.block_on(blocker).unwrap();
+    window
+        .condition(&view, |view, _| !view.history.is_empty())
+        .await;
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "Exercises an externally answered question in a mounted Inbox."
 )]
 async fn externally_answered_selected_question_leaves_waiting(cx: &mut gpui::TestAppContext) {
@@ -256,7 +343,7 @@ async fn answering_then_refreshing_an_unchanged_question_shows_no_stale_warning(
         .await;
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            drop(view.refresh_external_projects(&[project], cx));
+            drop(view.refresh_external_projects(Some(&[project]), cx));
         })
     });
     window

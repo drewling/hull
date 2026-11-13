@@ -140,26 +140,32 @@ impl RuntimeHostData {
     }
 
     async fn load_away_decision_context_attempt(&self) -> Result<ScopeAttempt, AwayDataError> {
+        let mut changes = self.subscribe_changes();
         let mut offset = 0;
-        let mut high_water = None;
         let mut projects = Vec::<ProjectId>::new();
         loop {
-            let outcome = self
-                .load_project_list_snapshot(offset, PROJECT_SCOPE_PAGE_SIZE)
-                .await;
-            let snapshot = outcome.result.map_err(AwayDataError::from)?;
-            if high_water.is_some_and(|cursor| cursor != snapshot.cursor) {
-                return Ok(ScopeAttempt::Changed);
-            }
-            high_water = Some(snapshot.cursor);
-            projects.extend(snapshot.page.projects.into_iter().map(|project| project.id));
-            let Some(next_offset) = snapshot.page.next_offset else {
+            let page = self.load_projects(offset, PROJECT_SCOPE_PAGE_SIZE).await?;
+            projects.extend(page.projects.into_iter().map(|project| project.id));
+            let Some(next_offset) = page.next_offset else {
                 break;
             };
             if next_offset <= offset {
                 return Ok(ScopeAttempt::Changed);
             }
             offset = next_offset;
+        }
+        loop {
+            match changes.try_recv() {
+                Ok(hull_runtime::RuntimeChange::Data { .. })
+                | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
+                    return Ok(ScopeAttempt::Changed);
+                }
+                Ok(hull_runtime::RuntimeChange::Run(_)) => continue,
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+                Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                    return Err(ProjectLoadError::ExecutorStopped.into());
+                }
+            }
         }
         if projects.is_empty() {
             return Err(AwayDataError::NoAuthorizedProjects);

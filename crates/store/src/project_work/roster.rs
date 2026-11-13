@@ -1,8 +1,8 @@
 use super::{
-    Actor, CommandId, CommitReceipt, DomainEvent, EventCursor, MAX_PROJECT_ROSTER_LIMIT,
-    OptionalExtension, PodRecord, ProjectId, ProjectRecord, ProjectRoster, ProjectSeatCursor,
-    ProjectSeatPage, Scope, SeatId, SeatRecord, Store, StoreError, Timestamp, TransactionBehavior,
-    append_event, params, parse_id, parse_timestamp, validate_project_exists,
+    Actor, CommandId, CommitReceipt, DomainEvent, MAX_PROJECT_ROSTER_LIMIT, OptionalExtension,
+    PodRecord, ProjectId, ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage, Scope,
+    SeatId, SeatRecord, Store, StoreError, Timestamp, TransactionBehavior, append_event, params,
+    parse_id, parse_timestamp, validate_project_exists,
 };
 use std::path::PathBuf;
 
@@ -77,7 +77,7 @@ impl Store {
         })
     }
 
-    /// Reads a coherent, bounded project roster and its latest project event cursor.
+    /// Reads a coherent, bounded project roster.
     ///
     /// The project timestamp is absent only for rows migrated from a schema that did not record it.
     /// Seats are ordered by creation time and then stable ID. `has_more` reports truncation.
@@ -163,19 +163,11 @@ impl Store {
                 });
             }
             drop(statement);
-            let cursor = transaction.query_row(
-                "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",
-                [project.to_string()],
-                |row| row.get::<_, i64>(0),
-            )?;
             transaction.commit()?;
             Ok(ProjectRoster {
                 project: project_record,
                 pods,
                 seats,
-                cursor: EventCursor::new(
-                    u64::try_from(cursor).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                ),
                 has_more,
             })
         })

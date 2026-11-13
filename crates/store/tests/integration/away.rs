@@ -91,9 +91,16 @@ fn public_store_presence_is_revisioned_and_durable() {
     assert_eq!(store.away_policy().unwrap().revision.get(), 3);
     let returned_interval = store.latest_returned_away_interval().unwrap().unwrap();
     assert_eq!(returned_interval.id, interval);
-    let start_cursor = returned_interval.start_cursor;
-    let end_cursor = returned_interval.ended.unwrap().end_cursor;
-    assert!(start_cursor < end_cursor);
+    assert_eq!(returned_interval.policy_revision.get(), 2);
+    assert_eq!(
+        returned_interval
+            .ended
+            .as_ref()
+            .unwrap()
+            .policy_revision
+            .get(),
+        3
+    );
     assert!(matches!(
         store.set_presence(SetPresenceInput {
             command_id: CommandId::new(),
@@ -109,8 +116,7 @@ fn public_store_presence_is_revisioned_and_durable() {
     let reopened = Store::open(&database).unwrap();
     assert_eq!(reopened.away_policy().unwrap().mode, PresenceMode::Present);
     let saved = reopened.latest_returned_away_interval().unwrap().unwrap();
-    assert_eq!(saved.start_cursor, start_cursor);
-    assert_eq!(saved.ended.unwrap().end_cursor, end_cursor);
+    assert_eq!(saved, returned_interval);
     assert!(matches!(
         reopened.set_presence(SetPresenceInput {
             command_id: CommandId::new(),

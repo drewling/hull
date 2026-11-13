@@ -495,16 +495,32 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
         )
         .await
         .unwrap();
-    assert!(history.events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::DecisionAnswered { answer, .. }
-            if matches!(
-                answer.origin,
-                AnswerOrigin::Automatic {
-                    delegating_authority: Actor::User
-                }
-            ) && answer.actor == Actor::System
-    )));
+    assert!(
+        history
+            .items
+            .iter()
+            .any(|item| item.kind == hull_core::DecisionActivityKind::Answered)
+    );
+    let record = h
+        .runtime
+        .get_decision(
+            &DecisionReadContext::for_local_user(vec![h.project]).unwrap(),
+            h.project,
+            h.decision,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let answer = record
+        .answer
+        .expect("accepted answer remains authoritative");
+    assert!(matches!(
+        answer.origin,
+        AnswerOrigin::Automatic {
+            delegating_authority: Actor::User
+        }
+    ));
+    assert_eq!(answer.actor, Actor::System);
     assert_dispatched_continuation(&h).await;
     h.runtime
         .shutdown(hull_runtime::ShutdownMode::Drain)
@@ -549,7 +565,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(waiting.request.id, decision);
+    assert_eq!(waiting.snapshot.request.id, decision);
     setup
         .shutdown(hull_runtime::ShutdownMode::Drain)
         .await
@@ -563,7 +579,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
             "present-answer",
             "answer_decision",
             serde_json::json!({
-                "project_id": project.to_string(), "decision_id": waiting.request.id.to_string(),
+                "project_id": project.to_string(), "decision_id": waiting.snapshot.request.id.to_string(),
                 "option_id": option.to_string(), "answer": "Use the reversible option", "basis": "Reversible and low risk"
             }),
         ),
@@ -572,7 +588,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
             "answer",
             "answer_decision",
             serde_json::json!({
-                "project_id": project.to_string(), "decision_id": waiting.request.id.to_string(),
+                "project_id": project.to_string(), "decision_id": waiting.snapshot.request.id.to_string(),
                 "option_id": option.to_string(), "answer": "Use the reversible option", "basis": "Reversible and low risk"
             }),
         ),
@@ -638,6 +654,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
             .await
             .unwrap()
             .unwrap()
+            .snapshot
             .request
             .state,
         DecisionState::Open
@@ -673,9 +690,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         )
         .await
         .unwrap();
-    let mut feed = runtime
-        .subscribe_project_events(project, hull_core::EventCursor::ZERO)
-        .unwrap();
+    let mut changes = runtime.subscribe_changes();
     enable_away(&runtime).await;
     let interval = runtime
         .away_policy()
@@ -685,13 +700,18 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let page = feed.next_page().await.unwrap();
-            let answered = page.events.iter().any(|event| matches!(&event.event,
-                hull_core::DomainEvent::DecisionAnswered { answer, .. } if answer.decision == decision));
-            assert!(feed.acknowledge(page.next_cursor));
-            if answered { break; }
+            if let hull_runtime::RuntimeChange::Data {
+                decision: Some(changed),
+                ..
+            } = changes.recv().await.unwrap()
+                && changed == decision
+            {
+                break;
+            }
         }
-    }).await.expect("Away should route and answer the waiting question");
+    })
+    .await
+    .expect("Away should route and answer the waiting question");
     host.requests(|requests| {
         let text = format!("{:?}", requests[2].messages);
         assert!(text.contains(&decision.to_string()));
@@ -706,13 +726,13 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(other.request.state, DecisionState::Open);
+    assert_eq!(other.snapshot.request.state, DecisionState::Open);
     let answered = runtime
         .get_decision(&context, project, decision)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(answered.request.state, DecisionState::Answered);
+    assert_eq!(answered.snapshot.request.state, DecisionState::Answered);
     let wakes = runtime
         .pending_wakes_due(project, Timestamp::now(), 10)
         .await

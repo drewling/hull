@@ -120,27 +120,10 @@ impl ModelPicker {
         self.include_catalog = include;
     }
 
-    pub fn refresh_for_events(
-        &mut self,
-        events: &[hull_core::EventEnvelope],
-        cx: &mut Context<Self>,
-    ) {
-        let changed = events.iter().any(|envelope| {
-            envelope.scope.project() == Some(self.data.project())
-                && matches!(
-                    &envelope.event,
-                    hull_core::DomainEvent::SeatModelSelectionChanged { seat, revision, .. }
-                        if Some(*seat) == self.seat
-                            && self.selection.as_ref().is_none_or(|selection| {
-                                *revision > selection.selection.revision
-                            })
-                )
-        });
-        if changed && self.saving {
-            // Do not invalidate the save generation. An event can arrive after
-            // its follow-up read, so retain the request until saving completes.
+    pub(crate) fn refresh_after_change(&mut self, cx: &mut Context<Self>) {
+        if self.saving {
             self.refresh_after_save = true;
-        } else if changed {
+        } else {
             self.reload(cx);
         }
     }

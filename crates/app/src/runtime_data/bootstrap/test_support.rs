@@ -1,13 +1,24 @@
-use super::{
-    EventCursor, ProjectRuntimeContexts, ReadTracker, RuntimeHostData, RuntimeProjectData,
-};
+use super::{ProjectRuntimeContexts, ReadTracker, RuntimeHostData, RuntimeProjectData};
 use hull_core::ProjectId;
 use hull_runtime::{AnswerDecisionInput, HostProviderRouteSettings, Runtime, Store};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex},
 };
 use tokio::runtime::Handle;
+
+pub(crate) fn foreground_read_count(data: &RuntimeProjectData) -> usize {
+    data.tracker.reads.lock().unwrap().foreground
+}
+
+pub(crate) fn occupy_read_slots(data: &RuntimeProjectData) -> impl Drop {
+    (0..super::MAX_ACTIVE_READS)
+        .map(|_| match data.tracker.begin() {
+            super::ReadAdmission::Acquired(guard) => guard,
+            _ => panic!("read slot should be available"),
+        })
+        .collect::<Vec<_>>()
+}
 
 fn controlled_shell() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
     use std::os::unix::fs::PermissionsExt;
@@ -177,61 +188,6 @@ impl RuntimeProjectData {
             root_recovery_test_gate: Arc::new(Mutex::new(None)),
         }
     }
-
-    pub(crate) fn signal_event_page_wait_for_test(&mut self, sender: mpsc::Sender<()>) {
-        *self
-            .event_page_wait_started
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
-    }
-
-    pub(crate) fn observe_event_subscriptions_for_test(
-        &self,
-        sender: tokio::sync::mpsc::UnboundedSender<EventCursor>,
-    ) {
-        *self
-            .event_subscribed_cursor
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
-    }
-
-    pub(crate) fn fail_next_event_page_for_test(&self) {
-        self.fail_next_event_page
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    pub(crate) async fn wait_event_projection_barrier_for_test(&self) {
-        let barrier = self
-            .event_projection_barrier
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        if let Some((started, release)) = barrier {
-            let _test_result = started.send(());
-            release.notified().await;
-        }
-    }
-
-    pub(crate) fn observe_event_apply_for_test(
-        &self,
-        sender: tokio::sync::mpsc::UnboundedSender<bool>,
-    ) {
-        *self
-            .event_apply_result
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
-    }
-
-    pub(crate) fn report_event_apply_for_test(&self, applied: bool) {
-        if let Some(observer) = self
-            .event_apply_result
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
-            let _test_result = observer.send(applied);
-        }
-    }
 }
 
 impl RuntimeHostData {
@@ -250,11 +206,6 @@ impl RuntimeHostData {
             runtime,
             executor,
             route_settings,
-            event_page_wait_started: Arc::new(Mutex::new(None)),
-            event_subscribed_cursor: Arc::new(Mutex::new(None)),
-            fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            event_projection_barrier: Arc::new(Mutex::new(None)),
-            event_apply_result: Arc::new(Mutex::new(None)),
             tracker: Arc::new(ReadTracker::new()),
             user_root: None,
         }

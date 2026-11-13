@@ -45,7 +45,6 @@ fn project_and_seat_roster_persists_events_after_reopen() {
         .events_after(project, EventCursor::ZERO, 20)
         .unwrap()
         .events;
-    assert_eq!(events.last().map(|event| event.cursor), Some(roster.cursor));
     assert_eq!(
         events
             .iter()

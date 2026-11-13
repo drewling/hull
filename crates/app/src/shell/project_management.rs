@@ -251,9 +251,7 @@ impl AppShell {
     }
 
     pub(super) fn reset_project_event_consumer(&mut self) {
-        self.project_event_generation = self.project_event_generation.wrapping_add(1);
-        drop(self.project_event_task.take());
-        self.project_event_progress = project_events::ProjectEventProgress::default();
+        drop(self.project_home_task.take());
     }
 
     pub(super) fn rename_project(

@@ -199,7 +199,6 @@ mod tests {
         assert_eq!(reopened_snapshot.execution_input, snapshot.execution_input);
         assert_eq!(reopened_snapshot.owner, snapshot.owner);
         assert_eq!(reopened_snapshot.state, snapshot.state);
-        assert_eq!(reopened_snapshot.cursor, snapshot.cursor);
         assert_eq!(reopened.pending_wakes(project).unwrap(), wakes);
     }
 

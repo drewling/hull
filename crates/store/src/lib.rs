@@ -28,7 +28,6 @@ mod project_completed_work;
 mod project_definition;
 mod project_lead;
 mod project_lead_work;
-mod project_list_events;
 mod project_mutation;
 mod project_paths;
 mod project_reads;
@@ -49,6 +48,7 @@ mod usage;
 mod user_profile;
 mod wake_commands;
 mod wake_queries;
+mod work_activity;
 mod work_creation;
 mod work_lifecycle;
 mod work_outcome;
@@ -59,7 +59,7 @@ pub use decision::{
     DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionRecord,
     StopRunWithDecisionInput,
 };
-pub(crate) use events::{append_event, append_event_with_scope, current_cursor};
+pub(crate) use events::{append_event, current_cursor};
 pub use generation_admission::{
     GenerateAdmission, GenerateAdmissionOptions, WakeGenerateAdmission,
 };
@@ -75,7 +75,6 @@ pub use project_definition::{
     PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::ProjectLeadProvision;
-pub use project_list_events::MAX_PROJECT_LIST_CHANGE_PAGE_SIZE;
 pub use project_mutation::{
     ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState, ReplaceLeadSeatInstruction,
@@ -107,7 +106,7 @@ pub(crate) use work_validation::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 88;
+pub const CURRENT_SCHEMA_VERSION: i64 = 89;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -276,8 +275,6 @@ pub enum StoreError {
     DecisionBlockerChanged,
     #[error("decision inbox/history/outbox cursor is invalid for this query context")]
     InvalidDecisionCursor,
-    #[error("project-list event cursor is invalid or no longer present in the shared journal")]
-    InvalidProjectListCursor,
     #[error("decision payload is invalid")]
     InvalidDecision,
     #[error("routine definition or occurrence is invalid")]

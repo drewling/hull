@@ -59,7 +59,6 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
     assert_eq!(snapshot.seats.len(), 2);
     assert!(snapshot.seats.iter().any(|seat| seat.seat == first));
     assert!(snapshot.seats.iter().any(|seat| seat.seat == second));
-    assert_eq!(snapshot.cursor, before.next_cursor);
     assert!(
         snapshot
             .seats
@@ -81,7 +80,6 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
     let reopened = Store::open(&database).unwrap();
     let after_reopen = reopened.seat_view_snapshot(project, 10).unwrap();
     assert_eq!(after_reopen.project, snapshot.project);
-    assert_eq!(after_reopen.cursor, snapshot.cursor);
     assert_eq!(after_reopen.seats, snapshot.seats);
     assert!(after_reopen.observed_at >= snapshot.observed_at);
     assert!(matches!(
@@ -278,7 +276,6 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     let second = reopened
         .transcript_page(Some(project), run, Some(cursor), 1, 4096)
         .unwrap();
-    assert_eq!(second.snapshot_cursor, first.snapshot_cursor);
     assert_eq!(second.high_water_sequence, Some(1));
     assert_eq!(
         second
@@ -300,7 +297,6 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         first
             .high_water_sequence
             .expect("transcript has a high-water sequence"),
-        first.snapshot_cursor,
     );
     assert!(matches!(
         reopened.transcript_page(Some(project), run, Some(rewind_cursor), 1, 4096),
