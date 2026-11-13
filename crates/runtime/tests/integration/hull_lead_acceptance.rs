@@ -171,20 +171,61 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[tokio::test]
-async fn project_free_question_is_visible_and_answer_continues_once() {
-    use hull_core::{
-        Actor, AnswerOrigin, AwayIntervalId, DecisionAnswer, DecisionResponsePayload,
-        DecisionScope, DecisionSource, DecisionValue, PresenceMode, SetPresenceInput, Timestamp,
-        WakeId, WakeTarget,
-    };
-    use hull_runtime::{
-        AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, RuntimeChange,
-        WakeDispatchInput, WakeDispatchOutcome, WakeFailure, WakeRetryDecision,
-    };
+use hull_core::{
+    Actor, AnswerOrigin, AwayIntervalId, DecisionAnswer, DecisionResponsePayload, DecisionScope,
+    DecisionSnapshot, DecisionSource, DecisionValue, PresenceMode, SetPresenceInput, Timestamp,
+    WakeId, WakeTarget,
+};
+use hull_runtime::{
+    AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, RuntimeChange,
+    WakeDispatchInput, WakeDispatchOutcome, WakeFailure, WakeRetryDecision,
+};
 
-    let root = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![
+struct HostQuestionFixture {
+    root: tempfile::TempDir,
+    runtime: Runtime,
+    provider: Arc<ScriptedProvider>,
+    interval: AwayIntervalId,
+    changes: tokio::sync::broadcast::Receiver<RuntimeChange>,
+    source_run: RunId,
+    snapshot: DecisionSnapshot,
+}
+
+fn host_question_runtime(
+    root: &std::path::Path,
+    provider: Arc<ScriptedProvider>,
+    id: &str,
+) -> Runtime {
+    let (route, provider_id) = route(id);
+    Runtime::new(
+        Store::open(root.join("store.sqlite")).unwrap(),
+        root.join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap()
+}
+
+async fn set_host_presence(runtime: &Runtime, interval: AwayIntervalId, mode: PresenceMode) {
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode,
+            interval: Some(interval),
+        })
+        .await
+        .unwrap();
+}
+
+fn host_question_provider() -> Arc<ScriptedProvider> {
+    Arc::new(ScriptedProvider::new(vec![
         tool_calls_turn(&[
             (
                 "ask",
@@ -202,33 +243,16 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
             ),
         ]),
         text_turn("Continuing north"),
-    ]));
-    let (route, provider_id) = route("host-question");
-    let store_path = root.path().join("store.sqlite");
-    let runtime = Runtime::new(
-        Store::open(&store_path).unwrap(),
-        root.path().join("artifacts"),
-        vec![route],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .unwrap();
+    ]))
+}
+
+async fn host_question_fixture() -> HostQuestionFixture {
+    let root = tempfile::tempdir().unwrap();
+    let provider = host_question_provider();
+    let runtime = host_question_runtime(root.path(), provider.clone(), "host-question");
     let interval = AwayIntervalId::new();
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Away,
-            interval: Some(interval),
-        })
-        .await
-        .unwrap();
-    let mut changes = runtime.subscribe_changes();
+    set_host_presence(&runtime, interval, PresenceMode::Away).await;
+    let changes = runtime.subscribe_changes();
     let source_run = RunId::new();
     runtime
         .send_to_seat(DeliverSeatMessageInput {
@@ -265,19 +289,26 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
             .unwrap()
             .blocks
     );
-    let snapshot = &inbox.decisions[0];
+    let snapshot = inbox.decisions[0].clone();
     assert_eq!(snapshot.request.scope, DecisionScope::Host);
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Present,
-            interval: Some(interval),
-        })
-        .await
-        .unwrap();
+    HostQuestionFixture {
+        root,
+        runtime,
+        provider,
+        interval,
+        changes,
+        source_run,
+        snapshot,
+    }
+}
+
+async fn assert_host_briefing_and_project_scope(fixture: &HostQuestionFixture) {
+    let runtime = &fixture.runtime;
+    let snapshot = &fixture.snapshot;
+    let root = &fixture.root;
+    let interval = fixture.interval;
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    set_host_presence(runtime, interval, PresenceMode::Present).await;
     let briefing = runtime.away_briefing(&context, interval).await.unwrap();
     assert!(
         briefing
@@ -308,6 +339,13 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
             .decisions
             .is_empty()
     );
+}
+
+async fn assert_host_question_provenance(fixture: &mut HostQuestionFixture) {
+    let runtime = &fixture.runtime;
+    let snapshot = &fixture.snapshot;
+    let source_run = fixture.source_run;
+    let changes = &mut fixture.changes;
     let Some(DecisionSource::ToolCall {
         run,
         attempt,
@@ -329,9 +367,11 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
     ))));
     assert_eq!(attempt, hull_core::AttemptId::FIRST);
     assert!(std::iter::from_fn(|| changes.try_recv().ok()).any(|change| matches!(change, RuntimeChange::Data { project: None, decision: Some(id) } if id == snapshot.request.id)));
-    let wake = WakeId::new();
+}
+
+fn host_answer(snapshot: &DecisionSnapshot, wake: WakeId) -> AnswerDecisionInput {
     let option = &snapshot.request.response_options[0];
-    let answer = AnswerDecisionInput {
+    AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: snapshot.request.id,
             expected_revision: snapshot.request.revision,
@@ -347,7 +387,15 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
         },
         owner: None,
         continuation_wake: Some(wake),
-    };
+    }
+}
+
+async fn answer_host_question(fixture: &HostQuestionFixture) -> (WakeId, WakeDispatchInput) {
+    let runtime = &fixture.runtime;
+    let snapshot = &fixture.snapshot;
+    let source_run = fixture.source_run;
+    let wake = WakeId::new();
+    let answer = host_answer(snapshot, wake);
     runtime.answer_decision(answer.clone()).await.unwrap();
     runtime.answer_decision(answer).await.unwrap();
     let wakes = runtime
@@ -392,6 +440,17 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
         effort: None,
         max_output_tokens: None,
     };
+    (wake, input)
+}
+
+async fn assert_host_continuation(
+    fixture: &HostQuestionFixture,
+    wake: WakeId,
+    input: WakeDispatchInput,
+) {
+    let runtime = &fixture.runtime;
+    let provider = &fixture.provider;
+    let past = Timestamp::from_utc(jiff::Timestamp::new(1_000_000_000, 0).unwrap()).unwrap();
     assert!(
         matches!(runtime.dispatch_wake(input.clone()).await.unwrap(), WakeDispatchOutcome::Dispatched { wake: id } if id == wake)
     );
@@ -415,7 +474,16 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
         assert!(format!("{:?}", requests[1].messages).contains("North"));
         assert!(format!("{:?}", requests[1].messages).contains("Which direction?"));
     });
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn project_free_question_is_visible_and_answer_continues_once() {
+    let mut fixture = host_question_fixture().await;
+    assert_host_briefing_and_project_scope(&fixture).await;
+    assert_host_question_provenance(&mut fixture).await;
+    let (wake, input) = answer_host_question(&fixture).await;
+    assert_host_continuation(&fixture, wake, input).await;
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
@@ -433,18 +501,7 @@ async fn project_free_question_rejects_project_file_references() {
         ),
         text_turn("The reference was rejected"),
     ]));
-    let (route, provider_id) = route("host-invalid-reference");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![route],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider,
-        }],
-    )
-    .unwrap();
+    let runtime = host_question_runtime(root.path(), provider, "host-invalid-reference");
     let run = RunId::new();
     runtime
         .send_to_seat(DeliverSeatMessageInput {
