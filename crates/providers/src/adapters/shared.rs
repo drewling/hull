@@ -19,11 +19,6 @@ use tokio_util::sync::CancellationToken;
 use crate::{FailureKind, ProviderError, SseDecoder};
 use hull_core::{ContentBlock, ToolOutcome, ToolSchema};
 
-#[cfg(test)]
-tokio::task_local! {
-    pub(super) static ERROR_BODY_READER_ADMITTED: tokio::sync::mpsc::UnboundedSender<()>;
-}
-
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 const MAX_PROVIDER_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_PROVIDER_TOOL_NAME_BYTES: usize = 64;
@@ -232,9 +227,6 @@ async fn consume_error_body_prefix(
     response: &mut Response,
     cancellation: &CancellationToken,
 ) -> Result<Vec<u8>, ProviderError> {
-    #[cfg(test)]
-    let _test_result = ERROR_BODY_READER_ADMITTED.try_with(|sender| sender.send(()));
-
     let mut consumed = 0;
     let mut body = Vec::with_capacity(MAX_ERROR_BODY_BYTES);
     while consumed < MAX_ERROR_BODY_BYTES {

@@ -200,24 +200,6 @@ impl RuntimeProjectData {
             .await
             .map_err(super::map_join_error)?
     }
-
-    #[cfg(test)]
-    async fn revoke_default_project_lead_for_test(
-        &self,
-        seat: hull_core::SeatId,
-    ) -> Result<(), ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        self.executor
-            .spawn(async move {
-                runtime
-                    .revoke_project_lead(project, seat)
-                    .await
-                    .map_err(ProjectLoadError::from)
-            })
-            .await
-            .map_err(super::map_join_error)?
-    }
 }
 
 async fn observed_project_root_issue(
@@ -655,8 +637,11 @@ mod tests {
         assert_eq!(outcome.lead_designation.unwrap().seat, Some(original_lead));
         assert_eq!(outcome.needs_you.unwrap(), 0);
 
-        block_on_without_tokio(data.revoke_default_project_lead_for_test(original_lead))
-            .expect("lead revocation succeeds");
+        let project = data.project();
+        block_on_without_tokio(data.submit_project_command(move |runtime| async move {
+            runtime.revoke_project_lead(project, original_lead).await
+        }))
+        .expect("lead revocation succeeds");
         let revoked = block_on_without_tokio(data.load_project_home(selection));
         assert_eq!(
             revoked.lead_designation.unwrap().state,
