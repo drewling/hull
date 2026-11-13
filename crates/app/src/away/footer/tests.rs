@@ -48,4 +48,27 @@ fn reopening_briefing_does_not_toggle_away(cx: &mut gpui::TestAppContext) {
     window.simulate_click(bounds.center(), gpui::Modifiers::default());
     assert_eq!(opened.get(), 1);
     assert_eq!(toggled.get(), 0);
+    window.update(|window, cx| window.blur(cx));
+    let mut focused = false;
+    for _ in 0..4 {
+        window.update(|window, cx| window.focus_next(cx));
+        focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label() == Some("Open latest Away briefing")
+                        && item.focused() == Some(true)
+                })
+        });
+        if focused {
+            break;
+        }
+    }
+    assert!(focused, "briefing is keyboard reachable");
+    window.simulate_keystrokes("enter");
+    assert_eq!(opened.get(), 2, "Enter opens the briefing");
+    window.simulate_keystrokes("space");
+    assert_eq!(opened.get(), 3, "Space opens the briefing");
+    assert_eq!(toggled.get(), 0);
 }
