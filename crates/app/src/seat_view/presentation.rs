@@ -136,19 +136,29 @@ impl SeatView {
         let Some(seat) = self.seat() else {
             return div()
                 .w_full()
-                .px(px(spacing::MD))
-                .py(px(spacing::SM))
-                .text_size(px(TITLE_SIZE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("Hull")
-                .when(self.away, |header| {
-                    header.child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(cx.hull_theme().accent)
-                            .child("Away is on"),
-                    )
-                })
+                .flex()
+                .justify_center()
+                .border_b_1()
+                .border_color(cx.hull_theme().border)
+                .child(
+                    div()
+                        .w(px(crate::theme::CHAT_COLUMN_MAX_WIDTH))
+                        .max_w_full()
+                        .min_w_0()
+                        .px(px(spacing::MD))
+                        .py(px(spacing::SM))
+                        .text_size(px(TITLE_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("Hull")
+                        .when(self.away, |header| {
+                            header.child(
+                                div()
+                                    .text_size(px(META_SIZE))
+                                    .text_color(cx.hull_theme().accent)
+                                    .child("Away is on"),
+                            )
+                        }),
+                )
                 .into_any_element();
         };
         let title = match &seat.current_task {
@@ -181,42 +191,50 @@ impl SeatView {
 
         div()
             .w_full()
-            .px(px(spacing::MD))
-            .py(px(spacing::SM))
             .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
+            .justify_center()
             .border_b_1()
             .border_color(cx.hull_theme().border)
             .child(
                 div()
-                    .w_full()
+                    .w(px(crate::theme::CHAT_COLUMN_MAX_WIDTH))
+                    .max_w_full()
+                    .min_w_0()
+                    .px(px(spacing::MD))
+                    .py(px(spacing::SM))
                     .flex()
-                    .items_center()
-                    .gap(px(spacing::SM))
+                    .flex_col()
+                    .gap(px(spacing::XS))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(spacing::SM))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .text_size(px(TITLE_SIZE))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(cx.hull_theme().text)
+                                    .child(title),
+                            )
+                            .child(status)
+                            .when_some(stop_action, gpui::ParentElement::child)
+                            .child(overflow),
+                    )
+                    .child(
+                        div()
+                            .w_full()
                             .overflow_hidden()
                             .text_ellipsis()
-                            .text_size(px(TITLE_SIZE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(cx.hull_theme().text)
-                            .child(title),
-                    )
-                    .child(status)
-                    .when_some(stop_action, gpui::ParentElement::child)
-                    .child(overflow),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .text_size(px(META_SIZE))
-                    .text_color(cx.hull_theme().text_muted)
-                    .child(metadata),
+                            .text_size(px(META_SIZE))
+                            .text_color(cx.hull_theme().text_muted)
+                            .child(metadata),
+                    ),
             )
             .into_any_element()
     }
@@ -263,6 +281,22 @@ impl SeatView {
             !is_run_unknown && self.provider_recovery_blocks_send_now(cx);
         self.sync_send_blocked_placeholder(window, cx);
         let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
+        let error = self
+            .failed_sent_drafts
+            .first()
+            .map(|(_, error)| error.clone())
+            .or_else(|| self.composer_error.clone())
+            .or(self.active_stop_error())
+            .or_else(|| picker.and_then(|picker| picker.error.clone()));
+        let notice = self
+            .schedule_block_reason()
+            .map(str::to_owned)
+            .or_else(|| self.composer_notice.clone())
+            .or_else(|| {
+                (error.is_none() && !has_recovery_notice)
+                    .then(|| picker.and_then(|picker| picker.notice(Some(self.seat_name()))))
+                    .flatten()
+            });
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
             routine_selected: self.schedule_selected,
@@ -288,13 +322,7 @@ impl SeatView {
                     "Copy message"
                 }
             }),
-            error: self
-                .failed_sent_drafts
-                .first()
-                .map(|(_, error)| error.clone())
-                .or_else(|| self.composer_error.clone())
-                .or(self.active_stop_error())
-                .or_else(|| picker.and_then(|picker| picker.error.clone())),
+            error,
             send_disabled_reason: if let Some(reason) = self.schedule_block_reason() {
                 Some(reason.to_owned())
             } else if let Some(picker) = picker {
@@ -308,15 +336,7 @@ impl SeatView {
                     .map(|recovery| recovery.message.clone())
             },
             editor_disabled: self.composer_sending,
-            notice: self
-                .schedule_block_reason()
-                .map(str::to_owned)
-                .or_else(|| self.composer_notice.clone())
-                .or_else(|| {
-                    (!has_recovery_notice)
-                        .then(|| picker.and_then(|picker| picker.notice(Some(self.seat_name()))))
-                        .flatten()
-                }),
+            notice,
             sending: self.composer_sending,
             stop_active: self.target.project.is_none() && self.active_run().is_some(),
             stop_disabled: self.stop_requested_for.is_some(),

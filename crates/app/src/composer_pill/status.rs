@@ -238,22 +238,15 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let theme = cx.hull_theme();
-        let mut messages = self.voice_status_messages(cx);
-        if (self.config.reserve_model_status_line || self.status.model_status.is_some())
-            && let Some(model_status) = self.model_status_message(window, cx)
-        {
-            messages.push(model_status);
-        }
         let dictation_notice = self
             .dictation
             .as_ref()
             .and_then(|dictation| dictation.read(cx).notice().map(str::to_owned));
         if let Some(notice) = self.status.notice.clone().or(dictation_notice) {
-            let index = messages.len();
             let loading_notice = notice == crate::model_picker::LOADING_MODEL_STATUS;
-            messages.push(
+            return vec![
                 div()
-                    .id(format!("{}.status-{index}", self.config.id_prefix))
+                    .id(format!("{}.status", self.config.id_prefix))
                     .w_full()
                     .min_w_0()
                     .role(gpui::Role::Status)
@@ -269,9 +262,17 @@ impl Composer {
                     .child(notice)
                     .test_support()
                     .into_any_element(),
-            );
+            ];
         }
-        messages
+        if let Some(error) = self.error_view(cx) {
+            return vec![error.into_any_element()];
+        }
+        if (self.config.reserve_model_status_line || self.status.model_status.is_some())
+            && let Some(model_status) = self.model_status_message(window, cx)
+        {
+            return vec![model_status];
+        }
+        self.voice_status_messages(cx).into_iter().take(1).collect()
     }
 
     fn recovery_action(

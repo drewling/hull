@@ -112,6 +112,36 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
 }
 
 #[gpui::test]
+fn composer_status_prefers_the_notice_and_shows_only_one_message(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|_, cx| {
+        view.update(cx, |this, cx| {
+            this.props.error = Some("Could not send message".to_owned());
+            this.props.notice = Some("Provider notice".to_owned());
+            this.props.model_status = Some("Next: applies on the next turn".to_owned());
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let labels: Vec<_> = snapshots
+            .iter()
+            .filter_map(|snapshot| snapshot.label())
+            .map(str::to_owned)
+            .collect();
+        assert!(labels.iter().any(|label| label == "Provider notice"));
+        assert!(!labels.iter().any(|label| label == "Could not send message"));
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label == "Next: applies on the next turn")
+        );
+    });
+}
+
+#[gpui::test]
 fn retry_button_dispatches_model_reload(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
