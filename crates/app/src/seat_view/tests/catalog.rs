@@ -48,7 +48,7 @@ fn mock_chat_models_server(request_count: usize) -> (String, std::thread::JoinHa
     (endpoint, server)
 }
 
-fn mount_catalog_view(
+pub(super) fn mount_catalog_view(
     test_cx: &mut gpui::TestAppContext,
     data: RuntimeProjectData,
     target: SeatViewTarget,
@@ -147,7 +147,7 @@ fn catalog_fixture(
     (runtime, data, target, seat_view)
 }
 
-fn scripted_model_fixture(
+pub(super) fn scripted_model_fixture(
     root: &std::path::Path,
     executor: &tokio::runtime::Runtime,
     provider: Arc<ScriptedProvider>,

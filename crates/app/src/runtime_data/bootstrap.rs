@@ -213,7 +213,7 @@ impl RuntimeProjectData {
         } else {
             None
         };
-        self.send_seat_message_with_instruction(seat, text, instruction, run)
+        self.send_seat_message_with_instruction(seat, text, instruction, None, run)
             .await
     }
 
@@ -315,8 +315,15 @@ impl RuntimeProjectData {
              After it succeeds, summarize the persisted target, schedule and time zone, and next run from the tool result. \
              If creation succeeded but its saved details could not be reloaded, say that and do not create another routine."
         );
+        let display_text = format!("Schedule request: {}", text.trim());
         let result = self
-            .send_seat_message_with_instruction(seat, text, Some(instruction), run)
+            .send_seat_message_with_instruction(
+                seat,
+                text,
+                Some(instruction),
+                Some(display_text),
+                run,
+            )
             .await?;
         Ok((lead, result))
     }
@@ -326,9 +333,10 @@ impl RuntimeProjectData {
         seat: RuntimeSeatView,
         text: String,
         instruction: Option<String>,
+        display_text: Option<String>,
         run: RunId,
     ) -> Result<SeatMessageResult, String> {
-        self.send_seat_message_with_instruction_inner(seat, text, instruction, run)
+        self.send_seat_message_with_instruction_inner(seat, text, instruction, display_text, run)
             .await
     }
 
@@ -337,6 +345,7 @@ impl RuntimeProjectData {
         seat: RuntimeSeatView,
         text: String,
         instruction: Option<String>,
+        display_text: Option<String>,
         run: RunId,
     ) -> Result<SeatMessageResult, String> {
         let task = TaskId::new();
@@ -347,6 +356,10 @@ impl RuntimeProjectData {
             Role::User,
             message_blocks(instruction, text.clone()),
         );
+        let authored_message = match display_text {
+            Some(display_text) => authored_message.with_display_text(display_text),
+            None => authored_message,
+        };
         self.start_work_with_progress(
             WorkStartPlan {
                 create: CreateWorkInput {
