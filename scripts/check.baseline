@@ -1,4 +1,4 @@
-app_env_read 17
+app_env_read 16
 app_key_down 26
 app_store_types 35
 clippy:disallowed_methods 31
@@ -6,15 +6,15 @@ clippy:fn_params_excessive_bools 40
 clippy:indexing_slicing 153
 clippy:struct_excessive_bools 18
 clippy:too_many_arguments 131
-clippy:too_many_lines 319
-command_id_new 152
+clippy:too_many_lines 323
+command_id_new 151
 const_max 87
 dead_pub_fn 2
-docs_md_lines 1881
+docs_md_lines 1897
 docs_unlisted_md 0
 fake_provider 13
-files_over_600 33
-for_test_fn 4
+files_over_600 32
+for_test_fn 3
 foreign_identity 1
 generation_counter 9
 legacy 5
@@ -30,6 +30,6 @@ store_error_variants 82
 store_fs_io 9
 store_json_extract 15
 test_targets 0
-tokio_runtime_builder 4
+tokio_runtime_builder 5
 ui_colour 4
 ui_px 103
