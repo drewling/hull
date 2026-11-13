@@ -126,7 +126,18 @@ pub(super) fn read(
     if cancellation.is_cancelled() {
         return Err(PageError::Cancelled);
     }
-    let mut file = open_bound(root, path).map_err(|_| PageError::Read)?;
+    let file = open_bound(root, path).map_err(|_| PageError::Read)?;
+    read_file(file, request, cancellation)
+}
+
+pub(super) fn read_file(
+    mut file: std::fs::File,
+    request: &Request,
+    cancellation: &CancellationToken,
+) -> Result<PageRead, PageError> {
+    if cancellation.is_cancelled() {
+        return Err(PageError::Cancelled);
+    }
     let before = file.metadata().map_err(|_| PageError::Read)?;
     if request.offset > before.len() {
         return Err(PageError::InvalidPage);

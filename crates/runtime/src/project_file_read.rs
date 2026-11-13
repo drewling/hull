@@ -135,7 +135,7 @@ fn read_project_text_or_first_page(
     let file = open::open_bound(root, relative)?;
     if file.metadata().map_err(project_read_cause)?.len() > MAX_INLINE_PROJECT_READ_BYTES {
         return Ok(
-            match paging::read(root, relative, &paging::Request::first_page(), cancellation) {
+            match paging::read_file(file, &paging::Request::first_page(), cancellation) {
                 Ok(page) => DefaultProjectRead::Page(page),
                 Err(error) => DefaultProjectRead::Failed(error.outcome()),
             },
