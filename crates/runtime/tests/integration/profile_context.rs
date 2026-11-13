@@ -96,7 +96,7 @@ async fn away_profile_reaches_only_leads_as_untrusted_non_system_context() {
     runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            seat: SeatId::HULL_LEAD,
+            seat: runtime.hull_seat_id(),
             message: message(),
             execution: SeatMessageExecution {
                 run: RunId::new(),
@@ -143,7 +143,7 @@ async fn away_profile_reaches_only_leads_as_untrusted_non_system_context() {
     runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            seat: SeatId::HULL_LEAD,
+            seat: runtime.hull_seat_id(),
             message: message(),
             execution: SeatMessageExecution {
                 run: RunId::new(),
@@ -173,7 +173,7 @@ async fn away_profile_reaches_only_leads_as_untrusted_non_system_context() {
     runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            seat: SeatId::HULL_LEAD,
+            seat: runtime.hull_seat_id(),
             message: message(),
             execution: SeatMessageExecution {
                 run: RunId::new(),

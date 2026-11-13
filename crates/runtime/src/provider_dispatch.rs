@@ -38,7 +38,7 @@ pub(super) async fn prepare_dispatch(
 
     if include_profile {
         let is_lead = match project {
-            None => *owner == SeatId::HULL_LEAD,
+            None => *owner == runtime.hull_seat_id(),
             Some(project) => runtime
                 .project_lead_designation(*project)
                 .await

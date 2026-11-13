@@ -75,7 +75,7 @@ pub(crate) async fn targeted(
                 reason: "the source run is no longer authorized".into(),
             };
         }
-    } else if record.context.owner != hull_core::SeatId::HULL_LEAD {
+    } else if record.context.owner != runtime.hull_seat_id() {
         return ToolOutcome::Denied {
             reason: "the host run is not authorized".into(),
         };
