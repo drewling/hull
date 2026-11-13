@@ -1,6 +1,6 @@
 use super::*;
 use gpui::Modifiers;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 fn schedule_view_fixture<'a>(
     test_cx: &'a mut gpui::TestAppContext,
@@ -95,14 +95,75 @@ async fn send_schedule_request(
     window
         .condition(view, |view, _| !view.composer_sending)
         .await;
+    wait_for_completed_turn(view, window).await;
 }
 
-fn assert_transcript_prompt(
+async fn wait_for_completed_turn(view: &Entity<SeatView>, window: &mut gpui::VisualTestContext) {
+    let test_cx = window.cx.clone();
+    let completed = view.condition::<super::SeatViewEvent>(&test_cx, |view, _| {
+        matches!(view.current_run, Ok(None))
+    });
+    let timeout = window.executor().timer(Duration::from_secs(5));
+    let completed = matches!(
+        futures_util::future::select(Box::pin(completed), Box::pin(timeout)).await,
+        futures_util::future::Either::Left(((), _))
+    );
+    assert!(
+        completed,
+        "scheduled turn did not finish; visible transcript labels: {:?}",
+        visible_transcript_labels(window)
+    );
+}
+
+async fn wait_for_transcript_prompt_row(
+    view: &Entity<SeatView>,
+    window: &mut gpui::VisualTestContext,
+    expected_display_text: &str,
+) {
+    let test_cx = window.cx.clone();
+    let transcript = window.update(|_, cx| view.read(cx).transcript.clone());
+    let has_prompt =
+        transcript.condition::<crate::transcript::TranscriptEvent>(&test_cx, |transcript, _| {
+            crate::transcript::tests::has_user_prompt_display_text(
+                transcript,
+                expected_display_text,
+            )
+        });
+    let timeout = window.executor().timer(Duration::from_secs(5));
+    let rendered = matches!(
+        futures_util::future::select(Box::pin(has_prompt), Box::pin(timeout)).await,
+        futures_util::future::Either::Left(((), _))
+    );
+    assert!(
+        rendered,
+        "transcript prompt did not render within 5s; expected {expected_display_text:?}; labels: {:?}",
+        visible_transcript_labels(window)
+    );
+}
+
+fn visible_transcript_labels(window: &mut gpui::VisualTestContext) -> Vec<String> {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter_map(|item| item.label().map(str::to_owned))
+            .collect()
+    })
+}
+
+async fn assert_transcript_prompt(
     runtime: &Runtime,
     executor: &tokio::runtime::Runtime,
     target: SeatViewTarget,
+    view: &Entity<SeatView>,
     window: &mut gpui::VisualTestContext,
 ) {
+    wait_for_transcript_prompt_row(
+        view,
+        window,
+        "Schedule request: Review support tickets monthly",
+    )
+    .await;
     let project = target.project.expect("project lead target");
     let runs = executor
         .block_on(runtime.seat_transcript_runs(Some(project), target.seat))
@@ -125,20 +186,13 @@ fn assert_transcript_prompt(
         .collect::<Vec<_>>()
         .join("\n");
     assert!(content.contains("The user selected Routine intent."));
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-        let labels = gpui_kit::base::test_support::snapshots(window)
+    let labels = visible_transcript_labels(window);
+    assert!(
+        labels
             .iter()
-            .filter_map(|item| item.label().map(str::to_owned))
-            .collect::<Vec<_>>();
-        assert!(
-            labels
-                .iter()
-                .any(|label| label.contains("Copy message") && label.contains("from You")),
-            "visible transcript labels: {labels:?}"
-        );
-    });
+            .any(|label| label.contains("Copy message") && label.contains("from You")),
+        "visible transcript labels: {labels:?}"
+    );
 }
 
 #[gpui::test]
@@ -159,8 +213,7 @@ async fn schedule_prompt_is_labeled_without_changing_provider_content(
         schedule_view_fixture(test_cx, root.path(), &executor, provider.clone());
     send_schedule_request(&view, window, &provider).await;
     assert_provider_received_full_routine_prompt(&provider);
-    window.run_until_parked();
-    assert_transcript_prompt(&runtime, &executor, target, window);
+    assert_transcript_prompt(&runtime, &executor, target, &view, window).await;
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();

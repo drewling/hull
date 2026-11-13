@@ -60,6 +60,12 @@ pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
     view.error.is_some()
 }
 
+pub(crate) fn has_user_prompt_display_text(view: &TranscriptView, expected: &str) -> bool {
+    view.rows.iter().any(|row| {
+        row.message().role() == Role::User && row.message().display_text() == Some(expected)
+    })
+}
+
 fn transcript_block(sequence: u64, text: &str) -> TranscriptMessageBlock {
     TranscriptMessageBlock {
         sequence,
