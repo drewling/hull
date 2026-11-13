@@ -9,6 +9,15 @@ use std::sync::Arc;
 use tempfile::TempDir;
 use tokio::sync::Notify;
 
+pub(crate) fn diagnostic(view: &SeatView, cx: &gpui::App) -> String {
+    format!(
+        "stream_run={:?}; current_run={:?}; transcript={}",
+        view.stream_run,
+        view.current_run,
+        crate::transcript::tests::diagnostic(view.transcript.read(cx))
+    )
+}
+
 struct SeatViewFocusHarness {
     view: Entity<SeatView>,
 }
