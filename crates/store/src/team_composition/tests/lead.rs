@@ -80,6 +80,65 @@ fn non_designated_member_can_create_a_pod() {
 }
 
 #[test]
+fn seat_creation_requires_a_live_project_member_run() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("team.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let lead = SeatId::new();
+    create_lead_project(&store, directory.path(), project, lead);
+    let worker = SeatId::new();
+    store
+        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+        .unwrap();
+    let authority = lead_run_authority(&store, project, worker);
+    let new_seat = SeatId::new();
+    let input = hull_core::CreateSeatInput {
+        command_id: CommandId::new(),
+        project,
+        seat: new_seat,
+        name: "New seat".into(),
+        role: "worker".into(),
+        actor: Actor::Seat(worker),
+    };
+    assert!(
+        store
+            .create_seat_for_run(input.clone(), authority.run, lead)
+            .is_err()
+    );
+    store
+        .finish_run(authority.run, hull_core::RunState::Cancelled, worker, None)
+        .unwrap();
+    assert!(
+        store
+            .create_seat_for_run(input.clone(), authority.run, worker)
+            .is_err()
+    );
+    assert!(
+        !store
+            .project_roster(project, 10)
+            .unwrap()
+            .seats
+            .iter()
+            .any(|seat| seat.id == new_seat)
+    );
+    let live = lead_run_authority(&store, project, worker);
+    store.create_seat_for_run(input, live.run, worker).unwrap();
+    assert!(
+        store
+            .project_roster(project, 10)
+            .unwrap()
+            .seats
+            .iter()
+            .any(|seat| seat.id == new_seat)
+    );
+    let events = store
+        .events_after(project, hull_core::EventCursor::ZERO, 100)
+        .unwrap();
+    assert!(events.events.iter().any(|event| event.actor == Actor::Seat(worker)
+        && matches!(event.event, DomainEvent::SeatCreated { seat, .. } if seat == new_seat)));
+}
+
+#[test]
 fn lead_mission_creation_persists_after_store_reopen() {
     let directory = tempfile::tempdir().unwrap();
     let store_path = directory.path().join("team-composition.sqlite3");

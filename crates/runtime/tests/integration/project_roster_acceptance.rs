@@ -121,6 +121,81 @@ async fn worker_and_project_lead_both_use_team_tools() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise the seat creation and first-instruction tool through a worker run."
+)]
+async fn worker_can_create_a_seat_and_send_first_instructions() {
+    let root = TempDir::new().unwrap();
+    let project = ProjectId::new();
+    let worker = SeatId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "create-seat",
+            "project.create_seat",
+            serde_json::json!({"name":"Helper", "instructions":"Inspect the issue"}),
+        ),
+        text_turn("done"),
+    ]));
+    let provider_id = ProviderId::from("seat-provider");
+    let route = RouteId::from("seat-route");
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+        vec![ToolRegistration::project_create_seat(project)],
+        None,
+    )
+    .unwrap();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Team".into(),
+            root.path().to_owned(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            worker,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    run_team_request(&runtime, project, worker, &route).await;
+    provider.requests(|requests| {
+        assert!(requests[1].messages.iter().flat_map(Message::content).any(|block| {
+            matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }))
+        }));
+    });
+    assert!(
+        runtime
+            .project_roster(project, 100)
+            .await
+            .unwrap()
+            .seats
+            .iter()
+            .any(|seat| seat.name == "Helper")
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 async fn run_team_request(runtime: &Runtime, project: ProjectId, seat: SeatId, route: &RouteId) {
     let task = TaskId::new();
     runtime
