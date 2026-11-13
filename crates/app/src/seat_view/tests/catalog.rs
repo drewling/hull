@@ -701,6 +701,218 @@ async fn wait_for_saved_model_choice(
         .await;
 }
 
+async fn generate_seat_model_test_turn(
+    runtime: Runtime,
+    target: SeatViewTarget,
+    task: hull_core::TaskId,
+    prompt: &'static str,
+) -> Result<(), hull_runtime::RuntimeError> {
+    runtime
+        .generate_with_seat_model_selection(
+            hull_core::RunId::new(),
+            task,
+            hull_core::Scope::new(target.project.expect("project seat target"), None, None)
+                .expect("valid project scope"),
+            target.seat,
+            vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: prompt.to_owned(),
+                }],
+            )],
+            Some(32),
+            None,
+        )
+        .await
+}
+
+struct PendingModelFailureFixture {
+    runtime: Runtime,
+    target: SeatViewTarget,
+    task: hull_core::TaskId,
+    executor: tokio::runtime::Runtime,
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+fn pending_model_failure_fixture(
+    root: &std::path::Path,
+    executor: tokio::runtime::Runtime,
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+) -> (
+    PendingModelFailureFixture,
+    RuntimeProjectData,
+    hull_core::SeatView,
+) {
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("Hull replied")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let (runtime, data, target, _, route_id) = scripted_model_fixture(root, &executor, provider);
+    let project = target.project.expect("project seat target");
+    let task = hull_core::TaskId::new();
+    executor
+        .block_on(runtime.create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Notice failure".to_owned(),
+            target.seat,
+        ))
+        .unwrap();
+    executor
+        .block_on(runtime.request_seat_model_change(
+            CommandId::new(),
+            project,
+            target.seat,
+            0,
+            hull_core::SeatModelTarget::Explicit(
+                hull_core::SeatModelRoute::new(route_id.as_str()).unwrap(),
+            ),
+        ))
+        .unwrap();
+    let seat = saved_catalog_seat(&runtime, &executor, target);
+    (
+        PendingModelFailureFixture {
+            runtime,
+            target,
+            task,
+            executor,
+            started,
+            release,
+        },
+        data,
+        seat,
+    )
+}
+
+async fn assert_failed_model_change_notice(
+    window: &mut gpui::VisualTestContext,
+    picker: &Entity<crate::model_picker::ModelPicker>,
+) {
+    window
+        .condition(picker, |picker, _| !picker.is_loading())
+        .await;
+    let notice = window.update(|_, cx| picker.read(cx).notice(Some("Builder")));
+    assert!(
+        notice
+            .as_deref()
+            .is_some_and(|notice| notice.starts_with("Couldn't change the model.")),
+        "failed model change must replace the saved notice; got {notice:?}"
+    );
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot
+                    .label()
+                    .is_some_and(|label| { label.contains("Couldn't change the model.") }))
+        );
+    });
+}
+
+async fn save_host_default_during_active_turn(
+    window: &mut gpui::VisualTestContext,
+    picker: &Entity<crate::model_picker::ModelPicker>,
+    fixture: &PendingModelFailureFixture,
+) -> tokio::task::JoinHandle<Result<(), hull_runtime::RuntimeError>> {
+    let active_turn = fixture.executor.spawn(generate_seat_model_test_turn(
+        fixture.runtime.clone(),
+        fixture.target,
+        fixture.task,
+        "Hold the current route",
+    ));
+    fixture
+        .executor
+        .block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                fixture.started.notified(),
+            )
+            .await
+        })
+        .expect("the active provider turn starts");
+    window.update(|_, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.select(
+                crate::composer_pill::ModelChoiceTarget::Configured(
+                    hull_core::SeatModelTarget::HostDefault,
+                ),
+                cx,
+            );
+        });
+    });
+    window
+        .condition(picker, |picker, _| {
+            picker.status.as_deref()
+                == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+        })
+        .await;
+    let project = fixture.target.project.expect("project seat target");
+    assert_eq!(
+        fixture
+            .executor
+            .block_on(
+                fixture
+                    .runtime
+                    .seat_model_selection(project, fixture.target.seat)
+            )
+            .unwrap()
+            .selection
+            .outcome,
+        Some(hull_core::SeatModelSelectionOutcome::Pending)
+    );
+    active_turn
+}
+
+async fn fail_pending_default_and_refresh_notice(
+    window: &mut gpui::VisualTestContext,
+    picker: &Entity<crate::model_picker::ModelPicker>,
+    fixture: &PendingModelFailureFixture,
+    active_turn: tokio::task::JoinHandle<Result<(), hull_runtime::RuntimeError>>,
+) {
+    let mut settings = fixture
+        .runtime
+        .active_host_provider_route_settings()
+        .unwrap()
+        .unwrap();
+    settings.default_route = None;
+    fixture
+        .runtime
+        .set_initial_host_provider_route_settings(settings)
+        .unwrap();
+    fixture.release.notify_one();
+    fixture.executor.block_on(active_turn).unwrap().unwrap();
+    let failed_turn = fixture.executor.block_on(generate_seat_model_test_turn(
+        fixture.runtime.clone(),
+        fixture.target,
+        fixture.task,
+        "Reject the unavailable pending route",
+    ));
+    assert!(failed_turn.is_err());
+    let project = fixture.target.project.expect("project seat target");
+    assert_eq!(
+        fixture
+            .executor
+            .block_on(
+                fixture
+                    .runtime
+                    .seat_model_selection(project, fixture.target.seat)
+            )
+            .unwrap()
+            .selection
+            .outcome,
+        Some(hull_core::SeatModelSelectionOutcome::Failed)
+    );
+    window.update(|_, cx| {
+        picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
+    });
+    assert_failed_model_change_notice(window, picker).await;
+}
+
 #[gpui::test]
 async fn saved_model_notice_survives_refresh_and_clears_when_a_turn_starts(
     test_cx: &mut gpui::TestAppContext,
@@ -761,6 +973,34 @@ async fn saved_model_notice_survives_refresh_and_clears_when_a_turn_starts(
     }));
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn failed_pending_refresh_replaces_the_saved_model_notice(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (fixture, data, seat) =
+        pending_model_failure_fixture(root.path(), executor, started, release);
+    let (view, window) = mount_catalog_view(test_cx, data, fixture.target, seat);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    let active_turn = save_host_default_during_active_turn(window, &picker, &fixture).await;
+    fail_pending_default_and_refresh_notice(window, &picker, &fixture, active_turn).await;
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
 }
 
