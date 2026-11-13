@@ -134,7 +134,7 @@ impl AppShell {
         }));
     }
 
-    fn refresh_data_change(
+    pub(super) fn refresh_data_change(
         &mut self,
         project: Option<ProjectId>,
         decision: Option<hull_core::DecisionId>,
