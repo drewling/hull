@@ -101,13 +101,10 @@ fn open_test_project(
     name: &str,
 ) -> (ProjectId, EventCursor) {
     let project = ProjectId::new();
+    let project_root = root.join(project.as_uuid().to_string());
+    std::fs::create_dir_all(&project_root).expect("project root exists");
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            name.to_owned(),
-            root.to_path_buf(),
-        ))
+        .block_on(runtime.create_project(CommandId::new(), project, name.to_owned(), project_root))
         .expect("project is created in the Runtime");
     (project, latest_event_cursor(executor, runtime, project))
 }
@@ -541,12 +538,14 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         .expect("Runtime executor starts");
     let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
     for index in 0..PROJECT_PAGE_SIZE {
+        let project_root = root.path().join(format!("filler-{index:03}"));
+        std::fs::create_dir_all(&project_root).expect("filler root exists");
         store
             .create_project(
                 CommandId::new(),
                 ProjectId::new(),
                 &format!("Filler {index:03}"),
-                std::path::Path::new("/project"),
+                &project_root,
             )
             .expect("filler project is persisted");
     }
