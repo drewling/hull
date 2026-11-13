@@ -484,7 +484,7 @@ pub(super) async fn route_waiting_away_questions(runtime: &crate::Runtime) {
     if let Err(error) = runtime
         .send_seat_message(crate::tools::messaging::SendSeatMessageInput {
             project: None,
-            from_seat: hull_core::SeatId::HULL_LEAD,
+            from_seat: runtime.hull_seat_id(),
             to: "hull",
             target: None,
             content: (

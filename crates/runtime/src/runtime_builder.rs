@@ -211,6 +211,7 @@ impl Runtime {
     ) -> Result<Self, RuntimeError> {
         let artifact_root = artifact_root.into();
         let mut tools = tools;
+        let hull_seat = store.hull_seat_id();
         let store = Arc::new(Mutex::new(Some(store)));
         let store_workers = Arc::new(StoreWorkerPool::new(super::STORE_CONCURRENCY));
         let (changes, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
@@ -261,6 +262,7 @@ impl Runtime {
         let (admitted, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
+                hull_seat,
                 store,
                 artifact_root: artifact_root.clone(),
                 shell_environment,

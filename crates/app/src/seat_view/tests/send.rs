@@ -105,7 +105,7 @@ async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext)
     let data_for_assertion = data.clone();
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data, target, None, window, cx).unwrap();
@@ -189,7 +189,7 @@ async fn externally_configured_non_oauth_route_recovery_opens_settings(
     ));
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
@@ -383,7 +383,7 @@ async fn hull_chat_discovers_user_commands_without_sending_on_selection(
     let data = host.data();
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
@@ -450,7 +450,7 @@ async fn hull_chat_context_ring_appears_only_when_usage_gives_a_percentage(
     let data = host.data();
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
@@ -904,7 +904,7 @@ async fn hull_chat_continues_without_a_project_after_scripted_replies(
     let fixture = HullChatResponseFixture::new();
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: fixture.data.hull_seat_id(),
     };
     let data = fixture.data.clone();
     let draft_path = fixture.root.path().join("composer-draft.json");

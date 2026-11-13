@@ -26,7 +26,7 @@ async fn generate_hull_response(
     runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            seat: hull_core::SeatId::HULL_LEAD,
+            seat: runtime.hull_seat_id(),
             message: hull_core::Message::new(
                 MessageId::new(),
                 hull_core::Role::User,
