@@ -338,6 +338,7 @@ pub struct Store {
 }
 
 struct StoreInner {
+    hull_seat: SeatId,
     connection: Mutex<Connection>,
     moved_aside_as: Option<String>,
     _coordinator_lock: File,
