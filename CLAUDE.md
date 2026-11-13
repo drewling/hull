@@ -2,7 +2,6 @@
 
 ## Lessons
 - When capture reports mix artifact hashes, confirm the before and after mapping before relaying either hash.
-- Enforce the lead's current host-load threshold in the same shell command immediately before each build; printing the load or checking a prior lane is insufficient.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
 - Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause.
 - Check the actual Runtime tool denial outcome before asserting a cross-project rejection code.
@@ -50,6 +49,9 @@
 - After changing helper signatures or adding shell-local types, search nested-module call sites and export paths before compiling.
 - Use Copy IDs directly; check their trait derives before adding clone calls.
 - After changing Store project-root semantics, check App test fixtures for multiple projects sharing a root.
-- When a composer status accessibility label includes both notice and error, assert notice containment and test the recovery control's actual click separately; persistent success notices must yield to terminal selection failures because failed admission emits no turn-start event; construct Tokio timers inside the runtime context because `Runtime::block_on(tokio::time::timeout(...))` constructs the timer too early; preserve the Markdown line-count ratchet when adding future lessons; verify a queue item's exact ID from fresh rig output before updating it; recheck claim state immediately before superseding the item; inspect the target test module's imports before assuming a sibling module's imports are in scope; prefer let-chains for nested conditional filters so strict Clippy stays clean; keep audit items open until every acceptance dimension, including native evidence, is proven, and report partial verification without claiming closure.
+- When a composer status accessibility label includes both notice and error, assert notice containment and test the recovery control's actual click separately; persistent success notices must yield to terminal selection failures because failed admission emits no turn-start event; construct Tokio timers inside the runtime context because `Runtime::block_on(tokio::time::timeout(...))` constructs the timer too early; preserve the Markdown line-count ratchet when adding future lessons; verify a queue item's exact ID from fresh rig output before updating it; inspect the target test module's imports before assuming a sibling module's imports are in scope; prefer let-chains for nested conditional filters so strict Clippy stays clean; keep audit items open until every acceptance dimension, including native evidence, is proven, and report partial verification without claiming closure.
 - For rig send payloads with apostrophes or backticks, use a heredoc rather than single-quoting the payload or interpolating backticks.
 - Record native UI evidence only after confirming the exact states and artifact with the reviewer; never attribute an unverified interaction to them.
+- Recheck a queue item's current claim state immediately before superseding it; an earlier observation may no longer hold.
+- Check for an equivalent existing `CLAUDE.md` lesson before adding another; consolidate duplicates.
+- Check Cargo lane ownership by process name so the writer scan does not match its own shell command.
