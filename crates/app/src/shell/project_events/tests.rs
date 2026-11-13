@@ -462,10 +462,10 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
 
     let second_decision =
         create_routed_decision(&executor, &runtime, &store, project, "Second question");
-    window.update(|_, cx| {
+    window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
-            drop(shell.refresh_data_change(Some(project), Some(second_decision), cx));
+            drop(shell.refresh_data_change(Some(project), Some(second_decision), window, cx));
         });
     });
     wait_for_inbox_decision(window, &harness, second_decision).await;
@@ -1570,7 +1570,7 @@ async fn project_events_coalesce_result_reads_and_cancel_them_on_project_switch(
     let shell = window.update(|_, cx| harness.read(cx).shell.clone());
     let (page_started, page_release) = hold_request(project_a, RequestKind::Page);
     window.update(|_, cx| {
-        shell.update(cx, |shell, cx| {
+        shell.update(cx, |shell, _| {
             shell.runtime_data = Some(data.clone());
             shell.destination = super::super::AppDestination::ProjectHome;
             let mut home = crate::project_home::ProjectHomeModel::new(
