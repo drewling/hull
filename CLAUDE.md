@@ -1,7 +1,7 @@
 @AGENTS.md
 
 ## Lessons
-- Treat the project-free lead role as identity metadata, not an authorization gate for other project-free seats.
+- Treat the project-free lead role as identity metadata, not an authorization gate for other project-free seats; verify Rust bindings and index columns, and honor the owner's plain std::fs decision instead of proposing descriptor traversal.
 - When capture reports mix artifact hashes, confirm the before and after mapping before relaying either hash.
 - Enforce the lead's current host-load threshold in the same shell command immediately before each build; printing the load or checking a prior lane is insufficient.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
