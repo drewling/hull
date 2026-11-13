@@ -48,7 +48,7 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
     );
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new(
-            data,
+            &data,
             hull_runtime::DecisionInboxFilter::WaitingOnYou,
             window,
             cx,
@@ -281,7 +281,7 @@ fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::TestAppC
     );
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new(
-            data,
+            &data,
             hull_runtime::DecisionInboxFilter::WaitingOnYou,
             window,
             cx,
@@ -377,7 +377,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         "Inbox choice test",
     );
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
+        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
 
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));

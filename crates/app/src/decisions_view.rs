@@ -228,7 +228,7 @@ impl DecisionsView {
     }
 
     pub(crate) fn new(
-        data: RuntimeProjectData,
+        data: &RuntimeProjectData,
         initial_filter: DecisionInboxFilter,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -237,7 +237,7 @@ impl DecisionsView {
     }
 
     pub(crate) fn new_scoped(
-        data: RuntimeProjectData,
+        data: &RuntimeProjectData,
         initial_filter: DecisionInboxFilter,
         project_scope: Option<ProjectId>,
         window: &mut Window,
@@ -261,7 +261,7 @@ impl DecisionsView {
     }
 
     pub(crate) fn new_inline(
-        data: RuntimeProjectData,
+        data: &RuntimeProjectData,
         target: (ProjectId, SeatId, hull_core::RunId),
         decision: DecisionId,
         window: &mut Window,

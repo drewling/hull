@@ -30,7 +30,7 @@ fn read_request(socket: &mut std::net::TcpStream) -> serde_json::Value {
     }
 }
 
-fn serve_question(listener: std::net::TcpListener, release: std::sync::mpsc::Receiver<()>) {
+fn serve_question(listener: &std::net::TcpListener, release: &std::sync::mpsc::Receiver<()>) {
     let (mut socket, _) = listener.accept().unwrap();
     let request = read_request(&mut socket);
     let name = request["tools"]
@@ -92,7 +92,7 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
     )
     .unwrap();
     let (release, wait) = std::sync::mpsc::channel();
-    let server = std::thread::spawn(move || serve_question(listener, wait));
+    let server = std::thread::spawn(move || serve_question(&listener, &wait));
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
     let (shell, window) = cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
