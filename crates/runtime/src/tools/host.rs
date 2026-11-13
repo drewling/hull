@@ -14,7 +14,7 @@ struct ProjectEntry {
     name: String,
     root: std::path::PathBuf,
     lead_seat: Option<String>,
-    #[serde(skip)]
+    #[serde(rename = "lead_id")]
     lead: Option<SeatId>,
 }
 
@@ -24,7 +24,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
             "list_projects",
             serde_json::json!({
                 "type": "object",
-                "description": "List the user's projects with their ids, names, folders and lead seat names.",
+                "description": "List the user's projects with their IDs, names, folders and lead seat names and IDs.",
                 "properties": {},
                 "additionalProperties": false
             }),
@@ -45,19 +45,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
                 "additionalProperties": false
             }),
         ),
-        schema(
-            "send_message",
-            serde_json::json!({
-                "type": "object",
-                "description": "Send a new message to a project's lead, for example to delegate work. Each successful call creates a new message; wait for the lead's reply instead of sending the same request again. An idle lead starts a turn with it; a busy lead gets it at its next turn.",
-                "properties": {
-                    "to": {"type": "string", "description": "`<project name> lead` or `<project id> lead`, as listed by list_projects."},
-                    "text": {"type": "string", "description": "The message."}
-                },
-                "required": ["to", "text"],
-                "additionalProperties": false
-            }),
-        ),
+        super::messaging::tool_schema(),
     ]
 }
 

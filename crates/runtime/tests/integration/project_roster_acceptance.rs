@@ -312,6 +312,202 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Verify cross-project tool delivery, source identity and invalid target rollback together."
+)]
+async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
+    let root = TempDir::new().unwrap();
+    let source = ProjectId::new();
+    let target = ProjectId::new();
+    let sender = SeatId::new();
+    let recipient = SeatId::new();
+    let source_root = root.path().join("source");
+    let target_root = root.path().join("target");
+    std::fs::create_dir_all(&source_root).unwrap();
+    std::fs::create_dir_all(&target_root).unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "valid",
+            "send_message",
+            serde_json::json!({"project_id":target, "seat_id":recipient, "text":"hello"}),
+        ),
+        tool_turn(
+            "wrong-target",
+            "send_message",
+            serde_json::json!({"project_id":source, "seat_id":recipient, "text":"must not save"}),
+        ),
+        text_turn("done"),
+    ]));
+    let provider_id = ProviderId::from("message-provider");
+    let route = RouteId::from("message-route");
+    let reply_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "reply",
+            "send_message",
+            serde_json::json!({"project_id":source, "seat_id":sender, "text":"reply received"}),
+        ),
+        text_turn("replied"),
+    ]));
+    let reply_provider_id = ProviderId::from("reply-provider");
+    let reply_route = RouteId::from("reply-route");
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let runtime = Runtime::new_with_tools(
+        store.clone(),
+        root.path().join("artifacts"),
+        vec![
+            Route::new(
+                route.clone(),
+                provider_id.clone(),
+                "https://example.invalid",
+                "scripted",
+                None,
+            ),
+            Route::new(
+                reply_route.clone(),
+                reply_provider_id.clone(),
+                "https://example.invalid",
+                "scripted",
+                None,
+            ),
+        ],
+        vec![
+            ProviderRegistration {
+                id: provider_id,
+                name: "scripted".into(),
+                adapter: provider.clone(),
+            },
+            ProviderRegistration {
+                id: reply_provider_id,
+                name: "reply".into(),
+                adapter: reply_provider.clone(),
+            },
+        ],
+        vec![
+            ToolRegistration::project_send_message(source),
+            ToolRegistration::project_send_message(target),
+        ],
+        None,
+    )
+    .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(route.clone()),
+            configured_routes: vec![route.clone(), reply_route.clone()],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    runtime
+        .create_project(CommandId::new(), source, "Source".into(), source_root)
+        .await
+        .unwrap();
+    runtime
+        .create_project(CommandId::new(), target, "Target".into(), target_root)
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            source,
+            sender,
+            "Sender".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            target,
+            recipient,
+            "Recipient".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let revision = runtime
+        .seat_model_selection(target, recipient)
+        .await
+        .unwrap()
+        .selection
+        .revision;
+    runtime
+        .request_seat_model_change(
+            CommandId::new(),
+            target,
+            recipient,
+            revision,
+            hull_core::SeatModelTarget::Explicit(
+                hull_core::SeatModelRoute::new(reply_route.as_str()).unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+    let mut admitted = runtime.subscribe_run_admitted();
+    run_team_request(&runtime, source, sender, &route).await;
+    let (received, reply) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut received = None;
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.owner == recipient {
+                received = event.task;
+            } else if event.owner == sender && received.is_some() {
+                break (received.unwrap(), event.task.unwrap());
+            }
+        }
+    })
+    .await
+    .expect("recipient and reply must both be admitted");
+    provider.requests(|requests| {
+        let outcomes = requests[2]
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .filter_map(|block| {
+                if let ContentBlock::ToolResult(result) = block {
+                    Some(result.outcome())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert!(matches!(
+            outcomes.first(),
+            Some(hull_core::ToolOutcome::Success { .. })
+        ));
+        assert!(matches!(
+            outcomes.get(1),
+            Some(hull_core::ToolOutcome::Error { .. })
+        ));
+    });
+    let input = runtime
+        .task_execution_input(target, received)
+        .await
+        .unwrap();
+    let text = input
+        .messages
+        .iter()
+        .flat_map(Message::content)
+        .filter_map(|block| {
+            if let ContentBlock::Text { text } = block {
+                Some(text.as_str())
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("Sender on Source"));
+    assert!(text.contains(&source.to_string()) && text.contains(&sender.to_string()));
+    let reply_input = runtime.task_execution_input(source, reply).await.unwrap();
+    assert!(reply_input.messages.iter().flat_map(Message::content).any(|block| matches!(block,
+        ContentBlock::Text { text } if text.contains("Recipient on Target") && text.contains("reply received")
+    )));
+    assert!(store.pending_messages(Some(source)).unwrap().is_empty());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 async fn run_team_request(runtime: &Runtime, project: ProjectId, seat: SeatId, route: &RouteId) {
     let task = TaskId::new();
     runtime
