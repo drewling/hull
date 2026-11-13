@@ -109,6 +109,11 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.set_target(host.clone(), builder, "Builder".into(), Some(&seat), cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
             view.set_target(host, hull, "Hull".into(), None, cx);
         });
     });
