@@ -338,7 +338,7 @@ struct RuntimeInner {
     project_roots: Mutex<HashMap<ProjectId, Option<Arc<project_root::BoundProjectRoot>>>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
-    store_workers: Arc<store_workers::StoreWorkerPool>,
+    store_workers: tokio_util::task::TaskTracker,
     active: Mutex<HashMap<RunId, ActiveRun>>,
     queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
     reservations: Mutex<HashSet<RunId>>,
@@ -452,12 +452,12 @@ impl Runtime {
         T: Send + 'static,
         F: FnOnce(Store) -> Result<T, StoreError> + Send + 'static,
     {
-        self.inner
-            .store_workers
-            .call(self.inner.store.clone(), move |store| {
-                operation(store).map_err(RuntimeError::Store)
-            })
-            .await
+        store_workers::call(
+            &self.inner.store_workers,
+            self.inner.store.clone(),
+            move |store| operation(store).map_err(RuntimeError::Store),
+        )
+        .await
     }
 
     /// Runs blocking non-Store work under the same shutdown accounting as Store workers.
@@ -468,7 +468,11 @@ impl Runtime {
         T: Send + 'static,
         F: FnOnce() -> Result<T, RuntimeError> + Send + 'static,
     {
-        self.inner.store_workers.track(operation).await
+        self.inner
+            .store_workers
+            .spawn_blocking(operation)
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 }
 
