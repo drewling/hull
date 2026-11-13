@@ -1,6 +1,6 @@
 use super::*;
 
-async fn create_file_project_and_task(
+pub(super) async fn create_file_project_and_task(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
