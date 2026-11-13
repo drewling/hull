@@ -162,7 +162,7 @@ fn completion_rejects_more_evidence_than_readers_support_without_mutating_task()
     assert_eq!(after.state, crate::TaskState::Pending);
     assert!(after.evidence.is_empty());
     assert!(after.completion.is_none());
-    assert_eq!(after.cursor, before.cursor);
+    assert_eq!(after, before);
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn completion_rejects_oversized_evidence_before_mutating_task() {
     assert_eq!(after.state, crate::TaskState::Pending);
     assert!(after.evidence.is_empty());
     assert!(after.completion.is_none());
-    assert_eq!(after.cursor, before.cursor);
+    assert_eq!(after, before);
 }
 
 #[test]

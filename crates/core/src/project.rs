@@ -31,13 +31,6 @@ pub struct ProjectListPage {
     pub next_offset: Option<usize>,
 }
 
-/// One bounded project-list page and the durable journal high-water observed with it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectListSnapshot {
-    pub page: ProjectListPage,
-    pub cursor: EventCursor,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatRecord {
     pub id: SeatId,
@@ -62,7 +55,6 @@ pub struct ProjectRoster {
     pub project: ProjectRecord,
     pub pods: Vec<PodRecord>,
     pub seats: Vec<SeatRecord>,
-    pub cursor: EventCursor,
     pub has_more: bool,
 }
 
@@ -185,11 +177,10 @@ pub struct ProjectSlice {
     pub needs_you_count: u64,
 }
 
-/// Coherent, restart-safe mission tree and its project event cursor.
+/// Coherent, restart-safe mission tree.
 /// Mission order and slice order follow durable insertion order; mission counts include slices.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectMissionSnapshot {
     pub project: ProjectId,
-    pub cursor: EventCursor,
     pub missions: Vec<ProjectMission>,
 }

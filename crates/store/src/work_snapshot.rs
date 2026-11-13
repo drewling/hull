@@ -1,8 +1,7 @@
 use super::{
     MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES, MissionId, ProjectId, Scope,
     SliceId, StoreError, TaskId, TaskState, Timestamp, WorkCancellationRecord, WorkEvidenceRecord,
-    WorkSnapshot, current_cursor, parse_id, parse_task_state, parse_timestamp,
-    to_sql_conversion_error,
+    WorkSnapshot, parse_id, parse_task_state, parse_timestamp, to_sql_conversion_error,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -46,7 +45,6 @@ pub(super) fn load(
     let completion = load_completion(transaction, task, header.revision)?;
     let cancellation = load_cancellation(transaction, task)?;
     let execution_input = load_execution_input(transaction, project, task)?;
-    let cursor = current_cursor(transaction)?;
 
     Ok(WorkSnapshot {
         task,
@@ -62,7 +60,6 @@ pub(super) fn load(
         evidence,
         completion,
         cancellation,
-        cursor,
     })
 }
 

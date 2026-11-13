@@ -10,8 +10,8 @@ mod projection;
 
 use crate::away::load_presence;
 use crate::{
-    MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError, WorkEvidenceRecord, current_cursor,
-    parse_id, work_snapshot::MAX_WORK_EVIDENCE_BYTES,
+    MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError, WorkEvidenceRecord, parse_id,
+    work_snapshot::MAX_WORK_EVIDENCE_BYTES,
 };
 
 const MAX_BRIEFING_EVIDENCE: usize = MAX_WORK_OUTCOME_EVIDENCE_REFS;
@@ -79,11 +79,6 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             let (_, interval) = load_presence(&transaction, Some(input.interval))?;
             let interval = interval.ok_or(StoreError::AwayIntervalNotFound)?;
-            let committed = current_cursor(&transaction)?;
-            let high_water = interval
-                .ended
-                .as_ref()
-                .map_or(committed, |end| end.end_cursor);
             let mut items = Vec::new();
             let mut carry_in_items = Vec::new();
             let mut changed_tasks = HashSet::new();
@@ -114,7 +109,6 @@ impl Store {
             transaction.commit()?;
             Ok(AwayBriefing {
                 interval: input.interval,
-                high_water,
                 items,
             })
         })
