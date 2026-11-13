@@ -11,6 +11,8 @@ use hull_runtime::{
 use hull_store::Store;
 use std::sync::Arc;
 
+mod project_chat;
+
 fn route(id: &str) -> (Route, ProviderId) {
     let provider = ProviderId::from(format!("{id}-provider").as_str());
     (
