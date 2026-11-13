@@ -6,6 +6,7 @@ use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSel
 pub(crate) const LOADING_MODEL_STATUS: &str = "Loading models…";
 pub(crate) const SELECTION_LOAD_FAILED: &str = "The saved selection could not be loaded.";
 pub(crate) const MODEL_DISCOVERY_CHECKING: &str = "Checking connected provider models…";
+pub(crate) const MODEL_SELECTION_SAVED_FOR_NEXT_TURN: &str = "Saved for the next turn.";
 const MODEL_DISCOVERY_FAILED: &str = "Could not check one or more connected providers.";
 const MODEL_DISCOVERY_TIMED_OUT: &str = "Checking connected provider models timed out. Try again.";
 use std::future::Future;
@@ -378,7 +379,7 @@ impl ModelPicker {
                     Ok(selection) => {
                         this.settings = selection.route_settings.clone();
                         this.selection = Some(selection);
-                        this.status = Some("Saved for the next turn.".to_owned());
+                        this.status = Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
                         if refresh_after_save {
                             this.reload(cx);
                         }
@@ -405,6 +406,13 @@ impl ModelPicker {
     fn cancel_discovery(&mut self) {
         if let Some(cancellation) = self.discovery_cancellation.take() {
             cancellation.cancel();
+        }
+    }
+
+    pub fn turn_started(&mut self, cx: &mut Context<Self>) {
+        if self.status.as_deref() == Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN) {
+            self.status = None;
+            cx.notify();
         }
     }
 
@@ -474,15 +482,12 @@ impl ModelPicker {
             return Vec::new();
         }
         let mut choices = self.settings.as_ref().map_or_else(Vec::new, |settings| {
-            let mut choices =
-                choices::choices(settings, self.selection.as_ref(), self.include_catalog);
-            if self.include_catalog {
-                choices.extend(choices::discovered_choices(
-                    settings,
-                    &self.discovered_models,
-                ));
-            }
-            choices
+            choices::choices(
+                settings,
+                self.selection.as_ref(),
+                self.include_catalog,
+                &self.discovered_models,
+            )
         });
         if self.loading || self.saving || self.selection.is_none() {
             for choice in &mut choices {

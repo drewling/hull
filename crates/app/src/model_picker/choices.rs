@@ -1,12 +1,17 @@
+use std::collections::HashSet;
+
 use hull_core::{SeatModelRoute, SeatModelSelectionOutcome, SeatModelTarget};
 use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelSelectionView};
 
 use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice};
 
+type ModelIdentity = (String, String);
+
 pub(super) fn choices(
     settings: &HostProviderRouteSettings,
     selection: Option<&SeatModelSelectionView>,
     include_catalog: bool,
+    discovered_models: &[(hull_runtime::RouteId, String)],
 ) -> Vec<ModelPickerChoice> {
     let failed = selection.and_then(|view| {
         (view.selection.outcome == Some(SeatModelSelectionOutcome::Failed))
@@ -23,6 +28,8 @@ pub(super) fn choices(
                 .unwrap_or(&view.selection.current)
         }
     });
+    let selected_discovered =
+        selected.and_then(|selected| selected_discovered_identity(settings, selected));
     let default = settings.default_route.as_ref().and_then(|route| {
         settings
             .route_summaries
@@ -43,7 +50,19 @@ pub(super) fn choices(
             .then(|| "Connect a provider first".to_owned()),
     }];
 
-    choices.extend(provider_choices(settings, selected, include_catalog));
+    choices.extend(provider_choices(
+        settings,
+        selected,
+        include_catalog,
+        selected_discovered.as_ref(),
+    ));
+    if include_catalog {
+        choices.extend(discovered_choices(
+            settings,
+            discovered_models,
+            selected_discovered.as_ref(),
+        ));
+    }
     annotate_choices(&mut choices, settings, selection, selected, failed);
     choices
 }
@@ -90,10 +109,38 @@ fn annotate_choices(
     }
 }
 
+fn selected_discovered_identity(
+    settings: &HostProviderRouteSettings,
+    selected: &SeatModelTarget,
+) -> Option<ModelIdentity> {
+    let SeatModelTarget::Explicit(selected_route) = selected else {
+        return None;
+    };
+    let route = settings
+        .route_summaries
+        .iter()
+        .find(|route| route.id.as_str() == selected_route.route_id)?;
+    route.credential_route.as_ref()?;
+    Some(model_identity(route, &route.model))
+}
+
+fn model_identity(route: &ConfiguredRouteSummary, model: &str) -> ModelIdentity {
+    (
+        route
+            .credential_route
+            .as_ref()
+            .unwrap_or(&route.id)
+            .as_str()
+            .to_owned(),
+        model.to_owned(),
+    )
+}
+
 fn provider_choices(
     settings: &HostProviderRouteSettings,
     selected: Option<&SeatModelTarget>,
     include_catalog: bool,
+    selected_discovered: Option<&ModelIdentity>,
 ) -> Vec<ModelPickerChoice> {
     if include_catalog && settings.route_summaries.is_empty() {
         return ["OpenAI", "Anthropic"]
@@ -116,6 +163,7 @@ fn provider_choices(
         )
     });
     let mut choices = Vec::new();
+    let mut seen_configured = HashSet::new();
     for (provider_name, routes) in groups {
         if include_catalog
             && routes
@@ -130,12 +178,19 @@ fn provider_choices(
             ));
             continue;
         }
-        for (index, route) in routes.iter().enumerate() {
+        let mut group_index = 0;
+        for route in routes {
+            let identity = model_identity(route, &route.model);
+            if include_catalog
+                && (Some(&identity) == selected_discovered || !seen_configured.insert(identity))
+            {
+                continue;
+            }
             let target = SeatModelTarget::Explicit(SeatModelRoute {
                 route_id: route.id.as_str().to_owned(),
             });
             choices.push(ModelPickerChoice {
-                heading: (include_catalog && index == 0).then(|| provider_name.to_owned()),
+                heading: (include_catalog && group_index == 0).then(|| provider_name.to_owned()),
                 label: route.model.clone(),
                 detail: route_detail(route),
                 selected: selected.is_some_and(|selected| selected == &target),
@@ -143,6 +198,7 @@ fn provider_choices(
                 disabled_reason: (route.oauth_provider.is_some() && !route.has_credential_metadata)
                     .then(|| "Connect this provider first".to_owned()),
             });
+            group_index += 1;
         }
     }
     choices
@@ -189,10 +245,17 @@ fn connect_choice(provider: &str, show_heading: bool) -> ModelPickerChoice {
     }
 }
 
-pub(super) fn discovered_choices(
+fn discovered_choices(
     settings: &HostProviderRouteSettings,
     models: &[(hull_runtime::RouteId, String)],
+    selected_discovered: Option<&ModelIdentity>,
 ) -> Vec<ModelPickerChoice> {
+    let configured = settings
+        .route_summaries
+        .iter()
+        .map(|route| model_identity(route, &route.model))
+        .collect::<HashSet<_>>();
+    let mut seen = HashSet::new();
     let mut choices = Vec::new();
     let mut heading_shown = false;
     for (route_id, model) in models {
@@ -203,24 +266,28 @@ pub(super) fn discovered_choices(
         else {
             continue;
         };
-        if (route.oauth_provider.is_some() && !route.has_credential_metadata)
-            || settings.route_summaries.iter().any(|configured| {
-                configured.model == *model
-                    && (configured.id == *route_id
-                        || configured.credential_route.as_ref() == Some(route_id))
-            })
+        if route.oauth_provider.is_some() && !route.has_credential_metadata {
+            continue;
+        }
+        let identity = model_identity(route, model);
+        if !seen.insert(identity.clone())
+            || (configured.contains(&identity) && Some(&identity) != selected_discovered)
         {
             continue;
         }
+        let source_route = route
+            .credential_route
+            .clone()
+            .unwrap_or_else(|| route.id.clone());
         choices.push(ModelPickerChoice {
             heading: (!heading_shown).then(|| "Available models".to_owned()),
             label: model.clone(),
             detail: format!("Offered by {}", route.provider_name),
             target: Some(ModelChoiceTarget::Catalog {
-                source_route: route_id.clone(),
+                source_route,
                 model: model.clone(),
             }),
-            selected: false,
+            selected: Some(&identity) == selected_discovered,
             disabled_reason: None,
         });
         heading_shown = true;
@@ -274,6 +341,7 @@ mod tests {
                 (route_id.clone(), "gpt-offered".to_owned()),
                 (route_id.clone(), "gpt-existing".to_owned()),
             ],
+            None,
         );
         assert_eq!(offered.len(), 1);
         assert_eq!(offered[0].label, "gpt-offered");
@@ -292,8 +360,103 @@ mod tests {
             ..settings
         };
         assert!(
-            discovered_choices(&signed_out, &[(route_id, "not-connected".to_owned())]).is_empty()
+            discovered_choices(&signed_out, &[(route_id, "not-connected".to_owned())], None)
+                .is_empty()
         );
+    }
+
+    fn configured_summary(
+        id: RouteId,
+        provider_id: &str,
+        credential_route: Option<RouteId>,
+        model: &str,
+    ) -> ConfiguredRouteSummary {
+        ConfiguredRouteSummary {
+            id,
+            provider_id: provider_id.to_owned(),
+            credential_route,
+            model: model.to_owned(),
+            provider_name: "OpenAI-compatible",
+            oauth_provider: None,
+            has_credential_metadata: true,
+        }
+    }
+
+    fn selected_catalog_fixture() -> (
+        HostProviderRouteSettings,
+        SeatModelSelectionView,
+        Vec<(RouteId, String)>,
+    ) {
+        let primary = RouteId::from("primary");
+        let catalog = RouteId::from("catalog-large");
+        let settings = HostProviderRouteSettings {
+            default_route: Some(primary.clone()),
+            route_summaries: vec![
+                configured_summary(primary.clone(), "qa-local", None, "mock-chat"),
+                configured_summary(
+                    catalog.clone(),
+                    "catalog-large",
+                    Some(primary.clone()),
+                    "mock-chat-large",
+                ),
+            ],
+            ..HostProviderRouteSettings::default()
+        };
+        let selection = SeatModelSelectionView {
+            selection: hull_core::SeatModelSelection {
+                project: ProjectId::new(),
+                seat: SeatId::new(),
+                revision: 1,
+                current: SeatModelTarget::Explicit(SeatModelRoute {
+                    route_id: catalog.as_str().to_owned(),
+                }),
+                pending: None,
+                outcome: None,
+            },
+            route_settings: Some(settings.clone()),
+            current_route: hull_runtime::SeatModelRouteStatus::Configured {
+                route_id: catalog.clone(),
+                provider_id: "catalog-large".to_owned(),
+                provider_name: "OpenAI-compatible".to_owned(),
+                model: "mock-chat-large".to_owned(),
+            },
+            pending_route: None,
+        };
+        let models = [
+            (primary.clone(), "mock-chat".to_owned()),
+            (primary.clone(), "mock-chat-large".to_owned()),
+            (primary.clone(), "mock-chat-mini".to_owned()),
+            (catalog.clone(), "mock-chat".to_owned()),
+            (catalog.clone(), "mock-chat-large".to_owned()),
+            (catalog, "mock-chat-mini".to_owned()),
+        ]
+        .into();
+        (settings, selection, models)
+    }
+
+    #[test]
+    fn picker_deduplicates_models_by_credential_route_and_keeps_selected_discovery() {
+        let (settings, selection, models) = selected_catalog_fixture();
+        let choices = choices(&settings, Some(&selection), true, &models);
+        for model in ["mock-chat", "mock-chat-large", "mock-chat-mini"] {
+            assert_eq!(
+                choices
+                    .iter()
+                    .filter(|choice| choice.label == model)
+                    .count(),
+                1
+            );
+        }
+        let selected = choices
+            .iter()
+            .find(|choice| choice.label == "mock-chat-large")
+            .expect("selected catalog model");
+        assert!(selected.selected);
+        assert_eq!(selected.heading.as_deref(), Some("Available models"));
+        assert!(matches!(
+            &selected.target,
+            Some(ModelChoiceTarget::Catalog { .. })
+        ));
     }
 
     fn pending_fixture() -> (HostProviderRouteSettings, SeatModelSelectionView) {
@@ -392,7 +555,7 @@ mod tests {
     fn mounted_menu_distinguishes_pending_from_failed_selection(cx: &mut gpui::TestAppContext) {
         cx.update(crate::theme::init_test_app);
         let (settings, mut selection) = pending_fixture();
-        let pending = choices(&settings, Some(&selection), false);
+        let pending = choices(&settings, Some(&selection), false, &[]);
         assert!(pending[1].selected);
         assert!(pending[1].label.contains("applies next turn"));
         let (composer, window) =
@@ -410,7 +573,7 @@ mod tests {
             );
         });
         selection.selection.outcome = Some(SeatModelSelectionOutcome::Failed);
-        let failed = choices(&settings, Some(&selection), false);
+        let failed = choices(&settings, Some(&selection), false, &[]);
         assert!(failed[0].selected);
         assert!(!failed[1].selected);
         assert!(failed[1].label.contains("change failed"));
@@ -438,7 +601,7 @@ mod tests {
     fn picker_marks_pending_selection_after_route_settings_change() {
         let (settings, selection) = pending_fixture();
         let pending = selection.selection.pending.clone().unwrap();
-        let choices = choices(&settings, Some(&selection), false);
+        let choices = choices(&settings, Some(&selection), false, &[]);
 
         assert!(!choices[0].selected);
         assert!(choices[1].selected);
@@ -453,7 +616,7 @@ mod tests {
             ProjectRelativePath::new("routes/test.toml").expect("valid path"),
             ContentHash::sha256(b"config-v2"),
         ));
-        let changed_choices = super::choices(&changed_settings, Some(&selection), false);
+        let changed_choices = super::choices(&changed_settings, Some(&selection), false, &[]);
         assert!(changed_choices[1].selected);
     }
 }
