@@ -30,7 +30,7 @@ fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
         "Handling test",
     );
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
+        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
     let decision = window.update(|window, cx| {
@@ -245,7 +245,7 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
     );
     let cursor = page.next_after_id.expect("next page");
     let (view, window) = cx.add_window_view(move |window, cx| {
-        DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
+        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
     window.update(|_, cx| {
         view.update(cx, |view, cx| {

@@ -417,13 +417,13 @@ impl AppShell {
             let inbox = cx.new(|cx| match self.runtime_data.clone() {
                 Some(data) => match project_scope {
                     Some(project) => crate::decisions_view::DecisionsView::new_scoped(
-                        data,
+                        &data,
                         filter,
                         Some(project),
                         window,
                         cx,
                     ),
-                    None => crate::decisions_view::DecisionsView::new(data, filter, window, cx),
+                    None => crate::decisions_view::DecisionsView::new(&data, filter, window, cx),
                 },
                 None => crate::decisions_view::DecisionsView::new_host(
                     host,
