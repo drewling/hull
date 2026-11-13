@@ -17,6 +17,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod model_list;
 mod stream;
 #[cfg(test)]
 mod tests;
@@ -222,68 +223,7 @@ impl Provider for AnthropicAdapter {
         route: &Route,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<Vec<String>, ProviderError>> {
-        let client = self.client.clone();
-        let provider_id = self.provider_id.clone();
-        let base_url = self.base_url.clone();
-        let credentials = self.credentials.clone();
-        let route = route.clone();
-        Box::pin(async move {
-            if route.provider != provider_id || route.endpoint().trim_end_matches('/') != base_url {
-                return Err(ProviderError::UnsupportedCapability);
-            }
-            if cancellation.is_cancelled() {
-                return Err(ProviderError::Cancelled);
-            }
-            let credential_ref = route
-                .credential
-                .as_ref()
-                .ok_or(ProviderError::Authentication)?;
-            let (secret, oauth) = match credentials {
-                AnthropicCredentials::ApiKey(source) => (
-                    source
-                        .resolve(credential_ref)
-                        .map_err(AuthError::into_provider_error)?,
-                    false,
-                ),
-                AnthropicCredentials::Subscription(sessions) => (
-                    sessions
-                        .valid_access_token(credential_ref)
-                        .await
-                        .map_err(|source| {
-                            if source.is_keychain_denied() {
-                                ProviderError::KeychainAccessDenied
-                            } else {
-                                ProviderError::with_source(FailureKind::Authentication, source)
-                            }
-                        })?,
-                    true,
-                ),
-            };
-            let client = client?;
-            let url = Self::endpoint_url(&base_url, "models?limit=1000", oauth);
-            let mut request = client.get(url).header("anthropic-version", "2023-06-01");
-            request = if oauth {
-                request
-                    .header("authorization", format!("Bearer {}", secret.expose()))
-                    .header("anthropic-beta", OAUTH_BETA_HEADERS)
-            } else {
-                request.header("x-api-key", secret.expose())
-            };
-            let response = super::shared::send_cancellable(request, &cancellation).await?;
-            let value = super::shared::response_json_bounded(
-                super::shared::checked_response(response, &cancellation).await?,
-                &cancellation,
-            )
-            .await?;
-            let models = value
-                .get("data")
-                .and_then(Value::as_array)
-                .ok_or(ProviderError::Protocol)?;
-            Ok(models
-                .iter()
-                .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
-                .collect())
-        })
+        Box::pin(model_list::list_models(self, route.clone(), cancellation))
     }
 
     fn native_web_search_provider(&self, route: &Route) -> Option<&'static str> {

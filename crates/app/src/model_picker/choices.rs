@@ -30,6 +30,11 @@ pub(super) fn choices(
     });
     let selected_discovered =
         selected.and_then(|selected| selected_discovered_identity(settings, selected));
+    let discovered_identities = if include_catalog {
+        discovered_model_identities(settings, discovered_models)
+    } else {
+        HashSet::new()
+    };
     let default = settings.default_route.as_ref().and_then(|route| {
         settings
             .route_summaries
@@ -54,7 +59,7 @@ pub(super) fn choices(
         settings,
         selected,
         include_catalog,
-        selected_discovered.as_ref(),
+        &discovered_identities,
     ));
     if include_catalog {
         choices.extend(discovered_choices(
@@ -124,6 +129,23 @@ fn selected_discovered_identity(
     Some(model_identity(route, &route.model))
 }
 
+fn discovered_model_identities(
+    settings: &HostProviderRouteSettings,
+    models: &[(hull_runtime::RouteId, String)],
+) -> HashSet<ModelIdentity> {
+    models
+        .iter()
+        .filter_map(|(route_id, model)| {
+            let route = settings
+                .route_summaries
+                .iter()
+                .find(|route| route.id == *route_id)?;
+            (route.oauth_provider.is_none() || route.has_credential_metadata)
+                .then(|| model_identity(route, model))
+        })
+        .collect()
+}
+
 fn model_identity(route: &ConfiguredRouteSummary, model: &str) -> ModelIdentity {
     (
         route
@@ -140,7 +162,7 @@ fn provider_choices(
     settings: &HostProviderRouteSettings,
     selected: Option<&SeatModelTarget>,
     include_catalog: bool,
-    selected_discovered: Option<&ModelIdentity>,
+    discovered: &HashSet<ModelIdentity>,
 ) -> Vec<ModelPickerChoice> {
     if include_catalog && settings.route_summaries.is_empty() {
         return ["OpenAI", "Anthropic"]
@@ -182,7 +204,7 @@ fn provider_choices(
         for route in routes {
             let identity = model_identity(route, &route.model);
             if include_catalog
-                && (Some(&identity) == selected_discovered || !seen_configured.insert(identity))
+                && (discovered.contains(&identity) || !seen_configured.insert(identity))
             {
                 continue;
             }
@@ -250,11 +272,6 @@ fn discovered_choices(
     models: &[(hull_runtime::RouteId, String)],
     selected_discovered: Option<&ModelIdentity>,
 ) -> Vec<ModelPickerChoice> {
-    let configured = settings
-        .route_summaries
-        .iter()
-        .map(|route| model_identity(route, &route.model))
-        .collect::<HashSet<_>>();
     let mut seen = HashSet::new();
     let mut choices = Vec::new();
     let mut heading_shown = false;
@@ -270,9 +287,7 @@ fn discovered_choices(
             continue;
         }
         let identity = model_identity(route, model);
-        if !seen.insert(identity.clone())
-            || (configured.contains(&identity) && Some(&identity) != selected_discovered)
-        {
+        if !seen.insert(identity.clone()) {
             continue;
         }
         let source_route = route
@@ -321,7 +336,7 @@ mod tests {
     use hull_runtime::RouteId;
 
     #[test]
-    fn picker_offers_only_models_discovered_from_connected_routes() {
+    fn picker_shows_every_model_discovered_from_connected_routes() {
         let route_id = RouteId::from("openai-primary");
         let settings = HostProviderRouteSettings {
             route_summaries: vec![ConfiguredRouteSummary {
@@ -343,14 +358,17 @@ mod tests {
             ],
             None,
         );
-        assert_eq!(offered.len(), 1);
+        assert_eq!(offered.len(), 2);
         assert_eq!(offered[0].label, "gpt-offered");
-        assert!(offered[0].detail.contains("Offered by OpenAI"));
-        assert!(matches!(
-            &offered[0].target,
-            Some(ModelChoiceTarget::Catalog { source_route, model })
-                if source_route == &route_id && model == "gpt-offered"
-        ));
+        assert_eq!(offered[1].label, "gpt-existing");
+        assert!(offered.iter().all(|choice| {
+            choice.detail.contains("Offered by OpenAI")
+                && matches!(
+                    &choice.target,
+                    Some(ModelChoiceTarget::Catalog { source_route, model })
+                        if source_route == &route_id && model == &choice.label
+                )
+        }));
 
         let signed_out = HostProviderRouteSettings {
             route_summaries: vec![ConfiguredRouteSummary {
@@ -389,6 +407,7 @@ mod tests {
     ) {
         let primary = RouteId::from("primary");
         let catalog = RouteId::from("catalog-large");
+        let custom = RouteId::from("catalog-custom");
         let settings = HostProviderRouteSettings {
             default_route: Some(primary.clone()),
             route_summaries: vec![
@@ -398,6 +417,12 @@ mod tests {
                     "catalog-large",
                     Some(primary.clone()),
                     "mock-chat-large",
+                ),
+                configured_summary(
+                    custom,
+                    "catalog-custom",
+                    Some(primary.clone()),
+                    "mock-chat-custom",
                 ),
             ],
             ..HostProviderRouteSettings::default()
@@ -435,28 +460,49 @@ mod tests {
     }
 
     #[test]
-    fn picker_deduplicates_models_by_credential_route_and_keeps_selected_discovery() {
+    fn picker_shows_discovered_models_once_and_keeps_undiscovered_custom_models() {
         let (settings, selection, models) = selected_catalog_fixture();
-        let choices = choices(&settings, Some(&selection), true, &models);
+        let available_choices = choices(&settings, Some(&selection), true, &models);
         for model in ["mock-chat", "mock-chat-large", "mock-chat-mini"] {
-            assert_eq!(
-                choices
-                    .iter()
-                    .filter(|choice| choice.label == model)
-                    .count(),
-                1
-            );
+            let matching = available_choices
+                .iter()
+                .filter(|choice| choice.label == model)
+                .collect::<Vec<_>>();
+            assert_eq!(matching.len(), 1);
+            assert!(matches!(
+                &matching[0].target,
+                Some(ModelChoiceTarget::Catalog { .. })
+            ));
         }
-        let selected = choices
+        let first_available = available_choices
+            .iter()
+            .find(|choice| choice.heading.as_deref() == Some("Available models"))
+            .expect("available-model group");
+        assert_eq!(first_available.label, "mock-chat");
+        let selected = available_choices
             .iter()
             .find(|choice| choice.label == "mock-chat-large")
             .expect("selected catalog model");
         assert!(selected.selected);
-        assert_eq!(selected.heading.as_deref(), Some("Available models"));
+        let custom = available_choices
+            .iter()
+            .find(|choice| choice.label == "mock-chat-custom")
+            .expect("configured model absent from discovery");
         assert!(matches!(
-            &selected.target,
-            Some(ModelChoiceTarget::Catalog { .. })
+            &custom.target,
+            Some(ModelChoiceTarget::Configured(_))
         ));
+        assert!(custom.detail.contains("Custom model"));
+        let offline = choices(&settings, Some(&selection), true, &[]);
+        let custom = offline
+            .iter()
+            .find(|choice| choice.label == "mock-chat-large")
+            .expect("configured custom model without discovery");
+        assert!(matches!(
+            &custom.target,
+            Some(ModelChoiceTarget::Configured(_))
+        ));
+        assert!(custom.detail.contains("Custom model"));
     }
 
     fn pending_fixture() -> (HostProviderRouteSettings, SeatModelSelectionView) {
