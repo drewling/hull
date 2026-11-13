@@ -1066,7 +1066,15 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
                 .map(|tool| tool.name.as_str())
                 .collect();
             tools.sort_unstable();
-            assert_eq!(tools, ["answer_decision", "list_projects", "send_message"]);
+            assert_eq!(
+                tools,
+                [
+                    "answer_decision",
+                    "list_projects",
+                    "project.list_dir",
+                    "send_message"
+                ]
+            );
         }
         let listed = format!("{:?}", requests[1].messages);
         assert!(listed.contains("Garden"), "{listed}");
