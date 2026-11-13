@@ -5,7 +5,6 @@ use super::{
     loop_stop, prompt_context, turn_loop,
 };
 use crate::provider_usage::ResponseSource;
-use std::sync::atomic::Ordering;
 
 mod context;
 mod fallback;
@@ -34,21 +33,33 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
         terminal: &mut Option<RunState>,
+        active_run: &crate::ActiveRun,
     ) -> Result<(), RuntimeError> {
+        if active_run.cancellation.is_cancelled() {
+            return Err(RuntimeError::Provider(ProviderError::Cancelled));
+        }
         let prepared = *super::generation_admission::prepare(self, input).await?;
-        let mut activation = *generation_activation::activate_prepared(self, prepared).await?;
-        let (prompt_messages, prompt_error) =
+        let mut activation = *generation_activation::activate_prepared(self, prepared, active_run);
+        let (prompt_messages, prompt_error) = if activation.cancellation.is_cancelled() {
+            (
+                Vec::new(),
+                Some(RuntimeError::Provider(ProviderError::Cancelled)),
+            )
+        } else {
             match prompt_context::prepare_generation_instructions(self, &mut activation).await {
                 Ok(messages) => (messages, None),
                 Err(error) => (Vec::new(), Some(error)),
-            };
+            }
+        };
         let (prompt_veto, mut pre_dispatch_error) = if prompt_error.is_some() {
             (None, prompt_error)
         } else {
-            setup::prepare(self, &mut activation).await?
+            match setup::prepare(self, &mut activation).await {
+                Ok(result) => result,
+                Err(error) => (None, Some(error)),
+            }
         };
         let generation_activation::GenerationActivation {
-            _tool_activity,
             run,
             mut attempt,
             scope,
@@ -67,9 +78,6 @@ impl Runtime {
             prior_transcript_sequence,
             default_system_message,
             cancellation,
-            finalization,
-            active_run,
-            _active_guard,
         } = activation;
 
         let task = context.task();
@@ -77,9 +85,20 @@ impl Runtime {
         {
             let project = context.project();
             let mut pre_dispatch_error = pre_dispatch_error.take();
-            let tool_schemas =
-                setup::prepare_tool_schemas(self, project, has_tools, pre_dispatch_error.is_none())
-                    .await?;
+            let tool_schemas = match setup::prepare_tool_schemas(
+                self,
+                project,
+                has_tools,
+                pre_dispatch_error.is_none(),
+            )
+            .await
+            {
+                Ok(schemas) => schemas,
+                Err(error) => {
+                    pre_dispatch_error.get_or_insert(error);
+                    Vec::new()
+                }
+            };
             let context::RouteContext {
                 mut conversation,
                 raw_projected_transcript,
@@ -95,9 +114,16 @@ impl Runtime {
             let configured_limit = if pre_dispatch_error.is_some() {
                 SeatTurnLimit::Unlimited
             } else {
-                self.store_call(move |store| store.seat_turn_limit(owner))
-                    .await?
-                    .unwrap_or(SeatTurnLimit::Unlimited)
+                match self
+                    .store_call(move |store| store.seat_turn_limit(owner))
+                    .await
+                {
+                    Ok(limit) => limit.unwrap_or(SeatTurnLimit::Unlimited),
+                    Err(error) => {
+                        pre_dispatch_error.get_or_insert(error);
+                        SeatTurnLimit::Unlimited
+                    }
+                }
             };
             let turn_limit = match configured_limit {
                 SeatTurnLimit::Limited(limit) => Some(limit),
@@ -439,10 +465,7 @@ impl Runtime {
                                     || matches!(provider_failure, ProviderError::MaxTokens { .. }))
                                 && let Some((next_route, next_provider)) = fallbacks.next()
                             {
-                                let _switch_guard = finalization.lock().await;
-                                if cancellation.is_cancelled()
-                                    || active_run.cancellation_committed.load(Ordering::Acquire)
-                                {
+                                if cancellation.is_cancelled() {
                                     provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
                                     break;
                                 }
@@ -539,10 +562,7 @@ impl Runtime {
                 provider_error.as_ref(),
                 Some(RuntimeError::Provider(ProviderError::Cancelled))
             );
-            let _finalization_guard = finalization.lock().await;
-
             let cancelled = cancellation.is_cancelled();
-            let cancellation_committed = active_run.cancellation_committed.load(Ordering::Acquire);
             let predispatch_failure = provider_error
                 .as_ref()
                 .is_some_and(|error| matches!(error, RuntimeError::SavedPlanRefreshFailed(_)));
@@ -581,7 +601,6 @@ impl Runtime {
             if completed
                 && finalization_error.is_none()
                 && !was_cancelled
-                && !cancellation_committed
                 && !max_turns_stop_requested
                 && !predispatch_failure
                 && !awaiting_user_answer
@@ -612,11 +631,12 @@ impl Runtime {
                 }
             }
 
+            // A cancellation may arrive while the last assistant message or evidence is saved.
+            let was_cancelled = was_cancelled || cancellation.is_cancelled();
             let mut terminal_state = None;
             if max_turns_stop_requested
                 && !awaiting_user_answer
                 && !was_cancelled
-                && !cancellation_committed
                 && let Some(scope) = scope
             {
                 let stop = loop_stop::max_turns(scope, run, attempt, owner);
@@ -640,60 +660,52 @@ impl Runtime {
                     .await
                 {
                     Ok(()) => {
-                        active_run.terminal_persisted.store(true, Ordering::Release);
                         terminal_state = Some(RunState::Interrupted);
                     }
                     Err(error) => {
                         finalization_error.get_or_insert(error);
                     }
                 }
-            } else if let Some(error) = generation_finalization::persist_terminal_state(
-                self,
-                generation_finalization::TerminalStateInput {
-                    run,
-                    project,
-                    owner,
-                    transition: if cancellation_committed {
-                        terminal_state = Some(RunState::Cancelled);
-                        generation_finalization::TerminalTransition::CancellationAlreadyCommitted
-                    } else {
-                        let state = if was_cancelled {
-                            RunState::Cancelled
-                        } else if predispatch_failure {
-                            RunState::Interrupted
-                        } else if completed && finalization_error.is_none() {
-                            RunState::Completed
-                        } else {
-                            RunState::Failed
-                        };
-                        terminal_state = Some(state);
-                        let error = (state == RunState::Failed)
-                            .then(|| {
-                                generation_finalization::provider_failure_detail(
-                                    provider_error.as_ref(),
-                                )
-                            })
-                            .flatten();
-                        generation_finalization::TerminalTransition::Finish { state, error }
+            } else {
+                let state = if was_cancelled {
+                    RunState::Cancelled
+                } else if predispatch_failure {
+                    RunState::Interrupted
+                } else if completed && finalization_error.is_none() {
+                    RunState::Completed
+                } else {
+                    RunState::Failed
+                };
+                let error = (state == RunState::Failed)
+                    .then(|| {
+                        generation_finalization::provider_failure_detail(provider_error.as_ref())
+                    })
+                    .flatten();
+                terminal_state = Some(state);
+                if let Some(error) = generation_finalization::persist_terminal_state(
+                    self,
+                    generation_finalization::TerminalStateInput {
+                        run,
+                        project,
+                        owner,
+                        state,
+                        error,
                     },
-                },
-                &active_run,
-            )
-            .await
-            {
-                terminal_state = None;
-                finalization_error.get_or_insert(error);
+                )
+                .await
+                {
+                    terminal_state = None;
+                    finalization_error.get_or_insert(error);
+                }
             }
             *terminal = terminal_state;
-            if active_run.terminal_persisted.load(Ordering::Acquire)
+            if terminal_state == Some(RunState::Completed)
                 && completed
                 && finalization_error.is_none()
                 && !was_cancelled
-                && !cancellation_committed
                 && !max_turns_stop_requested
                 && !predispatch_failure
                 && !awaiting_user_answer
-                && !cancellation.is_cancelled()
                 && let Some((_source_task, evidence)) = source_work_item
                 && let (Some(project), Some(task)) = (project, task)
                 && let Err(error) = generation_finalization::complete_source_work(
@@ -703,8 +715,6 @@ impl Runtime {
             {
                 finalization_error.get_or_insert(error);
             }
-            // Release the seat before the terminal hint so a continuation can be dispatched.
-            drop(_active_guard);
             if let Some(error) = finalization_error {
                 return Err(error);
             }

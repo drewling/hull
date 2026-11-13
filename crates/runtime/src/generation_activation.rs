@@ -1,20 +1,16 @@
 use crate::{
-    ActiveRun, ActiveRunGuard, DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route,
-    RunAdmitted, RunReservation, Runtime, RuntimeError, ToolDispatchMode,
-    generation_admission::PreparedGenerationAdmission, generation_payload::GenerateInnerInput,
-    generation_setup::PreparedGenerationRoutes,
+    ActiveRun, DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route, RunAdmitted, Runtime,
+    ToolDispatchMode, generation_admission::PreparedGenerationAdmission,
+    generation_payload::GenerateInnerInput, generation_setup::PreparedGenerationRoutes,
 };
 use hull_core::{
-    AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId, Scope, SeatId,
+    AttemptId, ContentBlock, Message, MessageId, Role, RunContext, RunId, Scope, SeatId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::GenerateAdmission;
-use std::sync::Arc;
-use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct GenerationActivation {
-    pub(super) _tool_activity: crate::tool_activity::ToolActivityRunGuard,
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) scope: Option<Scope>,
@@ -33,19 +29,17 @@ pub(super) struct GenerationActivation {
     pub(super) prior_transcript_sequence: u64,
     pub(super) default_system_message: Message,
     pub(super) cancellation: CancellationToken,
-    pub(super) finalization: Arc<AsyncMutex<()>>,
-    pub(super) active_run: ActiveRun,
-    pub(super) _active_guard: ActiveRunGuard,
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "Admission, event publication, and active-run handoff must stay ordered."
 )]
-pub(super) async fn activate_prepared(
+pub(super) fn activate_prepared(
     runtime: &Runtime,
     prepared: PreparedGenerationAdmission,
-) -> Result<Box<GenerationActivation>, RuntimeError> {
+    active_run: &ActiveRun,
+) -> Box<GenerationActivation> {
     let PreparedGenerationAdmission {
         input,
         routes: prepared_routes,
@@ -79,11 +73,9 @@ pub(super) async fn activate_prepared(
     } else {
         crate::tools::host::HULL_LEAD_PROMPT
     });
-    let reservation = reserve_run(runtime, run)?;
     let attempt = AttemptId::FIRST;
     runtime.inner.tool_activity.set_attempt(run, attempt);
-    let tool_activity = runtime.inner.tool_activity.finish_guard(run);
-    // Admission observers are optional and may have disconnected.
+    // A recipient can cancel immediately after this notification.
     drop(runtime.inner.admitted.send(RunAdmitted {
         project: scope.as_ref().map(Scope::project),
         task,
@@ -92,16 +84,7 @@ pub(super) async fn activate_prepared(
         owner,
     }));
 
-    let active = register_active_run(
-        runtime,
-        run,
-        owner,
-        reservation,
-        scope.as_ref().map(Scope::project),
-    )?;
-
-    Ok(Box::new(GenerationActivation {
-        _tool_activity: tool_activity,
+    Box::new(GenerationActivation {
         run,
         attempt,
         scope,
@@ -119,11 +102,8 @@ pub(super) async fn activate_prepared(
         prior_chat_history,
         prior_transcript_sequence,
         default_system_message,
-        cancellation: active.cancellation,
-        finalization: active.finalization,
-        active_run: active.active_run,
-        _active_guard: active.active_guard,
-    }))
+        cancellation: active_run.cancellation.clone(),
+    })
 }
 
 fn default_system_message(prompt: &str) -> Message {
@@ -155,84 +135,6 @@ pub(super) fn transcript_without_builtin_prompt(transcript_history: &[Message]) 
         .filter(|message| !crate::prompt_context::is_instruction_warning(message))
         .cloned()
         .collect()
-}
-
-fn reserve_run(runtime: &Runtime, run: RunId) -> Result<RunReservation, RuntimeError> {
-    {
-        let mut reservations = runtime
-            .inner
-            .reservations
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        if !reservations.insert(run) {
-            return Err(RuntimeError::RunNotActive);
-        }
-    }
-    runtime.inner.changed.notify_waiters();
-    Ok(RunReservation {
-        inner: runtime.inner.clone(),
-        run,
-    })
-}
-
-struct ActiveRunRegistration {
-    cancellation: CancellationToken,
-    finalization: Arc<AsyncMutex<()>>,
-    active_run: ActiveRun,
-    active_guard: ActiveRunGuard,
-}
-
-fn register_active_run(
-    runtime: &Runtime,
-    run: RunId,
-    owner: SeatId,
-    reservation: RunReservation,
-    project: Option<ProjectId>,
-) -> Result<ActiveRunRegistration, RuntimeError> {
-    let cancellation = CancellationToken::new();
-    let finalization = Arc::new(AsyncMutex::new(()));
-    let provider_stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let provider_stopped_notify = Arc::new(tokio::sync::Notify::new());
-    let generation_finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let active_run = ActiveRun {
-        cancellation: cancellation.clone(),
-        owner,
-        project,
-        cancellation_committed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        terminal_persisted: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        provider_stopped: provider_stopped.clone(),
-        provider_stopped_notify: provider_stopped_notify.clone(),
-        generation_finished: generation_finished.clone(),
-        cancel_waiters: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-        finalization: finalization.clone(),
-    };
-    {
-        let mut active = runtime
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        if active.insert(run, active_run.clone()).is_some() {
-            return Err(RuntimeError::RunNotActive);
-        }
-    }
-    runtime.inner.changed.notify_waiters();
-    drop(reservation);
-    let active_guard = ActiveRunGuard {
-        inner: runtime.inner.clone(),
-        run,
-        provider_stopped,
-        provider_stopped_notify,
-        generation_finished,
-        cancel_waiters: active_run.cancel_waiters.clone(),
-        finalization: finalization.clone(),
-    };
-    Ok(ActiveRunRegistration {
-        cancellation,
-        finalization,
-        active_run,
-        active_guard,
-    })
 }
 
 #[cfg(test)]

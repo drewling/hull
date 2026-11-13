@@ -2,10 +2,10 @@ use super::tools::{close_logged, connect_mcp_servers};
 use super::{
     ContentHash, McpServerRegistration, McpSession, ProviderRegistration, Route, Runtime,
     RuntimeError, RuntimeInner, Store, ToolBackend, ToolRegistration, ask_user, hooks,
-    project_edit, shell, store_workers::StoreWorkerPool, todo,
+    project_edit, shell, todo,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc, Mutex, RwLock,
@@ -211,8 +211,11 @@ impl Runtime {
     ) -> Result<Self, RuntimeError> {
         let artifact_root = artifact_root.into();
         let mut tools = tools;
+        let hull_seat = store.hull_seat_id();
         let store = Arc::new(Mutex::new(Some(store)));
-        let store_workers = Arc::new(StoreWorkerPool::new());
+        let store_workers = tokio_util::task::TaskTracker::new();
+        // A closed tracker still accepts new tasks; wait() then acts as an idle barrier.
+        store_workers.close();
         let (changes, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         tools.push(ask_user::tool_registration(
             store.clone(),
@@ -261,6 +264,7 @@ impl Runtime {
         let (admitted, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
+                hull_seat,
                 store,
                 artifact_root: artifact_root.clone(),
                 shell_environment,
@@ -284,7 +288,6 @@ impl Runtime {
                 store_workers,
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
-                reservations: Mutex::new(HashSet::new()),
                 provisional,
                 admitted,
                 changes,

@@ -72,7 +72,7 @@ impl Runtime {
                 crate::provider_dispatch::ProviderDispatchContext::Store {
                     project: None,
                     owner,
-                } if *owner == hull_core::SeatId::HULL_LEAD
+                } if *owner == self.hull_seat_id()
             );
         let messages = match crate::provider_dispatch::prepare_dispatch(
             self,
@@ -135,6 +135,7 @@ impl Runtime {
             }));
         }
         let stream: ProviderStream = tokio::select! {
+            biased;
             () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(empty_turn()))),
             result = adapter.stream(request, cancellation.clone()) => match result {
                 Ok(stream) => stream,
@@ -154,6 +155,7 @@ impl Runtime {
         let mut pending = BTreeMap::<u32, StartedToolCall>::new();
         loop {
             let next = tokio::select! {
+                biased;
                 () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(turn))),
                 item = stream.next() => item,
             };

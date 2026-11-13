@@ -12,6 +12,7 @@ mod command_submission;
 pub mod commands;
 mod context_compaction;
 mod delegation;
+mod filesystem_scan;
 mod generation_activation;
 mod generation_admission;
 mod generation_commands;
@@ -156,7 +157,7 @@ pub use tools::{
 pub use wake_backoff::WakeRetryDecision;
 pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
 
-use active_run::{ActiveRun, ActiveRunGuard, RunReservation};
+use active_run::{ActiveRun, ActiveRunGuard};
 #[cfg(test)]
 use hull_core::Scope;
 use hull_core::{
@@ -182,7 +183,7 @@ use seat_messages::{QueuedSeatMessage, QueuedSeatMessages, SeatKey};
 #[cfg(test)]
 use std::fs;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc, Mutex, RwLock,
@@ -320,6 +321,7 @@ enum ToolDispatchMode {
 }
 
 struct RuntimeInner {
+    hull_seat: SeatId,
     store: Arc<Mutex<Option<Store>>>,
     artifact_root: PathBuf,
     shell_environment: Option<ShellEnvironment>,
@@ -338,10 +340,9 @@ struct RuntimeInner {
     project_roots: Mutex<HashMap<ProjectId, Option<Arc<project_root::BoundProjectRoot>>>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
-    store_workers: Arc<store_workers::StoreWorkerPool>,
-    active: Mutex<HashMap<RunId, ActiveRun>>,
+    store_workers: tokio_util::task::TaskTracker,
+    active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
     queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
-    reservations: Mutex<HashSet<RunId>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
     changes: broadcast::Sender<RuntimeChange>,
@@ -408,6 +409,12 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    /// The project-free Hull seat selected when the Store was opened.
+    #[must_use]
+    pub fn hull_seat_id(&self) -> SeatId {
+        self.inner.hull_seat
+    }
+
     /// Receives bounded provisional text and response-scoped context usage. Context-only events
     /// have empty text. Durable lifecycle and usage are read through seat and run snapshots;
     /// lagged provisional events may be omitted by design.
@@ -452,12 +459,12 @@ impl Runtime {
         T: Send + 'static,
         F: FnOnce(Store) -> Result<T, StoreError> + Send + 'static,
     {
-        self.inner
-            .store_workers
-            .call(self.inner.store.clone(), move |store| {
-                operation(store).map_err(RuntimeError::Store)
-            })
-            .await
+        store_workers::call(
+            &self.inner.store_workers,
+            self.inner.store.clone(),
+            move |store| operation(store).map_err(RuntimeError::Store),
+        )
+        .await
     }
 
     /// Runs blocking non-Store work under the same shutdown accounting as Store workers.
@@ -468,7 +475,11 @@ impl Runtime {
         T: Send + 'static,
         F: FnOnce() -> Result<T, RuntimeError> + Send + 'static,
     {
-        self.inner.store_workers.track(operation).await
+        self.inner
+            .store_workers
+            .spawn_blocking(operation)
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 }
 

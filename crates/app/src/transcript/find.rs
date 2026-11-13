@@ -396,7 +396,7 @@ mod tests {
     use super::super::{TranscriptRow, TranscriptRowKind};
     use super::*;
     use crate::seat_view::SeatViewTarget;
-    use hull_core::{ContentBlock, Message, MessageId, Role, RunId, SeatId};
+    use hull_core::{ContentBlock, Message, MessageId, Role, RunId};
     use hull_runtime::TranscriptMessageBlock;
 
     #[test]
@@ -449,7 +449,7 @@ mod tests {
         let data = host.data();
         let target = SeatViewTarget {
             project: None,
-            seat: SeatId::HULL_LEAD,
+            seat: data.hull_seat_id(),
         };
         let run = RunId::new();
         let (view, window) = test_cx.add_window_view(move |window, cx| {

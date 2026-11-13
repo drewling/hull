@@ -12,7 +12,7 @@ fn unconfirmed_host_submission_has_safe_copy_and_does_not_claim_admission() {
         .block_on(fixture.data.host_data().send_seat_message(
             crate::seat_view::SeatViewTarget {
                 project: None,
-                seat: hull_core::SeatId::HULL_LEAD,
+                seat: fixture.data.hull_seat_id(),
             },
             None,
             "saved draft".to_owned(),
