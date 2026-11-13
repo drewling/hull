@@ -175,7 +175,6 @@ impl ComposerStartFixture {
                     text: authored.into(),
                 }],
             ),
-            pin_command: CommandId::new(),
             run: RunId::new(),
         }
     }

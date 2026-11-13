@@ -260,14 +260,7 @@ async fn start_created_work(
         .write_work_execution_input_artifact(project, task, vec![message.clone()])
         .await?;
     runtime
-        .set_work_execution_input(
-            hull_core::CommandId::new(),
-            project,
-            task,
-            Actor::User,
-            0,
-            input,
-        )
+        .set_work_execution_input(project, task, Actor::User, 0, input)
         .await?;
     let run = RunId::new();
     runtime
