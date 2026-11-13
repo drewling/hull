@@ -1,0 +1,182 @@
+use super::*;
+use std::io::{Read, Write};
+
+fn read_request(socket: &mut std::net::TcpStream) -> serde_json::Value {
+    socket
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let count = socket.read(&mut buffer).unwrap();
+        assert_ne!(count, 0, "provider request ended early");
+        bytes.extend_from_slice(&buffer[..count]);
+        let request = String::from_utf8_lossy(&bytes);
+        if let Some((head, body)) = request.split_once("\r\n\r\n") {
+            let length = head
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")?
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                })
+                .unwrap_or(0);
+            if body.len() >= length {
+                return serde_json::from_str(body).unwrap();
+            }
+        }
+    }
+}
+
+fn serve_question(listener: std::net::TcpListener, release: std::sync::mpsc::Receiver<()>) {
+    let (mut socket, _) = listener.accept().unwrap();
+    let request = read_request(&mut socket);
+    let name = request["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .find(|name| name.contains("61736b5f75736572") || name.contains("ask_user"))
+        .expect("ask_user tool is registered");
+    release
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("release provider");
+    let arguments =
+        serde_json::json!({"question":"A new live question?","options":["Yes","No"]}).to_string();
+    let delta = serde_json::json!({"id":"fixture","object":"chat.completion.chunk","created":0,"model":"fixture","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_ask","type":"function","function":{"name":name,"arguments":arguments}}]},"finish_reason":null}]});
+    let finish = serde_json::json!({"id":"fixture","object":"chat.completion.chunk","created":0,"model":"fixture","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]});
+    let body = format!("data: {delta}\n\ndata: {finish}\n\ndata: [DONE]\n\n");
+    write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Runs a real seat against a synchronized local provider while global Inbox is open."
+)]
+async fn global_inbox_receives_new_question_without_a_selected_project(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::{runtime_data::test_support, seat_view::SeatViewTarget};
+    use hull_core::{CommandId, RunId, SeatId};
+    use hull_runtime::{DecisionInboxFilter, ShutdownMode};
+
+    cx.executor().allow_parking();
+    let (root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    let project = data.project();
+    let seat = SeatId::new();
+    executor
+        .block_on(runtime.create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Requester".into(),
+            "worker".into(),
+        ))
+        .unwrap();
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    drop(data);
+    drop(runtime);
+    drop(store);
+    drop(executor);
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let route = serde_json::json!({"default_route":"local","routes":[{"id":"local","provider_id":"local","provider":"chat_completions","endpoint":format!("http://{}/v1", listener.local_addr().unwrap()),"api_key_env":"PATH","model":"fixture"}]});
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&route).unwrap(),
+    )
+    .unwrap();
+    let (release, wait) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || serve_question(listener, wait));
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
+    let (shell, window) = cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.enter_inbox(window, cx)));
+    let (host, inbox) = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert!(shell.runtime_data.is_none(), "no project selected");
+        (
+            shell.host_runtime_data().unwrap(),
+            shell.inbox.clone().unwrap(),
+        )
+    });
+    window
+        .condition(&shell, |shell, _| {
+            shell.inbox_count == crate::decisions::InboxCountState::Ready(0)
+        })
+        .await;
+    let project_data = host.for_project(project, "Test project");
+    let snapshot = project_data
+        .load_project(crate::runtime_data::ProjectSelection::new(
+            project,
+            CommandId::new(),
+        ))
+        .await
+        .result
+        .unwrap();
+    let seat_view = snapshot
+        .seats
+        .into_iter()
+        .find(|item| item.seat == seat)
+        .expect("requester seat");
+    let started = host
+        .send_seat_message(
+            SeatViewTarget {
+                project: Some(project),
+                seat,
+            },
+            Some((project_data, seat_view)),
+            "Ask a question".into(),
+            RunId::new(),
+        )
+        .await
+        .unwrap();
+    let crate::runtime_data::SeatMessageResult::Started(started) = started else {
+        panic!("seat must start");
+    };
+    release.send(()).unwrap();
+    started
+        .completion
+        .await
+        .expect("run completion")
+        .expect("run succeeds");
+    server.join().unwrap();
+    let page = host
+        .load_inbox(
+            CommandId::new(),
+            vec![project],
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+        )
+        .await
+        .result
+        .unwrap();
+    let decision = page
+        .decisions
+        .iter()
+        .find(|item| item.request.question == "A new live question?")
+        .expect("persisted question")
+        .request
+        .id;
+    window
+        .condition(&inbox, |inbox, _| {
+            inbox.contains_decision_for_test(decision)
+        })
+        .await;
+    window
+        .condition(&shell, |shell, _| {
+            shell.inbox_count == crate::decisions::InboxCountState::Ready(1)
+        })
+        .await;
+    assert!(window.update(|_, cx| shell.read(cx).runtime_data.is_none()));
+}
