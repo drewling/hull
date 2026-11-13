@@ -2,7 +2,7 @@ use crate::{MAX_PROJECT_FILE_BYTES, Runtime, RuntimeError, project_root::BoundPr
 use hull_core::{
     ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
 };
-use std::{io::Read, path::Path};
+use std::{io::Read, path::Path, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 mod open;
@@ -18,6 +18,7 @@ impl Runtime {
     pub(super) async fn project_file_read(
         &self,
         project: ProjectId,
+        root: Arc<BoundProjectRoot>,
         context: &RunContext,
         tool_round: u64,
         call: &ToolCall,
@@ -28,7 +29,6 @@ impl Runtime {
                 reason: "project file read is outside the authorized project".into(),
             });
         }
-        let root = self.bound_project_root(project).await?;
         let relative = ProjectRelativePath::new(
             call.arguments()["path"]
                 .as_str()

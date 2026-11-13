@@ -73,17 +73,17 @@ impl Runtime {
                         message: "A previous project patch could not be rolled back safely. No further tools will run until project recovery is resolved.".into(),
                     });
         }
-        let project_root = self.project_roster_internal(project, 1).await?.project.root;
-        let root_to_validate = project_root.clone();
-        let root_valid = self
-            .blocking_call(move || Ok(hull_store::validate_project_root(&root_to_validate).is_ok()))
-            .await?;
-        if !root_valid {
-            return not_dispatched(&call, ToolOutcome::Error {
-                code: "invalid_project_root".into(),
-                message: "The registered project root has changed or is unavailable; no tool was run.".into(),
-            });
-        }
+        let bound_project_root = match self.bound_project_root(project).await {
+            Ok(root) => root,
+            Err(RuntimeError::ProjectRootChanged) => {
+                return not_dispatched(&call, ToolOutcome::Error {
+                    code: "invalid_project_root".into(),
+                    message: "The registered project root has changed or is unavailable; no tool was run.".into(),
+                });
+            }
+            Err(error) => return Err(error),
+        };
+        let project_root = bound_project_root.path().to_path_buf();
         if matches!(
             call.name(),
             "list_projects" | "answer_decision" | "project.list_dir"
@@ -265,7 +265,14 @@ impl Runtime {
             ToolOutcome::Cancelled
         } else if let ToolBackend::ProjectFileRead { project, .. } = &registration.backend {
             match self
-                .project_file_read(*project, context, tool_round, &call, cancellation)
+                .project_file_read(
+                    *project,
+                    bound_project_root,
+                    context,
+                    tool_round,
+                    &call,
+                    cancellation,
+                )
                 .await
             {
                 Ok(outcome) => outcome,
