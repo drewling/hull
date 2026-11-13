@@ -83,7 +83,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     work_input.media_type = Some("application/json".into());
     persist_artifact(&artifacts, &work_input, &input_bytes);
     runtime
-        .set_work_execution_input(CommandId::new(), project, task, Actor::User, 0, work_input)
+        .set_work_execution_input(project, task, Actor::User, 0, work_input)
         .await
         .unwrap();
 

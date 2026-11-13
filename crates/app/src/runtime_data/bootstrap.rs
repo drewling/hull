@@ -59,7 +59,6 @@ pub(crate) struct WorkStartPlan {
     pub seat_request_id: CommandId,
     pub explicit_seat: Option<SeatId>,
     pub authored_message: Message,
-    pub pin_command: CommandId,
     pub run: RunId,
 }
 
@@ -361,7 +360,6 @@ impl RuntimeProjectData {
                 seat_request_id: CommandId::new(),
                 explicit_seat: Some(seat.seat),
                 authored_message,
-                pin_command: CommandId::new(),
                 run,
             },
             None,
@@ -566,21 +564,13 @@ impl RuntimeProjectData {
             )
             .await?;
             let runtime_for_pin = runtime.clone();
-            let pin_command = plan.pin_command;
             execute_work_start_operation(
                 &self.executor,
                 "The authored request could not be attached to this work.",
                 "The authored request could not be attached to this work.",
                 async move {
                     runtime_for_pin
-                        .set_work_execution_input(
-                            pin_command,
-                            project,
-                            task,
-                            Actor::User,
-                            0,
-                            artifact,
-                        )
+                        .set_work_execution_input(project, task, Actor::User, 0, artifact)
                         .await
                 },
             )

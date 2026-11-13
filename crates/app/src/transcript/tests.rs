@@ -56,6 +56,28 @@ pub(crate) async fn wait_descriptor_read(target: DescriptorTarget) {
     }
 }
 
+pub(crate) fn diagnostic(view: &TranscriptView) -> String {
+    format!(
+        "run={:?}; descriptors={:?}; loaded={:?}; history={:?}; pending={:?}; reload={}; rows={:?}",
+        view.run,
+        view.run_descriptors
+            .iter()
+            .map(|item| item.run)
+            .collect::<Vec<_>>(),
+        view.loaded_runs
+            .iter()
+            .map(|item| (item.metadata.run, item.page_load_state))
+            .collect::<Vec<_>>(),
+        view.history_load_state,
+        view.pending_run_refresh,
+        view.history_reload_pending,
+        view.rows
+            .iter()
+            .map(|row| (row.run, row.message().role()))
+            .collect::<Vec<_>>()
+    )
+}
+
 pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
     view.error.is_some()
 }

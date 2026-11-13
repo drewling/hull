@@ -117,14 +117,7 @@ async fn answering_a_project_seat_question_in_its_transcript_continues_once(
         media_type: Some("application/json".into()),
     };
     executor
-        .block_on(runtime.set_work_execution_input(
-            CommandId::new(),
-            project,
-            task,
-            Actor::User,
-            0,
-            artifact,
-        ))
+        .block_on(runtime.set_work_execution_input(project, task, Actor::User, 0, artifact))
         .unwrap();
     let run = RunId::new();
     executor
