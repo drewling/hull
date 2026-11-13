@@ -81,9 +81,6 @@ pub(crate) enum SeatMessageResult {
 }
 
 #[cfg(test)]
-type EventProjectionBarrier = Arc<Mutex<Option<(mpsc::Sender<()>, Arc<Notify>)>>>;
-
-#[cfg(test)]
 type RootRecoveryTestGate = Arc<Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>>;
 
 #[derive(Clone)]
@@ -93,14 +90,6 @@ pub struct RuntimeHostData {
     executor: Handle,
     tracker: Arc<ReadTracker>,
     user_root: Option<PathBuf>,
-    #[cfg(test)]
-    event_page_wait_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
-    #[cfg(test)]
-    fail_next_event_page: Arc<std::sync::atomic::AtomicBool>,
-    #[cfg(test)]
-    event_projection_barrier: EventProjectionBarrier,
-    #[cfg(test)]
-    event_apply_result: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<bool>>>>,
     route_settings: HostProviderRouteSettings,
 }
 

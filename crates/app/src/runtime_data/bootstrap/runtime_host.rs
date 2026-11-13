@@ -3,8 +3,6 @@ use super::{
     Arc, HostProviderRouteSettings, PathBuf, ProjectId, ReadTracker, Runtime, RuntimeHostData,
     RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
 };
-#[cfg(test)]
-use std::sync::Mutex;
 use std::{fs, path::Path, thread};
 use uuid::Uuid;
 
@@ -101,15 +99,6 @@ impl RuntimeHost {
                     executor: tokio.handle().clone(),
                     tracker: tracker.clone(),
                     user_root,
-                    #[cfg(test)]
-                    event_page_wait_started: Arc::new(Mutex::new(None)),
-                    #[cfg(test)]
-                    #[cfg(test)]
-                    fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                    #[cfg(test)]
-                    event_projection_barrier: Arc::new(Mutex::new(None)),
-                    #[cfg(test)]
-                    event_apply_result: Arc::new(Mutex::new(None)),
                     route_settings,
                 };
                 let wake_consumer = tokio.spawn(super::wake_consumer::run(

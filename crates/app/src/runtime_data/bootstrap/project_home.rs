@@ -119,9 +119,11 @@ impl RuntimeProjectData {
             let cached_issue = project_contexts.recovery_issue(project).await;
             load_project_home_sources(runtime, selection, project, cached_issue).await
         });
-        task.await.unwrap_or_else(|error| {
-            ProjectHomeLoadOutcome::task_failed(selection, std::sync::Arc::new(error))
-        })
+        tokio_util::task::AbortOnDropHandle::new(task)
+            .await
+            .unwrap_or_else(|error| {
+                ProjectHomeLoadOutcome::task_failed(selection, std::sync::Arc::new(error))
+            })
     }
 
     pub async fn load_mission_usage(

@@ -153,15 +153,14 @@ impl RuntimeHostData {
             }
         };
         let runtime = self.runtime.clone();
-        let result = self
-            .executor
-            .spawn(async move {
-                let _guard = guard;
-                let context = DecisionReadContext::for_local_user(projects)?;
-                runtime
-                    .decision_inbox_page(&context, filter, after_id, 100)
-                    .await
-            })
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            let context = DecisionReadContext::for_local_user(projects)?;
+            runtime
+                .decision_inbox_page(&context, filter, after_id, 100)
+                .await
+        });
+        let result = tokio_util::task::AbortOnDropHandle::new(task)
             .await
             .map_err(super::map_join_error)
             .and_then(|r| r.map_err(ProjectLoadError::from));

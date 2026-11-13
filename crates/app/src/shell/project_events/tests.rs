@@ -566,6 +566,11 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
             &format!("Question {index}"),
         );
     }
+    // Direct fixture writes bypass Runtime invalidation; exercise the same refresh it triggers.
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| shell.refresh_inbox_count(cx));
+    });
 
     wait_for_inbox_count(
         window,

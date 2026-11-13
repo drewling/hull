@@ -1,6 +1,7 @@
 @AGENTS.md
 
 ## Lessons
+- Search all app modules for a helper's callers before deleting it, not just its defining subtree.
 - Coalesce repeated refresh hints into one tracked read; dropping its GPUI waiter detaches the Tokio worker and repeated restarts can exhaust read admission.
 - Before gating a shared-module import to tests, inspect child modules that import it through the parent.
 - Gate even targeted Clippy on host load before starting it; printing the load does not prevent overload.

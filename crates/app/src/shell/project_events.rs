@@ -56,12 +56,20 @@ impl AppShell {
             if ensure_project_context && data.ensure_project_context().await.is_err() {
                 tracing::warn!("Could not open project context before loading its home");
             }
+            let mut changes = data.subscribe_changes();
             let outcome = data.load_project_home(selection).await;
             #[cfg(test)]
             tests::wait_for_request(selection.project(), tests::RequestKind::Home).await;
             // A dropped task or released window no longer owns this projection.
             cx.update_window(window_handle, |_, window, app| {
                 this.update(app, |shell, cx| {
+                    if matches!(
+                        changes.try_recv(),
+                        Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_))
+                    ) {
+                        shell.refresh_change_home(data.clone(), window_handle, cx);
+                        return;
+                    }
                     let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
                     let current = shell.runtime_data.as_ref().map(RuntimeProjectData::project)
                         == Some(selection.project())
