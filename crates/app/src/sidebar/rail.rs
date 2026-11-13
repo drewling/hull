@@ -69,6 +69,26 @@ pub(super) fn inbox_button(active: bool, focus: &FocusHandle, cx: &gpui::App) ->
         )
 }
 
+fn seat_focus_handles(
+    seats: &[hull_core::SeatView],
+    window: &mut Window,
+    context: &mut Context<Sidebar>,
+) -> Vec<FocusHandle> {
+    seats
+        .iter()
+        .map(|seat| {
+            window
+                .use_keyed_state(
+                    format!("seat-rail-{}-focus", seat.seat),
+                    context,
+                    |_, cx| cx.focus_handle().tab_stop(true),
+                )
+                .read(context)
+                .clone()
+        })
+        .collect()
+}
+
 pub(super) fn seat_list(
     props: &SidebarProps,
     ring: bool,
@@ -82,24 +102,14 @@ pub(super) fn seat_list(
     };
     let (selected_seat, rail_index) = (props.selected_seat, props.rail_index);
     let in_seats = props.active == Active::Seat;
-    let focus_handles = seats
-        .iter()
-        .map(|seat| {
-            window
-                .use_keyed_state(
-                    format!("seat-rail-{}-focus", seat.seat),
-                    context,
-                    |_, cx| cx.focus_handle().tab_stop(true),
-                )
-                .read(context)
-                .clone()
-        })
-        .collect::<Vec<_>>();
+    let names: Vec<&str> = seats.iter().map(|s| s.display_name.as_str()).collect();
+    let initials = seat_initials(&names);
+    let focus_handles = seat_focus_handles(&seats, window, context);
     let rows = seats
         .iter()
-        .zip(focus_handles.iter())
+        .zip(focus_handles.iter().zip(initials.iter()))
         .enumerate()
-        .map(|(index, (seat, focus))| {
+        .map(|(index, (seat, (focus, initials)))| {
             let selected = selected_seat == Some(seat.seat);
             let focused = ring && in_seats && rail_index == index;
             let focus = focus.clone();
@@ -111,7 +121,13 @@ pub(super) fn seat_list(
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(rail_seat_row(seat, selected, focused, &focus, context));
+                .child(rail_seat_row(
+                    (seat, initials),
+                    selected,
+                    focused,
+                    &focus,
+                    context,
+                ));
             #[cfg(test)]
             let row = if index + 1 == seats.len() {
                 row.debug_selector(|| "rail-seat-last".to_owned())
@@ -136,23 +152,61 @@ pub(super) fn seat_list(
     (list.into_any_element(), focus_handles)
 }
 
+/// One or two letters per seat for the compact rail. Seats that share a first letter add the
+/// first letter where they differ from their closest namesake, so Reviewer and Researcher read
+/// "Rv" and "Rs".
+pub(super) fn seat_initials(names: &[&str]) -> Vec<String> {
+    let letters = names
+        .iter()
+        .map(|name| {
+            name.chars()
+                .filter(|character| character.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect::<Vec<char>>()
+        })
+        .collect::<Vec<_>>();
+    letters
+        .iter()
+        .enumerate()
+        .map(|(index, own)| {
+            let Some(first) = own.first() else {
+                return "?".to_owned();
+            };
+            let shared = letters
+                .iter()
+                .enumerate()
+                .filter(|(other_index, other)| {
+                    *other_index != index && other.first() == Some(first)
+                })
+                .map(|(_, other)| {
+                    own.iter()
+                        .zip(other.iter())
+                        .take_while(|(a, b)| a == b)
+                        .count()
+                })
+                .max();
+            let mut initials = first.to_uppercase().collect::<String>();
+            // Identical names have no differing letter; fall back to the second so a collision still shows two.
+            let second = shared.and_then(|count| own.get(count).or_else(|| own.get(1)));
+            if let Some(differs) = second {
+                initials.push(*differs);
+            }
+            initials
+        })
+        .collect()
+}
+
 pub(super) fn seat_avatar(
-    seat: &hull_core::SeatView,
+    seat: (&hull_core::SeatView, &str),
     size: f32,
     selected: bool,
     keyboard_focused: bool,
     cx: &gpui::App,
 ) -> impl IntoElement + 'static {
     let theme = cx.hull_theme();
-    let name = seat.display_name.as_str();
+    let (seat, initial) = seat;
+    let initial = initial.to_owned();
     let status = app_seat_status_for_view(seat);
-    let initial = name
-        .chars()
-        .find(|character| character.is_alphanumeric())
-        .map_or_else(
-            || "?".to_owned(),
-            |character| character.to_uppercase().collect::<String>(),
-        );
 
     div()
         .size(px(size))
@@ -186,12 +240,14 @@ pub(super) fn seat_avatar(
 }
 
 fn rail_seat_row(
-    seat: &hull_core::SeatView,
+    seat: (&hull_core::SeatView, &str),
     selected: bool,
     keyboard_focused: bool,
     focus: &FocusHandle,
     cx: &Context<Sidebar>,
 ) -> impl IntoElement + 'static {
+    let initials = seat.1;
+    let seat = seat.0;
     let name = seat.display_name.as_str();
     let status = app_seat_status_for_view(seat);
     let seat_id = seat.seat;
@@ -203,7 +259,7 @@ fn rail_seat_row(
         selected || keyboard_focused,
         keyboard_focused,
         seat_avatar(
-            seat,
+            (seat, initials),
             SIDEBAR_RAIL_AVATAR_SIZE,
             selected,
             keyboard_focused,
