@@ -4,6 +4,7 @@ use super::{
 use crate::provider_stream::ProviderTurn;
 use crate::{Provider, Route, turn_loop};
 use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext, RunId};
+use std::collections::HashSet;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ToolTurnInput<'a> {
@@ -21,6 +22,7 @@ pub(super) struct ToolTurnInput<'a> {
 pub(super) struct ToolTurnState<'a> {
     pub(super) transcript_sequence: &'a mut u64,
     pub(super) compaction_history: &'a mut Vec<Message>,
+    pub(super) current_transcript_ids: &'a mut HashSet<MessageId>,
     pub(super) conversation: &'a mut Vec<Message>,
     pub(super) completed_work_landing: &'a mut bool,
     pub(super) provider_error: &'a mut Option<RuntimeError>,
@@ -53,6 +55,7 @@ pub(super) async fn run(
     let ToolTurnState {
         transcript_sequence,
         compaction_history,
+        current_transcript_ids,
         conversation,
         completed_work_landing,
         provider_error,
@@ -78,6 +81,7 @@ pub(super) async fn run(
         .persist_transcript(run, attempt, assistant_message.clone())
         .await?;
     compaction_history.push(assistant_message.clone());
+    current_transcript_ids.insert(assistant_message.id());
     conversation.push(assistant_message);
     let unrequested_tool_calls = turn.unrequested_tool_calls;
     let tool_round = turn_loop.current_tool_round();
@@ -164,6 +168,7 @@ pub(super) async fn run(
             .persist_transcript(run, attempt, result_message.clone())
             .await?;
         compaction_history.push(result_message.clone());
+        current_transcript_ids.insert(result_message.id());
         conversation.push(result_message);
         if completion_landing_already_pending {
             continue;
