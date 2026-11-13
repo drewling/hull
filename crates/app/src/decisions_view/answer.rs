@@ -97,11 +97,10 @@ impl DecisionsView {
         let continuation_wake = continuation_wake(
             &payload,
             selected.blocker_pin.is_some()
-                || (matches!(
+                || matches!(
                     selected.source,
                     Some(hull_core::DecisionSource::ToolCall { .. })
-                ) && (selected.request.scope.project().is_none()
-                    || selected.request.origin.task.is_some())),
+                ),
         );
         let input = AnswerDecisionInput {
             answer: DecisionAnswer {

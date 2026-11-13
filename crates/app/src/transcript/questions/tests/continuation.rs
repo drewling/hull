@@ -21,20 +21,40 @@ use std::sync::Arc;
 async fn answering_a_project_seat_question_in_its_transcript_continues_once(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    project_seat_question_continues(test_cx, false).await;
+}
+
+#[gpui::test]
+async fn answering_project_chat_after_completed_work_continues_once(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    project_seat_question_continues(test_cx, true).await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "The mounted question and continuation are one journey."
+)]
+async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, completed: bool) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let root = tempfile::tempdir().unwrap();
     let artifacts = root.path().join("artifacts");
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![
+    let mut turns = Vec::new();
+    if completed {
+        turns.push(text_turn("original work completed"));
+    }
+    turns.extend(vec![
         tool_calls_turn(&[(
             "inline-question",
             "project.ask_user",
             serde_json::json!({"question":"How should I continue?", "options":["Continue", "Stop"]}),
         )]),
         text_turn("continued after answer"),
-    ]));
+    ]);
+    let provider = Arc::new(ScriptedProvider::new(turns));
     let provider_id = ProviderId::from("inline-provider");
     let route = RouteId::from("inline-route");
     let runtime = Runtime::new(
@@ -119,6 +139,30 @@ async fn answering_a_project_seat_question_in_its_transcript_continues_once(
     executor
         .block_on(runtime.set_work_execution_input(project, task, Actor::User, 0, artifact))
         .unwrap();
+    if completed {
+        let finished_run = RunId::new();
+        executor
+            .block_on(runtime.generate(
+                CommandId::new(),
+                seat,
+                SeatMessageExecution {
+                    run: finished_run,
+                    work: Some((Scope::of_project(project), task)),
+                    route: route.clone(),
+                    max_output_tokens: Some(32),
+                },
+                vec![original.clone()],
+                None,
+            ))
+            .unwrap();
+        assert_eq!(
+            executor
+                .block_on(runtime.work_snapshot(project, task, 8))
+                .unwrap()
+                .state,
+            hull_core::TaskState::Completed,
+        );
+    }
     let run = RunId::new();
     executor
         .block_on(runtime.generate(
@@ -146,6 +190,9 @@ async fn answering_a_project_seat_question_in_its_transcript_continues_once(
     assert_eq!(inbox.decisions.len(), 1);
     let decision = inbox.decisions[0].request.id;
     assert_eq!(inbox.decisions[0].request.origin.requester, seat);
+    if completed {
+        assert_eq!(inbox.decisions[0].request.origin.task, None);
+    }
     let seat_view = store
         .seat_view_snapshot(project, 100)
         .unwrap()
@@ -246,7 +293,7 @@ async fn answering_a_project_seat_question_in_its_transcript_continues_once(
         }))
         .unwrap();
     assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { .. }));
-    assert_eq!(provider.request_count(), 2);
+    assert_eq!(provider.request_count(), if completed { 3 } else { 2 });
     let messages = provider
         .requests(|requests| requests.last().map(|request| request.messages.clone()))
         .unwrap();
