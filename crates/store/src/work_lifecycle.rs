@@ -1,8 +1,8 @@
 use super::{
-    Actor, ArtifactRef, CommandId, CommitReceipt, DomainEvent, MAX_PROJECT_ROSTER_LIMIT,
-    MAX_WORK_OUTCOME_EVIDENCE_REFS, ProjectId, Scope, SeatId, Store, StoreError, TaskId, Timestamp,
-    WorkSnapshot, append_event, increment_work_revision, parse_id, timestamp_text,
-    validate_evidence_obligation, validate_work_not_cancelled, work_scope, work_snapshot,
+    Actor, ArtifactRef, CommandId, MAX_PROJECT_ROSTER_LIMIT, MAX_WORK_OUTCOME_EVIDENCE_REFS,
+    ProjectId, SeatId, Store, StoreError, TaskId, Timestamp, WorkSnapshot, increment_work_revision,
+    parse_id, timestamp_text, validate_evidence_obligation, validate_work_not_cancelled,
+    work_scope, work_snapshot,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -35,8 +35,6 @@ impl Store {
                     "UPDATE tasks SET accepted_at=?2 WHERE id=?1 AND accepted_at IS NULL AND state='completed'",
                     params![task.to_string(), timestamp_text(Timestamp::now())],
                 )?;
-                let scope = work_scope(&transaction, task)?;
-                append_event(&transaction, &scope, actor, DomainEvent::TaskAccepted { task })?;
             }
             transaction.commit()?;
             Ok(())
@@ -58,7 +56,7 @@ impl Store {
         task: TaskId,
         owner: SeatId,
         reason: Option<String>,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -111,9 +109,8 @@ impl Store {
                     activity,
                 )?;
             }
-            let receipt = CommitReceipt { last_cursor: None };
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -132,7 +129,7 @@ impl Store {
         task: TaskId,
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         if evidence.is_empty() {
             return Err(StoreError::WorkEvidenceMismatch);
         }
@@ -158,13 +155,12 @@ impl Store {
                 Actor::Seat(owner),
                 crate::work_activity::WorkActivity::Completed,
             )?;
-            let receipt = CommitReceipt { last_cursor: None };
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
-    /// Reads one coherent, bounded W2a work snapshot and event cursor.
+    /// Reads one coherent, bounded work snapshot.
     ///
     /// # Errors
     ///
@@ -202,8 +198,8 @@ impl Store {
         task: TaskId,
         actor: Actor,
         expected_revision: u64,
-        artifact: ArtifactRef,
-    ) -> Result<CommitReceipt, StoreError> {
+        artifact: &ArtifactRef,
+    ) -> Result<(), StoreError> {
         if actor != Actor::User {
             return Err(StoreError::WorkNotAuthorized);
         }
@@ -240,7 +236,7 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             let revision = current_revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
-            let artifact_json = serde_json::to_string(&artifact)?;
+            let artifact_json = serde_json::to_string(artifact)?;
             transaction.execute(
                 "UPDATE tasks SET execution_input_revision=?3,execution_input_json=?4 WHERE id=?1 AND project_id=?2",
                 params![
@@ -250,22 +246,8 @@ impl Store {
                     artifact_json,
                 ],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                actor,
-                DomainEvent::WorkExecutionInputPinned {
-                    task,
-                    revision,
-                    artifact,
-                },
-            )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(cursor),
-            };
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 }

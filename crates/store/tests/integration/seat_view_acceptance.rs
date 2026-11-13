@@ -54,11 +54,11 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
     let before_roster = store.project_roster(project, 10).unwrap();
     let before_wakes = store.pending_wakes(project).unwrap();
     let connection = rusqlite::Connection::open(&database).unwrap();
-    let row_counts = || -> (i64, i64, i64, i64, i64) {
+    let row_counts = || -> (i64, i64, i64, i64) {
         connection.query_row(
-            "SELECT (SELECT COUNT(*) FROM seats), (SELECT COUNT(*) FROM tasks), (SELECT COUNT(*) FROM runs), (SELECT COUNT(*) FROM pending_messages), (SELECT COUNT(*) FROM events)",
+            "SELECT (SELECT COUNT(*) FROM seats), (SELECT COUNT(*) FROM tasks), (SELECT COUNT(*) FROM runs), (SELECT COUNT(*) FROM pending_messages)",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         ).unwrap()
     };
     let before_counts = row_counts();

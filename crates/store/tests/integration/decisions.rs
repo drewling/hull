@@ -1215,3 +1215,138 @@ fn create_inbox_project_scope(
     super::ensure_test_seat(store, project, requester).unwrap();
     (project, requester, task, item, requester)
 }
+
+#[test]
+fn bounded_reads_remain_fast_with_fifty_thousand_activity_rows() {
+    let (directory, store, project, requester, task, item, owner) = setup();
+    let run = hull_core::RunId::new();
+    store
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
+            seat: requester,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    let message = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::Assistant,
+        vec![hull_core::ContentBlock::Text {
+            text: "Persisted response".into(),
+        }],
+    );
+    store
+        .append_transcript(run, hull_core::AttemptId::FIRST, &message)
+        .unwrap();
+    store
+        .finish_run(run, hull_core::RunState::Completed, requester, None)
+        .unwrap();
+    let question = request(project, requester, task, item);
+    let decision = question.id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            owner,
+            request: question,
+        })
+        .unwrap();
+    let connection = rusqlite::Connection::open(directory.path().join("decision.sqlite3")).unwrap();
+    connection
+        .execute(
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<25)
+         INSERT INTO activity(at,project_id,seat_id,kind,ref_id,summary_json)
+         SELECT ?1,?2,?3,'decision_routed',?4,'{}' FROM n",
+            rusqlite::params![
+                Timestamp::now().to_string(),
+                project.to_string(),
+                requester.to_string(),
+                decision.to_string()
+            ],
+        )
+        .unwrap();
+    let count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM activity WHERE ref_id=?1",
+            [decision.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 26);
+    connection
+        .execute(
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<50000)
+         INSERT INTO activity(at,project_id,seat_id,kind,ref_id,summary_json)
+         SELECT ?1,?2,?3,'decision_routed',?4,'{}' FROM n",
+            rusqlite::params![
+                Timestamp::now().to_string(),
+                project.to_string(),
+                requester.to_string(),
+                DecisionId::new().to_string()
+            ],
+        )
+        .unwrap();
+    let total: i64 = connection
+        .query_row("SELECT COUNT(*) FROM activity", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(total, 50_026);
+    drop(connection);
+
+    let limit = std::time::Duration::from_millis(20);
+    let started = std::time::Instant::now();
+    let transcript = store
+        .transcript_page(Some(project), run, None, 20, 4096)
+        .unwrap();
+    let transcript_elapsed = started.elapsed();
+    assert!(
+        transcript_elapsed < limit,
+        "transcript read took {transcript_elapsed:?}"
+    );
+    assert_eq!(transcript.records.len(), 1);
+    assert_eq!(transcript.records[0].message, message);
+    let started = std::time::Instant::now();
+    let chat = store.completed_chat_history(project, requester).unwrap();
+    let chat_elapsed = started.elapsed();
+    assert!(
+        chat_elapsed < limit,
+        "chat history read took {chat_elapsed:?}"
+    );
+    assert_eq!(chat.len(), 1);
+    assert_eq!(chat[0].1[0].message, message);
+    let started = std::time::Instant::now();
+    let away = store.away_policy().unwrap();
+    let away_elapsed = started.elapsed();
+    assert!(
+        away_elapsed < limit,
+        "away policy read took {away_elapsed:?}"
+    );
+    assert_eq!(away.mode, hull_core::PresenceMode::Present);
+    let started = std::time::Instant::now();
+    let page = store
+        .decision_history_page(Actor::User, &[project], project, decision, None, 20)
+        .unwrap();
+    let history_elapsed = started.elapsed();
+    assert!(
+        history_elapsed < limit,
+        "decision history read took {history_elapsed:?}"
+    );
+    eprintln!(
+        "50k activity: transcript {transcript_elapsed:?}, chat {chat_elapsed:?}, away {away_elapsed:?}, decision history {history_elapsed:?}"
+    );
+    assert_eq!(page.items.len(), 20);
+    assert!(page.next_before_id.is_some());
+    assert!(page.items.windows(2).all(|pair| pair[0].id < pair[1].id));
+    let older = store
+        .decision_history_page(
+            Actor::User,
+            &[project],
+            project,
+            decision,
+            page.next_before_id,
+            20,
+        )
+        .unwrap();
+    assert_eq!(older.items.len(), 6);
+    assert!(older.items.last().unwrap().id < page.items.first().unwrap().id);
+}
