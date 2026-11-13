@@ -64,11 +64,10 @@ impl Store {
         self.create_mission_inner(input, None)
     }
 
-    /// Creates a mission only if the verified run owner is still the active project lead.
+    /// Creates a mission for a verified project run owner.
     ///
     /// # Errors
-    /// Returns an error if the run is not owned by the active project lead, the project lead
-    /// changed, or the command fails.
+    /// Returns an error if run ownership or membership is invalid, or the command fails.
     pub fn create_mission_for_lead(
         &self,
         input: CreateMissionInput,
@@ -88,7 +87,7 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let actor = match lead_run {
                 Some((run, seat)) => {
-                    super::team_composition::validate_lead_mutation(
+                    super::team_composition::validate_seat_mutation(
                         &transaction,
                         input.project,
                         Actor::Seat(seat),
@@ -140,15 +139,13 @@ impl Store {
         self.create_slice_inner(input, None)
     }
 
-    /// Creates a slice for the active project lead under an existing mission.
+    /// Creates a slice for a verified project run owner under an existing mission.
     ///
-    /// The run owner and active project lead are checked in the same transaction as the slice
-    /// write.
+    /// Run ownership and membership are checked in the same transaction as the slice write.
     ///
     /// # Errors
     ///
-    /// Returns an error if the run is not owned by the active project lead, the parent
-    /// mission is invalid, or persistence fails.
+    /// Returns an error if the run owner or parent mission is invalid, or persistence fails.
     pub fn create_slice_for_lead(
         &self,
         input: CreateSliceInput,
@@ -173,7 +170,7 @@ impl Store {
                 return Err(StoreError::MissionNotFound);
             }
             if let Some((run, seat)) = lead_run {
-                super::team_composition::validate_lead_mutation(
+                super::team_composition::validate_seat_mutation(
                     &transaction,
                     input.parent.project(),
                     Actor::Seat(seat),
