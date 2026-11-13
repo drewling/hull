@@ -244,13 +244,27 @@ impl Composer {
             .and_then(|dictation| dictation.read(cx).notice().map(str::to_owned));
         if let Some(notice) = self.status.notice.clone().or(dictation_notice) {
             let loading_notice = notice == crate::model_picker::LOADING_MODEL_STATUS;
+            let recovery_action = self
+                .status
+                .error
+                .as_ref()
+                .and(self.status.error_action)
+                .map(|label| (label, Self::emit(cx, ComposerEvent::Retry)));
+            let accessible_status = if recovery_action.is_some() {
+                self.status
+                    .error
+                    .as_ref()
+                    .map_or_else(|| notice.clone(), |error| format!("{notice}. {error}"))
+            } else {
+                notice.clone()
+            };
             return vec![
                 div()
                     .id(format!("{}.status", self.config.id_prefix))
                     .w_full()
                     .min_w_0()
                     .role(gpui::Role::Status)
-                    .aria_label(notice.clone())
+                    .aria_label(accessible_status)
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .when(loading_notice, |this| {
@@ -260,6 +274,19 @@ impl Composer {
                             .child(hull_spinner(HULL_SPINNER_INLINE_SIZE, true, cx))
                     })
                     .child(notice)
+                    .when_some(recovery_action, |row, (label, handler)| {
+                        row.flex().items_center().gap(px(spacing::XS)).child(
+                            Button::new(format!("{}.retry", self.config.id_prefix))
+                                .accessibility_id(format!("{}.retry", self.config.id_prefix))
+                                .debug_selector(|| "composer-retry".to_owned())
+                                .label(label)
+                                .small()
+                                .ghost()
+                                .rounded(px(CONTROL_RADIUS))
+                                .text_color(theme.text_muted)
+                                .on_click(move |event, window, cx| handler(event, window, cx)),
+                        )
+                    })
                     .test_support()
                     .into_any_element(),
             ];

@@ -14,6 +14,7 @@ struct ModelMenuHarness {
     _subscription: gpui::Subscription,
     selected: Option<ModelChoiceTarget>,
     provider_settings_opened: bool,
+    retry_requested: bool,
 }
 
 impl Render for ModelMenuHarness {
@@ -64,6 +65,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 this.selected = Some(target.clone());
                 this.props.model_menu_open = false;
             }
+            ComposerEvent::Retry => this.retry_requested = true,
             _ => {}
         }
         cx.notify();
@@ -71,6 +73,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
     ModelMenuHarness {
         selected: None,
         provider_settings_opened: false,
+        retry_requested: false,
         composer,
         _subscription: subscription,
         props: ComposerStatus {
@@ -139,6 +142,39 @@ fn composer_status_prefers_the_notice_and_shows_only_one_message(cx: &mut TestAp
                 .any(|label| label == "Next: applies on the next turn")
         );
     });
+}
+
+#[gpui::test]
+fn failed_send_recovery_stays_actionable_alongside_a_notice(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|_, cx| {
+        view.update(cx, |this, cx| {
+            this.props.error = Some("Could not send the failed message".to_owned());
+            this.props.error_action = Some("Edit and resend");
+            this.props.notice =
+                Some("Earlier failed messages remain in the transcript.".to_owned());
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let labels: Vec<_> = snapshots
+            .iter()
+            .filter_map(|snapshot| snapshot.label())
+            .map(str::to_owned)
+            .collect();
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.contains("Earlier failed messages"))
+        );
+        assert!(labels.iter().any(|label| label == "Edit and resend"));
+    });
+    let action = window.debug_bounds("composer-retry").unwrap();
+    window.simulate_click(action.center(), gpui::Modifiers::default());
+    window.update(|_, cx| assert!(view.read(cx).retry_requested));
 }
 
 #[gpui::test]
