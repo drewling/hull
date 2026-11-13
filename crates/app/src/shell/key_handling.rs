@@ -1,8 +1,8 @@
 use super::{
     ActionId, AppDestination, AppShell, Context, KeymapState, ProjectHomeRow, WideFocusTarget,
-    Window, consume_palette_enter_key_up, focus_narrow_detail, keymap, move_narrow_focus_for_tab,
-    px, roster_handles_vertical_navigation, set_keyboard_navigation_active, sidebar_is_visible,
-    step_roster_index, step_wide_focus_target,
+    Window, consume_palette_enter_key_up, focus_narrow_detail, focus_roster_seat, keymap,
+    move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
+    set_keyboard_navigation_active, sidebar_is_visible, step_roster_index, step_wide_focus_target,
 };
 use crate::sidebar::Sidebar;
 
@@ -69,6 +69,21 @@ impl AppShell {
             && !event.is_held
             && self.portable_import_notice.is_some()
             && !self.ui.roster.sidebar_overlay;
+        if self.destination == AppDestination::HullConversation
+            && matches!(normalized_key.as_str(), "up" | "down")
+            && !event.keystroke.modifiers.modified()
+        {
+            let moving_down = normalized_key == "down";
+            let focused_seat = self.sidebar.update(cx, |sidebar, sidebar_cx| {
+                sidebar.move_focused_seat(moving_down, window, sidebar_cx)
+            });
+            if let Some(seat_index) = focused_seat {
+                focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, seat_index);
+                cx.notify();
+                window.prevent_default();
+                return;
+            }
+        }
         if matches!(
             self.destination,
             AppDestination::Inbox
