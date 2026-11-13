@@ -42,7 +42,7 @@ async fn durable_event_during_empty_descriptor_read_loads_the_new_run(
 }
 
 #[gpui::test]
-async fn durable_event_during_existing_descriptor_read_keeps_both_runs(
+async fn durable_event_during_existing_descriptor_read_finishes_page_and_refreshes_descriptors(
     test_cx: &mut gpui::TestAppContext,
 ) {
     held_descriptor_read_reloads_new_run(test_cx, true).await;
@@ -210,21 +210,28 @@ async fn held_descriptor_read_reloads_new_run(
     release.send(()).unwrap();
     let timeout = window.executor().timer(std::time::Duration::from_secs(5));
     let visible = window.condition(&view, |view, _| {
-        (!with_prior_run
-            || view.rows.iter().any(|row| {
-                row.run == prior_run && message_text(row.message()).contains("earlier result")
-            }))
-            && view
-                .rows
+        if with_prior_run {
+            view.run == Some(prior_run)
+                && view.run_descriptors.iter().any(|item| item.run == run)
+                && view.loaded_runs.iter().any(|loaded| {
+                    loaded.metadata.run == prior_run
+                        && loaded.page_load_state == super::super::TranscriptPageLoadState::Loaded
+                })
+                && view.rows.iter().any(|row| {
+                    row.run == prior_run && message_text(row.message()).contains("earlier result")
+                })
+        } else {
+            view.rows
                 .iter()
                 .any(|row| row.run == run && message_text(row.message()).contains("late result"))
+        }
     });
     assert!(
         matches!(
             futures_util::future::select(Box::pin(visible), Box::pin(timeout)).await,
             futures_util::future::Either::Left(_)
         ),
-        "new durable result must appear after the held snapshot"
+        "the selected page and new durable descriptor must load after the held snapshot"
     );
 }
 
