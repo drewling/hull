@@ -184,9 +184,7 @@ impl Store {
             }
             let query_limit = i64::try_from(limit + 1)
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-            let mut statement = transaction.prepare(
-                "SELECT id,at,kind,json_extract(summary_json,'$.answer_label'),json_extract(summary_json,'$.reason') FROM activity WHERE project_id=?1 AND ref_id=?2 AND kind LIKE 'decision_%' AND (?3 IS NULL OR id<?3) ORDER BY id DESC LIMIT ?4",
-            )?;
+            let mut statement = transaction.prepare(include_str!("history_page.sql"))?;
             let rows = statement.query_map(params![project.to_string(), decision.to_string(), before, query_limit], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?, row.get::<_, Option<String>>(4)?))
             })?;
