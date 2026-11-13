@@ -142,6 +142,7 @@ impl Runtime {
         tokio::spawn(async move {
             let _operation = operation;
             let _done = done.drop_guard();
+            let _tool_activity = runtime.inner.tool_activity.finish_guard(run);
             let mut notification = FinalizationNotification {
                 sender: runtime.inner.changes.clone(),
                 change: crate::RunChange {

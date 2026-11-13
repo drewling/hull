@@ -11,7 +11,6 @@ use hull_store::GenerateAdmission;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct GenerationActivation {
-    pub(super) _tool_activity: crate::tool_activity::ToolActivityRunGuard,
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) scope: Option<Scope>,
@@ -76,7 +75,6 @@ pub(super) fn activate_prepared(
     });
     let attempt = AttemptId::FIRST;
     runtime.inner.tool_activity.set_attempt(run, attempt);
-    let tool_activity = runtime.inner.tool_activity.finish_guard(run);
     // A recipient can cancel immediately after this notification.
     drop(runtime.inner.admitted.send(RunAdmitted {
         project: scope.as_ref().map(Scope::project),
@@ -87,7 +85,6 @@ pub(super) fn activate_prepared(
     }));
 
     Box::new(GenerationActivation {
-        _tool_activity: tool_activity,
         run,
         attempt,
         scope,
