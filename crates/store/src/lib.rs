@@ -49,6 +49,7 @@ mod usage;
 mod user_profile;
 mod wake_commands;
 mod wake_queries;
+mod work_activity;
 mod work_creation;
 mod work_lifecycle;
 mod work_outcome;

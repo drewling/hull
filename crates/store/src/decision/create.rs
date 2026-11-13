@@ -5,7 +5,7 @@ use super::{
 use crate::{Store, StoreError};
 use hull_core::{
     Actor, AttemptId, CommandId, DecisionBlockerPin, DecisionHopState, DecisionQuestionKind,
-    DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, ProjectId, RunId, TaskId,
+    DecisionRevision, DecisionSnapshot, DecisionState, ProjectId, RunId, TaskId,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 
@@ -197,11 +197,11 @@ fn block_source_task(
         return Err(StoreError::RevisionConflict);
     }
 
-    let _cursor = crate::append_event(
+    crate::work_activity::append_work_activity(
         transaction,
-        &request.scope,
+        task,
         Actor::Seat(request.origin.requester),
-        DomainEvent::TaskBlocked { task, reason },
+        crate::work_activity::WorkActivity::Blocked,
     )?;
     load_blocker_pin(transaction, request, task)
 }

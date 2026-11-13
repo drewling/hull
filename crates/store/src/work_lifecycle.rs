@@ -94,23 +94,24 @@ impl Store {
             if scope.project() != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            let mut last_cursor = None;
             if old_reason != reason {
                 transaction.execute(
                     "UPDATE tasks SET blocked_reason=?2 WHERE id=?1 AND state='pending'",
                     params![task.to_string(), reason],
                 )?;
-                let event = match reason {
-                    Some(ref reason) => DomainEvent::TaskBlocked {
-                        task,
-                        reason: reason.clone(),
-                    },
-                    None => DomainEvent::TaskUnblocked { task },
+                let activity = if reason.is_some() {
+                    crate::work_activity::WorkActivity::Blocked
+                } else {
+                    crate::work_activity::WorkActivity::Unblocked
                 };
-                let cursor = append_event(&transaction, &scope, Actor::Seat(owner), event)?;
-                last_cursor = Some(cursor);
+                crate::work_activity::append_work_activity(
+                    &transaction,
+                    task,
+                    Actor::Seat(owner),
+                    activity,
+                )?;
             }
-            let receipt = CommitReceipt { last_cursor };
+            let receipt = CommitReceipt { last_cursor: None };
             transaction.commit()?;
             Ok(receipt)
         })
@@ -142,7 +143,6 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_work_not_cancelled(&transaction, task)?;
             validate_evidence_obligation(&transaction, task, owner)?;
-            let scope = work_scope(&transaction, task)?;
             super::work_validation::persist_work_evidence(&transaction, task, owner, &evidence)?;
             increment_work_revision(&transaction, task)?;
             let changed = transaction.execute(
@@ -152,15 +152,13 @@ impl Store {
             if changed != 1 {
                 return Err(StoreError::TaskNotActive);
             }
-            let close_cursor = append_event(
+            crate::work_activity::append_work_activity(
                 &transaction,
-                &scope,
+                task,
                 Actor::Seat(owner),
-                DomainEvent::TaskCompleted { task },
+                crate::work_activity::WorkActivity::Completed,
             )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(close_cursor),
-            };
+            let receipt = CommitReceipt { last_cursor: None };
             transaction.commit()?;
             Ok(receipt)
         })
