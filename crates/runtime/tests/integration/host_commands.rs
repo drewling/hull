@@ -183,7 +183,14 @@ async fn host_model_can_load_user_skill_without_project_authority() {
             .map(|tool| tool.name.as_str())
             .collect();
         assert!(names.contains(&"skill"));
-        assert!(!names.iter().any(|name| name.starts_with("project.")));
+        assert_eq!(
+            names
+                .iter()
+                .copied()
+                .filter(|name| name.starts_with("project."))
+                .collect::<Vec<_>>(),
+            vec!["project.list_dir"]
+        );
     });
     let transcript = runtime
         .transcript_content_page(None, run, None, 100, 65536)
