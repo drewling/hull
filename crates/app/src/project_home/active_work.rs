@@ -6,7 +6,7 @@ pub(super) fn active_work_seat_snapshot_is_current(
     latest: Option<ActiveWorkSeatFreshness>,
 ) -> bool {
     match candidate {
-        Ok(candidate) => latest.is_none_or(|latest| candidate.cursor >= latest.cursor),
+        Ok(candidate) => latest.is_none_or(|latest| candidate.observed_at >= latest.observed_at),
         Err(ViewError::Unknown) | Err(ViewError::Unavailable) | Err(ViewError::Unsupported) => {
             latest.is_none()
         }
