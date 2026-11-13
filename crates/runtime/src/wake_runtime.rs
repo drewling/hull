@@ -12,7 +12,7 @@ fn answer_context_message(context: &str) -> Message {
         Role::User,
         vec![ContentBlock::Text {
             text: format!(
-                "The user answered your earlier question. Use this structured response to continue the same work:\n{context}"
+                "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
             ),
         }],
     )

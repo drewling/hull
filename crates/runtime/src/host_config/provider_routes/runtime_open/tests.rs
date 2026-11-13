@@ -229,9 +229,12 @@ async fn invalid_provider_settings_preserve_pending_model_during_wake() {
     let opened = open_invalid_runtime(root, project).await;
     let wake = hull_store::WakeIntent {
         id: hull_core::WakeId::new(),
-        project,
-        task,
-        target: seat,
+        target: hull_core::WakeTarget::Project {
+            project,
+            task,
+            seat,
+        },
+        decision: None,
         state: hull_store::WakeState::Pending,
         attempts: 0,
         revision: 0,
@@ -243,7 +246,7 @@ async fn invalid_provider_settings_preserve_pending_model_during_wake() {
     let outcome = opened
         .runtime
         .dispatch_wake(crate::WakeDispatchInput {
-            project,
+            project: Some(project),
             wake,
             generate_command_id: CommandId::new(),
             route: Some(RouteId::from("route-a")),

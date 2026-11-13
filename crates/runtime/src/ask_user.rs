@@ -236,9 +236,11 @@ impl RuntimeTool for AskUserTool {
                 result = store_workers.call(
                     store,
                     move |store: Store| {
-                        let source_task = store
-                            .run_source_task(run, attempt, input.owner)
-                            .map_err(RuntimeError::Store)?;
+                        let source_task = if project.is_some() {
+                            store.run_source_task(run, attempt, input.owner).map_err(RuntimeError::Store)?
+                        } else {
+                            None
+                        };
                         let mut input = input;
                         input.request.origin.task = source_task;
                         store.create_decision_for_run(input).map_err(RuntimeError::Store)?;

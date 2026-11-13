@@ -121,6 +121,160 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn project_free_question_is_visible_and_answer_continues_once() {
+    use hull_core::{
+        Actor, AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionScope,
+        DecisionSource, DecisionValue, Timestamp, WakeId, WakeTarget,
+    };
+    use hull_runtime::{
+        AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, RuntimeChange,
+        WakeDispatchInput, WakeDispatchOutcome,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "ask",
+            "project.ask_user",
+            serde_json::json!({
+                "question": "Which direction?", "options": ["North", "South"]
+            }),
+        ),
+        text_turn("Continuing north"),
+    ]));
+    let (route, provider_id) = route("host-question");
+    let store_path = root.path().join("store.sqlite");
+    let runtime = Runtime::new(
+        Store::open(&store_path).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    let mut changes = runtime.subscribe_changes();
+    let source_run = RunId::new();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Choose a direction".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: source_run,
+                work: None,
+                route: RouteId::from("host-question"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    let inbox = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        inbox.decisions.len(),
+        1,
+        "transcript: {:?}",
+        runtime
+            .transcript_content_page(None, source_run, None, 100, 1_000_000)
+            .await
+            .unwrap()
+            .blocks
+    );
+    let snapshot = &inbox.decisions[0];
+    assert_eq!(snapshot.request.scope, DecisionScope::Host);
+    let Some(DecisionSource::ToolCall {
+        run,
+        attempt,
+        assistant_message,
+        call,
+    }) = snapshot.source
+    else {
+        panic!("missing tool-call provenance")
+    };
+    assert_eq!(run, source_run);
+    assert_eq!(snapshot.request.id.as_uuid(), call.as_uuid());
+    let transcript = runtime
+        .transcript_content_page(None, run, None, 100, 1_000_000)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().any(|record| record.message.id() == assistant_message && record.message.role() == Role::Assistant && record.message.content().iter().any(|block| matches!(block, ContentBlock::ToolCall(proposal) if proposal.id() == call && proposal.name() == "project.ask_user"))));
+    assert_eq!(attempt, hull_core::AttemptId::FIRST);
+    assert!(std::iter::from_fn(|| changes.try_recv().ok()).any(|change| matches!(change, RuntimeChange::Data { project: None, decision: Some(id) } if id == snapshot.request.id)));
+    let wake = WakeId::new();
+    let option = &snapshot.request.response_options[0];
+    let answer = AnswerDecisionInput {
+        answer: DecisionAnswer {
+            decision: snapshot.request.id,
+            expected_revision: snapshot.request.revision,
+            command: CommandId::new(),
+            actor: Actor::User,
+            origin: AnswerOrigin::Manual,
+            selected_option: option.id,
+            payload: DecisionResponsePayload::Choose {
+                value: DecisionValue::Text(option.label.clone()),
+            },
+            proposal: None,
+            note: None,
+        },
+        owner: None,
+        continuation_wake: Some(wake),
+    };
+    runtime.answer_decision(answer.clone()).await.unwrap();
+    runtime.answer_decision(answer).await.unwrap();
+    let wakes = runtime
+        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+        .await
+        .unwrap()
+        .wakes;
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(
+        wakes[0].target,
+        WakeTarget::Host {
+            source_run,
+            seat: SeatId::HULL_LEAD
+        }
+    );
+    let input = WakeDispatchInput {
+        project: None,
+        wake: wakes[0].clone(),
+        generate_command_id: CommandId::new(),
+        route: Some(RouteId::from("host-question")),
+        effort: None,
+        max_output_tokens: None,
+    };
+    assert!(
+        matches!(runtime.dispatch_wake(input.clone()).await.unwrap(), WakeDispatchOutcome::Dispatched { wake: id } if id == wake)
+    );
+    assert!(runtime.dispatch_wake(input).await.is_err());
+    assert!(
+        runtime
+            .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+            .await
+            .unwrap()
+            .wakes
+            .is_empty()
+    );
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 2);
+        assert!(format!("{:?}", requests[1].messages).contains("North"));
+        assert!(format!("{:?}", requests[1].messages).contains("Which direction?"));
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 fn user_texts(messages: &[Message]) -> Vec<String> {
     messages
         .iter()
@@ -773,7 +927,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     assert_eq!(wakes[0].id, wake);
     let outcome = runtime
         .dispatch_wake(WakeDispatchInput {
-            project,
+            project: Some(project),
             wake: wakes[0].clone(),
             generate_command_id: CommandId::new(),
             route: Some(RouteId::from("lead-route")),
@@ -1167,6 +1321,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
                 [
                     "answer_decision",
                     "list_projects",
+                    "project.ask_user",
                     "project.list_dir",
                     "send_message"
                 ]
@@ -1563,7 +1718,7 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
     .unwrap()
     .unwrap();
     let decision = store
-        .get_decision(Actor::User, &[project], project, decision)
+        .get_decision(Actor::User, &[project], false, Some(project), decision)
         .unwrap();
     assert_eq!(
         decision.snapshot.request.state,
@@ -1696,7 +1851,7 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
         );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         let still_waiting = store
-            .get_decision(Actor::User, &[project], project, decision)
+            .get_decision(Actor::User, &[project], false, Some(project), decision)
             .unwrap();
         assert_eq!(
             still_waiting.snapshot.request.state,
