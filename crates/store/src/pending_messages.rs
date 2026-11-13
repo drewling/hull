@@ -1,11 +1,11 @@
 use crate::{
-    CreateWorkInput, TransactionBehavior, append_event,
+    CreateWorkInput, TransactionBehavior,
     work_creation::{persist_create_work, validate_task_input_artifact},
 };
 use crate::{Store, StoreError, parse_id, parse_timestamp, seat_view::timestamp_text};
 use hull_core::{
-    Actor, ArtifactRef, ContentBlock, ContentHash, DomainEvent, Message, MessageId, ProjectId,
-    Role, SeatId, TaskId, Timestamp, WorkExecutionInputV1,
+    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, RunState,
+    SeatId, TaskId, Timestamp, WorkExecutionInputV1,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -27,34 +27,58 @@ pub(super) fn framed_pending_text(
     transaction: &rusqlite::Transaction<'_>,
     pending: &PendingMessage,
 ) -> Result<(String, String), StoreError> {
-    let (sender, label) = if pending.from_seat == SeatId::HULL_LEAD {
-        ("Hull, the Hull lead".to_owned(), "Hull".to_owned())
-    } else if let Some((project, _)) = pending.work {
-        let name: Option<String> = transaction
-            .query_row(
-                "SELECT name FROM seats WHERE id=?1 AND project_id=?2",
-                params![pending.from_seat.to_string(), project.to_string()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let label = name.unwrap_or_else(|| pending.from_seat.to_string());
-        (format!("{label} (a teammate on this project)"), label)
-    } else {
-        let label: Option<(String, Option<String>)> = transaction.query_row(
-            "SELECT seats.name, projects.name FROM seats LEFT JOIN projects ON projects.id=seats.project_id WHERE seats.id=?1",
-            [pending.from_seat.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).optional()?;
-        match label {
-            Some((name, Some(project))) => (format!("{name} on {project}"), name),
-            Some((name, None)) => (name.clone(), name),
-            None => (pending.from_seat.to_string(), pending.from_seat.to_string()),
-        }
-    };
+    let (sender, label) = sender_label(
+        transaction,
+        pending.work.map(|(project, _)| project),
+        pending.from_seat,
+    )?;
     Ok((format!("Message from {sender}:\n\n{}", pending.text), label))
 }
 
+fn sender_label(
+    connection: &rusqlite::Connection,
+    recipient_project: Option<ProjectId>,
+    from_seat: SeatId,
+) -> Result<(String, String), StoreError> {
+    if from_seat == SeatId::HULL_LEAD {
+        return Ok(("Hull, the Hull lead".to_owned(), "Hull".to_owned()));
+    }
+    let sender: Option<(String, Option<String>, Option<String>)> = connection.query_row(
+        "SELECT seats.name, projects.id, projects.name FROM seats LEFT JOIN projects ON projects.id=seats.project_id WHERE seats.id=?1",
+        [from_seat.to_string()],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).optional()?;
+    Ok(match sender {
+        Some((name, Some(project_id), Some(_)))
+            if recipient_project.is_some_and(|id| id.to_string() == project_id) =>
+        {
+            (format!("{name} (a teammate on this project)"), name)
+        }
+        Some((name, Some(project_id), Some(project))) if recipient_project.is_some() => (
+            format!(
+                "{name} on {project} (reply using project_id {project_id} and seat_id {from_seat})"
+            ),
+            name,
+        ),
+        Some((name, _, Some(project))) => (format!("{name} on {project}"), name),
+        Some((name, _, _)) => (name.clone(), name),
+        None => (from_seat.to_string(), from_seat.to_string()),
+    })
+}
+
 impl Store {
+    /// Returns the sender identity used in messages and their pinned execution inputs.
+    ///
+    /// # Errors
+    /// Returns an error if the sender cannot be read.
+    pub fn message_sender_label(
+        &self,
+        recipient_project: Option<ProjectId>,
+        from_seat: SeatId,
+    ) -> Result<(String, String), StoreError> {
+        self.with_connection(|connection| sender_label(connection, recipient_project, from_seat))
+    }
+
     /// Records a message and, for a project seat, the task that will receive it in one transaction.
     ///
     /// # Errors
@@ -65,12 +89,62 @@ impl Store {
         work: Option<&CreateWorkInput>,
         input: Option<&ArtifactRef>,
     ) -> Result<(), StoreError> {
+        self.insert_pending_message_inner(message, work, input, None)
+    }
+
+    /// Records a message only while its sender's run still owns its project.
+    ///
+    /// # Errors
+    /// Returns an error if the run, sender or target is invalid, or persistence fails.
+    pub fn insert_pending_message_for_run(
+        &self,
+        message: &PendingMessage,
+        work: Option<&CreateWorkInput>,
+        input: Option<&ArtifactRef>,
+        run: RunId,
+    ) -> Result<(), StoreError> {
+        self.insert_pending_message_inner(message, work, input, Some(run))
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Keep run and target authorization, work input validation and message insertion in one transaction."
+    )]
+    fn insert_pending_message_inner(
+        &self,
+        message: &PendingMessage,
+        work: Option<&CreateWorkInput>,
+        input: Option<&ArtifactRef>,
+        run: Option<RunId>,
+    ) -> Result<(), StoreError> {
         if input.is_some() && work.is_none() {
             return Err(StoreError::InvalidWorkExecutionInput);
         }
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(run) = run {
+                let record = crate::runs::load_run(&transaction, run)?;
+                if let Some(project) = record.context.project() {
+                    crate::runs::validate_run_owner(&transaction, run, project, message.from_seat)?;
+                    crate::work_validation::validate_seat_membership(&transaction, project, message.from_seat)?;
+                } else if record.context.owner != SeatId::HULL_LEAD
+                    || message.from_seat != SeatId::HULL_LEAD
+                    || record.state != RunState::Running
+                {
+                    return Err(StoreError::WrongOwner);
+                }
+                if let Some((project, _)) = message.work {
+                    crate::work_validation::validate_seat_membership(&transaction, project, message.seat)?;
+                    let active: bool = transaction.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
+                        [project.to_string()], |row| row.get(0),
+                    )?;
+                    if !active { return Err(StoreError::ProjectNotFound); }
+                } else if message.seat != SeatId::HULL_LEAD {
+                    return Err(StoreError::SeatNotFound);
+                }
+            }
             if let Some(work) = work {
                 if message.work != Some((work.scope.project(), work.task)) || message.seat != work.owner {
                     return Err(StoreError::InvalidWorkExecutionInput);
@@ -96,12 +170,6 @@ impl Store {
                     transaction.execute(
                         "UPDATE tasks SET execution_input_revision=1,execution_input_json=?2 WHERE id=?1",
                         params![work.task.to_string(), serde_json::to_string(input)?],
-                    )?;
-                    append_event(
-                        &transaction,
-                        &work.scope,
-                        Actor::Seat(message.from_seat),
-                        DomainEvent::WorkExecutionInputPinned { task: work.task, revision: 1, artifact: input.clone() },
                     )?;
                 }
             }

@@ -3,7 +3,7 @@ use hull_core::WorkSnapshot;
 use hull_core::{
     ArtifactRef, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, SeatId, TaskId,
 };
-use hull_store::{CommitReceipt, MAX_WORK_OUTCOME_EVIDENCE_REFS, StoreError};
+use hull_store::{MAX_WORK_OUTCOME_EVIDENCE_REFS, StoreError};
 use std::{
     fs::{self, File},
     io::Read,
@@ -178,7 +178,7 @@ impl Runtime {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "The helper preserves the canonical Store receipt tuple plus a non-authoritative project lookup hint."
+        reason = "The helper binds evidence to the task and its project lookup hint."
     )]
     pub(super) async fn complete_work_with_evidence_inner(
         &self,
@@ -187,7 +187,7 @@ impl Runtime {
         task: TaskId,
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS {
             return Err(StoreError::LimitExceeded.into());
         }

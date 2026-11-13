@@ -101,7 +101,7 @@ fn assert_seat_clear_help(value: &Value) {
 pub(super) fn durable_counts(root: &Path) -> (i64, i64, i64, i64) {
     let connection = rusqlite::Connection::open(root.join("data/hull.sqlite")).unwrap();
     connection.query_row(
-        "SELECT (SELECT count(*) FROM seats),(SELECT count(*) FROM tasks),(SELECT count(*) FROM runs),(SELECT count(*) FROM events)",
+        "SELECT (SELECT count(*) FROM seats),(SELECT count(*) FROM tasks),(SELECT count(*) FROM runs),(SELECT count(*) FROM activity)",
         [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     ).unwrap()
 }

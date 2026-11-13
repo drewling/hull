@@ -1,18 +1,17 @@
 use super::{
-    Actor, CommitReceipt, DomainEvent, ProjectId, RunId, Scope, SeatId, Store, StoreError,
-    Timestamp, append_event, project_receipt, timestamp_text, validate_run_owner,
-    validate_seat_membership,
+    Actor, ProjectId, RunId, SeatId, Store, StoreError, Timestamp, timestamp_text,
+    validate_run_owner, validate_seat_membership,
 };
 use hull_core::{CreatePodInput, RenamePodInput, RenameSeatInput, SetSeatPodInput};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
-    /// Renames a project seat and records its event atomically.
+    /// Renames a project seat atomically.
     ///
     /// # Errors
     /// Returns an error when the seat is outside the project, the name is invalid, or persistence
     /// fails.
-    pub fn rename_seat(&self, input: RenameSeatInput) -> Result<CommitReceipt, StoreError> {
+    pub fn rename_seat(&self, input: RenameSeatInput) -> Result<(), StoreError> {
         self.rename_seat_inner(input, None)
     }
 
@@ -26,7 +25,7 @@ impl Store {
         input: RenameSeatInput,
         run: RunId,
         seat: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.rename_seat_inner(input, Some((run, seat)))
     }
 
@@ -34,7 +33,7 @@ impl Store {
         &self,
         input: RenameSeatInput,
         lead_run: Option<(RunId, SeatId)>,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -58,38 +57,26 @@ impl Store {
                 return Err(StoreError::SeatNotFound);
             };
             if current_name == input.name {
-                let receipt = project_receipt(None);
                 transaction.commit()?;
-                return Ok(receipt);
+                return Ok(());
             }
+            let name = input.name;
             transaction.execute(
                 "UPDATE seats SET name=?1 WHERE id=?2 AND project_id=?3",
-                params![input.name, seat_id, project_id],
+                params![name, seat_id, project_id],
             )?;
-            let scope = Scope::new(input.project, None, None)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                input.actor,
-                DomainEvent::SeatRenamed {
-                    seat: input.seat,
-                    name: input.name,
-                },
-            )?;
-            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
-    /// Creates a named pod in one project and records its event atomically.
+    /// Creates a named pod in one project atomically.
     ///
     /// # Errors
     ///
     /// Returns an error for an invalid or duplicate pod name/ID, a missing project, conflicting
     /// command, or persistence failure.
-    pub fn create_pod(&self, input: CreatePodInput) -> Result<CommitReceipt, StoreError> {
+    pub fn create_pod(&self, input: CreatePodInput) -> Result<(), StoreError> {
         self.create_pod_inner(input, None)
     }
 
@@ -102,7 +89,7 @@ impl Store {
         input: CreatePodInput,
         run: RunId,
         seat: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.create_pod_inner(input, Some((run, seat)))
     }
 
@@ -110,7 +97,7 @@ impl Store {
         &self,
         input: CreatePodInput,
         lead_run: Option<(RunId, SeatId)>,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         let created_at = Timestamp::now();
         self.with_connection(|connection| {
             let transaction =
@@ -146,39 +133,28 @@ impl Store {
             if same_name {
                 return Err(StoreError::PodNameAlreadyExists);
             }
+            let name = input.name;
             transaction.execute(
                 "INSERT INTO pods(id,project_id,name,created_at) VALUES (?1,?2,?3,?4)",
                 params![
                     input.pod.to_string(),
                     input.project.to_string(),
-                    input.name,
+                    name,
                     timestamp_text(created_at),
                 ],
             )?;
-            let scope = Scope::new(input.project, None, None)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                input.actor,
-                DomainEvent::PodCreated {
-                    pod: input.pod,
-                    name: input.name,
-                },
-            )?;
-            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
-    /// Renames a project-local pod and records its event atomically.
+    /// Renames a project-local pod atomically.
     ///
     /// # Errors
     ///
     /// Returns an error when the pod is outside the project, the name is invalid or already used
     /// in the project, or persistence fails.
-    pub fn rename_pod(&self, input: RenamePodInput) -> Result<CommitReceipt, StoreError> {
+    pub fn rename_pod(&self, input: RenamePodInput) -> Result<(), StoreError> {
         self.rename_pod_inner(input, None)
     }
 
@@ -191,7 +167,7 @@ impl Store {
         input: RenamePodInput,
         run: RunId,
         seat: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.rename_pod_inner(input, Some((run, seat)))
     }
 
@@ -199,7 +175,7 @@ impl Store {
         &self,
         input: RenamePodInput,
         lead_run: Option<(RunId, SeatId)>,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -223,9 +199,8 @@ impl Store {
                 return Err(StoreError::PodNotFound);
             };
             if current_name == input.name {
-                let receipt = project_receipt(None);
                 transaction.commit()?;
-                return Ok(receipt);
+                return Ok(());
             }
             let same_name: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM pods WHERE project_id=?1 AND name=?2 AND id<>?3)",
@@ -235,24 +210,13 @@ impl Store {
             if same_name {
                 return Err(StoreError::PodNameAlreadyExists);
             }
+            let name = input.name;
             transaction.execute(
                 "UPDATE pods SET name=?1 WHERE id=?2 AND project_id=?3",
-                params![input.name, pod_id, project_id],
+                params![name, pod_id, project_id],
             )?;
-            let scope = Scope::new(input.project, None, None)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                input.actor,
-                DomainEvent::PodRenamed {
-                    pod: input.pod,
-                    name: input.name,
-                },
-            )?;
-            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -261,7 +225,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error when the seat or pod is outside the project, or persistence fails.
-    pub fn set_seat_pod(&self, input: SetSeatPodInput) -> Result<CommitReceipt, StoreError> {
+    pub fn set_seat_pod(&self, input: SetSeatPodInput) -> Result<(), StoreError> {
         self.set_seat_pod_inner(input, None)
     }
 
@@ -274,7 +238,7 @@ impl Store {
         input: SetSeatPodInput,
         run: RunId,
         seat: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.set_seat_pod_inner(input, Some((run, seat)))
     }
 
@@ -282,7 +246,7 @@ impl Store {
         &self,
         input: SetSeatPodInput,
         lead_run: Option<(RunId, SeatId)>,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -320,28 +284,15 @@ impl Store {
             )?;
             let new_pod = input.pod.map(|pod| pod.to_string());
             if current_pod == new_pod {
-                let receipt = project_receipt(None);
                 transaction.commit()?;
-                return Ok(receipt);
+                return Ok(());
             }
             transaction.execute(
                 "UPDATE seats SET pod_id=?1 WHERE id=?2 AND project_id=?3",
                 params![new_pod, input.seat.to_string(), input.project.to_string()],
             )?;
-            let scope = Scope::new(input.project, None, None)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
-                &transaction,
-                &scope,
-                input.actor,
-                DomainEvent::SeatPodChanged {
-                    seat: input.seat,
-                    pod: input.pod,
-                },
-            )?;
-            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 }
