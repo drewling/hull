@@ -1,6 +1,35 @@
 use super::*;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+async fn wait_for_composer(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<SeatView>,
+    requests: &AtomicUsize,
+    phase: &str,
+    ready: impl Fn(&SeatView, &gpui::App) -> bool,
+) {
+    use futures_util::{StreamExt as _, future::Either};
+    let mut updates = window.notifications(view);
+    let mut timeout = Box::pin(window.executor().timer(std::time::Duration::from_secs(20)));
+    loop {
+        if window.update(|_, cx| ready(view.read(cx), cx)) {
+            return;
+        }
+        match futures_util::future::select(updates.next(), timeout).await {
+            Either::Left((Some(()), remaining)) => timeout = remaining,
+            Either::Left((None, _)) => panic!("composer view dropped during {phase}"),
+            Either::Right(_) => {
+                let state = window.update(|_, cx| {
+                    let view = view.read(cx);
+                    format!("current_run={:?}; sending={}; pending={}; failures={}; editor_bytes={}; composer_error={:?}; provider_requests={}", view.current_run, view.composer_sending, view.pending_sent_drafts.len(), view.failed_sent_drafts.len(), view.editor.read(cx).value().len(), view.composer_error, requests.load(Ordering::Acquire))
+                });
+                panic!("composer did not reach {phase}: {state}");
+            }
+        }
+    }
+}
 
 #[test]
 fn changed_project_root_failure_explains_how_to_recover() {
@@ -31,6 +60,8 @@ async fn successful_later_turn_clears_old_composer_failure_but_keeps_failed_mess
         serde_json::to_vec(&routes).unwrap(),
     )
     .unwrap();
+    let requests = Arc::new(AtomicUsize::new(0));
+    let server_requests = requests.clone();
     let server = std::thread::spawn(move || {
         for index in 0..2 {
             let (mut socket, _) = listener.accept().unwrap();
@@ -60,6 +91,7 @@ async fn successful_later_turn_clears_old_composer_failure_but_keeps_failed_mess
                     }
                 }
             }
+            server_requests.fetch_add(1, Ordering::Release);
             if index == 0 {
                 write!(socket, "HTTP/1.1 401 Unauthorized\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}").unwrap();
             } else {
@@ -82,9 +114,10 @@ async fn successful_later_turn_clears_old_composer_failure_but_keeps_failed_mess
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
-    window
-        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
-        .await;
+    wait_for_composer(window, &view, &requests, "initial idle", |view, _| {
+        matches!(view.current_run, Ok(None))
+    })
+    .await;
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("First failed request");
     window.update(|_, cx| {
@@ -92,25 +125,45 @@ async fn successful_later_turn_clears_old_composer_failure_but_keeps_failed_mess
             cx.emit(crate::composer_pill::ComposerEvent::Send)
         })
     });
-    window
-        .condition(&view, |view, _| {
-            !view.failed_sent_drafts.is_empty() && matches!(view.current_run, Ok(None))
-        })
-        .await;
+    wait_for_composer(
+        window,
+        &view,
+        &requests,
+        "first failure and cleared draft",
+        |view, cx| {
+            !view.failed_sent_drafts.is_empty()
+                && !view.composer_sending
+                && view.pending_sent_drafts.is_empty()
+                && matches!(view.current_run, Ok(None))
+                && view.editor.read(cx).value().is_empty()
+        },
+    )
+    .await;
     window.simulate_input("Fresh successful request");
     window.update(|_, cx| {
         view.read(cx).composer.clone().update(cx, |_, cx| {
             cx.emit(crate::composer_pill::ComposerEvent::Send)
         })
     });
-    window
-        .condition(&view, |view, _| {
+    wait_for_composer(
+        window,
+        &view,
+        &requests,
+        "successful second turn",
+        |view, _| {
             !view.composer_sending
                 && view.pending_sent_drafts.is_empty()
+                && view.failed_sent_drafts.is_empty()
                 && matches!(view.current_run, Ok(None))
-        })
-        .await;
+        },
+    )
+    .await;
     server.join().unwrap();
+    assert_eq!(
+        requests.load(Ordering::Acquire),
+        2,
+        "both turns reached the provider"
+    );
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
