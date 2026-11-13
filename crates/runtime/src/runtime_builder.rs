@@ -5,7 +5,7 @@ use super::{
     project_edit, shell, todo,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc, Mutex, RwLock,
@@ -288,7 +288,6 @@ impl Runtime {
                 store_workers,
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
-                reservations: Mutex::new(HashSet::new()),
                 provisional,
                 admitted,
                 changes,
