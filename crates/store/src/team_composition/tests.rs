@@ -3,19 +3,17 @@ use hull_core::{CommandId, CreateMissionInput, CreateSliceInput, PodId};
 
 fn create_project_with_seat(
     store: &Store,
+    root_parent: &std::path::Path,
     project_name: &str,
     seat_name: &str,
     role: &str,
 ) -> (ProjectId, SeatId) {
     let project = ProjectId::new();
     let seat = SeatId::new();
+    let root = root_parent.join(format!("project-{project}"));
+    std::fs::create_dir_all(&root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            project_name,
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), project, project_name, &root)
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, seat_name, role)
@@ -66,20 +64,19 @@ fn pod_membership_commands_persist_project_local_assignments() {
     let store = Store::open(&database).unwrap();
     let project = ProjectId::new();
     let other_project = ProjectId::new();
+    let project_root = directory.path().join(format!("project-{project}"));
+    let other_project_root = directory.path().join(format!("project-{other_project}"));
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&other_project_root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Team project",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), project, "Team project", &project_root)
         .unwrap();
     store
         .create_project(
             CommandId::new(),
             other_project,
             "Other project",
-            std::path::Path::new("/project"),
+            &other_project_root,
         )
         .unwrap();
     let seat = SeatId::new();
@@ -246,9 +243,10 @@ fn pod_membership_commands_persist_project_local_assignments() {
 fn pod_rename_is_project_scoped_and_domain_noop_safe() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
-    let (project, seat) = create_project_with_seat(&store, "Team project", "Lead", "lead");
+    let (project, seat) =
+        create_project_with_seat(&store, directory.path(), "Team project", "Lead", "lead");
     let (other_project, other_seat) =
-        create_project_with_seat(&store, "Other project", "Other", "worker");
+        create_project_with_seat(&store, directory.path(), "Other project", "Other", "worker");
     let pod = create_test_pod(&store, project, seat, "Core");
     let _duplicate_name_pod = create_test_pod(&store, project, seat, "Review");
     let foreign_pod = create_test_pod(&store, other_project, other_seat, "Foreign");
@@ -363,9 +361,10 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
 fn seat_rename_is_project_scoped_and_domain_noop_safe() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
-    let (project, lead) = create_project_with_seat(&store, "Team project", "Lead", "lead");
+    let (project, lead) =
+        create_project_with_seat(&store, directory.path(), "Team project", "Lead", "lead");
     let (other_project, other_seat) =
-        create_project_with_seat(&store, "Other project", "Other", "worker");
+        create_project_with_seat(&store, directory.path(), "Other project", "Other", "worker");
     let command_id = CommandId::new();
     let rename = RenameSeatInput {
         command_id,

@@ -4,8 +4,8 @@ use super::{
     timestamp_text, validate_project_exists,
 };
 use hull_core::{
-    PodRecord, ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster,
-    ProjectSeatCursor, ProjectSeatPage, SeatRecord,
+    PodRecord, ProjectCreationOutcome, ProjectListItem, ProjectListPage, ProjectListSnapshot,
+    ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage, SeatRecord,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
@@ -16,29 +16,42 @@ mod seat;
 pub(super) const MAX_PROJECT_ROSTER_LIMIT: usize = 500;
 
 impl Store {
-    /// Creates a project rooted at a canonical absolute workspace folder and records its
-    /// creation event atomically.
+    /// Creates a project rooted at a canonical absolute workspace folder.
+    ///
+    /// Returns whether the project was created or the root already existed.
     ///
     /// # Errors
     ///
-    /// Returns an error if the root is not absolute or UTF-8, the command conflicts with an
-    /// earlier receipt, or any database or serialization operation fails.
+    /// Returns an error if the root is not absolute or UTF-8, the name is invalid, or any
+    /// database or serialization operation fails.
     pub fn create_project(
         &self,
         _command_id: CommandId,
         project: ProjectId,
         name: &str,
         root: &Path,
-    ) -> Result<CommitReceipt, StoreError> {
-        let name = super::normalize_project_name(name)?;
+    ) -> Result<ProjectCreationOutcome, StoreError> {
         let root_text = root
             .to_str()
             .filter(|_| root.is_absolute())
             .ok_or(StoreError::InvalidProjectRoot)?;
-        let created_at = Timestamp::now();
-        let receipt = self.with_connection(|connection| {
+        self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let existing = transaction
+                .query_row(
+                    "SELECT id FROM projects WHERE root=?1 ORDER BY (archived_at IS NOT NULL),sort_order,id LIMIT 1",
+                    [root_text],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            if let Some(existing) = existing {
+                let existing = parse_id(&existing)?;
+                transaction.commit()?;
+                return Ok(ProjectCreationOutcome::AlreadyExists(existing));
+            }
+            let name = super::normalize_project_name(name)?;
+            let created_at = Timestamp::now();
             let sort_order: i64 = transaction.query_row(
                 "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM projects WHERE archived_at IS NULL",
                 [],
@@ -55,22 +68,18 @@ impl Store {
                 ],
             )?;
             let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
+            append_event(
                 &transaction,
                 &scope,
                 Actor::User,
                 DomainEvent::ProjectCreated {
-                    name: name.clone(),
+                    name,
                     root: root.to_path_buf(),
                 },
             )?;
-            let receipt = CommitReceipt {
-                last_cursor: Some(cursor),
-            };
             transaction.commit()?;
-            Ok(receipt)
-        })?;
-        Ok(receipt)
+            Ok(ProjectCreationOutcome::Created(project))
+        })
     }
 
     /// Reads a bounded project list in active-first, persisted order.
