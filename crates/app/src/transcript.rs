@@ -430,7 +430,7 @@ impl TranscriptView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let selection_matches = selection_matches(target, seat);
+        let selection_matches = selection_matches(target, seat, data.hull_seat_id());
         let run = seat.filter(|_| selection_matches).and_then(current_run);
         let mut view = Self {
             window: window.window_handle(),
@@ -497,7 +497,7 @@ impl TranscriptView {
         seat: Option<&RuntimeSeatView>,
         cx: &mut Context<Self>,
     ) {
-        let selection_matches = selection_matches(target, seat);
+        let selection_matches = selection_matches(target, seat, data.hull_seat_id());
         let run = seat.filter(|_| selection_matches).and_then(current_run);
         if selection_matches && self.target == target && self.run == run {
             self.data = data;
@@ -910,10 +910,14 @@ fn current_run(seat: &RuntimeSeatView) -> Option<RunId> {
     }
 }
 
-fn selection_matches(target: SeatViewTarget, seat: Option<&RuntimeSeatView>) -> bool {
+fn selection_matches(
+    target: SeatViewTarget,
+    seat: Option<&RuntimeSeatView>,
+    hull_seat: hull_core::SeatId,
+) -> bool {
     match seat {
         Some(seat) => target.project == Some(seat.project) && target.seat == seat.seat,
-        None => target.project.is_none() && target.seat == hull_core::SeatId::HULL_LEAD,
+        None => target.project.is_none() && target.seat == hull_seat,
     }
 }
 

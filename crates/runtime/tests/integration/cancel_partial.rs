@@ -34,10 +34,10 @@ fn runtime(root: &std::path::Path, started: Arc<Notify>) -> (Runtime, Arc<Script
     (runtime, provider)
 }
 
-fn message(run: RunId) -> DeliverSeatMessageInput {
+fn message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
         command_id: CommandId::new(),
-        seat: SeatId::HULL_LEAD,
+        seat,
         message: Message::new(
             MessageId::new(),
             Role::User,
@@ -61,7 +61,11 @@ async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
     let (runtime, provider) = runtime(root.path(), started.clone());
     let first = RunId::new();
     let running = runtime.clone();
-    let generation = tokio::spawn(async move { running.send_to_seat(message(first)).await });
+    let generation = tokio::spawn(async move {
+        running
+            .send_to_seat(message(running.hull_seat_id(), first))
+            .await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
@@ -100,7 +104,9 @@ async fn cancellation_before_store_admission_prevents_provider_dispatch() {
     let (sending, sent) = tokio::sync::oneshot::channel();
     let generation = tokio::spawn(async move {
         sending.send(()).unwrap();
-        running.send_to_seat(message(run)).await
+        running
+            .send_to_seat(message(running.hull_seat_id(), run))
+            .await
     });
     sent.await.unwrap();
     let cancelling = runtime.clone();
@@ -131,7 +137,11 @@ async fn dropping_send_waiter_does_not_drop_the_active_turn() {
     let (runtime, provider) = runtime(root.path(), started.clone());
     let run = RunId::new();
     let running = runtime.clone();
-    let waiter = tokio::spawn(async move { running.send_to_seat(message(run)).await });
+    let waiter = tokio::spawn(async move {
+        running
+            .send_to_seat(message(running.hull_seat_id(), run))
+            .await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
@@ -162,7 +172,11 @@ async fn concurrent_cancellations_publish_terminal_after_partial_transcript() {
     let mut changes = runtime.subscribe_changes();
     let run = RunId::new();
     let running = runtime.clone();
-    let generation = tokio::spawn(async move { running.send_to_seat(message(run)).await });
+    let generation = tokio::spawn(async move {
+        running
+            .send_to_seat(message(running.hull_seat_id(), run))
+            .await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
@@ -204,7 +218,11 @@ async fn cancellation_reports_terminal_persistence_failure() {
     let (runtime, provider) = runtime(root.path(), started.clone());
     let run = RunId::new();
     let running = runtime.clone();
-    let generation = tokio::spawn(async move { running.send_to_seat(message(run)).await });
+    let generation = tokio::spawn(async move {
+        running
+            .send_to_seat(message(running.hull_seat_id(), run))
+            .await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
@@ -227,7 +245,11 @@ async fn shutdown_reports_failure_to_persist_cancelled_run() {
     let (runtime, provider) = runtime(root.path(), started.clone());
     let run = RunId::new();
     let running = runtime.clone();
-    let generation = tokio::spawn(async move { running.send_to_seat(message(run)).await });
+    let generation = tokio::spawn(async move {
+        running
+            .send_to_seat(message(running.hull_seat_id(), run))
+            .await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
@@ -246,7 +268,11 @@ async fn cancelled_partial_write_failure_reaches_generation_caller() {
     let (runtime, _) = runtime(root.path(), started.clone());
     let run = RunId::new();
     let running = runtime.clone();
-    let generation = tokio::spawn(async move { running.send_to_seat(message(run)).await });
+    let generation = tokio::spawn(async move {
+        running
+            .send_to_seat(message(running.hull_seat_id(), run))
+            .await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
