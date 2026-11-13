@@ -278,7 +278,7 @@ impl AppShell {
                     Err(error) => ProjectHomeSection::Failed(error.clone()),
                 };
             }
-            home.apply_event_sections(outcome, true);
+            home.apply_event_sections(outcome);
         }
         self.apply_project_event_seat_snapshot(snapshot);
         self.refresh_completed_work(cx);

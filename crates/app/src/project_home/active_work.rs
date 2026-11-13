@@ -29,13 +29,6 @@ pub(super) fn carry_active_work_seat_facts(
     copy_active_work_seat_facts(incoming, current);
 }
 
-pub(super) fn update_active_work_seat_facts(
-    current: &mut ProjectActiveWorkSnapshot,
-    incoming: &ProjectActiveWorkSnapshot,
-) {
-    copy_active_work_seat_facts(current, incoming);
-}
-
 fn copy_active_work_seat_facts(
     target: &mut ProjectActiveWorkSnapshot,
     source: &ProjectActiveWorkSnapshot,

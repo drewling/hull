@@ -92,7 +92,7 @@ impl AppShell {
                         };
                     }
                     if let Some(model) = shell.project_home.as_mut()
-                        && model.apply_sections(outcome, true)
+                        && model.apply_sections(outcome)
                     {
                         let selected_seat = shell
                             .selected_index

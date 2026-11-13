@@ -7,7 +7,6 @@ pub(crate) use status::ProjectSeatStatus;
 
 use active_work::{
     active_work_seat_freshness, active_work_seat_snapshot_is_current, carry_active_work_seat_facts,
-    update_active_work_seat_facts,
 };
 
 use crate::runtime_data::{
@@ -349,44 +348,26 @@ impl ProjectHomeModel {
         };
     }
 
-    /// Applies independent home sections without allowing an older load to replace a newer
-    /// seats/cost projection supplied by the live project-event consumer. Results for a stale
-    /// selection token are ignored, and independent sections retain their own failure state.
-    pub(crate) fn apply_sections(
-        &mut self,
-        outcome: ProjectHomeLoadOutcome,
-        apply_seat_view: bool,
-    ) -> bool {
+    /// Applies independent home sections for the current selection.
+    pub(crate) fn apply_sections(&mut self, outcome: ProjectHomeLoadOutcome) -> bool {
         if outcome.selection != self.selection {
             return false;
         }
 
-        self.apply_section_data(outcome, apply_seat_view)
+        self.apply_section_data(outcome)
     }
 
-    /// Applies selected-project event sections with their own cursors. The caller separately
-    /// decides whether the seat snapshot is current enough to replace the seat projection.
-    pub(crate) fn apply_event_sections(
-        &mut self,
-        outcome: &ProjectHomeLoadOutcome,
-        apply_seat_view: bool,
-    ) -> bool {
+    /// Applies a refresh for the selected project.
+    pub(crate) fn apply_event_sections(&mut self, outcome: &ProjectHomeLoadOutcome) -> bool {
         if outcome.selection.project() != self.project {
             return false;
         }
 
-        self.apply_section_data(outcome.clone(), apply_seat_view)
+        self.apply_section_data(outcome.clone())
     }
 
-    fn apply_section_data(
-        &mut self,
-        outcome: ProjectHomeLoadOutcome,
-        apply_seat_view: bool,
-    ) -> bool {
-        let apply_metadata = true;
-        if apply_metadata {
-            root_recovery::apply(self, &outcome);
-        }
+    fn apply_section_data(&mut self, outcome: ProjectHomeLoadOutcome) -> bool {
+        root_recovery::apply(self, &outcome);
         let ProjectHomeLoadOutcome {
             roster,
             seat_view,
@@ -404,9 +385,6 @@ impl ProjectHomeModel {
         if let Some(failures) = mcp_failures {
             self.mcp_failures = failures;
         }
-        let apply_lead_designation = true;
-        let apply_mission_tree = true;
-        let apply_active_work_work = true;
         let apply_active_work_seats = match &active_work {
             Ok(snapshot) if snapshot.project == self.project => {
                 active_work_seat_snapshot_is_current(
@@ -416,40 +394,19 @@ impl ProjectHomeModel {
             }
             Ok(_) | Err(_) => false,
         };
-        let mut roster_context = self.apply_roster_projection(roster, apply_metadata);
-        if apply_seat_view {
-            self.apply_seat_view_projection(seat_view, &mut roster_context);
-        }
-
-        if apply_mission_tree {
-            self.mission_tree = match mission_tree {
-                Ok(snapshot) if snapshot.project == self.project => {
-                    ProjectHomeSection::Ready(snapshot)
-                }
-                Ok(_) => ProjectHomeSection::Failed(ProjectLoadError::Busy),
-                Err(error) => ProjectHomeSection::Failed(error),
-            };
-        }
-
-        self.apply_active_work_projection(
-            active_work,
-            apply_active_work_work,
-            apply_active_work_seats,
-        );
-        if apply_active_work_work {
-            self.recovery_issue = recovery_issue;
-        }
-
-        if apply_lead_designation {
-            match lead_designation {
-                Ok(designation) => {
-                    self.lead_designation = ProjectHomeSection::Ready(designation);
-                }
-                Err(error) => {
-                    self.lead_designation = ProjectHomeSection::Failed(error);
-                }
-            }
-        }
+        let mut roster_context = self.apply_roster_projection(roster);
+        self.apply_seat_view_projection(seat_view, &mut roster_context);
+        self.mission_tree = match mission_tree {
+            Ok(snapshot) if snapshot.project == self.project => ProjectHomeSection::Ready(snapshot),
+            Ok(_) => ProjectHomeSection::Failed(ProjectLoadError::Busy),
+            Err(error) => ProjectHomeSection::Failed(error),
+        };
+        self.apply_active_work_projection(active_work, apply_active_work_seats);
+        self.recovery_issue = recovery_issue;
+        self.lead_designation = match lead_designation {
+            Ok(designation) => ProjectHomeSection::Ready(designation),
+            Err(error) => ProjectHomeSection::Failed(error),
+        };
 
         self.apply_needs_you(needs_you);
         true
@@ -458,20 +415,18 @@ impl ProjectHomeModel {
     fn apply_active_work_projection(
         &mut self,
         active_work: Result<ProjectActiveWorkSnapshot, ProjectLoadError>,
-        apply_work: bool,
         apply_seats: bool,
     ) {
         let mut incoming = match active_work {
             Ok(snapshot) if snapshot.project == self.project => snapshot,
-            Ok(_) if apply_work => {
+            Ok(_) => {
                 self.active_work = ProjectHomeSection::Failed(ProjectLoadError::Busy);
                 return;
             }
-            Err(error) if apply_work => {
+            Err(error) => {
                 self.active_work = ProjectHomeSection::Failed(error);
                 return;
             }
-            Ok(_) | Err(_) => return,
         };
 
         let current = match &self.active_work {
@@ -479,67 +434,48 @@ impl ProjectHomeModel {
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         };
 
-        if apply_work {
-            if apply_seats {
-                self.active_work_seat_freshness =
-                    active_work_seat_freshness(&incoming.seat_snapshot);
-            } else if let Some(current) = current.as_ref() {
-                carry_active_work_seat_facts(&mut incoming, current);
-            } else {
-                for item in &mut incoming.items {
-                    item.observed_active_seat_ids = Err(ViewError::Unknown);
-                    item.observed_active_seat_ids_coverage = Err(ViewError::Unknown);
-                    item.recorded_running_seat_ids = Err(ViewError::Unknown);
-                    item.recorded_running_seat_ids_coverage = Err(ViewError::Unknown);
-                }
-                if let Some(freshness) = self.active_work_seat_freshness {
-                    incoming.seat_snapshot = Ok(freshness);
-                }
-            }
-            self.active_work = ProjectHomeSection::Ready(incoming);
-        } else if apply_seats {
-            if let Some(mut current) = current {
-                update_active_work_seat_facts(&mut current, &incoming);
-                self.active_work = ProjectHomeSection::Ready(current);
-            }
+        if apply_seats {
             self.active_work_seat_freshness = active_work_seat_freshness(&incoming.seat_snapshot);
+        } else if let Some(current) = current.as_ref() {
+            carry_active_work_seat_facts(&mut incoming, current);
+        } else {
+            for item in &mut incoming.items {
+                item.observed_active_seat_ids = Err(ViewError::Unknown);
+                item.observed_active_seat_ids_coverage = Err(ViewError::Unknown);
+                item.recorded_running_seat_ids = Err(ViewError::Unknown);
+                item.recorded_running_seat_ids_coverage = Err(ViewError::Unknown);
+            }
+            if let Some(freshness) = self.active_work_seat_freshness {
+                incoming.seat_snapshot = Ok(freshness);
+            }
         }
+        self.active_work = ProjectHomeSection::Ready(incoming);
     }
 
     fn apply_roster_projection(
         &mut self,
         roster: Result<hull_core::ProjectRoster, ProjectLoadError>,
-        apply_metadata: bool,
     ) -> SeatRosterContext {
         let mut context = SeatRosterContext {
             roles: HashMap::new(),
             pods: HashMap::new(),
         };
-        if apply_metadata {
-            if let Ok(roster) = &roster {
-                for seat in &roster.seats {
-                    context.roles.insert(seat.id, seat.role.clone());
-                    context.pods.insert(seat.id, seat.pod);
-                }
-            }
-            self.metadata = match roster {
-                Ok(roster) => {
-                    self.pods = ProjectHomeSection::Ready(roster.pods);
-                    ProjectHomeSection::Ready(roster.project)
-                }
-                Err(error) => {
-                    self.pods = ProjectHomeSection::Failed(error.clone());
-                    ProjectHomeSection::Failed(error)
-                }
-            };
-        } else if let ProjectHomeSection::Ready(seats) = &self.seats {
-            for seat in seats {
-                if let Some(role) = &seat.role {
-                    context.roles.insert(seat.view.seat, role.clone());
-                }
-                context.pods.insert(seat.view.seat, seat.pod);
+        if let Ok(roster) = &roster {
+            for seat in &roster.seats {
+                context.roles.insert(seat.id, seat.role.clone());
+                context.pods.insert(seat.id, seat.pod);
             }
         }
+        self.metadata = match roster {
+            Ok(roster) => {
+                self.pods = ProjectHomeSection::Ready(roster.pods);
+                ProjectHomeSection::Ready(roster.project)
+            }
+            Err(error) => {
+                self.pods = ProjectHomeSection::Failed(error.clone());
+                ProjectHomeSection::Failed(error)
+            }
+        };
         context
     }
 

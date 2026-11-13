@@ -65,7 +65,7 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
     ));
 
     let mut home = ProjectHomeModel::new(selection, "Project");
-    assert!(home.apply_event_sections(&newest_work, true));
+    assert!(home.apply_event_sections(&newest_work));
     for (cursor, freshness, title) in [
         (
             11,
@@ -96,7 +96,7 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
             title,
             Vec::new(),
         ));
-        assert!(home.apply_event_sections(&outcome, true));
+        assert!(home.apply_event_sections(&outcome));
     }
 
     let ProjectHomeSection::Ready(active_work) = &home.active_work else {
