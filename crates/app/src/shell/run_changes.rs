@@ -114,7 +114,7 @@ impl AppShell {
         }));
     }
 
-    fn refresh_change_home(
+    pub(super) fn refresh_change_home(
         &mut self,
         data: RuntimeProjectData,
         window: gpui::AnyWindowHandle,
@@ -123,11 +123,27 @@ impl AppShell {
         drop(self.project_home_task.take());
         let project = data.project();
         let selection = ProjectSelection::new(project, CommandId::new());
+        let window_handle = window;
+        let needs_context = self
+            .project_home
+            .as_ref()
+            .is_some_and(|home| matches!(home.metadata, ProjectHomeSection::Loading));
         self.project_home_task = Some(cx.spawn(async move |this, cx| {
+            if needs_context && data.ensure_project_context().await.is_err() {
+                tracing::warn!("Could not open project context before loading its home");
+            }
+            let mut changes = data.subscribe_changes();
             let outcome = data.load_project_home(selection).await;
             // Dropping the previous task prevents an older load applying after this one.
             cx.update_window(window, |_, window, app| {
                 this.update(app, |shell, cx| {
+                    if matches!(
+                        changes.try_recv(),
+                        Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_))
+                    ) {
+                        shell.refresh_change_home(data.clone(), window_handle, cx);
+                        return;
+                    }
                     shell.apply_run_change_home(project, &outcome, window, cx);
                     drop(shell.project_home_task.take());
                 })
@@ -251,6 +267,16 @@ impl AppShell {
             return;
         };
         if let Some(home) = self.project_home.as_mut() {
+            if self.completed_work_task.is_none()
+                && home.completed_work_offset == 0
+                && home.accepting_work.is_none()
+                && matches!(home.completed_work, ProjectHomeSection::Loading)
+            {
+                home.completed_work = match &outcome.completed_work {
+                    Ok(work) => ProjectHomeSection::Ready(work.clone()),
+                    Err(error) => ProjectHomeSection::Failed(error.clone()),
+                };
+            }
             home.apply_event_sections(outcome, true);
         }
         self.apply_project_event_seat_snapshot(snapshot);

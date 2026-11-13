@@ -160,8 +160,8 @@ impl RuntimeHostData {
                 | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
                     return Ok(ScopeAttempt::Changed);
                 }
-                Ok(hull_runtime::RuntimeChange::Run(_))
-                | Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+                Ok(hull_runtime::RuntimeChange::Run(_)) => continue,
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
                 Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
                     return Err(ProjectLoadError::ExecutorStopped.into());
                 }

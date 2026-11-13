@@ -84,6 +84,7 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
     store
         .finish_run(run, RunState::Completed, target.seat, None)
         .unwrap();
+    let observer = store.clone();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
@@ -111,17 +112,38 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         })
         .await;
 
-    let plan = |revision, title: &str| hull_core::TodoPlan {
-        project,
-        seat: target.seat,
-        revision,
-        items: vec![hull_core::TodoItem {
-            id: hull_core::TodoItemId::new(),
-            title: title.to_owned(),
-            status: hull_core::TodoStatus::InProgress,
-            blocked_reason: None,
-        }],
-    };
+    let next_run = RunId::new();
+    observer
+        .begin_run(&hull_runtime::NewRun {
+            id: next_run,
+            target: hull_core::RunTarget::Project { project, task },
+            seat: target.seat,
+            route_id: "test-route".into(),
+            model: "test-model".into(),
+        })
+        .unwrap();
+    observer
+        .replace_seat_todo_plan(hull_runtime::ReplaceSeatTodoPlanInput {
+            command_id: CommandId::new(),
+            project,
+            seat: target.seat,
+            run: next_run,
+            actor: hull_core::Actor::Seat(target.seat),
+            owner: target.seat,
+            expected_revision: 1,
+            content: hull_core::TodoPlanContent {
+                items: vec![hull_core::TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: "Refreshed saved step".into(),
+                    status: hull_core::TodoStatus::InProgress,
+                    blocked_reason: None,
+                }],
+            },
+        })
+        .unwrap();
+    observer
+        .finish_run(next_run, RunState::Completed, target.seat, None)
+        .unwrap();
     window.update(|window, cx| {
         window.simulate_next_frame(cx);
         window.simulate_next_frame(cx);
@@ -137,9 +159,10 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
                 .iter()
                 .any(|snapshot| { snapshot.label() == Some("Collapse work plan") })
         );
-        view.update(cx, |view, cx| {
-            view.apply_projection(target, Ok(plan(2, "Refreshed saved step")), window, cx);
-        });
+        view.update(cx, |view, cx| view.refresh(window, cx));
+    });
+    window.condition(&view, |view, _| matches!(&view.state, TodoPlanLoadState::Ready(plan) if plan.items[0].title == "Refreshed saved step")).await;
+    window.update(|window, cx| {
         window.simulate_next_frame(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
