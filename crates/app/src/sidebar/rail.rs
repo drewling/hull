@@ -182,7 +182,9 @@ pub(super) fn seat_initials(names: &[&str]) -> Vec<String> {
                 })
                 .max();
             let mut initials = first.to_uppercase().collect::<String>();
-            if let Some(differs) = shared.and_then(|count| own.get(count)) {
+            // Identical names have no differing letter; fall back to the second so a collision still shows two.
+            let second = shared.and_then(|count| own.get(count).or_else(|| own.get(1)));
+            if let Some(differs) = second {
                 initials.push(*differs);
             }
             initials
