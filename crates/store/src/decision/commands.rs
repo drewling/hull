@@ -92,15 +92,13 @@ impl Store {
                 blocker_pin: None,
                 source_run: Some(input.run),
             };
-            let decision_cursor = crate::append_event(
+            save_snapshot(&transaction, &snapshot)?;
+            super::append_decision_activity(
                 &transaction,
-                &request.scope,
+                &snapshot,
                 Actor::Seat(input.owner),
-                DomainEvent::DecisionCreated {
-                    snapshot: snapshot.clone(),
-                },
+                super::DecisionActivity::Opened,
             )?;
-            save_snapshot(&transaction, &snapshot, decision_cursor)?;
             transaction.commit()?;
             Ok(())
         })
@@ -220,19 +218,21 @@ impl Store {
                     ),
                 )?;
             }
-            let scope = snapshot.request.scope;
-            let cursor = crate::append_event(
+            save_snapshot(&transaction, &snapshot)?;
+            let activity_id = super::append_decision_activity(
                 &transaction,
-                &scope,
+                &snapshot,
                 input.actor,
-                DomainEvent::DecisionRouteAdvanced {
-                    snapshot: snapshot.clone(),
-                    from: current_holder,
-                    to: next_hop.holder,
-                    user_override_reason: input.user_override_reason,
+                super::DecisionActivity::Routed {
+                    reason: input.user_override_reason.as_deref(),
                 },
             )?;
-            save_snapshot(&transaction, &snapshot, cursor)?;
+            if let Some(reason) = input.user_override_reason {
+                transaction.execute(
+                    "UPDATE decisions SET override_reasons_json=json_insert(override_reasons_json,'$[#]',json_object('activity_id',?2,'reason',?3)) WHERE decision_id=?1",
+                    params![input.decision.to_string(), activity_id, reason],
+                )?;
+            }
             transaction.commit()?;
             Ok(())
         })
@@ -325,20 +325,19 @@ impl Store {
             }
             snapshot.request.revision = next_revision;
             let scope = snapshot.request.scope;
-            let decision_cursor = crate::append_event(
-                &transaction,
-                &scope,
-                answer.actor,
-                DomainEvent::DecisionAnswered {
-                    snapshot: Box::new(snapshot.clone()),
-                    answer: answer.clone(),
-                },
+            let option = snapshot.request.response_options.iter()
+                .find(|option| option.id == answer.selected_option)
+                .ok_or(StoreError::InvalidDecision)?;
+            save_snapshot(&transaction, &snapshot)?;
+            super::append_decision_activity(
+                &transaction, &snapshot, answer.actor,
+                super::DecisionActivity::Answered { label: &option.label, reason: answer.note.as_deref() },
             )?;
-            save_snapshot(&transaction, &snapshot, decision_cursor)?;
+            transaction.execute(
+                "UPDATE decisions SET answer_command_json=?2 WHERE decision_id=?1",
+                params![answer.decision.to_string(), serde_json::to_string(&input)?],
+            )?;
             if answer.actor == Actor::User && answer.origin == hull_core::AnswerOrigin::Manual {
-                let option = snapshot.request.response_options.iter()
-                    .find(|option| option.id == answer.selected_option)
-                    .ok_or(StoreError::InvalidDecision)?;
                 let evidence_id = hull_core::EventId::new();
                 let payload = serde_json::to_string(&answer.payload)?;
                 crate::user_profile::record_decision_evidence(
@@ -366,11 +365,11 @@ impl Store {
                     return Err(StoreError::DecisionBlockerChanged);
                 }
 
-                crate::append_event(
+                crate::work_activity::append_work_activity(
                     &transaction,
-                    &scope,
+                    pin.task,
                     answer.actor,
-                    DomainEvent::TaskUnblocked { task: pin.task },
+                    crate::work_activity::WorkActivity::Unblocked,
                 )?;
             }
             if let Some(wake) = input.continuation_wake {
@@ -410,59 +409,25 @@ fn acknowledge_answer_retry(
     snapshot: &DecisionSnapshot,
     input: &AnswerDecisionInput,
 ) -> Result<(), StoreError> {
-    let record: Option<(i64, String)> = transaction.query_row(
-        "SELECT cursor,payload FROM events WHERE project_id=?1 AND decision_id=?2 ORDER BY cursor DESC LIMIT 1",
-        params![snapshot.request.scope.project().to_string(), input.answer.decision.to_string()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional()?;
-    let Some((cursor, payload)) = record else {
+    let stored: Option<String> = transaction
+        .query_row(
+            "SELECT answer_command_json FROM decisions WHERE project_id=?1 AND decision_id=?2",
+            params![
+                snapshot.request.scope.project().to_string(),
+                input.answer.decision.to_string()
+            ],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(stored) = stored else {
         return Err(StoreError::RevisionConflict);
     };
-    let event: hull_core::EventEnvelope = serde_json::from_str(&payload)?;
-    let DomainEvent::DecisionAnswered {
-        answer,
-        snapshot: answered,
-    } = event.event
-    else {
-        return Err(StoreError::RevisionConflict);
-    };
-    if answer.command != input.answer.command {
+    let accepted: AnswerDecisionInput = serde_json::from_str(&stored)?;
+    if accepted.answer.command != input.answer.command {
         return Err(StoreError::RevisionConflict);
     }
-    let holder = answered
-        .request
-        .route
-        .iter()
-        .find(|hop| hop.state == DecisionHopState::Answered)
-        .map(|hop| hop.holder);
-    let owner_matches = match (answer.actor, holder, input.owner) {
-        (Actor::Seat(seat), Some(Actor::Seat(holder)), Some(owner)) => {
-            seat == holder && owner == seat
-        }
-        (Actor::User | Actor::System, Some(Actor::User), None) => true,
-        (Actor::System, Some(Actor::Seat(holder)), Some(owner)) => owner == holder,
-        _ => false,
-    };
-    let mut wake = None;
-    if answered.blocker_pin.is_some()
-        || (answered.source_run.is_some() && answered.request.origin.task.is_some())
-    {
-        let mut statement = transaction
-            .prepare("SELECT payload FROM events WHERE cursor>?1 ORDER BY cursor ASC LIMIT 2")?;
-        let events = statement.query_map([cursor], |row| row.get::<_, String>(0))?;
-        for payload in events {
-            let next: hull_core::EventEnvelope = serde_json::from_str(&payload?)?;
-            match next.event {
-                DomainEvent::TaskUnblocked { .. } => {}
-                DomainEvent::WakeRequested { wake: recorded, .. } => {
-                    wake = Some(recorded);
-                    break;
-                }
-                _ => break,
-            }
-        }
-    }
-    if answer == input.answer && owner_matches && wake == input.continuation_wake {
+    if accepted == *input {
         Ok(())
     } else {
         Err(StoreError::CommandPayloadConflict)

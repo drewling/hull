@@ -24,7 +24,7 @@ fn compact_back_reveals_the_selected_question(test_cx: &mut gpui::TestAppContext
         "Scroll test",
     );
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
+        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
     window.simulate_resize(gpui::size(px(800.), px(450.)));
     let selected = window.update(|window, cx| {

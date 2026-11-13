@@ -147,23 +147,14 @@ fn pod_membership_commands_persist_project_local_assignments() {
         actor: Actor::Seat(seat),
     };
     store.set_seat_pod(assignment).unwrap();
-    let event_count_before = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap()
-        .events
-        .len();
+    let roster_before = store.project_roster(project, 10).unwrap();
     store
         .set_seat_pod(SetSeatPodInput {
             command_id: CommandId::new(),
             ..assignment
         })
         .unwrap();
-    let event_count_after = store
-        .events_after(project, hull_core::EventCursor::ZERO, 100)
-        .unwrap()
-        .events
-        .len();
-    assert_eq!(event_count_after, event_count_before);
+    assert_eq!(store.project_roster(project, 10).unwrap(), roster_before);
     assert_eq!(
         store.project_roster(project, 10).unwrap().seats[0].pod,
         Some(first_pod)
@@ -318,30 +309,6 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
         "Platform"
     );
 
-    let events = store
-        .events_after(project, hull_core::EventCursor::ZERO, 20)
-        .unwrap();
-    let rename_events: Vec<_> = events
-        .events
-        .iter()
-        .filter(|event| {
-            matches!(
-                &event.event,
-                DomainEvent::PodRenamed { pod: event_pod, name }
-                    if *event_pod == pod && name == "Platform"
-            )
-        })
-        .collect();
-    assert_eq!(rename_events.len(), 1);
-    assert_eq!(rename_events[0].actor, Actor::Seat(seat));
-    assert_eq!(
-        rename_events[0]
-            .scope
-            .project_scope()
-            .map(hull_core::Scope::project),
-        Some(project)
-    );
-
     drop(store);
     let reopened = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
     assert_eq!(
@@ -414,18 +381,6 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
         .find(|seat| seat.id == lead)
         .unwrap();
     assert_eq!(record.name, "Team Lead");
-
-    let events = store
-        .events_after(project, hull_core::EventCursor::ZERO, 20)
-        .unwrap();
-    let renamed: Vec<_> = events
-        .events
-        .iter()
-        .filter(|event| matches!(&event.event, DomainEvent::SeatRenamed { seat, name } if *seat == lead && name == "Team Lead"))
-        .collect();
-    assert_eq!(renamed.len(), 1);
-    let renamed = renamed[0];
-    assert_eq!(renamed.actor, Actor::Seat(lead));
 
     drop(store);
     let reopened = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();

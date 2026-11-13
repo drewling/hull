@@ -1,9 +1,8 @@
 use gpui::Context;
-use hull_core::ProjectListItem;
-use hull_core::{EventCursor, ProjectId};
+use hull_core::{ProjectListItem, ProjectListPage};
 
 use super::{Sidebar, SidebarEvent};
-use crate::runtime_data::{ProjectListSnapshotLoadOutcome, ProjectLoadError, RuntimeHostData};
+use crate::runtime_data::{ProjectLoadError, RuntimeHostData};
 
 pub(crate) const PROJECT_PAGE_SIZE: usize = if cfg!(test) { 2 } else { 500 };
 const PROJECT_LIST_RELOAD_ATTEMPTS: usize = 4;
@@ -22,7 +21,10 @@ enum Refresh {
 impl Sidebar {
     /// Reads the first page again and keeps following the project list from there.
     pub(crate) fn reload(&mut self, data: RuntimeHostData, cx: &mut Context<Self>) {
-        self.data = Some(data);
+        self.data = Some(data.clone());
+        if self.event_task.is_none() {
+            self.follow_changes(data, cx);
+        }
         self.request_page(0, cx);
     }
 
@@ -50,37 +52,34 @@ impl Sidebar {
         self.loading = true;
         self.error = false;
         self.page_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = data
-                .load_project_list_snapshot(offset, PROJECT_PAGE_SIZE)
-                .await;
+            let result = data.load_projects(offset, PROJECT_PAGE_SIZE).await;
             // The view or window may already be closed.
-            this.update(cx, |sidebar, cx| sidebar.finish_page(outcome, cx))
+            this.update(cx, |sidebar, cx| sidebar.finish_page(offset, result, cx))
                 .ok();
         }));
         cx.notify();
     }
 
-    fn finish_page(&mut self, outcome: ProjectListSnapshotLoadOutcome, cx: &mut Context<Self>) {
+    fn finish_page(
+        &mut self,
+        offset: usize,
+        result: Result<ProjectListPage, ProjectLoadError>,
+        cx: &mut Context<Self>,
+    ) {
         self.loading = false;
         drop(self.page_task.take());
-        match outcome.result {
-            Ok(snapshot) => {
-                let first_page = outcome.offset == 0;
-                let page = snapshot.page;
+        match result {
+            Ok(page) => {
+                let first_page = offset == 0;
                 if first_page {
                     self.projects = page.projects;
-                } else if outcome.offset == self.projects.len() {
+                } else if offset == self.projects.len() {
                     self.projects.extend(page.projects);
                 }
                 self.next_offset = page.next_offset;
                 self.error = false;
                 if first_page {
                     cx.emit(SidebarEvent::ProjectListLoaded);
-                    if self.event_task.is_none()
-                        && let Some(data) = self.data.clone()
-                    {
-                        self.follow_changes(data, snapshot.cursor, cx);
-                    }
                 }
             }
             Err(_) => {
@@ -91,68 +90,42 @@ impl Sidebar {
         cx.notify();
     }
 
-    fn follow_changes(
-        &mut self,
-        data: RuntimeHostData,
-        cursor: EventCursor,
-        cx: &mut Context<Self>,
-    ) {
+    fn follow_changes(&mut self, data: RuntimeHostData, cx: &mut Context<Self>) {
+        let mut changes = data.subscribe_changes();
         self.event_task = Some(cx.spawn(async move |this, cx| {
-            let mut cursor = cursor;
-            'consumer: loop {
-                let Ok(mut subscription) = data.subscribe_project_list_events(cursor) else {
-                    if data.wait_for_project_event_retry().await.is_err() {
-                        break 'consumer;
-                    }
-                    continue 'consumer;
-                };
-                loop {
-                    let Ok((next_subscription, page)) =
-                        data.next_project_list_event_page(subscription).await
-                    else {
-                        if data.wait_for_project_event_retry().await.is_err() {
-                            break 'consumer;
-                        }
+            loop {
+                let project = match changes.recv().await {
+                    Ok(hull_runtime::RuntimeChange::Data { project, .. }) => project,
+                    Ok(hull_runtime::RuntimeChange::Run(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        this.update(cx, |sidebar, cx| {
+                            sidebar.error = true;
+                            cx.emit(SidebarEvent::ProjectListFailed);
+                            cx.notify();
+                        })
+                        .ok();
                         break;
-                    };
-                    subscription = next_subscription;
-                    let mut changed = page
-                        .changed_decision_projects
-                        .iter()
-                        .chain(page.changed_seat_name_projects.iter())
-                        .chain(page.changed_projects.iter())
-                        .copied()
-                        .collect::<std::collections::HashSet<_>>()
-                        .into_iter()
-                        .collect::<Vec<ProjectId>>();
-                    changed.sort_unstable();
-                    let refresh = if page.changed_projects.is_empty() {
-                        Refresh::Applied
-                    } else {
-                        refresh_list(&data, &this, cx, page.next_cursor).await
-                    };
-                    match refresh {
-                        Refresh::Applied => {
-                            if !changed.is_empty()
-                                && this
-                                    .update(cx, |_, cx| {
-                                        cx.emit(SidebarEvent::ProjectsChanged(changed))
-                                    })
-                                    .is_err()
-                            {
-                                break 'consumer;
-                            }
-                            if !subscription.acknowledge(page.next_cursor) {
-                                break;
-                            }
-                            cursor = page.next_cursor;
+                    }
+                };
+                match refresh_list(&data, &this, cx).await {
+                    Refresh::Applied => {
+                        if this
+                            .update(cx, |sidebar, cx| {
+                                let changed = project.map_or_else(
+                                    || sidebar.projects.iter().map(|item| item.id).collect(),
+                                    |project| vec![project],
+                                );
+                                cx.emit(SidebarEvent::ProjectsChanged(changed));
+                            })
+                            .is_err()
+                        {
+                            break;
                         }
-                        Refresh::Stale => break 'consumer,
-                        Refresh::Retry => {
-                            if data.wait_for_project_event_retry().await.is_err() {
-                                break 'consumer;
-                            }
-                        }
+                    }
+                    Refresh::Stale => break,
+                    Refresh::Retry => {
+                        // Leave the list in its visible error state; the user can retry.
                     }
                 }
             }
@@ -164,7 +137,6 @@ async fn refresh_list(
     data: &RuntimeHostData,
     this: &gpui::WeakEntity<Sidebar>,
     cx: &mut gpui::AsyncApp,
-    required_cursor: EventCursor,
 ) -> Refresh {
     let target = loop {
         let started = this.update(cx, |sidebar, _| {
@@ -186,7 +158,7 @@ async fn refresh_list(
             }
         }
     };
-    let window = load_consistent_project_window(data, Some(target), required_cursor).await;
+    let window = load_consistent_project_window(data, Some(target)).await;
     let applied = this.update(cx, |sidebar, cx| {
         sidebar.refreshing = false;
         sidebar.loading = false;
@@ -211,68 +183,36 @@ async fn refresh_list(
 pub(crate) async fn load_consistent_project_window(
     data: &RuntimeHostData,
     target_count: Option<usize>,
-    required_cursor: EventCursor,
 ) -> Result<ProjectListWindow, ProjectLoadError> {
     for _ in 0..PROJECT_LIST_RELOAD_ATTEMPTS {
-        let first = data.load_project_list_snapshot(0, PROJECT_PAGE_SIZE).await;
-        let first = first.result?;
-        if first.cursor < required_cursor {
-            continue;
-        }
-        let first_cursor = first.cursor;
-        let mut last_cursor = first_cursor;
-        let mut projects = first.page.projects;
-        let mut next_offset = first.page.next_offset;
-
+        let mut changes = data.subscribe_changes();
+        let first = data.load_projects(0, PROJECT_PAGE_SIZE).await?;
+        let mut projects = first.projects;
+        let mut next_offset = first.next_offset;
         while next_offset.is_some() && target_count.is_none_or(|target| projects.len() < target) {
-            let Some(offset) = next_offset else {
-                break;
-            };
-            let page = data
-                .load_project_list_snapshot(offset, PROJECT_PAGE_SIZE)
-                .await
-                .result?;
-            if page.cursor < required_cursor || offset != projects.len() {
+            let Some(offset) = next_offset else { break };
+            let page = data.load_projects(offset, PROJECT_PAGE_SIZE).await?;
+            if offset != projects.len() {
                 break;
             }
-            last_cursor = page.cursor;
-            projects.extend(page.page.projects);
-            next_offset = page.page.next_offset;
+            projects.extend(page.projects);
+            next_offset = page.next_offset;
         }
         if target_count.is_some_and(|target| projects.len() < target && next_offset.is_some()) {
             continue;
         }
-
-        let mut scan_cursor = first_cursor;
-        let mut changed_during_load = false;
-        while scan_cursor < last_cursor {
-            let page = data.project_list_changes_after(scan_cursor).await?;
-            let high_water = page.high_water;
-            if !page.changed_projects.is_empty() {
-                changed_during_load = true;
-                break;
-            }
-            if page.next_cursor <= scan_cursor {
-                changed_during_load = true;
-                break;
-            }
-            scan_cursor = page.next_cursor;
-            let mut page = page;
-            while page.has_more && scan_cursor < last_cursor {
-                page = data
-                    .project_list_changes_through(scan_cursor, high_water)
-                    .await?;
-                if !page.changed_projects.is_empty() || page.next_cursor <= scan_cursor {
-                    changed_during_load = true;
-                    break;
+        let changed = loop {
+            match changes.try_recv() {
+                Ok(hull_runtime::RuntimeChange::Data { .. }) => break true,
+                Ok(hull_runtime::RuntimeChange::Run(_)) => {}
+                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => break true,
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break false,
+                Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                    return Err(ProjectLoadError::ExecutorStopped);
                 }
-                scan_cursor = page.next_cursor;
             }
-            if changed_during_load {
-                break;
-            }
-        }
-        if !changed_during_load {
+        };
+        if !changed {
             return Ok(ProjectListWindow {
                 projects,
                 next_offset,

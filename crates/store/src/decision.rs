@@ -1,7 +1,7 @@
 use hull_core::{
     Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionRequest,
-    DecisionRevision, DecisionSnapshot, DecisionState, DecisionUrgency, EventCursor, EventEnvelope,
-    ProjectId, RunId, SeatId, TaskId, WakeId,
+    DecisionRevision, DecisionSnapshot, DecisionState, DecisionUrgency, ProjectId, RunId, SeatId,
+    TaskId, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -58,13 +58,6 @@ pub struct AnswerDecisionInput {
     pub continuation_wake: Option<WakeId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DecisionRecord {
-    pub snapshot: DecisionSnapshot,
-    pub created_cursor: EventCursor,
-    pub updated_cursor: EventCursor,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DecisionInboxFilter {
@@ -79,11 +72,7 @@ pub struct DecisionInboxPage {
     pub next_after_id: Option<DecisionId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DecisionHistoryPage {
-    pub events: Vec<EventEnvelope>,
-    pub next_before_id: Option<hull_core::EventId>,
-}
+pub use hull_core::{DecisionHistoryPage, DecisionRecord};
 
 mod commands;
 mod queries;
@@ -164,10 +153,46 @@ fn load_blocker_pin(
     Ok(DecisionBlockerPin { task, owner })
 }
 
+#[derive(Clone, Copy)]
+enum DecisionActivity<'a> {
+    Opened,
+    Routed {
+        reason: Option<&'a str>,
+    },
+    Answered {
+        label: &'a str,
+        reason: Option<&'a str>,
+    },
+}
+
+fn append_decision_activity(
+    transaction: &Transaction<'_>,
+    snapshot: &DecisionSnapshot,
+    actor: Actor,
+    action: DecisionActivity<'_>,
+) -> Result<i64, StoreError> {
+    let seat = match actor {
+        Actor::Seat(seat) => Some(seat.to_string()),
+        Actor::User | Actor::System => None,
+    };
+    let (kind, label, reason) = match action {
+        DecisionActivity::Opened => ("decision_opened", None, None),
+        DecisionActivity::Routed { reason } => ("decision_routed", None, reason),
+        DecisionActivity::Answered { label, reason } => ("decision_answered", Some(label), reason),
+    };
+    let label = label.map(|text| text.chars().take(512).collect::<String>());
+    let reason = reason.map(|text| text.chars().take(512).collect::<String>());
+    let summary = serde_json::json!({ "answer_label": label, "reason": reason }).to_string();
+    transaction.execute(
+        "INSERT INTO activity(at,project_id,seat_id,kind,ref_id,summary_json) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![crate::timestamp_text(hull_core::Timestamp::now()), snapshot.request.scope.project().to_string(), seat, kind, snapshot.request.id.to_string(), summary],
+    )?;
+    Ok(transaction.last_insert_rowid())
+}
+
 fn save_snapshot(
     transaction: &Transaction<'_>,
     snapshot: &DecisionSnapshot,
-    cursor: EventCursor,
 ) -> Result<(), StoreError> {
     let request = &snapshot.request;
     let urgency = match request.urgency {
@@ -189,17 +214,16 @@ fn save_snapshot(
         Actor::System | Actor::User => None,
     });
     transaction.execute(
-        "INSERT INTO decisions(project_id,decision_id,created_cursor,updated_cursor,urgency,created_at,routed_to_seat,current_holder_json,state,snapshot_json)
-         VALUES(?1,?2,?3,?3,?4,?5,?6,?7,?8,?9)
+        "INSERT INTO decisions(project_id,decision_id,urgency,created_at,routed_to_seat,current_holder_json,state,snapshot_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
          ON CONFLICT(decision_id) DO UPDATE SET
-           updated_cursor=excluded.updated_cursor, urgency=excluded.urgency,
+           urgency=excluded.urgency,
            routed_to_seat=excluded.routed_to_seat,
            current_holder_json=excluded.current_holder_json, state=excluded.state,
            snapshot_json=excluded.snapshot_json",
         params![
             request.scope.project().to_string(),
             request.id.to_string(),
-            i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
             urgency,
             request.created_at.to_string(),
             routed_to_seat,
@@ -216,27 +240,24 @@ fn load_decision_record(
     project: ProjectId,
     decision: DecisionId,
 ) -> Result<DecisionRecord, StoreError> {
-    let row: Option<(String, i64, i64)> = transaction
+    let row: Option<(String, Option<String>, String)> = transaction
         .query_row(
-            "SELECT snapshot_json,created_cursor,updated_cursor
-             FROM decisions WHERE project_id=?1 AND decision_id=?2",
+            "SELECT snapshot_json,answer_command_json,override_reasons_json FROM decisions WHERE project_id=?1 AND decision_id=?2",
             params![project.to_string(), decision.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((json, created, updated)) = row else {
+    let Some((json, answer, overrides)) = row else {
         return Err(StoreError::DecisionNotFound);
     };
     Ok(DecisionRecord {
         snapshot: serde_json::from_str(&json)?,
-        created_cursor: EventCursor::new(
-            u64::try_from(created)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        ),
-        updated_cursor: EventCursor::new(
-            u64::try_from(updated)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        ),
+        answer: answer
+            .map(|json| {
+                serde_json::from_str::<AnswerDecisionInput>(&json).map(|input| input.answer)
+            })
+            .transpose()?,
+        overrides: serde_json::from_str(&overrides)?,
     })
 }
 

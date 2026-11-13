@@ -439,40 +439,28 @@ impl DecisionsView {
                     Ok(page) => {
                         this.notices.error = None;
                         this.history = page
-                            .events
+                            .items
                             .iter()
-                            .filter_map(|event| {
-                                let label = match &event.event {
-                                    hull_core::DomainEvent::DecisionCreated { .. } => {
-                                        "Question opened"
+                            .map(|activity| {
+                                let label = match activity.kind {
+                                    hull_core::DecisionActivityKind::Opened => {
+                                        "Question opened".to_owned()
                                     }
-                                    hull_core::DomainEvent::DecisionRouteAdvanced { .. } => {
-                                        "Question passed along"
+                                    hull_core::DecisionActivityKind::Routed => {
+                                        "Question passed along".to_owned()
                                     }
-                                    hull_core::DomainEvent::DecisionAnswered {
-                                        snapshot,
-                                        answer,
-                                    } => {
-                                        let option = snapshot
-                                            .request
-                                            .response_options
-                                            .iter()
-                                            .find(|option| option.id == answer.selected_option)
-                                            .map_or("Answer", |option| option.label.as_str());
-                                        return Some(format!(
-                                            "Answered · {option} · {}",
-                                            crate::format::relative_age_since(event.occurred_at)
-                                        ));
+                                    hull_core::DecisionActivityKind::Answered => format!(
+                                        "Answered · {}",
+                                        activity.answer_label.as_deref().unwrap_or("Answer")
+                                    ),
+                                    hull_core::DecisionActivityKind::Cancelled => {
+                                        "Question cancelled".to_owned()
                                     }
-                                    hull_core::DomainEvent::DecisionCancelled { .. } => {
-                                        "Question cancelled"
-                                    }
-                                    _ => return None,
                                 };
-                                Some(format!(
+                                format!(
                                     "{label} · {}",
-                                    crate::format::relative_age_since(event.occurred_at)
-                                ))
+                                    crate::format::relative_age_since(activity.at)
+                                )
                             })
                             .collect();
                     }

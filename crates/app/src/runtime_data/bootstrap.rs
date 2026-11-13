@@ -19,15 +19,15 @@ pub(crate) mod user_model;
 mod wake_consumer;
 pub(crate) use decisions::AnswerSubmissionError;
 use hull_core::CreateWorkInput;
+use hull_core::ProjectListPage;
 use hull_core::{
-    Actor, AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, Role, RunId, RunState,
-    Scope, SeatId, SeatView as RuntimeSeatView, TaskId,
+    Actor, AttemptId, CommandId, Message, MessageId, ProjectId, Role, RunId, RunState, Scope,
+    SeatId, SeatView as RuntimeSeatView, TaskId,
 };
-use hull_core::{ProjectListChangePage, ProjectListPage};
 use hull_runtime::StoreError;
 use hull_runtime::{
-    HostProviderRouteSettings, ProjectListEventSubscription, ProvisionalOutput, Runtime,
-    RuntimeError, open_project_free_host_runtime,
+    HostProviderRouteSettings, ProvisionalOutput, Runtime, RuntimeError,
+    open_project_free_host_runtime,
 };
 pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
@@ -81,9 +81,6 @@ pub(crate) enum SeatMessageResult {
 }
 
 #[cfg(test)]
-type EventProjectionBarrier = Arc<Mutex<Option<(mpsc::Sender<()>, Arc<Notify>)>>>;
-
-#[cfg(test)]
 type RootRecoveryTestGate = Arc<Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>>;
 
 #[derive(Clone)]
@@ -93,16 +90,6 @@ pub struct RuntimeHostData {
     executor: Handle,
     tracker: Arc<ReadTracker>,
     user_root: Option<PathBuf>,
-    #[cfg(test)]
-    event_page_wait_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
-    #[cfg(test)]
-    event_subscribed_cursor: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<EventCursor>>>>,
-    #[cfg(test)]
-    fail_next_event_page: Arc<std::sync::atomic::AtomicBool>,
-    #[cfg(test)]
-    event_projection_barrier: EventProjectionBarrier,
-    #[cfg(test)]
-    event_apply_result: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<bool>>>>,
     route_settings: HostProviderRouteSettings,
 }
 
@@ -124,11 +111,10 @@ impl std::ops::Deref for RuntimeProjectData {
     }
 }
 
-mod project_event_subscription;
 mod project_load;
 mod prompt_commands;
 mod provider_routes;
-pub(crate) use project_load::{ProjectCommandError, ProjectListSnapshotLoadOutcome};
+pub(crate) use project_load::ProjectCommandError;
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
 };
@@ -172,16 +158,16 @@ impl RuntimeHostData {
         T: Send + 'static,
         F: Future<Output = Result<T, RuntimeError>> + Send + 'static,
     {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
-        };
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                future.await
-            })
+        let guard = self
+            .tracker
+            .begin_when_available()
+            .await
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            future.await
+        });
+        tokio_util::task::AbortOnDropHandle::new(task)
             .await
             .map_err(map_join_error)?
             .map_err(ProjectLoadError::from)
@@ -470,74 +456,6 @@ impl RuntimeHostData {
         let runtime = self.runtime.clone();
         self.run_tracked_read(async move { runtime.list_projects(offset, limit).await })
             .await
-    }
-
-    pub async fn load_project_list_snapshot(
-        &self,
-        offset: usize,
-        limit: usize,
-    ) -> ProjectListSnapshotLoadOutcome {
-        let runtime = self.runtime.clone();
-        let result = self
-            .run_tracked_read(async move { runtime.project_list_snapshot(offset, limit).await })
-            .await;
-        ProjectListSnapshotLoadOutcome { offset, result }
-    }
-
-    pub(crate) fn subscribe_project_list_events(
-        &self,
-        cursor: EventCursor,
-    ) -> Result<ProjectListEventSubscription, ProjectLoadError> {
-        let _guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
-        self.runtime
-            .subscribe_project_list_events(cursor)
-            .map_err(ProjectLoadError::from)
-    }
-
-    pub(crate) async fn next_project_list_event_page(
-        &self,
-        mut subscription: ProjectListEventSubscription,
-    ) -> Result<(ProjectListEventSubscription, ProjectListChangePage), ProjectLoadError> {
-        self.run_on_executor(async move {
-            let page = subscription
-                .next_page()
-                .await
-                .map_err(ProjectLoadError::from)?;
-            Ok((subscription, page))
-        })
-        .await
-    }
-
-    pub(crate) async fn project_list_changes_after(
-        &self,
-        cursor: EventCursor,
-    ) -> Result<ProjectListChangePage, ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        self.run_on_executor(async move {
-            runtime
-                .project_list_changes_after(cursor)
-                .await
-                .map_err(ProjectLoadError::from)
-        })
-        .await
-    }
-
-    pub(crate) async fn project_list_changes_through(
-        &self,
-        cursor: EventCursor,
-        high_water: EventCursor,
-    ) -> Result<ProjectListChangePage, ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        self.run_on_executor(async move {
-            runtime
-                .project_list_changes_through(cursor, high_water)
-                .await
-                .map_err(ProjectLoadError::from)
-        })
-        .await
     }
 
     pub async fn submit_project_command<T, F, Fut>(

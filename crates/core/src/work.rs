@@ -1,6 +1,6 @@
 use crate::{
-    Actor, ArtifactRef, AttemptId, CommandId, EventCursor, ProjectId, RunId, Scope, SeatId,
-    SourceRevision, TaskId, Timestamp, ViewError, WakeId, WorkExecutionInputPin,
+    Actor, ArtifactRef, AttemptId, CommandId, ProjectId, RunId, Scope, SeatId, SourceRevision,
+    TaskId, Timestamp, ViewError, WakeId, WorkExecutionInputPin,
 };
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,24 @@ pub enum TaskState {
     Pending,
     Completed,
     Cancelled,
+}
+
+/// Authoritative task metadata for project work lists.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectWorkItem {
+    pub task: TaskId,
+    pub title: String,
+    pub owner: Option<SeatId>,
+    pub state: TaskState,
+}
+
+/// A live keyset page and total count from one coherent read.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectWorkPage {
+    pub items: Vec<ProjectWorkItem>,
+    pub next_after: Option<TaskId>,
+    pub total_count: u64,
+    pub pending_count: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -83,7 +101,6 @@ pub struct WorkSnapshot {
     pub evidence: Vec<WorkEvidenceRecord>,
     pub completion: Option<WorkOutcomeRecord>,
     pub cancellation: Option<WorkCancellationRecord>,
-    pub cursor: EventCursor,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -104,11 +121,10 @@ pub struct ProjectActiveWorkCandidate {
     pub pending_obligations: Result<PendingWorkObligations, ViewError>,
 }
 
-/// Complete candidate set and durable work cursor from the same SQLite read transaction.
+/// Complete candidate set from one SQLite read transaction.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectActiveWorkPage {
     pub project: ProjectId,
     pub items: Vec<ProjectActiveWorkCandidate>,
     pub has_more: bool,
-    pub work_cursor: EventCursor,
 }

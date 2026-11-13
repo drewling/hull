@@ -3,8 +3,8 @@ pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, DomainEvent, EventCursor, EventEnvelope,
-    Message, MissionId, ProjectId, ProjectRelativePath, RunContext, RunId, RunState, Scope, SeatId,
+    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, DomainEvent, EventCursor, Message,
+    MissionId, ProjectId, ProjectRelativePath, RunContext, RunId, RunState, Scope, SeatId,
     SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId,
     Timestamp, WakeId,
 };
@@ -28,7 +28,6 @@ mod project_completed_work;
 mod project_definition;
 mod project_lead;
 mod project_lead_work;
-mod project_list_events;
 mod project_mutation;
 mod project_paths;
 mod project_reads;
@@ -49,6 +48,7 @@ mod usage;
 mod user_profile;
 mod wake_commands;
 mod wake_queries;
+mod work_activity;
 mod work_creation;
 mod work_lifecycle;
 mod work_outcome;
@@ -59,7 +59,7 @@ pub use decision::{
     DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionRecord,
     StopRunWithDecisionInput,
 };
-pub(crate) use events::{append_event, append_event_with_scope, current_cursor};
+pub(crate) use events::append_event;
 pub use generation_admission::{
     GenerateAdmission, GenerateAdmissionOptions, WakeGenerateAdmission,
 };
@@ -75,7 +75,6 @@ pub use project_definition::{
     PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::ProjectLeadProvision;
-pub use project_list_events::MAX_PROJECT_LIST_CHANGE_PAGE_SIZE;
 pub use project_mutation::{
     ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState, ReplaceLeadSeatInstruction,
@@ -91,7 +90,7 @@ pub use seat_model::SeatModelAdmission;
 pub use seat_view::{EnsureNativeSeatInput, SeatTranscriptRunSource};
 use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
-pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
+pub use todo::ReplaceSeatTodoPlanInput;
 pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
@@ -107,7 +106,7 @@ pub(crate) use work_validation::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 88;
+pub const CURRENT_SCHEMA_VERSION: i64 = 90;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -276,8 +275,6 @@ pub enum StoreError {
     DecisionBlockerChanged,
     #[error("decision inbox/history/outbox cursor is invalid for this query context")]
     InvalidDecisionCursor,
-    #[error("project-list event cursor is invalid or no longer present in the shared journal")]
-    InvalidProjectListCursor,
     #[error("decision payload is invalid")]
     InvalidDecision,
     #[error("routine definition or occurrence is invalid")]
@@ -350,27 +347,6 @@ struct StoreInner {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CommitReceipt {
     pub last_cursor: Option<EventCursor>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct TaskSnapshot {
-    pub id: TaskId,
-    pub title: String,
-    pub owner: Option<SeatId>,
-    pub state: TaskState,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SnapshotWithCursor {
-    pub project: ProjectId,
-    pub cursor: EventCursor,
-    pub tasks: Vec<TaskSnapshot>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct EventPage {
-    pub events: Vec<EventEnvelope>,
-    pub next_cursor: EventCursor,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -487,7 +463,5 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> 
     ))?)
 }
 
-#[cfg(test)]
-mod journal_scope_store_tests;
 #[cfg(test)]
 mod store_error_display_tests;

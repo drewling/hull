@@ -12,8 +12,8 @@ const OPERATOR_ROLE: &str = "operator";
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectLeadProvision {
     pub designation: ProjectLeadDesignation,
-    /// `None` means an existing designation was reused without a write.
-    pub receipt: Option<CommitReceipt>,
+    /// True when a new seat and designation were created.
+    pub created: bool,
 }
 
 impl Store {
@@ -166,7 +166,7 @@ fn provision_lead(
             ProjectLeadState::Designated => {
                 return Ok(ProjectLeadProvision {
                     designation: current,
-                    receipt: None,
+                    created: false,
                 });
             }
             ProjectLeadState::Revoked if !restore => {
@@ -210,22 +210,19 @@ fn provision_lead(
             "UPDATE projects SET lead_state='designated',lead_seat_id=?2 WHERE id=?1",
             params![project.to_string(), new_seat.to_string()],
         )?;
-        let project_cursor = append_event(
+        append_event(
             &transaction,
             &scope,
             Actor::System,
             DomainEvent::ProjectLeadDesignated { seat: new_seat },
         )?;
-        let receipt = CommitReceipt {
-            last_cursor: Some(project_cursor),
-        };
         transaction.commit()?;
         Ok(ProjectLeadProvision {
             designation: ProjectLeadDesignation {
                 state: ProjectLeadState::Designated,
                 seat: Some(new_seat),
             },
-            receipt: Some(receipt),
+            created: true,
         })
     })
 }
@@ -316,18 +313,14 @@ mod tests {
             .ensure_project_lead(provision_command, project, lead)
             .expect("provision lead");
         assert_eq!(first.designation.seat, Some(lead));
-        let provisioned_event_head = store
-            .project_event_head(project)
-            .expect("project event head after lead provision");
+        let provisioned_roster = store.project_roster(project, 10).unwrap();
         let retry = store
             .ensure_project_lead(CommandId::new(), project, lead)
             .expect("return existing designation");
         assert_eq!(retry.designation.seat, Some(lead));
         assert_eq!(
-            store
-                .project_event_head(project)
-                .expect("project event head after lead retry"),
-            provisioned_event_head
+            store.project_roster(project, 10).unwrap(),
+            provisioned_roster
         );
 
         store

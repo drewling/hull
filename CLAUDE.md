@@ -1,6 +1,8 @@
 @AGENTS.md
 
 ## Lessons
+- When capture reports mix artifact hashes, confirm the before and after mapping before relaying either hash.
+- Enforce the lead's current host-load threshold in the same shell command immediately before each build; printing the load or checking a prior lane is insufficient.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
 - Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause.
 - Clone `Result<Client, ProviderError>` directly; `Result::clone` already owns its error, so do not remap it through a reference-taking clone function.
@@ -8,17 +10,16 @@
 - Verify a worktree path from an old queue item still exists before running git commands against it.
 - Setting CARGO_TARGET_DIR does not select the source tree; verify pwd is the assigned worktree before formatting or checking.
 - Keep capture launch-time environment scrubbing even after an input is retired, so inherited legacy variables cannot leak.
-- Inspect edited Rust struct fields and initializers for required separators before continuing.
+- Inspect edited Rust separators, all app callers and child imports before deletion or test-gating, and Runtime argument and emitted hint scopes before scoped-invalidation tests.
 - Check the actual TestSupport snapshot fields before asserting accessibility state; a missing disabled flag is not equivalent to false.
 - A focusable gpui-component Button does not itself guarantee Enter or Space activation; test and wire keyboard activation for new controls.
 - Build and run with scratch HOME, but use the owner's HOME only for the signing command so macOS can find the existing development keychain.
 - When deleting a journal event, update count-based assertions as well as direct variant matches and keep the underlying behavior checks.
-- Stop a multi-command merge sequence on fetch failure; do not proceed using a locally available commit by accident.
+- Stop a multi-command merge sequence on fetch failure; when a search is expected to find nothing, do not let its exit status skip a following check.
 - Refresh project-home projections without resetting the view model or cancelling an in-flight user navigation load.
 - Populate exact commit hashes from command output before sending coordination messages; never send placeholder text.
 - Before replacing similarly named Runtime host and project methods in tests, verify each fixture's concrete receiver type.
 - In mounted seat tests, do not equate the startup admission-check task with message submission; compare send state or persisted messages instead.
-- Enforce the load gate in the same shell command that starts a heavy check; printing uptime alone does not prevent an over-limit run.
 - Route retry may recover only an absent or unusable host default; preserve a valid configured default and make concurrency fixtures exercise the intended stale-default case.
 - Never place backticks inside a double-quoted `rig send` argument; use a single-quoted heredoc to prevent command substitution.
 - Decode nullable Store revision columns as optional and test preexisting unpinned rows before changing admission.

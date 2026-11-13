@@ -70,7 +70,7 @@ mod run_changes;
 use crate::routines_view::RoutinesView;
 use crate::runtime_data::{
     PortableProjectFolderOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
-    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, valid_project_event_page,
+    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData,
 };
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
@@ -174,10 +174,9 @@ pub struct AppShell {
     mission_usage_task: Option<Task<()>>,
     mission_usage_refresh: crate::project_home::MissionUsageRefresh,
     project_root_recovery_task: Option<Task<()>>,
-    project_event_task: Option<Task<()>>,
     run_change_task: Option<Task<()>>,
-    project_event_generation: u64,
-    project_event_progress: project_events::ProjectEventProgress,
+    decision_notification_task: Option<Task<()>>,
+    actionable_decisions: Option<std::collections::HashSet<(ProjectId, hull_core::DecisionId)>>,
     capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
     _window_bounds_subscription: Subscription,
@@ -448,10 +447,9 @@ impl AppShell {
             mission_usage_task: None,
             mission_usage_refresh: crate::project_home::MissionUsageRefresh::default(),
             project_root_recovery_task: None,
-            project_event_task: None,
             run_change_task: None,
-            project_event_generation: 0,
-            project_event_progress: project_events::ProjectEventProgress::default(),
+            decision_notification_task: None,
+            actionable_decisions: None,
             capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
             _window_bounds_subscription: window_bounds_subscription,

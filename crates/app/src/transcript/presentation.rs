@@ -306,6 +306,8 @@ impl TranscriptView {
     fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
         let rows = self.rows.clone();
         let provisional_text = self.provisional_text.clone();
+        let hull_chat =
+            self.target.project.is_none() && self.target.seat == hull_core::SeatId::HULL_LEAD;
         if rows.is_empty() && !provisional_text.is_empty() {
             return div()
                 .flex_1()
@@ -313,7 +315,7 @@ impl TranscriptView {
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(chat_column().child(render_provisional(&provisional_text, cx)));
+                .child(chat_column().child(render_provisional(&provisional_text, hull_chat, cx)));
         }
         let weak = weak.clone();
         let copied_target = self.copied_target;
@@ -363,6 +365,7 @@ impl TranscriptView {
                                 expanded_message_details: &expanded_message_details,
                                 expanded_tool_calls: &expanded_tool_calls,
                                 tool_pairs: &tool_pairs,
+                                hull_chat,
                                 find: find_results.as_ref(),
                                 window,
                             };
@@ -453,7 +456,11 @@ impl TranscriptView {
                                 div()
                                     .w_full()
                                     .child(rendered)
-                                    .child(render_provisional(&provisional_text, render_context.cx))
+                                    .child(render_provisional(
+                                        &provisional_text,
+                                        hull_chat,
+                                        render_context.cx,
+                                    ))
                                     .into_any()
                             } else {
                                 rendered
@@ -501,7 +508,7 @@ impl TranscriptView {
         }
         let mut code_index = 0;
         for segment in transcript_segments(&message_text(body)) {
-            if matches!(segment, TranscriptSegment::Code(_)) {
+            if matches!(segment, TranscriptSegment::Code { .. }) {
                 let target = TranscriptCopyTarget::Code {
                     message,
                     index: code_index,
@@ -622,6 +629,11 @@ fn render_plain_message_row(
     };
     let sender = sender_display_label(message);
     let role = sender.as_deref().unwrap_or(role);
+    let display_role = if render_context.hull_chat && role == "Assistant" {
+        "Hull"
+    } else {
+        role
+    };
     let research_result = research_result_for_message(message);
     let inbox_question = inbox_question_result_for_message(message);
     let body = research_result
@@ -642,7 +654,7 @@ fn render_plain_message_row(
         render_inbox_question_details(result, expanded, cx)
     } else {
         research_result.as_ref().map_or_else(
-            || render_message_content(key, &body, role, render_context),
+            || render_message_content(key, &body, role, display_role, render_context),
             |result| render_research_result_details(result, expanded, cx),
         )
     };
@@ -653,7 +665,7 @@ fn render_plain_message_row(
         if inbox_question.is_some() {
             format!("Copy full tool response for message {display_sequence}")
         } else {
-            message_copy_accessibility_label(role, display_sequence)
+            message_copy_accessibility_label(display_role, display_sequence)
         },
         copy_body,
         copied_target == Some(message_target),
@@ -681,7 +693,7 @@ fn render_plain_message_row(
             .items_center()
             .justify_between()
             .child(render_message_row_labels(
-                role,
+                display_role,
                 key,
                 expanded,
                 research_result.as_ref(),
@@ -1136,7 +1148,7 @@ fn push_compaction_summary_body(parts: &mut Vec<CompactionSummaryPart>, lines: &
 pub(super) fn compaction_summary_parts(text: &str) -> Option<Vec<CompactionSummaryPart>> {
     if transcript_segments(text)
         .iter()
-        .any(|segment| matches!(segment, TranscriptSegment::Code(_)))
+        .any(|segment| matches!(segment, TranscriptSegment::Code { .. }))
         || !text
             .lines()
             .any(|line| compaction_summary_heading(line.trim()).is_some())
@@ -1185,7 +1197,7 @@ fn render_compaction_summary_content(
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let Some(summary_view) = compaction_summary_view(text) else {
-        return render_message_content(key, text, "Summary", context);
+        return render_message_content(key, text, "Summary", "Summary", context);
     };
 
     let cx = context.cx;

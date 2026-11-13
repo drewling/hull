@@ -11,7 +11,7 @@ impl Runtime {
     /// creates the task and input pin.
     ///
     /// # Errors
-    /// Returns an error for an invalid project/task/message payload, a non-lead or stale run, an
+    /// Returns an error for an invalid project/task/message payload, a wrong-owner or stale run, an
     /// invalid target seat/scope, artifact failure, or Store persistence failure.
     pub async fn create_project_lead_work(
         &self,
@@ -71,8 +71,10 @@ impl Runtime {
         })
         .await?;
 
-        self.store_call(move |store| store.create_project_lead_work(&store_input))
-            .await
-            .map(|_| ())
+        self.store_change(Some(project), None, move |store| {
+            store.create_project_lead_work(&store_input)
+        })
+        .await
+        .map(|_| ())
     }
 }

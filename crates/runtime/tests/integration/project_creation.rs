@@ -1,7 +1,42 @@
-use hull_core::{CommandId, EventCursor, ProjectCreationOutcome, ProjectId};
+use hull_core::{CommandId, ProjectCreationOutcome, ProjectId};
 use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
+
+#[tokio::test]
+async fn ensuring_an_existing_lead_does_not_emit_a_change() {
+    let directory = TempDir::new().unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite3")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Project".into(),
+            directory.path().to_owned(),
+        )
+        .await
+        .unwrap();
+    let mut changes = runtime.subscribe_changes();
+    let first = runtime.ensure_default_project_lead(project).await.unwrap();
+    assert!(first.created);
+    assert!(
+        matches!(changes.try_recv(), Ok(hull_runtime::RuntimeChange::Data { project: Some(changed), .. }) if changed == project)
+    );
+    let existing = runtime.ensure_default_project_lead(project).await.unwrap();
+    assert!(!existing.created);
+    assert!(matches!(
+        changes.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
 
 #[tokio::test]
 async fn creating_the_same_canonical_root_twice_keeps_one_project() {
@@ -18,6 +53,7 @@ async fn creating_the_same_canonical_root_twice_keeps_one_project() {
     .unwrap();
     let existing_project = ProjectId::new();
 
+    let mut changes = runtime.subscribe_changes();
     assert_eq!(
         runtime
             .create_project(
@@ -30,10 +66,14 @@ async fn creating_the_same_canonical_root_twice_keeps_one_project() {
             .unwrap(),
         ProjectCreationOutcome::Created(existing_project)
     );
-    let before_duplicate = runtime
-        .project_list_changes_after(EventCursor::ZERO)
-        .await
-        .unwrap();
+    assert!(matches!(
+        changes.try_recv(),
+        Ok(hull_runtime::RuntimeChange::Data { .. })
+    ));
+    assert!(matches!(
+        changes.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
     let duplicate = runtime
         .create_project(
             CommandId::new(),
@@ -51,10 +91,9 @@ async fn creating_the_same_canonical_root_twice_keeps_one_project() {
     assert_eq!(projects.len(), 1);
     assert_eq!(projects[0].id, existing_project);
     assert_eq!(projects[0].name, "Existing project");
-    let after_duplicate = runtime
-        .project_list_changes_after(EventCursor::ZERO)
-        .await
-        .unwrap();
-    assert_eq!(after_duplicate.next_cursor, before_duplicate.next_cursor);
+    assert!(matches!(
+        changes.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

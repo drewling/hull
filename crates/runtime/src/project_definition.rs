@@ -202,7 +202,9 @@ impl Runtime {
         let project = input.project;
         let name = input.name.clone();
         let outcome = self
-            .store_call(move |store| store.import_project_definition(input))
+            .store_change(None, None, move |store| {
+                store.import_project_definition(input)
+            })
             .await?;
         Ok(Some(ProjectFolderImport {
             project,

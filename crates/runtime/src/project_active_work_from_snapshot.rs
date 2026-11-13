@@ -7,7 +7,7 @@ use hull_core::{ProjectId, SeatViewSnapshot};
 impl Runtime {
     /// Reads Project Home Active work using a seat snapshot already loaded for the same page.
     ///
-    /// Work facts and `work_cursor` still come from one Store transaction. Active-seat facts and
+    /// Work facts still come from one Store transaction. Active-seat facts and
     /// `seat_snapshot` freshness are derived from the supplied snapshot, avoiding a duplicate
     /// seat-view read. A snapshot for another project is treated as unknown, never reused.
     ///

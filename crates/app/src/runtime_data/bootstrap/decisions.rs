@@ -3,10 +3,8 @@
 use super::RuntimeProjectData;
 use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use crate::decisions::AnswerRejection;
-use hull_core::{CommandId, DecisionId, DecisionSnapshot, EventId, ProjectId};
-use hull_runtime::{
-    AnswerDecisionInput, DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage,
-};
+use hull_core::{CommandId, DecisionHistoryPage, DecisionId, DecisionSnapshot, ProjectId};
+use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, DecisionInboxPage};
 use hull_runtime::{DecisionReadContext, ReviewLinkActivation, RuntimeError};
 
 #[derive(Debug)]
@@ -56,34 +54,29 @@ impl RuntimeHostData {
         if projects.is_empty() {
             return Ok(0);
         }
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
-        };
+        let guard = self
+            .tracker
+            .begin_when_available()
+            .await
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                let context = DecisionReadContext::for_local_user(projects)?;
-                let mut after_id = None;
-                let mut count = 0usize;
-                loop {
-                    let page = runtime
-                        .decision_inbox_page(
-                            &context,
-                            DecisionInboxFilter::WaitingOnYou,
-                            after_id,
-                            100,
-                        )
-                        .await?;
-                    count = count.saturating_add(page.decisions.len());
-                    after_id = page.next_after_id;
-                    if after_id.is_none() {
-                        return Ok::<usize, RuntimeError>(count);
-                    }
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            let context = DecisionReadContext::for_local_user(projects)?;
+            let mut after_id = None;
+            let mut count = 0usize;
+            loop {
+                let page = runtime
+                    .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, after_id, 100)
+                    .await?;
+                count = count.saturating_add(page.decisions.len());
+                after_id = page.next_after_id;
+                if after_id.is_none() {
+                    return Ok::<usize, RuntimeError>(count);
                 }
-            })
+            }
+        });
+        tokio_util::task::AbortOnDropHandle::new(task)
             .await
             .map_err(super::map_join_error)
             .and_then(|result| result.map_err(ProjectLoadError::from))
@@ -139,31 +132,21 @@ impl RuntimeHostData {
                 }),
             };
         }
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(g) => g,
-            ReadAdmission::Busy => {
-                return InboxLoadOutcome {
-                    request,
-                    result: Err(ProjectLoadError::Busy),
-                };
-            }
-            ReadAdmission::Closed => {
-                return InboxLoadOutcome {
-                    request,
-                    result: Err(ProjectLoadError::ExecutorStopped),
-                };
-            }
+        let Some(guard) = self.tracker.begin_when_available().await else {
+            return InboxLoadOutcome {
+                request,
+                result: Err(ProjectLoadError::ExecutorStopped),
+            };
         };
         let runtime = self.runtime.clone();
-        let result = self
-            .executor
-            .spawn(async move {
-                let _guard = guard;
-                let context = DecisionReadContext::for_local_user(projects)?;
-                runtime
-                    .decision_inbox_page(&context, filter, after_id, 100)
-                    .await
-            })
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            let context = DecisionReadContext::for_local_user(projects)?;
+            runtime
+                .decision_inbox_page(&context, filter, after_id, 100)
+                .await
+        });
+        let result = tokio_util::task::AbortOnDropHandle::new(task)
             .await
             .map_err(super::map_join_error)
             .and_then(|r| r.map_err(ProjectLoadError::from));
@@ -176,18 +159,21 @@ impl RuntimeHostData {
         project: ProjectId,
         decision: DecisionId,
     ) -> Result<Option<DecisionSnapshot>, ProjectLoadError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
-        };
+        let guard = self
+            .tracker
+            .begin_when_available()
+            .await
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                let context = DecisionReadContext::for_local_user(projects)?;
-                runtime.get_decision(&context, project, decision).await
-            })
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            let context = DecisionReadContext::for_local_user(projects)?;
+            runtime
+                .get_decision(&context, project, decision)
+                .await
+                .map(|record| record.map(|record| record.snapshot))
+        });
+        tokio_util::task::AbortOnDropHandle::new(task)
             .await
             .map_err(super::map_join_error)?
             .map_err(ProjectLoadError::from)
@@ -200,20 +186,20 @@ impl RuntimeHostData {
         decision: DecisionId,
         selected: hull_core::ReviewLink,
     ) -> Result<Option<ReviewLinkActivation>, ProjectLoadError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
-        };
+        let guard = self
+            .tracker
+            .begin_when_available()
+            .await
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                let context = DecisionReadContext::for_local_user(projects)?;
-                runtime
-                    .authorized_review_link_activation(&context, project, decision, &selected)
-                    .await
-            })
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            let context = DecisionReadContext::for_local_user(projects)?;
+            runtime
+                .authorized_review_link_activation(&context, project, decision, &selected)
+                .await
+        });
+        tokio_util::task::AbortOnDropHandle::new(task)
             .await
             .map_err(super::map_join_error)?
             .map_err(ProjectLoadError::from)
@@ -224,22 +210,22 @@ impl RuntimeHostData {
         projects: Vec<ProjectId>,
         project: ProjectId,
         decision: DecisionId,
-        before_id: Option<EventId>,
+        before_id: Option<u64>,
     ) -> Result<DecisionHistoryPage, ProjectLoadError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(g) => g,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
-        };
+        let guard = self
+            .tracker
+            .begin_when_available()
+            .await
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                let context = DecisionReadContext::for_local_user(projects)?;
-                runtime
-                    .decision_history_page(&context, project, decision, before_id, 100)
-                    .await
-            })
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            let context = DecisionReadContext::for_local_user(projects)?;
+            runtime
+                .decision_history_page(&context, project, decision, before_id, 100)
+                .await
+        });
+        tokio_util::task::AbortOnDropHandle::new(task)
             .await
             .map_err(super::map_join_error)?
             .map_err(ProjectLoadError::from)
@@ -464,7 +450,7 @@ pub(super) mod tests {
                 None
             ))
             .unwrap()
-            .events
+            .items
             .len(),
             0
         );
@@ -590,7 +576,7 @@ pub(super) mod tests {
                 None
             ))
             .unwrap()
-            .events
+            .items
             .len(),
             0
         );
@@ -607,14 +593,6 @@ pub(super) mod tests {
                 _ => panic!("slot should be free"),
             })
             .collect();
-        let busy = block_on_without_tokio(data.load_inbox(
-            request,
-            projects.clone(),
-            DecisionInboxFilter::WaitingOnYou,
-            None,
-        ));
-        assert_eq!(busy.request, request);
-        assert!(matches!(busy.result, Err(ProjectLoadError::Busy)));
         assert!(matches!(
             block_on_without_tokio(data.answer_decision(input.clone())),
             Err(AnswerSubmissionError::RetrySameCommand(

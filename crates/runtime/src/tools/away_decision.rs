@@ -1,12 +1,12 @@
 use hull_core::{
     Actor, AnswerOrigin, CommandId, ContentBlock, DecisionAnswer, DecisionId, DecisionOptionId,
     DecisionResponseKind, DecisionResponsePayload, DecisionSnapshot, DecisionValue, ProjectId,
-    SeatId, ToolCall, ToolOutcome, WakeId,
+    ToolCall, ToolOutcome, WakeId,
 };
 use serde::Deserialize;
 
 use super::tool_error;
-use crate::{DecisionReadContext, Runtime, ToolExecutionContext};
+use crate::{DecisionReadContext, Runtime};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,17 +18,7 @@ struct Arguments {
     basis: String,
 }
 
-pub(super) async fn answer(
-    runtime: &Runtime,
-    context: &ToolExecutionContext,
-    call: &ToolCall,
-) -> ToolOutcome {
-    if context.run.project().is_some() || context.run.owner != SeatId::HULL_LEAD {
-        return tool_error(
-            "not_authorized",
-            "Only the Hull lead can answer an Away decision.",
-        );
-    }
+pub(super) async fn answer(runtime: &Runtime, call: &ToolCall) -> ToolOutcome {
     let Ok(input) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
         return tool_error(
             "invalid_answer",
@@ -48,12 +38,13 @@ pub(super) async fn answer(
     let Ok(read) = DecisionReadContext::for_local_user(vec![input.project_id]) else {
         return tool_error("invalid_answer", "The project is invalid.");
     };
-    let Ok(Some(snapshot)) = runtime
+    let Ok(Some(record)) = runtime
         .get_decision(&read, input.project_id, input.decision_id)
         .await
     else {
         return tool_error("unavailable", "The decision is no longer available.");
     };
+    let snapshot = record.snapshot;
     if snapshot.request.state == hull_core::DecisionState::Answered {
         return ToolOutcome::Success {
             content: vec![ContentBlock::Text {
