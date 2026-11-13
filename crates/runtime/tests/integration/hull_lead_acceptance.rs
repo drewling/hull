@@ -52,6 +52,7 @@ async fn host_message_rejects_previous_uuid_when_store_selects_another_seat() {
         vec![],
     )
     .unwrap();
+    assert_eq!(runtime.hull_seat_id(), alternate);
     let result = runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
