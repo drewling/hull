@@ -1,7 +1,7 @@
 use hull_core::CreateWorkInput;
 use hull_core::{
-    CommandId, CreateMissionInput, CreateSliceInput, EventCursor, MissionId, ProjectId, RunId,
-    Scope, SeatId, SliceId, TaskId,
+    CommandId, CreateMissionInput, CreateSliceInput, MissionId, ProjectId, RunId, Scope, SeatId,
+    SliceId, TaskId,
 };
 use hull_store::{
     MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES, Store, StoreError,
@@ -174,18 +174,10 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
         reopened.work_snapshot(project, task, 0),
         Err(StoreError::LimitExceeded)
     ));
-    let events = reopened
-        .events_after(project, EventCursor::ZERO, 50)
-        .unwrap()
-        .events;
-    assert!(events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::TaskCreated { task: event_task, .. } if event_task == task
-    )));
 }
 
 #[test]
-fn foreign_scope_and_owner_rejections_leave_no_work_events() {
+fn foreign_scope_and_owner_rejections_leave_no_work() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(database(&directory)).unwrap();
     let (project, owner) = create_project_and_owner(&store);
@@ -198,11 +190,7 @@ fn foreign_scope_and_owner_rejections_leave_no_work_events() {
             std::path::Path::new("/project"),
         )
         .unwrap();
-    let before = store
-        .events_after(project, EventCursor::ZERO, 50)
-        .unwrap()
-        .events
-        .len();
+    let before = store.project_work_page(project, None, 10).unwrap();
     let task = TaskId::new();
     let result = store.create_work(CreateWorkInput {
         command_id: CommandId::new(),
@@ -215,14 +203,7 @@ fn foreign_scope_and_owner_rejections_leave_no_work_events() {
         source_revision: None,
     });
     assert!(result.is_err());
-    assert_eq!(
-        store
-            .events_after(project, EventCursor::ZERO, 50)
-            .unwrap()
-            .events
-            .len(),
-        before
-    );
+    assert_eq!(store.project_work_page(project, None, 10).unwrap(), before);
     assert!(store.work_snapshot(project, task, 10).is_err());
 }
 
@@ -260,7 +241,7 @@ fn blocker_gates_run_admission() {
         Err(StoreError::WorkBlocked)
     ));
 
-    let admission_events = store.events_after(project, EventCursor::ZERO, 50).unwrap();
+    let blocked_before_admission = store.work_snapshot(project, task, 10).unwrap();
     let generated = store.admit_generate(
         CommandId::new(),
         &new_run,
@@ -268,8 +249,8 @@ fn blocker_gates_run_admission() {
     );
     assert!(matches!(generated, Err(StoreError::WorkBlocked)));
     assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 50).unwrap(),
-        admission_events
+        store.work_snapshot(project, task, 10).unwrap(),
+        blocked_before_admission
     );
     assert!(matches!(
         store.transcript_page(Some(project), run, None, 1, 1024),

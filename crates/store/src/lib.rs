@@ -3,8 +3,8 @@ pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, DomainEvent, EventCursor, EventEnvelope,
-    Message, MissionId, ProjectId, ProjectRelativePath, RunContext, RunId, RunState, Scope, SeatId,
+    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, DomainEvent, EventCursor, Message,
+    MissionId, ProjectId, ProjectRelativePath, RunContext, RunId, RunState, Scope, SeatId,
     SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId,
     Timestamp, WakeId,
 };
@@ -349,12 +349,6 @@ pub struct CommitReceipt {
     pub last_cursor: Option<EventCursor>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct EventPage {
-    pub events: Vec<EventEnvelope>,
-    pub next_cursor: EventCursor,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WakeIntent {
     pub id: WakeId,
@@ -469,7 +463,5 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> 
     ))?)
 }
 
-#[cfg(test)]
-mod journal_scope_store_tests;
 #[cfg(test)]
 mod store_error_display_tests;
