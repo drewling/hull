@@ -481,7 +481,7 @@ impl InboxState {
             Ok(Some(snapshot)) => {
                 self.reconciliation_unknown.remove(&decision);
                 if self.direct_detail_id != Some(decision)
-                    && self.filter == DecisionInboxFilter::WaitingOnYou
+                    && self.filter != DecisionInboxFilter::Answered
                     && snapshot.request.state != DecisionState::Open
                 {
                     self.rows.retain(|row| row.request.id != decision);
