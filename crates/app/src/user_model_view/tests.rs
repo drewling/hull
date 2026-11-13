@@ -47,6 +47,47 @@ async fn resuming_learning_reports_saved_profile_when_rebuild_has_no_route(
 }
 
 #[gpui::test]
+async fn forgetting_without_a_provider_confirms_the_effect_and_next_step(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    for _ in 0..2 {
+        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+        store.answer_decision(answer).unwrap();
+    }
+    let (view, window) = test_cx.add_window_view(|_, cx| UserModelView::new(data.host_data(), cx));
+    window
+        .condition(&view, |view, _| {
+            view.profile
+                .as_ref()
+                .is_some_and(|profile| profile.evidence.len() == 2)
+        })
+        .await;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let profile = view.profile.as_ref().unwrap();
+            view.change(
+                ProfileChange::Forget {
+                    revision: profile.revision,
+                    evidence: profile.evidence[0].id,
+                },
+                cx,
+            );
+        });
+    });
+    window
+        .condition(&view, |view, _| !view.busy && view.notice.is_some())
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).notice.as_deref(), Some("Evidence forgotten. Connect a provider or check provider settings, then update the profile."));
+    });
+    assert_eq!(store.user_profile().unwrap().evidence.len(), 1);
+}
+
+#[gpui::test]
 async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

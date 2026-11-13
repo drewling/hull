@@ -13,10 +13,16 @@ use crate::runtime_data::{
     user_model::{ProfileChange, ProfileChangeError},
 };
 
-fn profile_change_error_copy(error: ProfileChangeError) -> String {
+fn profile_change_error_copy(error: ProfileChangeError, forgotten: bool) -> String {
     match error {
         ProfileChangeError::Closing => "Hull is closing. Reopen it to retry.".to_owned(),
         ProfileChangeError::Runtime(error) => error.to_string(),
+        ProfileChangeError::RebuildRoute(_) if forgotten => {
+            "Evidence forgotten. Connect a provider or check provider settings, then update the profile.".to_owned()
+        }
+        ProfileChangeError::Rebuild(_) if forgotten => {
+            "Evidence forgotten. The profile could not be updated. Check it before trying Update now.".to_owned()
+        }
         ProfileChangeError::RebuildRoute(error) => {
             format!("Profile saved, but it could not be rebuilt: {error}")
         }
@@ -218,12 +224,15 @@ impl UserModelView {
         self.notice = None;
         self.confirmation = None;
         let data = self.data.clone();
+        let forgotten = matches!(change, ProfileChange::Forget { .. });
         self.change_task = Some(cx.spawn(async move |this, cx| {
             let result = data.change_user_profile(change).await;
             // The view may have closed while the mutation was running.
             this.update(cx, |this, cx| {
                 this.busy = false;
-                this.notice = result.err().map(profile_change_error_copy);
+                this.notice = result
+                    .err()
+                    .map(|error| profile_change_error_copy(error, forgotten));
                 this.reload(cx);
             })
             .ok();
