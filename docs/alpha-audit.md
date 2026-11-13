@@ -135,12 +135,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2a. Store hot paths and store replacement
 
-**P2-04 Replace the fat event journal with a slim activity log and real columns**, high, rewrite, XL
-- Merges: STORE-03, STORE-19, STORE-22, STORE-30, STORE-M6, ARCH-02.
-- Evidence: `seats` still hardcodes the Hull lead UUID in a CHECK constraint, and Store and Runtime use the fixed ID to identify the project-free lead.
-- How: identify the Hull lead by `project_id IS NULL AND role='lead'` with a partial unique index. Preserve host-run and seat scope validation.
-- Depends on: P2-03. The table-group items below run inside this.
-
 **P2-05 Hull chat becomes a seat on the shared harness (app switch)**, blocker, rewrite, M
 - Merges: UX-02, APP-16.
 - Evidence: the runtime side is done. `Runtime::send_to_seat(SeatId::HULL_LEAD, text)` runs the Hull lead through the shared loop as a Host run with normal transcripts, host tools `list_projects` and `send_message`, and `prompts/hull_lead.md`. The app still renders a separate chat from `host_conversation_turns` and `host_conversation_draft` with its own renderer (`hull_conversation/render.rs`: prompt, reply and status only, with no tool, delegation or question rows), its own find and copy, its own broadcast and 4 generation counters, about 4.8K LOC. `hull.md`'s delegation strings have zero matches in code.
@@ -200,8 +194,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-18 Undo: single-phase, out of the Store, or git**, high, rewrite, M
 - Merges: RT-11, STORE-15.
 - Evidence: `tool_dispatch.rs:120-130` checks pending mutation snapshots before every dispatch. `project_mutation_rounds` and `project_mutation_snapshots` store BLOBs with pending and installed states and retention pruning. The store does project file IO with tempfile (`project_mutation.rs:32-75`). A pending snapshot blocks startup (`startup_reconciliation.rs:115`). The store side is 1,010 LOC. `hull undo` (`cli.rs:285-297`) runs in a separate process.
-- How: move file writes into the runtime tools and keep atomic temp-plus-rename (invariant 2). Then either drop undo and the CLI subcommand (git is the undo, Q6), or keep one `undo_files(seat_id, path, before, turn_id)` overwritten every turn, with no pending state, pruning or gate. Remove `tempfile` from hull-store.
-- Depends on: owner (Q6).
+- How: keep file undo and the CLI; move file writes into the runtime tools and retain atomic temp-plus-rename, after-image conflict checks and no-data-loss behavior. Replace pending snapshots, pruning and gates with single-phase undo records; remove `tempfile` from hull-store. This separate change may require a later schema reset with backup and notice.
 
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
@@ -315,12 +308,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: screenshots show a sidebar "Needs you" list that no code renders and grey dots on idle seats (the code draws Running only). There is no Hull chat shot. They were last changed at `41630279a`.
 - How: recapture with `scripts/ui-capture/dev.sh` in the order Hull chat with delegation, seat with tool rows and a diff, Inbox, palette. Put the build SHA in the caption.
 - Depends on: P3-01 to P3-05.
-
-**P3-14 Configurable idle setting (GOAL 11 gap)**, medium, fix, S
-- Merges: none (gap recorded in the RT-08 review).
-- Evidence: GOAL 11 asks for configurable idle shutdown. Seats have no per-seat process after turn end; the active run is released immediately. `SeatView.last_activity` derives from UUIDv7 run start as a best-effort display value and is not lifecycle authority.
-- How: keep this open until there is a real per-seat resource to release, such as a per-seat provider or MCP session, or the owner rules that turn-end release meets GOAL 11. Do not add a setting that cannot shut anything down.
-- Depends on: owner ruling or a real per-seat resource.
 
 **P3-16 Model picker lists what the connected provider offers**, high, fix, M
 - Evidence: the seat picker is Auto plus one entry per route in `provider-routes.json` (`model_picker/choices.rs`), and the default file seeds one model per provider, so a signed-in user sees two.

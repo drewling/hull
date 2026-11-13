@@ -8,6 +8,7 @@ mod file_tool_acceptance;
 mod host_commands;
 mod host_hooks;
 mod hull_lead_acceptance;
+mod idle_restart;
 mod login_environment;
 mod mcp_stdio_acceptance;
 mod model_restart;
