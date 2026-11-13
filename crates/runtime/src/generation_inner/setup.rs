@@ -77,6 +77,14 @@ pub(super) async fn prepare_tool_schemas(
             Vec::new()
         };
         if has_tools
+            && let Some(tool) = runtime
+                .inner
+                .tools
+                .get(&(None, "project.ask_user".to_owned()))
+        {
+            schemas.push(tool.schema().clone());
+        }
+        if has_tools
             && let Some(tool) = runtime.inner.tools.get(&(None, "skill".to_owned()))
             && matches!(
                 tool.backend,

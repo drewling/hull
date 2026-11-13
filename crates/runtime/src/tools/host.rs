@@ -65,13 +65,15 @@ pub(crate) async fn dispatch(
                 .tools
                 .get(&(None, call.name().to_owned()))
                 .filter(|tool| {
-                    matches!(
-                        tool.backend,
-                        crate::ToolBackend::Skill {
-                            project_root: None,
-                            ..
-                        }
-                    )
+                    (call.name() == "project.ask_user"
+                        && matches!(tool.backend, crate::ToolBackend::Host(_)))
+                        || matches!(
+                            tool.backend,
+                            crate::ToolBackend::Skill {
+                                project_root: None,
+                                ..
+                            }
+                        )
                 })
                 .map(|tool| tool.schema().clone())
         });
@@ -129,6 +131,24 @@ async fn execute(
             crate::project_list_dir::targeted(runtime, context, call, cancellation).await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
+        "project.ask_user" => {
+            let Some(crate::ToolBackend::Host(tool)) = runtime
+                .inner
+                .tools
+                .get(&(None, "project.ask_user".to_owned()))
+                .map(|registration| &registration.backend)
+            else {
+                return tool_error("unknown_tool", "project.ask_user is unavailable");
+            };
+            tool.invoke(context, call.clone(), cancellation)
+                .await
+                .unwrap_or_else(|_| {
+                    tool_error(
+                        "unknown_outcome",
+                        "The question may have been recorded; check the Inbox before retrying.",
+                    )
+                })
+        }
         "skill" => {
             let Some(crate::ToolBackend::Skill {
                 project_root: None,

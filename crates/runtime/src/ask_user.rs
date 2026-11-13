@@ -216,8 +216,12 @@ impl RuntimeTool for AskUserTool {
             let decision_id = request.id;
             let input = CreateDecisionForRunInput {
                 command_id: call_id,
-                run: context.run.run,
-                attempt: context.attempt,
+                source: hull_core::DecisionSource::ToolCall {
+                    run: context.run.run,
+                    attempt: context.attempt,
+                    assistant_message: context.assistant_message,
+                    call: call.id(),
+                },
                 actor: Actor::Seat(context.run.owner),
                 owner: context.run.owner,
                 request,
@@ -373,17 +377,21 @@ fn build_decision_request(
         });
     }
 
-    let hull_core::RunTarget::Project { project, task } = context.run.target else {
-        return Err(());
+    let (scope, task) = match context.run.target {
+        hull_core::RunTarget::Host => (hull_core::DecisionScope::Host, None),
+        hull_core::RunTarget::Project { project, task } => (
+            hull_core::DecisionScope::Project(hull_core::Scope::of_project(project)),
+            Some(task),
+        ),
     };
     let seat = context.run.owner;
     let request = DecisionRequest {
         id: decision,
         revision: hull_core::DecisionRevision::FIRST,
-        scope: hull_core::Scope::of_project(project),
+        scope,
         created_at,
         origin: DecisionOrigin {
-            task: Some(task),
+            task,
             requester: seat,
         },
         route: vec![DecisionRouteHop {
