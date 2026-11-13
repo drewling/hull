@@ -13,6 +13,8 @@ impl TranscriptView {
         self.error = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target).await;
+            #[cfg(test)]
+            super::tests::wait_descriptor_read((target.project, target.seat)).await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.target != target {
@@ -64,7 +66,13 @@ impl TranscriptView {
                         this.history_load_state = TranscriptHistoryLoadState::NotLoaded;
                     }
                 }
-                if std::mem::take(&mut this.history_reload_pending) {
+                if this.history_reload_pending
+                    && !this
+                        .loaded_runs
+                        .iter()
+                        .any(|loaded| loaded.page_load_state.is_loading())
+                {
+                    this.history_reload_pending = false;
                     this.load_history(cx);
                 }
                 this.rebuild_find(cx);
@@ -444,12 +452,13 @@ impl TranscriptView {
                     this.older_run_load_state = OlderRunLoadState::Idle;
                     this.request_older_run(cx);
                 }
-                if this.pending_run_refresh.is_some()
+                if (this.pending_run_refresh.is_some() || this.history_reload_pending)
                     && !this
                         .loaded_runs
                         .iter()
                         .any(|loaded| loaded.page_load_state.is_loading())
                 {
+                    this.history_reload_pending = false;
                     this.load_history(cx);
                 }
                 this.rebuild_find(cx);
@@ -465,14 +474,14 @@ impl TranscriptView {
         if let Some(run) = self.run {
             self.pending_run_refresh = Some(run);
         }
-        if !self
+        if self.history_load_state == TranscriptHistoryLoadState::Loading {
+            self.history_reload_pending = true;
+        } else if !self
             .loaded_runs
             .iter()
             .any(|loaded| loaded.page_load_state.is_loading())
         {
             self.load_history(cx);
-        } else if self.history_load_state == TranscriptHistoryLoadState::Loading {
-            self.history_reload_pending = true;
         }
         self.rebuild_find(cx);
         cx.notify();

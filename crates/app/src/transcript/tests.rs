@@ -19,6 +19,43 @@ use hull_core::{
 };
 use hull_runtime::{SeatTranscriptRun, TranscriptMessageBlock};
 
+type DescriptorGate = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+type DescriptorTarget = (Option<hull_core::ProjectId>, hull_core::SeatId);
+static DESCRIPTOR_GATES: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<DescriptorTarget, DescriptorGate>>,
+> = std::sync::OnceLock::new();
+
+pub(crate) fn hold_descriptor_read(
+    target: DescriptorTarget,
+) -> (
+    tokio::sync::oneshot::Receiver<()>,
+    tokio::sync::oneshot::Sender<()>,
+) {
+    let (started, observed) = tokio::sync::oneshot::channel();
+    let (release, waiting) = tokio::sync::oneshot::channel();
+    DESCRIPTOR_GATES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .insert(target, (started, waiting));
+    (observed, release)
+}
+
+pub(crate) async fn wait_descriptor_read(target: DescriptorTarget) {
+    let gate = DESCRIPTOR_GATES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .remove(&target);
+    if let Some((started, waiting)) = gate {
+        let _test_result = started.send(());
+        let _test_result = waiting.await;
+    }
+}
+
 pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
     view.error.is_some()
 }
