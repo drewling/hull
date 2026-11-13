@@ -117,13 +117,12 @@ impl Store {
         })
     }
 
-    /// Reads the newest run for one project task after validating the caller's live Lead run.
+    /// Reads the newest run for one project task for a live project run owner.
     ///
-    /// Lead authority and the task-run lookup share one SQLite read snapshot.
+    /// Ownership, membership and the lookup share one SQLite read snapshot.
     ///
     /// # Errors
-    /// Returns `TodoNotAuthorized` when the supplied run is not owned by the current project Lead,
-    /// or a storage/projection error.
+    /// Returns an error for an invalid run owner or a storage/projection error.
     pub fn latest_task_run_for_project_lead(
         &self,
         run: RunId,
@@ -134,9 +133,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             crate::validate_run_owner(&transaction, run, project, owner)?;
-            if !crate::project_lead::lead_matches(&transaction, project, owner)? {
-                return Err(StoreError::TodoNotAuthorized);
-            }
+            crate::validate_project_seat(&transaction, project, owner)?;
             let record = transaction
                 .query_row(
                     &format!(
