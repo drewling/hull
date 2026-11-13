@@ -104,7 +104,9 @@ async fn cancellation_before_store_admission_prevents_provider_dispatch() {
     let (sending, sent) = tokio::sync::oneshot::channel();
     let generation = tokio::spawn(async move {
         sending.send(()).unwrap();
-        running.send_to_seat(message(run)).await
+        running
+            .send_to_seat(message(running.hull_seat_id(), run))
+            .await
     });
     sent.await.unwrap();
     let cancelling = runtime.clone();
