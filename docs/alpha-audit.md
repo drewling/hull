@@ -130,7 +130,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: GOAL 10 and DECISIONS (2026-10-25 Away and return) say the Away switch enables autonomous decisions (GOAL 8: the app can take care of things while the user is away), but no production caller exists. `project.ask_user` always ends the turn waiting (`tool_turn.rs:191-200`), the Hull lead has only `list_projects` and `send_message` (`tools/host.rs:22`), and `AnswerOrigin::Automatic` is constructed only in tests; Store validates it only while Away (`decision/commands.rs:266-270`). The profile never reaches a prompt.
 - How: while Away, route an ordinary waiting question to the lead that asked for it (or the Hull lead) with the bounded, labelled untrusted profile as context, and give that lead one answer tool that records `AnswerOrigin::Automatic` with its basis through the existing continuation transaction. Risky, destructive or unclear questions stay in the Inbox. The return briefing already lists decisions and basis. Reuse the existing seams; no new subsystem.
 - Accept: with Away on, a question from a seat is answered by the lead without the user, the seat continues, and the briefing shows the decision and basis; with Away off it still waits in the Inbox.
-- Depends on: P2-12.
 
 ### Phase 2: rewrite and collapse
 
@@ -165,10 +164,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: runtime has `routines.rs` (771), `routine_scheduler.rs` (407), `routine_scheduler_task.rs` (292), `tools/routine.rs` (791) and `wake_runtime.rs` (656), about 2.9K. Store routines are about 3K, with 11 occurrence dispositions and 3 `json_extract` indexes. `wake_intents` has attempts, backoff and `attempts_exhausted`, with continuation_context carrying answer context. There are three loops: app `wake_consumer.rs` (5s poll, plus 792 test LOC), `cli/pipe.rs:332-356` (its own 30s retry), and the SchedulerClock task. `lib.rs:191` publicly exports the backoff policy.
 - How: use `routines(id, project_id, seat_id, prompt, schedule, tz, paused, next_due_at, last_run_id, deleted_at)` plus `runs.routine_id`. One runtime scheduler started by `Runtime::start` on the handle it is given, driven by Notify plus `sleep_until`. On each tick, in one transaction: create a task for each due routine (missed occurrences collapse into one run), advance `next_due_at`, dispatch tasks whose `wake_at` has passed, and compute "due" seats with one query. Wake context becomes `pending_messages`. Keep the DST rules. Delete `wake_intents`, `occurrence_*`, `wake_consumer.rs`, the CLI loop, the public backoff API and SchedulerClock. About 900 LOC runtime and about 500 store.
 - Depends on: P2-13.
-
-**P2-12 Profile scheduler publication**, high, verify, S
-- The global profile and bounded evidence replacement landed in #3165 (`c0e4b5c9`), including pause, Reset, Forget, guarded rewrites and the eight-evidence scheduler. Existing tests observe scheduler dispatch and cancellation, and separately test direct rewrite publication and revision conflicts; they do not observe scheduler-driven publication end to end.
-- Exercise eight authoritative answers through the public Runtime, observe one bounded provider rewrite and the resulting durable profile, including stale/reset safety. Editable prose and Settings placement remain in P3-09.
 
 **P2-13 Event delivery: one runtime event stream, no durable cursors in the UI**, high, simplify, L
 - Merges: RT-15, STORE-21, APP-12, ARCH-10, ARCH-M4.
@@ -326,7 +321,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: UX-09.
 - Evidence: `user_model_view/` is 3,333 LOC with a scope segment and Learn and Use toggles, both off by default (`core/user_model/controls.rs:3`, `render.rs:245-346`). GOAL 8 calls for no per-project gating.
 - How: one "Learn from my answers" switch (default per Q7). Use follows away mode. One global profile with per-belief Correct and Forget. Move it under Settings. About 1.5K LOC.
-- Depends on: P2-12.
 
 **P3-13 Recapture README screenshots from the pinned build**, medium, fix, S
 - Merges: UX-22.
