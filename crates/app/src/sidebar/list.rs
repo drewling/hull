@@ -348,7 +348,7 @@ fn seat_row(
         .accessibility_label(label.clone())
         .tooltip(label)
         .h(px(SIDEBAR_DETAIL_ROW_HEIGHT))
-        .pl(px(spacing::MD * 3.0))
+        .pl(px(SIDEBAR_ROW_PAD_X + spacing::MD + SIDEBAR_STATUS_GAP))
         .pr(px(spacing::XS))
         .py_0()
         .items_center()

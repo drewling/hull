@@ -42,3 +42,4 @@
 - Use Copy IDs directly; check their trait derives before adding clone calls.
 - After changing Store project-root semantics, check App test fixtures for multiple projects sharing a root.
 - When a composer status accessibility label includes both notice and error, assert notice containment and test the recovery control's actual click separately.
+- For rig send payloads with apostrophes or backticks, use a heredoc rather than single-quoting the payload or interpolating backticks.
