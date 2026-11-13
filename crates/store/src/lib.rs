@@ -59,7 +59,7 @@ pub use decision::{
     DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionRecord,
     StopRunWithDecisionInput,
 };
-pub(crate) use events::{append_event, current_cursor};
+pub(crate) use events::append_event;
 pub use generation_admission::{
     GenerateAdmission, GenerateAdmissionOptions, WakeGenerateAdmission,
 };
@@ -347,21 +347,6 @@ struct StoreInner {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CommitReceipt {
     pub last_cursor: Option<EventCursor>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct TaskSnapshot {
-    pub id: TaskId,
-    pub title: String,
-    pub owner: Option<SeatId>,
-    pub state: TaskState,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SnapshotWithCursor {
-    pub project: ProjectId,
-    pub cursor: EventCursor,
-    pub tasks: Vec<TaskSnapshot>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

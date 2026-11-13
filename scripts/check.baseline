@@ -1,6 +1,6 @@
 app_env_read 16
 app_key_down 27
-app_store_types 35
+app_store_types 31
 clippy:disallowed_methods 31
 clippy:fn_params_excessive_bools 40
 clippy:indexing_slicing 153

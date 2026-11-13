@@ -126,13 +126,13 @@ async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation
     let seat = SeatId::new();
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    let before = runtime.snapshot(project).await.unwrap().cursor;
+    let run = RunId::new();
     let result = runtime
         .generate(
             CommandId::new(),
             seat,
             crate::SeatMessageExecution {
-                run: RunId::new(),
+                run,
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
                 route: RouteId::from("not-configured"),
                 max_output_tokens: Some(16),
@@ -143,8 +143,13 @@ async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation
         .await;
     assert!(matches!(result, Err(RuntimeError::UnknownRoute)));
     assert_eq!(provider.request_count(), 0);
-    let after = runtime.snapshot(project).await.unwrap().cursor;
-    assert_eq!(after, before);
+    assert!(
+        runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]

@@ -1,10 +1,9 @@
-//! Runtime read projections and durable project event access.
+//! Runtime read projections.
 
 use super::{
     Actor, DecisionHistoryPage, DecisionId, DecisionInboxFilter, DecisionInboxPage,
-    DecisionReadContext, EventCursor, EventPage, ProjectId, ProjectListPage,
-    ProjectMissionSnapshot, ProjectRoster, ProjectSeatCursor, ProjectSeatPage, RunId, Runtime,
-    RuntimeError, SeatId, SnapshotWithCursor, StoreError, TaskId,
+    DecisionReadContext, ProjectId, ProjectListPage, ProjectMissionSnapshot, ProjectRoster,
+    ProjectSeatCursor, ProjectSeatPage, RunId, Runtime, RuntimeError, SeatId, StoreError, TaskId,
 };
 use std::path::PathBuf;
 
@@ -348,19 +347,6 @@ impl Runtime {
         .await
     }
 
-    /// Returns the Store's coherent project task snapshot and durable cursor.
-    ///
-    /// Run/attempt lifecycle is represented by durable events and is not promoted to the full
-    /// `SeatViewSnapshot` contract by this initial Runtime API.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store or blocking-worker error if the project snapshot cannot be read.
-    pub async fn snapshot(&self, project: ProjectId) -> Result<SnapshotWithCursor, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.snapshot(project)).await
-    }
-
     /// Returns the coherent mission and slice tree used by the project sidebar.
     /// Counts include only open decisions routed to the user at the returned project cursor.
     ///
@@ -373,21 +359,6 @@ impl Runtime {
     ) -> Result<ProjectMissionSnapshot, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.project_mission_snapshot(project))
-            .await
-    }
-
-    /// Reads a bounded page of durable events strictly after `cursor`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store or blocking-worker error if the event page cannot be read.
-    pub async fn events_after(
-        &self,
-        project: ProjectId,
-        cursor: EventCursor,
-    ) -> Result<EventPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.events_after(project, cursor, 1_000))
             .await
     }
 }
