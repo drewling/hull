@@ -125,6 +125,63 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
 }
 
 #[tokio::test]
+async fn undo_preserves_external_edits_and_removes_unchanged_created_file() {
+    let acceptance = setup_file_acceptance().await;
+    acceptance
+        .runtime
+        .generate(
+            acceptance.command_id,
+            acceptance.owner,
+            hull_runtime::SeatMessageExecution {
+                run: acceptance.run,
+                work: Some((Scope::of_project(acceptance.project), acceptance.task)),
+                route: acceptance.route_id.clone(),
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                acceptance.message_id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "write the requested file".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    let path = acceptance.project_root.join(FILE_PATH);
+    fs::write(&path, "external edit").unwrap();
+    let conflict = acceptance
+        .runtime
+        .undo_latest_project_turn(acceptance.project, acceptance.owner)
+        .await
+        .unwrap();
+    assert!(conflict.restored_paths.is_empty());
+    assert_eq!(conflict.conflicts.len(), 1);
+    assert_eq!(conflict.conflicts[0].path.as_str(), FILE_PATH);
+    assert_eq!(
+        conflict.conflicts[0].reason,
+        "file changed since this undo was saved"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external edit");
+    fs::write(&path, FILE_CONTENT).unwrap();
+    let restored = acceptance
+        .runtime
+        .undo_latest_project_turn(acceptance.project, acceptance.owner)
+        .await
+        .unwrap();
+    assert!(restored.conflicts.is_empty(), "{:?}", restored.conflicts);
+    assert_eq!(restored.restored_paths.len(), 1);
+    assert_eq!(restored.restored_paths[0].as_str(), FILE_PATH);
+    assert!(!path.exists());
+    acceptance
+        .runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn installed_file_reports_incomplete_undo_when_bookkeeping_fails() {
     let acceptance = setup_file_acceptance().await;
     fs::create_dir_all(acceptance.project_root.join("notes")).unwrap();
@@ -325,7 +382,7 @@ async fn setup_file_acceptance() -> FileAcceptance {
 
     let owner = SeatId::new();
     let task = TaskId::new();
-    create_file_project_and_task(&runtime, project, task, owner).await;
+    create_file_project_and_task(&runtime, project, task, owner, project_root.clone()).await;
     FileAcceptance {
         root,
         project_root,
@@ -500,13 +557,14 @@ async fn create_file_project_and_task(
     project: ProjectId,
     task: TaskId,
     owner: SeatId,
+    project_root: std::path::PathBuf,
 ) {
     runtime
         .create_project(
             CommandId::new(),
             project,
             "File tools project".into(),
-            std::env::temp_dir(),
+            project_root,
         )
         .await
         .unwrap();
