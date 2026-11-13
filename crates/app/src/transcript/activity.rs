@@ -11,7 +11,6 @@ impl TranscriptView {
         mut activity: ToolActivitySubscription,
         target: SeatViewTarget,
         run: RunId,
-        generation: u64,
         cx: &mut Context<Self>,
     ) {
         self.tool_activity_task = Some(cx.spawn(async move |this, cx| {
@@ -19,7 +18,7 @@ impl TranscriptView {
                 if activity.receiver_mut().changed().await.is_err() {
                     // The view or window may already be closed.
                     this.update(cx, |this, cx| {
-                        this.clear_tool_activity(target, run, generation, cx);
+                        this.clear_tool_activity(target, run, cx);
                     })
                     .ok();
                     break;
@@ -29,7 +28,7 @@ impl TranscriptView {
                 let mismatched_run = snapshot.run != run;
                 // The view or window may already be closed.
                 this.update(cx, |this, cx| {
-                    this.apply_tool_activity_snapshot(target, run, generation, snapshot, cx);
+                    this.apply_tool_activity_snapshot(target, run, snapshot, cx);
                 })
                 .ok();
                 if terminal || mismatched_run {
@@ -43,13 +42,9 @@ impl TranscriptView {
         &mut self,
         target: SeatViewTarget,
         run: RunId,
-        generation: u64,
         cx: &mut Context<Self>,
     ) {
-        if self.target == target
-            && self.run == Some(run)
-            && self.tool_activity_generation == generation
-        {
+        if self.target == target && self.run == Some(run) {
             self.tool_activity = None;
             self.active_run_waiting = false;
             cx.notify();
@@ -60,18 +55,14 @@ impl TranscriptView {
         &mut self,
         target: SeatViewTarget,
         run: RunId,
-        generation: u64,
         snapshot: ToolActivitySnapshot,
         cx: &mut Context<Self>,
     ) {
-        if self.target != target
-            || self.run != Some(run)
-            || self.tool_activity_generation != generation
-        {
+        if self.target != target || self.run != Some(run) {
             return;
         }
         if snapshot.run != run {
-            self.clear_tool_activity(target, run, generation, cx);
+            self.clear_tool_activity(target, run, cx);
             return;
         }
         if self
