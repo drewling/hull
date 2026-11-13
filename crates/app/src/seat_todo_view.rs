@@ -32,7 +32,6 @@ pub(crate) struct SeatTodoView {
     initial_expansion_override: Option<bool>,
     plan_scroll: ScrollHandle,
     load_task: Option<Task<()>>,
-    load_generation: u64,
     attention: SeatAttention,
 }
 
@@ -53,7 +52,6 @@ impl SeatTodoView {
             initial_expansion_override: None,
             plan_scroll: ScrollHandle::new(),
             load_task: None,
-            load_generation: 0,
             attention,
         };
         view.load(window, cx);
@@ -97,13 +95,11 @@ impl SeatTodoView {
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let data = self.data.clone();
         let target = self.target;
-        self.load_generation = self.load_generation.wrapping_add(1);
-        let generation = self.load_generation;
         self.state = TodoPlanLoadState::Loading;
         self.load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = data.load_seat_todo_plan(target.seat).await;
             let expanded = this.update(cx, |this, cx| {
-                if this.target != target || this.load_generation != generation {
+                if this.target != target {
                     return false;
                 }
                 this.apply_result(result);
