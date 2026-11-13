@@ -34,20 +34,36 @@ impl TranscriptView {
                             .or_else(|| this.run_descriptors.first().map(|item| item.run));
                         if let Some(run) = selected {
                             this.run = Some(run);
+                            let page_run = this
+                                .run_descriptors
+                                .first()
+                                .map(|item| item.run)
+                                .filter(|latest| {
+                                    *latest != run
+                                        && this
+                                            .loaded_runs
+                                            .iter()
+                                            .find(|loaded| loaded.metadata.run == *latest)
+                                            .is_none_or(|loaded| {
+                                                loaded.page_load_state
+                                                    == TranscriptPageLoadState::NotLoaded
+                                            })
+                                })
+                                .unwrap_or(run);
                             if !this
                                 .loaded_runs
                                 .iter()
-                                .any(|loaded| loaded.metadata.run == run)
+                                .any(|loaded| loaded.metadata.run == page_run)
                                 && let Some(metadata) = this
                                     .run_descriptors
                                     .iter()
-                                    .find(|item| item.run == run)
+                                    .find(|item| item.run == page_run)
                                     .cloned()
                             {
                                 let index = this.loaded_runs.len();
                                 this.insert_loaded_run(metadata, index, cx);
                             }
-                            this.load_run_page(run, None, cx);
+                            this.load_run_page(page_run, None, cx);
                         }
                         this.history_load_state = TranscriptHistoryLoadState::Loaded;
                         if let Some(run) = this.pending_run_refresh.take() {
@@ -488,10 +504,11 @@ impl TranscriptView {
     }
 
     pub(super) fn refresh_run_content(&mut self, run: RunId, cx: &mut Context<Self>) {
-        if self
-            .loaded_runs
-            .iter()
-            .any(|loaded| loaded.page_load_state.is_loading())
+        if self.history_load_state == TranscriptHistoryLoadState::Loading
+            || self
+                .loaded_runs
+                .iter()
+                .any(|loaded| loaded.page_load_state.is_loading())
         {
             self.pending_run_refresh = Some(run);
             return;

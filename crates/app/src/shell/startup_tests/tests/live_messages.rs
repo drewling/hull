@@ -13,10 +13,15 @@ fn serve_messages(
     project: hull_core::ProjectId,
     lead: SeatId,
     worker: SeatId,
+    started: tokio::sync::oneshot::Sender<()>,
 ) {
+    let mut started = Some(started);
     for _ in 0..9 {
         let (mut socket, _) = listener.accept().unwrap();
         let request = read_request(&mut socket);
+        if let Some(started) = started.take() {
+            started.send(()).unwrap();
+        }
         let tools = request["tools"].as_array().unwrap();
         let named = |name: &str| {
             tools
@@ -148,8 +153,11 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
     )
     .unwrap();
     let (finished, completion) = tokio::sync::oneshot::channel();
+    let (started, first) = tokio::sync::oneshot::channel();
+    let (blocked_done, blocked_wait) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
-        serve_messages(&listener, project, lead, seat);
+        serve_messages(&listener, project, lead, seat, started);
+        blocked_done.send(()).unwrap();
         finished.send(()).expect("test remains active");
     });
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
@@ -174,6 +182,19 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_input("Begin team chain");
     window.simulate_keystrokes("enter");
+    let timeout = window.executor().timer(std::time::Duration::from_secs(10));
+    assert!(
+        matches!(
+            futures_util::future::select(Box::pin(first), Box::pin(timeout)).await,
+            futures_util::future::Either::Left((Ok(()), _))
+        ),
+        "first provider request did not start"
+    );
+    window.update(|_, _| {
+        blocked_wait
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap()
+    });
     let timeout = window.executor().timer(std::time::Duration::from_secs(10));
     match futures_util::future::select(Box::pin(completion), Box::pin(timeout)).await {
         futures_util::future::Either::Left((Ok(()), _)) => server.join().unwrap(),
@@ -203,7 +224,7 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
     let snapshots = match snapshots {
         Ok(snapshots) => snapshots,
         Err(_) => {
-            let (labels, host, destination, roster) = window.update(|window, cx| {
+            let (labels, host, destination, roster, diagnostic) = window.update(|window, cx| {
                 window.draw(cx).clear(cx);
                 let labels = gpui_kit::base::test_support::snapshots(window)
                     .iter()
@@ -215,6 +236,10 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
                     shell.host_runtime_data().unwrap(),
                     format!("{:?}", shell.destination),
                     format!("{:?}", shell.snapshot.seats),
+                    crate::seat_view::tests::diagnostic(
+                        shell.hull_conversation.as_ref().unwrap().read(cx),
+                        cx,
+                    ),
                 )
             });
             let runs = host
@@ -224,7 +249,7 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
                 })
                 .await;
             panic!(
-                "live chain did not render: destination={destination}; roster={roster}; labels={labels:?}; durable_hull_runs={runs:?}"
+                "live chain did not render: destination={destination}; roster={roster}; labels={labels:?}; durable_hull_runs={runs:?}; diagnostic={diagnostic}"
             );
         }
     };
