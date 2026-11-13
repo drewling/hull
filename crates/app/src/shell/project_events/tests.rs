@@ -506,7 +506,7 @@ async fn opening_inbox_waits_for_busy_reads_instead_of_showing_an_error(
         crate::decisions::InboxCountState::Ready(11),
     )
     .await;
-    let held = crate::runtime_data::test_support::occupy_read_slots(&data);
+    let held = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
     window.update(|window, cx| shell.update(cx, |shell, cx| shell.enter_inbox(window, cx)));
     let host = data.host_data();
     let read = host.load_inbox(
