@@ -118,7 +118,7 @@ pub(crate) async fn send_message(
         }
     };
     let to = arguments.to.as_deref().unwrap_or("the selected seat");
-    if context.run.owner == SeatId::HULL_LEAD && to.trim().eq_ignore_ascii_case("hull") {
+    if context.run.owner == runtime.hull_seat_id() && to.trim().eq_ignore_ascii_case("hull") {
         return tool_error("unknown_recipient", "Hull cannot send itself a message.");
     }
     match runtime
@@ -186,7 +186,7 @@ impl Runtime {
             Some((Some(project), seat))
         } else {
             match project {
-                _ if to.trim().eq_ignore_ascii_case("hull") => Some((None, SeatId::HULL_LEAD)),
+                _ if to.trim().eq_ignore_ascii_case("hull") => Some((None, self.hull_seat_id())),
                 Some(project) => {
                     let seats = self.seat_view_snapshot(project, 500).await?.seats;
                     let mut matches = seats

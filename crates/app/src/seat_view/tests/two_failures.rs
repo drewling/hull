@@ -63,7 +63,7 @@ async fn recovery_limit_keeps_oldest_message_in_transcript(test_cx: &mut gpui::T
     let data = host.data();
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
@@ -201,7 +201,7 @@ async fn two_failed_runs_keep_both_recovery_actions_without_resending(
     let data = host.data();
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();

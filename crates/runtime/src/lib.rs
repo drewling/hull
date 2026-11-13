@@ -320,6 +320,7 @@ enum ToolDispatchMode {
 }
 
 struct RuntimeInner {
+    hull_seat: SeatId,
     store: Arc<Mutex<Option<Store>>>,
     artifact_root: PathBuf,
     shell_environment: Option<ShellEnvironment>,
@@ -407,6 +408,12 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    /// The project-free Hull seat selected when the Store was opened.
+    #[must_use]
+    pub fn hull_seat_id(&self) -> SeatId {
+        self.inner.hull_seat
+    }
+
     /// Receives bounded provisional text and response-scoped context usage. Context-only events
     /// have empty text. Durable lifecycle and usage are read through seat and run snapshots;
     /// lagged provisional events may be omitted by design.

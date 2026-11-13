@@ -80,14 +80,14 @@ impl super::RuntimeHostData {
     ) -> Result<SeatMessageResult, String> {
         match (target.project, project_seat) {
             (Some(project), Some((data, seat)))
-                if target.seat != hull_core::SeatId::HULL_LEAD
+                if target.seat != self.hull_seat_id()
                     && data.project() == project
                     && seat.project == project
                     && seat.seat == target.seat =>
             {
                 data.send_seat_message(seat, text, run).await
             }
-            (None, None) if target.seat == hull_core::SeatId::HULL_LEAD => {
+            (None, None) if target.seat == self.hull_seat_id() => {
                 let text = text.trim().to_owned();
                 if text.is_empty() {
                     return Err("Write a message for Hull.".to_owned());
